@@ -40,6 +40,7 @@ android {
 
     sourceSets.main {
         java.srcDir "src"
+        java.srcDir "../../../../../shared/android"
         res.srcDir "res"
         jniLibs.srcDir "libs"
         manifest.srcFile "AndroidManifest.xml"
@@ -79,4 +80,5 @@ android {
 dependencies {
     implementation fileTree(dir: 'libs', include: ['*.jar'])
     implementation project(':libcocos2dx')
+    implementation 'com.tencent.mm.opensdk:wechat-sdk-android:6.8.40'
 }

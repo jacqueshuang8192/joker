@@ -9,7 +9,11 @@
 	<key>CFBundleExecutable</key>
 	<string>${EXECUTABLE_NAME}</string>
 	<key>CFBundleIdentifier</key>
-	<string>org.cocos2dx.hellolua</string>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+    <key>JokerWechatAppID</key><string>$(JOKER_WECHAT_APP_ID)</string>
+    <key>JokerWechatUniversalLink</key><string>$(JOKER_WECHAT_UNIVERSAL_LINK)</string>
+    <key>LSApplicationQueriesSchemes</key><array><string>weixin</string><string>weixinULAPI</string><string>weixinURLParamsAPI</string></array>
+    <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array><string>$(JOKER_WECHAT_APP_ID)</string></array></dict></array>
 	<key>CFBundleIconFile</key>
 	<string>Icon-57.png</string>
 	<key>CFBundleIconFiles</key>

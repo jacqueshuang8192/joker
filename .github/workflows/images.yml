@@ -32,6 +32,7 @@ jobs:
             /client/**/network/PacketParser.lua
             /client/**/network/PACKET_DATA_TYPE.lua
             /client/**/login/UsernameView.lua
+            /client/**/login/ChannelSettings.lua
             /client/**/network/Request.lua
             /client/**/familyCircle/TheInvitationLayer.lua
             /client/**/assets/TTLuaHelps.lua

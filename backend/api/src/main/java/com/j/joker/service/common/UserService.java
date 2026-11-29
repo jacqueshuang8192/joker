@@ -151,14 +151,12 @@ public class UserService extends BaseService<TUser> {
     public LoginVo login(String phone, String password, String type, Integer device, String nickname,
                          String gender, String photo)
             throws Exception {
-        TUser user = new TUser();
-        user.setAccount(phone);
-        user.setDeprecated(Constants.USER_NOT_DEPRECATED);
-        user = userMapper.selectOne(user);
+        Long uid = userMapper.lockAccount(phone);
+        TUser user = uid == null ? null : userMapper.findById(uid);
         if (user == null) {
             throw new InfServerException(Constants.RETURN_CODE_FAIL, "用户不存在！");
         }
-        if (user.getPassword() == null || !user.getPassword().equalsIgnoreCase(password)) {
+        if (!PhonePasswords.matches(password, user.getPassword())) {
             throw new InfServerException(Constants.RETURN_CODE_FAIL, "账号或密码错误！");
         }
         return finishLogin(user, device, nickname, gender, photo);
@@ -196,7 +194,14 @@ public class UserService extends BaseService<TUser> {
                 if (StringUtils.isNotBlank(photo)) {
                     user.setSmallIcon(photo);
                 }
-                userMapper.updateSelective(user);
+                TUser update = new TUser();
+                update.setUserid(user.getUserid());
+                update.setLastLogin(nowDate);
+                update.setOnlineStatus(Constants.ON_LINE);
+                if (StringUtils.isNotBlank(nickname)) update.setNickName(nickname);
+                if (StringUtils.isNotBlank(gender)) update.setGender(gender);
+                if (StringUtils.isNotBlank(photo)) update.setSmallIcon(photo);
+                userMapper.updateSelective(update);
 
                 String token = loginCacheController.updateToken(user.getUserid()+"", cache);
                 vo.setToken(token);

@@ -62,6 +62,7 @@ public class UsernameService {
         if (!matches || credential == null) {
             throw failure("用户名或密码错误");
         }
+        users.lockUser(credential.userId());
         TUser user = users.findById(credential.userId());
         if (user == null || !Constants.USER_NOT_DEPRECATED.equals(user.getDeprecated())) {
             throw failure("用户名或密码错误");

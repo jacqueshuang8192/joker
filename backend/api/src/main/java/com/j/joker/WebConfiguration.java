@@ -26,7 +26,9 @@ class WebConfiguration implements WebMvcConfigurer {
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(tokenInterceptor).excludePathPatterns(
-                "/", "/playerUser/OAuthCheck", "/playerUser/quickRegister", "/playerUser/quickRegisterByPhone",
+                "/", "/ops/login", "/ops/session", "/ops/logout", "/ops/channels/*", "/ops/players", "/ops/players/*/state",
+                "/ops/rooms", "/ops/ledger", "/ops/audit", "/ops/content/**", "/ops/cases", "/ops/cases/*/resolve", "/public/channels", "/playerUser/wechat/login",
+                "/playerUser/phone/requestCode", "/playerUser/phone/resetPassword", "/playerUser/phone/changePassword", "/playerUser/OAuthCheck", "/playerUser/quickRegister", "/playerUser/quickRegisterByPhone",
                 "/playerUser/username/register", "/playerUser/username/login",
                 "/playerUser/username/changePassword", "/playerUser/username/resetPassword",
                 "/playerUser/uploadPhoto", "/userLogin", "/sfPay/*Callback*", "/sfPay/rongZhouPayOrder",

@@ -26,5 +26,5 @@ android {
 }
 
 dependencies {
-    implementation fileTree(dir: 'java/libs', include: ['*.jar'])
+    implementation fileTree(dir: new File(gradle.ext.cocosEngineDir, 'cocos/platform/android/java/libs'), include: ['*.jar'])
 }

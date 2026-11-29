@@ -143,7 +143,7 @@ java -cp target/classes com.j.joker.game.mahjong.application.VerifyHongzhong red
 
 ### 联调真实筹码
 
-纯 Java 使用同次发布的 API 和 game-java。混合部署还使用同版本 native。API 启动时执行 Flyway V1 至 V18，V7 补齐牛牛战绩字段，V8 为历史玩家补齐缺失分表记录。V9 保存密码房的加盐校验值。V10 增加外围账本、玩家筹码占用和俱乐部收费明细。V11 建立独立收费流水，为历史赠钻表补充请求编号、双方余额和缓存补记状态。data 和 api 共用网络空间时，独立的房间容器使用 `DATA_HOST=api`，共用网络空间的房间进程使用 `DATA_HOST=127.0.0.1`。每个游戏库使用一个 data 写入实例，启用 gold 时使用同版本的 Java gold。客户端重新打包和旧配置卷的大厅路由升级步骤见 [1Panel Java 部署](../../deploy/java/README.md)。
+纯 Java 使用同次发布的 API 和 game-java。混合部署还使用同版本 native。API 启动时执行 Flyway V1 至 V21，V7 补齐牛牛战绩字段，V8 为历史玩家补齐缺失分表记录。V9 保存密码房的加盐校验值。V10 增加外围账本、玩家筹码占用和俱乐部收费明细。V11 建立独立收费流水，为历史赠钻表补充请求编号、双方余额和缓存补记状态。data 和 api 共用网络空间时，独立的房间容器使用 `DATA_HOST=api`，共用网络空间的房间进程使用 `DATA_HOST=127.0.0.1`。每个游戏库使用一个 data 写入实例，启用 gold 时使用同版本的 Java gold。客户端重新打包和旧配置卷的大厅路由升级步骤见 [1Panel Java 部署](../../deploy/java/README.md)。
 
 纯 Java 编排启用 `JOKER_PURE_JAVA` 后，旧接口改余额、购买或兑回筹码时在同一 MySQL 事务内写玩家分表和 V12 的缓存同步标记。data 回复前更新 Redis，进程重启后从分表补记未完成的账号。新版大厅的“兑换筹码”在发送前保存订单号，回包丢失后点“确认原订单”即可。内部 `0x301a` 在原五个整数后可附加 BY 字符串订单号。同一账号、同号同参数返回原始回执；同号改参数拒绝。无编号的原报文按账号、活动、数量和带入额只接受一次成功购买，再次购买相同数量请使用新版入口。
 

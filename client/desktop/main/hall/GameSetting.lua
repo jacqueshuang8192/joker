@@ -1307,9 +1307,9 @@ function GameSetting:PostApplyGameAwardPool()
         end
     end
     xhr:registerScriptHandler(onReadyStateChange)
-    local strPost = "gameId=1".."&userId="..USER_INFO["uid"].."&userType="..USER_INFO["type"]
+    local strPost = "gameId=1&XYUid="..USER_INFO.uid.."&XYToken="..string.urlencode(token)
     xhr:send(strPost)
-    print("applyGameAwardPool ==>"..strPost)
+    -- Do not log session tokens.
 end
 
 --进入比赛

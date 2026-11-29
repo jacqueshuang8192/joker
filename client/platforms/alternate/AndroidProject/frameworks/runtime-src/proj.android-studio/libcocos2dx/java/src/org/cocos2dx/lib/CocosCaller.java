@@ -342,7 +342,15 @@ public class CocosCaller {
     // ========== 分享相关方法 ==========
     
     public static void share(String channel, String title, String url, String shareType, String desc) {
-        Log.d(TAG, "share(" + channel + ", " + title + ")");
+        final android.app.Activity activity = Cocos2dxHelper.getActivity();
+        if (activity == null) return;
+        final android.content.Intent send = new android.content.Intent(android.content.Intent.ACTION_SEND);
+        send.setType("text/plain");
+        send.putExtra(android.content.Intent.EXTRA_SUBJECT, title);
+        send.putExtra(android.content.Intent.EXTRA_TEXT, (desc == null ? "" : desc) + "\n" + (url == null ? "" : url));
+        activity.runOnUiThread(new Runnable() {
+            public void run() { activity.startActivity(android.content.Intent.createChooser(send, "分享")); }
+        });
     }
     
     public static void shareSuccess() {

@@ -263,11 +263,14 @@ function missionScene:authIdCard(uid, name, idCardNo, phone)
     local params = {}
     params["userId"] = uid
     params["name"] = name
+    params["XYUid"] = USER_INFO.uid
+    params["XYToken"] = token
+    params["interfaceType"] = "J"
     params["idCardNo"] = idCardNo
     params["phone"] = phone
 
     cct.createHttRq({
-        url = HttpAddr .. "/fortune/getAdvertList",
+        url = HttpAddr .. "/gold/authIdCard",
         date = params,
         type_= "POST",
         requestMsg = "正在进行实名认证",
@@ -281,7 +284,7 @@ function missionScene:authIdCard(uid, name, idCardNo, phone)
 
                 local returnCode = responseData.returnCode
                 if returnCode == "0" then
-                    require(CommonTips_filePath):showTips("提示", "", 3, "实名认证成功！")
+                    require(CommonTips_filePath):showTips("提示", "", 3, "身份资料已登记")
 
                 else
                     if responseData.error ~= nil then

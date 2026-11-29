@@ -12,7 +12,10 @@ import com.j.joker.model.TFreeGameTotalranking;
 import com.j.joker.core.mapper.EntityMapper;
 
 public interface TFreeGameTotalMapper extends EntityMapper<TFreeGameTotal>{
-	TFreeGameTotal queryTotalGroupGeRenRank(@Param(value = "userId") Long userId);
+	@org.apache.ibatis.annotations.Update("UPDATE t_free_game_total SET total=total-#{price} WHERE user_id=#{uid} AND total>=#{price}")
+    int spend(@Param("uid") long uid,@Param("price") int price);
+
+    TFreeGameTotal queryTotalGroupGeRenRank(@Param(value = "userId") Long userId);
 	TFreeGameTotal queryTotalGroupGeRenRank2(@Param(value = "userId") Long userId);
 	Long queryTotalByUserId(@Param(value = "userId") Long userId);
 	List<TFreeGameTotal> queryTotalGroupRank(@Param(value = "rankcount") Long rankcount);

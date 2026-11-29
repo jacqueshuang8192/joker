@@ -31,7 +31,9 @@ function Request:ctor()
         date.XYToken = token
         date.XYUid = USER_INFO.uid
         local diamondGift = HttpAddr and url == HttpAddr .. "/playerXXX"
-        if diamondGift and not date.requestId then
+        local path = HttpAddr and url:sub(1,#HttpAddr)==HttpAddr and url:sub(#HttpAddr+1)
+        local needsReceipt = diamondGift or path=="/goods/exchange" or path=="/gold/pickUpGold" or path=="/gold/save2repository" or path=="/fortune/giftRoomCard"
+        if needsReceipt and not date.requestId then
             -- 同一请求发生网络重试时沿用编号。每次新的赠送操作使用独立编号。
             local defaults = cc.UserDefault:getInstance()
             local sequence = defaults:getIntegerForKey("diamondGiftSequence", 0) + 1

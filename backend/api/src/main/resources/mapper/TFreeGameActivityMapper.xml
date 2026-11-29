@@ -30,8 +30,8 @@
 		fg.invite_code as inviteCode,
 		fg.level as level,
 		au.status as isJoin
-		from T_USER u, T_ACTIVITY a, T_FREE_GAME_ACTIVITY fg, T_ACTIVITY_USER au,
-		T_GAME g
+		from t_user u, t_activity a, t_free_game_activity fg, t_activity_user au,
+		t_game g
 		where au.userid=#{userId} and au.activity_id=a.activity_id and
 		a.activity_id=fg.activity_id
 		and u.userid=a.owner_id and g.game_id=fg.game_id
@@ -54,7 +54,7 @@
 		fg.count as rounds,
 		fg.invite_code as inviteCode,
 		fg.level as level
-		from T_USER u, T_ACTIVITY a, T_FREE_GAME_ACTIVITY fg, T_GAME g
+		from t_user u, t_activity a, t_free_game_activity fg, t_game g
 		where au.userid=#{userId} and a.activity_id=fg.activity_id
 		and u.userid=a.owner_id and a.owner_id = #{userId} and
 		g.game_id=fg.game_id
@@ -153,9 +153,9 @@
 		fg.invite_code as inviteCode,
 		fg.level as level
 
-		from T_ACTIVITY a, T_FREE_GAME_ACTIVITY fg, T_GAME g
+		from t_activity a, t_free_game_activity fg, t_game g
 		where a.owner_id=#{userId} and a.activity_id=fg.activity_id
-		and g.game_id=fg.game_id and g.is_gold != 1 and room_type=#{roomType}
+		and g.game_id=fg.game_id and g.is_gold != 1 <if test="roomType != null">and a.room_type=#{roomType}</if>
 		and a.status = 0 order by a.create_date desc) v LEFT JOIN
 		`t_activity_user` au on v.activityId = au.`activity_id` LEFT JOIN
 		`t_user` u on u.`userid` = au.`userid`

@@ -124,15 +124,7 @@ local function requestBody(account, pwd, register, profile)
     return path, "application/x-www-form-urlencoded", table.concat(pairsEncoded, "&")
 end
 
-local function serviceBase()
-    local base = (HttpAddr or ""):gsub("/+$", "")
-    if base:match("^https://") then return base end
-    local authority = base:match("^http://([^/]+)")
-    if authority then
-        local host = authority:match("^([^:]+):%d+$") or authority
-        if host == "127.0.0.1" or host == "localhost" then return base end
-    end
-end
+local channels = require("hall.login.ChannelSettings")
 
 local function validCode(code)
     return type(code) == "string" and #code == 32 and code:match("^%x+$") ~= nil
@@ -154,6 +146,21 @@ local function post(view, url, contentType, body, callback)
     xhr:send(body)
 end
 
+local function enterGame(name,data,method)
+    UID, token = tonumber(data.userId), data.token
+    USER_INFO = {uid = UID, token = token, account = data.account or name,
+                 nick = data.nickName or name, type = "P", phone = data.phone or "",
+                 loginMethod = method or (isPhone(name) and "phone" or "username")}
+    if device.platform == "android" then
+        local bridge = require("cocos.cocos2d.luaj")
+        bridge.callStaticMethod(luaJniClass, "setUserID", {UID}, "(I)V")
+        bridge.callStaticMethod(luaJniClass, "setToken", {token}, "(Ljava/lang/String;)V")
+        bridge.callStaticMethod(luaJniClass, "setNickName", {USER_INFO.nick}, "(Ljava/lang/String;)V")
+    end
+    display_scene("hall.hallScene", 1)
+end
+
+
 local function open(loginLayer, entry, startWithRegistration)
     if loginLayer:getChildByName("usernameForm") then return end
     local size = cc.Director:getInstance():getOpenGLView():getDesignResolutionSize()
@@ -173,7 +180,6 @@ local function open(loginLayer, entry, startWithRegistration)
     local heading = label(panel, "", 37, panelWidth / 2, 330)
     heading:enableOutline(cc.c4b(16, 69, 155, 255), 2)
     local wechat = loginLayer.btnLogin
-    local showWechat = wechat:isVisible()
     entry:setVisible(false)
     wechat:setVisible(false)
     local pending, registering = false, false
@@ -181,13 +187,13 @@ local function open(loginLayer, entry, startWithRegistration)
     onTap(close, function()
         if pending then return end
         entry:setVisible(true)
-        wechat:setVisible(showWechat)
+        wechat:setVisible(loginLayer.wechatOpen == true)
         overlay:removeFromParent()
     end)
     local profileButton,changeLink,forgotLink
     local function updateProfileLink(account)
         if changeLink then
-            local available=not registering and not pending and not isPhone(account)
+            local available=not registering and not pending
             changeLink:setVisible(available)
             forgotLink:setVisible(available)
         end
@@ -246,13 +252,14 @@ local function open(loginLayer, entry, startWithRegistration)
 
     local function manage(reset)
         if pending then return end
-        local view=sheet(reset and "找回用户名密码" or "修改用户名密码",475)
-        local account,accountHint=input(view,"用户名",367,false)
+        local phoneMode = isPhone(username:getText())
+        local view=sheet(reset and "找回账号密码" or "修改账号密码",475)
+        local account,accountHint=input(view,phoneMode and "手机号" or "用户名",367,false)
         account:setText(username:getText())
-        accountHint:setString("输入注册的用户名")
+        accountHint:setString(phoneMode and "输入注册的手机号" or "输入注册的用户名")
         accountHint:setVisible(account:getText()=="")
-        local proof,proofHint=input(view,reset and "恢复码" or "原密码",303,true)
-        proofHint:setString(reset and "输入保存的完整恢复码" or "输入原登录密码")
+        local proof,proofHint=input(view,reset and (phoneMode and "验证码" or "恢复码") or "原密码",303,true)
+        proofHint:setString(reset and (phoneMode and "输入六位短信验证码" or "输入保存的完整恢复码") or "输入原登录密码")
         local newPwd,newHint=input(view,"新密码",239,true)
         newHint:setString("设置 8 至 64 字节的新密码")
         local confirm,confirmHint=input(view,"确认密码",175,true)
@@ -265,26 +272,45 @@ local function open(loginLayer, entry, startWithRegistration)
             view:removeFromParent()
             panel:setVisible(true)
         end)
-        textAction(view,reset and "重设密码" or "保存新密码",218,295,66,function()
+        if phoneMode and reset then
+            textAction(view,"获取验证码",180,173,66,function()
+                if sending then return end
+                local phone = account:getText()
+                local base = channels.base()
+                if not isPhone(phone) then note:setString("请输入有效的11位手机号"); return end
+                if not base then note:setString("请先配置本服的 HTTPS 接口地址"); return end
+                sending=true
+                post(view,base.."/playerUser/phone/requestCode","application/json",json.encode({phone=phone}),function(result)
+                    sending=false
+                    note:setString(result and (result.error or result.data) or "无法连接短信服务")
+                end)
+            end)
+        end
+        textAction(view,reset and "重设密码" or "保存新密码",218,(phoneMode and reset) and 410 or 295,66,function()
             if sending then return end
             local name=account:getText():match("^%s*(.-)%s*$")
             local secret,pwd=proof:getText(),newPwd:getText()
-            if #name<3 or #name>20 or not name:match("^[A-Za-z][A-Za-z0-9_]*$") then
+            if phoneMode then
+                if not isPhone(name) then note:setString("请输入有效的11位手机号"); return end
+            elseif #name<3 or #name>20 or not name:match("^[A-Za-z][A-Za-z0-9_]*$") then
                 note:setString("请输入有效的用户名"); return
             end
-            if reset then
+            if reset and phoneMode then
+                if #secret~=6 or not secret:match("^%d+$") then note:setString("请输入六位短信验证码"); return end
+            elseif reset then
                 secret=secret:gsub("[%s%-]",""):upper()
                 if #secret~=32 or not secret:match("^%x+$") then note:setString("请输入完整的 32 位恢复码"); return end
             elseif secret=="" then note:setString("请输入原密码"); return end
             if #pwd<8 or #pwd>64 or not pwd:find("%S") then note:setString("新密码须为 8 至 64 字节"); return end
             if pwd~=confirm:getText() then note:setString("两次输入的新密码不一致"); return end
-            local base=serviceBase()
+            local base=channels.base()
             if not base then note:setString("请先配置本服的 HTTPS 接口地址"); return end
-            local payload={username=name,newPassword=pwd}
-            if reset then payload.recoveryCode=secret else payload.oldPassword=secret end
+            local payload={newPassword=pwd}
+            payload[phoneMode and "phone" or "username"]=name
+            payload[reset and (phoneMode and "code" or "recoveryCode") or "oldPassword"]=secret
             sending=true
             note:setString("正在保存…")
-            post(view,base.."/playerUser/username/"..(reset and "resetPassword" or "changePassword"),
+            post(view,base..(phoneMode and "/playerUser/phone/" or "/playerUser/username/")..(reset and "resetPassword" or "changePassword"),
                 "application/json",json.encode(payload),function(result)
                     sending=false
                     if not result then note:setString("结果待确认，可先用新密码登录"); return end
@@ -294,7 +320,10 @@ local function open(loginLayer, entry, startWithRegistration)
                     username:setText(name); nameHint:setVisible(false)
                     password:setText(""); passHint:setVisible(true)
                     local code = type(result.data) == "table" and result.data.recoveryCode
-                    if validCode(code) then
+                    if phoneMode then
+                        panel:setVisible(true)
+                        status:setString("密码已更新，请用新密码登录")
+                    elseif validCode(code) then
                         saveCode(name,code,function() status:setString("密码已更新，请用新密码登录") end)
                     else
                         panel:setVisible(true)
@@ -302,20 +331,6 @@ local function open(loginLayer, entry, startWithRegistration)
                     end
                 end)
         end)
-    end
-
-    local function enterGame(name,data)
-        UID, token = tonumber(data.userId), data.token
-        USER_INFO = {uid = UID, token = token, account = data.account or name,
-                     nick = data.nickName or name, type = "P", phone = data.phone or "",
-                     loginMethod = isPhone(name) and "phone" or "username"}
-        if device.platform == "android" then
-            local bridge = require("cocos.cocos2d.luaj")
-            bridge.callStaticMethod(luaJniClass, "setUserID", {UID}, "(I)V")
-            bridge.callStaticMethod(luaJniClass, "setToken", {token}, "(Ljava/lang/String;)V")
-            bridge.callStaticMethod(luaJniClass, "setNickName", {USER_INFO.nick}, "(Ljava/lang/String;)V")
-        end
-        display_scene("hall.hallScene", 1)
     end
 
     local function authenticate(base,name,pwd,register,justRegistered,profile)
@@ -371,7 +386,7 @@ local function open(loginLayer, entry, startWithRegistration)
                 return
             end
         end
-        local base=serviceBase()
+        local base=channels.base()
         if not base then
             status:setString("请先配置本服的 HTTPS 接口地址")
             return
@@ -442,12 +457,67 @@ function M.attach(layer)
     local wechatWidth = wechat:getContentSize().width * wechat:getScaleX()
     local gap = 32 * entry:getScaleX()
     wechat:setPosition(x - (accountWidth + gap) / 2, y)
-    entry:setPosition(x + (wechatWidth + gap) / 2, y)
+    layer.wechatOpen = false
+    wechat:setVisible(false)
+    entry:setPosition(x,y)
+    if not isiOSVerify and (device.platform == "android" or device.platform == "ios") then
+        channels.read(function(flags)
+            if tolua.isnull(layer) then return end
+            layer.wechatOpen = flags.wechatLogin == true
+            wechat:setVisible(layer.wechatOpen and not layer:getChildByName("usernameForm"))
+            entry:setPosition(layer.wechatOpen and x + (wechatWidth + gap) / 2 or x, y)
+        end)
+    end
 
     local separator = box(entry, 2, 37, 232, 43, cc.c3b(230, 248, 255))
     separator:setBackGroundColorOpacity(155)
     accountAction(entry, "账号登录", 0, 232, 154, 27, function() open(layer, entry, false) end)
     accountAction(entry, "注册", 232, 80, 39, 27, function() open(layer, entry, true) end)
+end
+
+function M.wechat(view)
+    if view.wechatPending then return end
+    view.wechatPending=true
+    local function done(message)
+        view.wechatPending=false
+        if message then require("hall.tool.viewManager"):showTip({text=message}) end
+    end
+    local function call(method)
+        if device.platform == "android" then
+            return require("cocos.cocos2d.luaj").callStaticMethod("com/j/joker/mobile/WechatLogin",method,{},"()Ljava/lang/String;")
+        elseif device.platform == "ios" then
+            return require("cocos.cocos2d.luaoc").callStaticMethod("JokerWechat",method)
+        end
+        return false
+    end
+    channels.read(function(flags)
+        if tolua.isnull(view) or not view:getParent() then return end
+        if flags.wechatLogin ~= true then done("微信登录暂未开放"); return end
+        local ok, result = call("start")
+        if not ok or result ~= "pending" then done(ok and result or "此客户端未配置微信登录"); return end
+        local remaining=120
+        local function poll()
+            if tolua.isnull(view) or not view:getParent() then return end
+            local success, value=call("takeResult")
+            if not success or remaining<=0 then done("微信授权未完成，请重试"); return end
+            if value == "pending" then
+                remaining=remaining-1
+                bm.SchedulerPool:delayCall(poll,1)
+                return
+            end
+            local code = type(value)=="string" and value:match("^code:([%w_-]+)$")
+            if not code then done(value or "微信授权已取消"); return end
+            post(view,channels.base().."/playerUser/wechat/login","application/json",
+                json.encode({code=code,device=device.platform=="ios" and 0 or 1}),function(reply)
+                    local data=reply and reply.data
+                    if reply and reply.returnCode=="0" and type(data)=="table" and tonumber(data.userId) and type(data.token)=="string" and data.token~="" then
+                        done()
+                        enterGame(data.nickName or "微信玩家",data,"wechat")
+                    else done(reply and reply.error or "微信登录未完成，请重试") end
+                end)
+        end
+        poll()
+    end)
 end
 
 return M

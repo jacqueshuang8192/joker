@@ -1,0 +1,16 @@
+PODS:
+  - WechatOpenSDK-XCFramework (2.0.8)
+
+DEPENDENCIES:
+  - WechatOpenSDK-XCFramework (= 2.0.8)
+
+SPEC REPOS:
+  trunk:
+    - WechatOpenSDK-XCFramework
+
+SPEC CHECKSUMS:
+  WechatOpenSDK-XCFramework: 5e86024eb6276280a679402e471bd77606114f3c
+
+PODFILE CHECKSUM: e86f2ad1ebaf9943a543ae7b726bda8ff347e813
+
+COCOAPODS: 1.15.2

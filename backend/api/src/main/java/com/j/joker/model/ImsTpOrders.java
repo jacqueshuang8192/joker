@@ -8,6 +8,12 @@ import com.mybatisflex.annotation.Table;
  */
 @Table("ims_tporders")
 public class ImsTpOrders {
+    @lombok.Getter @lombok.Setter @Column("joker_channel")
+    private String jokerChannel;
+
+    @lombok.Getter @lombok.Setter @Column("joker_units")
+    private Integer jokerUnits;
+
     @Column("orderid")
     private Integer orderId;
 

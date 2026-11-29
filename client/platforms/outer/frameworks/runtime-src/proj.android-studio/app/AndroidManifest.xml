@@ -19,6 +19,7 @@
         android:largeHeap="true"
         android:usesCleartextTraffic="true">
 
+        <activity android:name="com.shenshou.game.wxapi.WXEntryActivity" android:exported="true" android:launchMode="singleTop" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <meta-data android:name="android.app.lib_name" android:value="cocos2dlua" />
 
         <activity

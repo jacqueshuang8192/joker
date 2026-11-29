@@ -164,6 +164,7 @@ public class PlayerController extends BaseController {
 			HttpServletRequest request) {
 		Response response = new Response();
 		try {
+			if (StringUtils.isNotBlank(wechat)) throw new InfServerException(Constants.RETURN_CODE_FAIL,"请使用新版微信授权登录");
 			String code = codeGen.getCode();
 			if (code == null) {
 				response.setReturnCode(Constants.RETURN_CODE_FAIL);
@@ -377,11 +378,12 @@ public class PlayerController extends BaseController {
             HttpServletRequest request) {
         Response vo = new Response();
         try {
-			System.out.println(type + "....." + code);
+			if (code == null || code.isBlank() || (!"qq".equalsIgnoreCase(type) && !"weibo".equalsIgnoreCase(type)))
+                throw new InfServerException(Constants.RETURN_CODE_FAIL,"请使用新版第三方登录");
             OAuthVo check = playerService.OAuthCheck(type, code);
             vo.setData(check);
             vo.setReturnCode(Constants.RETURN_CODE_SUCCESS);
-			System.out.println(check.getPassword() + "...." + check.getPhone() + "...." + check.getPhoto());
+
             return JSON.toJSONString(vo);
         } catch (InfServerException ie) {
 			log.error("检测第三方账号是否有注册：", ie);

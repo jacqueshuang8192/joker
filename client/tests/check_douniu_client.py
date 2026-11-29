@@ -28,6 +28,7 @@ for socket in sockets:
     assert 'require("hall.FriendTable").addEntries' in (socket.parent / "ItremGame.lua").read_text()
     subprocess.run(["lua", tests / "friend_table.lua", friend], check=True)
     subprocess.run(["lua", tests / "username_password.lua", socket.parent / "login/UsernameView.lua"], check=True)
+    subprocess.run(["lua", tests / "channel_settings.lua", socket.parent / "login/ChannelSettings.lua"], check=True)
     bootstrap = root / "hall/network/Request.lua"
     invitation = socket.parent / "familyCircle/TheInvitationLayer.lua"
     xhr = root / "TTLuaHelps.lua"

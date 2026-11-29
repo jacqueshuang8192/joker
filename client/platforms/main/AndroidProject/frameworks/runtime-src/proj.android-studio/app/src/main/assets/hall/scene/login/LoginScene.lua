@@ -17,6 +17,12 @@ function LoginScene:ctor()
     
 	 --微信登陆按钮
     self.login_bt = self.scene:getChildByName("login_bt")
+    self.login_bt:setVisible(false)
+    if not isiOSVerify and (device.platform == "android" or device.platform == "ios") then
+        require("hall.login.ChannelSettings").read(function(flags)
+            if not tolua.isnull(self.scene) then self.login_bt:setVisible(flags.wechatLogin == true) end
+        end)
+    end
     if isiOSVerify then
 
         self.login_bt:setVisible(false)
@@ -67,6 +73,7 @@ function LoginScene:onEnter()
 end
 
 function LoginScene:show()
+    if not isiOSVerify then return require("hall.login.LoginLayer"):show() end
 
     loginCanClick = true
 
@@ -152,7 +159,7 @@ function LoginScene:initListeners()
                 else
 
                     local sigs = {}
-                    cct.getDateForApp("wxLogin",{},"V")
+                    require("hall.login.UsernameView").wechat(self.scene)
 
                 end
 

@@ -41,6 +41,7 @@ import java.util.logging.Logger;
 
 @Service
 public class PlayerService {
+    @org.springframework.beans.factory.annotation.Value("${JOKER_PURE_JAVA:false}") private boolean pureWallet;
     @org.springframework.beans.factory.annotation.Value("${JOKER_PURE_JAVA:false}")
     private boolean pureJavaHall;
 
@@ -299,7 +300,7 @@ public class PlayerService {
             commonCacheController.addUserType(userId.toString(), Constants.USER_TYPE_P, cache);
 
             //初始化房卡缓存
-            baseCacheController.updateRoomCard(userId, 9999);
+            if (!pureWallet) baseCacheController.updateRoomCard(userId, 9999);
 
             BullfightGameinfo gameInfo = new BullfightGameinfo();
             gameInfo.setMid(userId.intValue());
@@ -347,7 +348,7 @@ public class PlayerService {
 
             user.setPhone(phone);
             user.setAccount(phone);
-            user.setPassword(password);
+            user.setPassword(com.j.joker.service.common.PhonePasswords.encode(password));
             user.setNickName(nickname);
             user.setType(Constants.USER_TYPE_P);
             user.setState(Constants.VALID);
@@ -358,7 +359,6 @@ public class PlayerService {
             }
 
             if (StringUtils.isBlank(photo) || phone.endsWith(".png")) {
-                photo = commonCacheController.queryRandomPhoto(cache).getPhoto();
                 if ("1".equals(sex) ) {
                     //用的是讯游的OSS
                     photo = "http://xylm1.oss-cn-shenzhen.aliyuncs.com/common_photo/man1.png";
@@ -369,10 +369,9 @@ public class PlayerService {
             user.setSmallIcon(photo);
             long userId = insertRegisteredPlayer(user, player);
             commonCacheController.addUserType(Long.toString(userId), Constants.USER_TYPE_P, cache);
-            baseCacheController.updateRoomCard(userId, user.getCardCount());
+            if (!pureWallet) baseCacheController.updateRoomCard(userId, user.getCardCount());
 
             vo.setPhone(phone);
-            vo.setPassword(password);
             vo.setPhoto(photo);
             return vo;
         } catch (Exception e) {
@@ -382,6 +381,17 @@ public class PlayerService {
                 CacheManager.releaseCache(cache);
             }
         }
+    }
+
+    public long createWechatPlayer() {
+        TUser user = new TUser();
+        user.setAccount("wx:" + java.util.UUID.randomUUID());
+        user.setNickName("微信玩家");
+        user.setType(Constants.USER_TYPE_P);
+        user.setState(Constants.VALID);
+        user.setGender("1");
+        user.setSmallIcon("");
+        return insertRegisteredPlayer(user,new TPlayer());
     }
 
     public long createUsernamePlayer(String username) {

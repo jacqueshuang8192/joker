@@ -185,7 +185,6 @@ function LoginRegView:onRegister()
         requestMsg = "用户手机注册",
         callBack = handler(self, self.registerResp)
     }
-    dump(register_data, "register_data")
     cct.createHttRq(register_data)
 end
 
@@ -193,7 +192,6 @@ function LoginRegView:registerResp(resp)
     require(NetworkLoadingView_filePath):removeView()
 
     local netData = json.decode(resp.netData)
-    dump(netData, "register_resp")
 
     if netData.returnCode == "0" then
         local function afterCaptured(succeed, sp_png)
@@ -339,7 +337,6 @@ function LoginRegView:onLogin(sender)
         callBack = handler(self, self.loginResp)
     }
 
-    dump(login_data, "login_data")
     cct.createHttRq(login_data)
     
     --[[

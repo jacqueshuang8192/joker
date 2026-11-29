@@ -124,17 +124,38 @@ public class BaseChargeService {
         }
     }
 
-    public void payOrderCallbackTest2(String orderId) throws Exception {
+    @Autowired private org.springframework.transaction.PlatformTransactionManager transactionManager;
+    @Autowired private com.j.joker.wallet.HallWalletClient hallWallet;
+    @org.springframework.beans.factory.annotation.Value("${JOKER_PURE_JAVA:false}") private boolean pureJava;
+
+    public void payOrderCallbackTest2(String orderId) {
+        settleOrder(orderId,null,null);
+    }
+
+    protected void settleOrder(String orderId,String channel,String paid) {
+        new org.springframework.transaction.support.TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            try { creditOrder(orderId,channel,paid); }
+            catch (RuntimeException e) { throw e; }
+            catch (Exception e) { throw new IllegalStateException("订单入账失败",e); }
+        });
+    }
+
+    private void creditOrder(String orderId,String channel,String paid) throws Exception {
         ICache cache = null;
         try {
-            System.out.println("开始");
+            if (orderId==null || imsTpOrdersMapper.lockOrder(orderId)==null)
+                throw new InfServerException(Constants.RETURN_CODE_FAIL,"订单不存在");
             cache = CacheManager.getCache();
             ImsTpOrders imsTpOrders = new ImsTpOrders();
             imsTpOrders.setOrderNo(orderId);
             imsTpOrders = imsTpOrdersMapper.selectOne(imsTpOrders);
-            if (imsTpOrders == null || !(imsTpOrders.getOrderstatus().intValue() == Integer.parseInt(Constants.PAY_CANCEL))) {
-                throw new InfServerException(Constants.RETURN_CODE_FAIL, "订单不存在");
-            }
+            if (imsTpOrders.getJokerChannel()!=null && !imsTpOrders.getJokerChannel().equals(channel))
+                throw new InfServerException(Constants.RETURN_CODE_FAIL,"订单渠道不匹配");
+            if (channel!=null && (paid==null || java.math.BigDecimal.valueOf(imsTpOrders.getPrice()).compareTo(new java.math.BigDecimal(paid))!=0))
+                throw new InfServerException(Constants.RETURN_CODE_FAIL,"订单金额不符");
+            if (Integer.valueOf(Constants.PAY_TO_BE_CONFIRMED).equals(imsTpOrders.getOrderstatus())) return;
+            if (!Integer.valueOf(Constants.PAY_CANCEL).equals(imsTpOrders.getOrderstatus()))
+                throw new InfServerException(Constants.RETURN_CODE_FAIL,"订单状态无效");
 
             ImsTpOrders imsTpOrders1 = new ImsTpOrders();
             imsTpOrders1.setOrderstatus(Integer.parseInt(Constants.PAY_TO_BE_CONFIRMED));
@@ -151,9 +172,9 @@ public class BaseChargeService {
 
             imsTpOrdersMapper.updateSelectiveByQuery(imsTpOrders1, query);
 
-            ImsGoods goods            = goodsService.findImsGoodsById(Long.parseLong(imsTpOrders.getGoodsId().toString()));
-
-            Integer count           = goods.getAmount();
+            Integer count = imsTpOrders.getJokerUnits();
+            if(count==null) count=Math.multiplyExact(goodsService.findImsGoodsById(imsTpOrders.getGoodsId().longValue()).getAmount(),imsTpOrders.getCount());
+            if(count<=0 || !Set.of(0,1).contains(imsTpOrders.getGoodType())) throw new IllegalStateException("订单商品无效");
             Long userId             = Long.parseLong(imsTpOrders.getPlayerId().toString());
 
             Integer goodType = imsTpOrders.getGoodType();
@@ -177,14 +198,17 @@ public class BaseChargeService {
             }
             //如果是金币就去增加金币
             if(goodType == 1 ) {
-                boolean flag = playerGoldRecharge(1, userId, count);
+                if(pureJava) {
+                    var receipt=hallWallet.execute(Math.toIntExact(userId),9,count,0,"order-"+imsTpOrders.getOrderId());
+                    if(!"0".equals(receipt.getReturnCode())) throw new IllegalStateException(receipt.getError());
+                } else if(!playerGoldRecharge(1,userId,count)) throw new IllegalStateException("数据服务拒绝充值");
                 //通知大厅服这个ID的人已经充值了
                 try {
                     GameServerUtil.notice2GameServerGoldRec(userId,count);
                 }catch (Exception e) {
                     System.out.println("发送刷新对面的玩家的房卡+"+e.getMessage());
                 }
-                System.out.println("房卡增加是否成功 : " + flag);
+
 
                 //任务体系,统计玩家的充值房卡的数量
                 userMapper.updateRecGoldCount(userId,count);

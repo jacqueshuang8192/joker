@@ -24,9 +24,19 @@
 
 **从原生或混合版切换**时，先停止新开房，等旧桌结清，备份四项基础服务中需要保留的数据、`settings`（包含 `keys.json` 和运行配置）及 `uploads`。停止旧游戏和数据写入进程，再启动纯 Java 编排。使用旧数据时复核业务密钥、外部服务参数、数据库里的静态大厅路由和客户端版本。首次切换及模板或连接参数发生变化时，初始化会重新生成运行配置，需将自定义的短信、微信、支付等参数从备份合入 `runtime-java/api.properties`并重建相关容器。保留原编排和对应镜像 SHA 以便退回。两套环境同时做对照时，分别使用独立的数据库、Redis、卷和宿主机端口。
 
+### 运营后台与渠道开关
+
+1. 在 1Panel 的编排环境变量里设置 `JOKER_OPS_ADMIN_PASSWORD`，使用自定的至少 12 位密码，重新创建 API 容器。按需分别设置 `JOKER_OPS_SUPPORT_PASSWORD` 和 `JOKER_OPS_FINANCE_PASSWORD`。留空的岗位无法登录。
+2. 通过现有 HTTPS 反向代理访问 `https://你的域名/hbiInterface/ops/index.html`。管理员账号为 `admin`，客服为 `support`，财务为 `finance`。管理员在“渠道开关”分别点击“微信登录”或“充值”。保存后立即生效，重启会保留状态。首次部署及首次升级到 V19 时两个开关均关闭。
+3. 在登录页重新进入后查看微信按钮，或进入商城查看充值状态。直接访问 `/hbiInterface/public/channels` 可查看两个布尔值 `wechatLogin` 和 `recharge`。玩家新发起的微信登录和新订单都由 API 再校验。关闭微信保留已登录的会话，关闭充值保留已下单的渠道回调。回调仍需有效商户配置、签名及匹配的订单金额。
+4. 目前可以只启用账号登录。接入外部渠道时，编辑 1Panel 的 `settings` 卷里的 `runtime-java/api.properties`（原生编排为 `runtime/api.properties`），重新创建 API。微信填写 `weixin.AppId`、`weixin.appsecret`，移动端配置相同 AppID；手机找回密码填写聚合短信的 `sms.APPKEY`、`sms.tpl_id`，模板变量为 `#code#`。充值填写 `payChannel`、选定渠道的商户字段、商户提供的 HTTPS 收银台地址及能收到通知的 HTTPS 回调地址。麒麟、闪云和码支付的收银台键分别为 `qilin.postUrl`、`shanyun.postUrl`、`mazhifu.postUrl`，骏付通为 `jft.pay.postUrl`，并在后台上架商品。开关可以单独测试，本地回归使用麒麟格式的模拟回调，核验关闭后的在途订单、重复通知及到账数量。各渠道实际回调的字段、签名、成功状态和收银台地址仍需与自己的商户沙箱联调后开放。
+5. 客服可查询玩家和房间、登记及处理工单。财务可按标识查询订单、筹码、赠送和俱乐部账单。管理员可管理封禁、渠道、公告、大厅版本、商品、任务和奖池报名。变更写入后台操作记录。
+
+纯 Java 第一次读写玩家房卡时，会把旧 Redis 中已有的房卡导入 MySQL。**从纯 Java 切回原生**时，应停止两端所有写入并备份，再查询 `SELECT userid,card_count FROM t_user WHERE joker_card_sql=1`。将每行余额写回原生业务 Redis 的 `HSET PLAYER_ROOM_CARD 玩家编号 余额`，逐行核对后把这些玩家的 `joker_card_sql` 重置为 0，再启动原生编排。下次切换到纯 Java 会重新导入原生期间的最新余额。
+
 ### 部署好友积分桌
 
-同一套编排提供 35 个好友桌场次和龙虎、神兽、百家乐三个百人场。部署同一次构建的 API 和 game-java 镜像，确认 API 日志已完成 Flyway V18。发布配套客户端的大厅资源，包含 `ItremGame.lua`、`FriendTable.lua`、`HundredTable.lua`、`ChipPurchase.lua` 和 `network/Request.lua`。保留现有 `/hbiInterface/` 反向代理。重新登录后，在游戏栏选择“好友桌”或“独立规则 · 好友桌”，房主创建后分享八位房号。百人场直接选择经典桌或拼庄桌，至少一名达到门槛的玩家上庄后开放下注。V15、V16 会建立六张默认百人桌的配置记录。好友桌复用 V13、V14 的存储，每次开桌自动生成房号。将下面的示例房号替换为实际房号，即可在业务库查询每局净分。
+同一套编排提供 35 个好友桌场次和龙虎、神兽、百家乐三个百人场。部署同一次构建的 API 和 game-java 镜像，确认 API 日志已完成 Flyway V21。发布配套客户端的大厅资源，包含 `ItremGame.lua`、`FriendTable.lua`、`HundredTable.lua`、`ChipPurchase.lua` 和 `network/Request.lua`。保留现有 `/hbiInterface/` 反向代理。重新登录后，在游戏栏选择“好友桌”或“独立规则 · 好友桌”，房主创建后分享八位房号。百人场直接选择经典桌或拼庄桌，至少一名达到门槛的玩家上庄后开放下注。V15、V16 会建立六张默认百人桌的配置记录。好友桌复用 V13、V14 的存储，每次开桌自动生成房号。将下面的示例房号替换为实际房号，即可在业务库查询每局净分。
 
 ```sql
 SELECT round_no, uid, points FROM joker_friend_round_score
@@ -128,7 +138,7 @@ docker compose -p shenshou pull
 docker compose -p shenshou up -d
 ```
 
-Flyway 先执行待应用的迁移。空库依次执行 V1 至 V18，得到 **180 张业务表**及 `flyway_schema_history`，并写入 302 牛牛目录和开房选项。已有 V3 的库继续执行 V4 至 V18。其他玩法、商品、版本记录和第三方渠道参数请从匹配的业务备份恢复或由运营方配置。原始历史 SQL 含删表语句，恢复时先在独立库核验。
+Flyway 先执行待应用的迁移。空库依次执行 V1 至 V21，得到 **189 张业务表**及 `flyway_schema_history`，并写入 302 牛牛目录和开房选项。已有 V3 的库继续执行 V4 至 V21。其他玩法、商品、版本记录和第三方渠道参数请从匹配的业务备份恢复或由运营方配置。原始历史 SQL 含删表语句，恢复时先在独立库核验。
 
 可选的 `gold` 服务默认关闭。需要金币更新功能时，根据实际游戏编号和更新间隔核对 `runtime/gold-example.xml`，将确认好的配置保存为 `runtime/gold.xml`，再运行 `docker compose -p shenshou --profile gold up -d`。启用后在后续更新中沿用该 profile。
 
@@ -189,9 +199,9 @@ docker compose -p shenshou up -d --force-recreate
 
 ### 启用千玺账号登录
 
-在 1Panel 更新 API 镜像，确认 Flyway 已成功执行 V18，再发布配套的大厅资源。用户名管理使用 `hall/login/UsernameView.lua`，好友桌战绩返回使用 `hall/FriendTable.lua`。主版桌面的接口地址在 `client/desktop/main/src/config.lua` 的 `HttpAddr`，Android 默认读取打包资源 `config.lua` 中的 `HttpAddr`，可用 Android 字符串资源 `joker_api_url` 覆盖。iOS 继续使用原生桥返回的地址。设置为自己的 `https://域名/hbiInterface`。仅本机测试支持通过 HTTP 访问 localhost 或 127.0.0.1。
+在 1Panel 更新 API 镜像，确认 Flyway 已成功执行 V21，再发布配套的大厅资源。用户名管理使用 `hall/login/UsernameView.lua`，好友桌战绩返回使用 `hall/FriendTable.lua`。主版桌面的接口地址在 `client/desktop/main/src/config.lua` 的 `HttpAddr`，Android 默认读取打包资源 `config.lua` 中的 `HttpAddr`，可用 Android 字符串资源 `joker_api_url` 覆盖。iOS 继续使用原生桥返回的地址。设置为自己的 `https://域名/hbiInterface`。仅本机测试支持通过 HTTP 访问 localhost 或 127.0.0.1。
 
-登录页提供微信和账号两种入口。“账号登录”同时接受已有手机号或用户名，右侧“注册”支持使用其中任一种账号注册。用户名为 3 至 20 位，以英文字母开头，支持英文字母、数字及下划线，大小写视为同名。用户名密码区分大小写，长度为 8 至 64 个 UTF-8 字节。手机号使用 11 位大陆手机号，注册密码至少 6 位，可选填昵称、头像等资料。
+登录页默认显示账号入口。移动端读取到运营后台已开启微信登录后才显示微信入口。“账号登录”同时接受已有手机号或用户名，右侧“注册”支持使用其中任一种账号注册。用户名为 3 至 20 位，以英文字母开头，支持英文字母、数字及下划线，大小写视为同名。用户名密码区分大小写，长度为 8 至 64 个 UTF-8 字节。手机号使用 11 位大陆手机号，注册密码至少 6 位，可选填昵称、头像等资料。
 
 - **领取恢复码**　注册用户名后，按屏幕上的两行顺序保存完整的 32 位恢复码，点击“已保存，继续”即会自动登录。已有用户名账号升级后，首次在新版大厅使用原密码登录时领取。
 - **修改密码**　在“账号登录”选择“修改密码”，输入用户名、原密码和新密码。若遗失恢复码但还记得密码，也可通过此入口换领。
@@ -202,7 +212,7 @@ docker compose -p shenshou up -d --force-recreate
 
 ### 新装时的牛牛目录与升级
 
-API 会执行尚未应用的 Flyway 迁移，当前版本为 V18。V5 新建 `joker_douniu_settlement` 用于 Java 牛牛整局核账。V6 仅在 `t_game`、`t_game_config`、`t_game_type` 和 `t_group_game` 均为空时导入原档 302 牛牛的目录和开房选项。开房端点使用当前编排共享网络内的 `127.0.0.1:11603`。已有玩法数据的库跳过这次目录初始化。V7 扩充牛牛战绩字段并按唯一局号防重。V8 按玩家编号补齐缺行的十个游戏分表，已有分表余额优先。V9 创建 Java 牛牛的房间密码校验表。V10 创建外围庄家流水、玩家筹码占用、俱乐部账单及扣款明细四张表，并扩充整局余额回执。V11 创建台费和上下庄费流水表，为既有赠钻记录增加幂等编号、双方钱包余额及缓存补记状态。
+API 会执行尚未应用的 Flyway 迁移，当前版本为 V21。V19 建立渠道开关、运营审计、手机验证码和微信账号绑定。V20 补齐大厅业务回执、工单、仓库流水、奖池报名及旧库兼容字段。V21 补齐旧代理等级，并保存下单时的渠道和到账数量。V5 新建 `joker_douniu_settlement` 用于 Java 牛牛整局核账。V6 仅在 `t_game`、`t_game_config`、`t_game_type` 和 `t_group_game` 均为空时导入原档 302 牛牛的目录和开房选项。开房端点使用当前编排共享网络内的 `127.0.0.1:11603`。已有玩法数据的库跳过这次目录初始化。V7 扩充牛牛战绩字段并按唯一局号防重。V8 按玩家编号补齐缺行的十个游戏分表，已有分表余额优先。V9 创建 Java 牛牛的房间密码校验表。V10 创建外围庄家流水、玩家筹码占用、俱乐部账单及扣款明细四张表，并扩充整局余额回执。V11 创建台费和上下庄费流水表，为既有赠钻记录增加幂等编号、双方钱包余额及缓存补记状态。
 
 纯 Java 赠钻须同步发布包含新版 `hall/network/Request.lua` 的客户端资源，否则服务端会提示更新。启用联盟积分桌机器人前，核对机器人账号归属、授权状态、桌模板和实际筹码。台费及上下庄费可按活动号在 `joker_table_charge` 对账。[规则和参数](backend/game-java/README.md#可验收的玩法)
 

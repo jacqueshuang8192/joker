@@ -13,6 +13,12 @@ import java.util.List;
 import java.util.Map;
 
 public interface TUserMapper extends EntityMapper<TUser> {
+    @org.apache.ibatis.annotations.Select("SELECT userid FROM t_user WHERE account=#{account} AND deprecated=0 FOR UPDATE")
+    Long lockAccount(@Param("account") String account);
+
+    @org.apache.ibatis.annotations.Select("SELECT userid FROM t_user WHERE userid=#{uid} FOR UPDATE")
+    Long lockUser(@Param("uid") long uid);
+
     int updateDatingActivityInfo(@Param("userId") Long userId, @Param("onTimeGrade") Float onTimeGrade,
             @Param("satisfaction") Float satisfaction);
 

@@ -45,17 +45,17 @@ public class PayBy980Service extends BaseChargeService{
     private TUserMapper userMapper;
 
 
-    public Map payOrder(Long userId, Long goodsId, Integer amount, String payType) {
+    public Map<String,String> payOrder(Long userId, Long goodsId, Integer amount, String payType) {
         Response response = new Response();
         ImsGoods goods = goodsService.findImsGoodsById(goodsId);
-        System.out.println("支付用的是980");
+
         //商户号id
         String pay_memberid=ConfigUtil.get("pay.980.id");
         //商户密钥
         String key=ConfigUtil.get("pay.980.key");
         //订单id
         long l = System.currentTimeMillis() / 1000;
-        String pay_orderid =  pay_memberid + "-" + l + "-" + userId;
+        String pay_orderid =  pay_memberid + "-" + UUID.randomUUID().toString().replace("-","") + "-" + userId;
         //订单金额
         Double pay_amount = goods.getPrice() * amount/100D;
         //订单时间
@@ -83,7 +83,7 @@ public class PayBy980Service extends BaseChargeService{
         map.put("pay_callbackurl",pay_callbackurl);
         map.put("tongdao",tongdao);
         map.put("pay_md5sign",pay_md5sign);
-        map.put("url",ConfigUtil.get("pay.980.url"));
+
         jsonObject.put("param",map);
 
 //        if (StringUtils.isNotBlank(imgCode)){
@@ -110,6 +110,8 @@ public class PayBy980Service extends BaseChargeService{
             if (tUser.getAgentId() != null) {
                 imsTpOrders.setParentId(Integer.parseInt(tUser.getAgentId().toString()));
             }
+            imsTpOrders.setJokerChannel("980");
+            imsTpOrders.setJokerUnits(Math.multiplyExact(goods.getAmount(),amount));
             imsTpOrdersMapper.insert(imsTpOrders);
             //}
 
@@ -124,7 +126,7 @@ public class PayBy980Service extends BaseChargeService{
 
         Response response = new Response();
         ImsGoods goods = goodsService.findImsGoodsById(goodsId);
-        System.out.println("比奇订单支付接口");
+
         //商户号id
         String serverId=ConfigUtil.get("niu.serverId");
         String key=ConfigUtil.get("niu.key");
@@ -144,7 +146,7 @@ public class PayBy980Service extends BaseChargeService{
         }
         //订单金额
 //        Double value = goods.getPrice() * amount/100D;
-        int value = goods.getPrice();
+        int value = Math.multiplyExact(goods.getPrice(),amount);
         //订单id
         long l = System.currentTimeMillis();
         String gameOrderId =  channelNum + "1" + l + "1" + userId;
@@ -179,7 +181,7 @@ public class PayBy980Service extends BaseChargeService{
         String s = "";
         try {
             s = HttpClientUtil.httpPost(PostUrl,map);
-            System.out.println(s);
+
         } catch (IOException e) {
             e.printStackTrace();
             throw new InfServerException(Constants.RETURN_CODE_FAIL,"网络异常,请稍后再试");
@@ -213,6 +215,8 @@ public class PayBy980Service extends BaseChargeService{
         if (tUser.getAgentId() != null) {
             imsTpOrders.setParentId(Integer.parseInt(tUser.getAgentId().toString()));
         }
+        imsTpOrders.setJokerChannel("biqi");
+        imsTpOrders.setJokerUnits(Math.multiplyExact(goods.getAmount(),amount));
         imsTpOrdersMapper.insert(imsTpOrders);
 
         response.setReturnCode(Constants.RETURN_CODE_SUCCESS);
@@ -243,20 +247,19 @@ public class PayBy980Service extends BaseChargeService{
         return str;
     }
 
-    public String payOrderCallback(String memberid, String orderid, String datetime, String returncode, Long amount, String sign) throws Exception {
+    public String payOrderCallback(String memberid, String orderid, String datetime, String returncode, String amount, String sign) throws Exception {
 
         try {
-            System.out.println("980支付开始");
 
             StringBuilder sb = new StringBuilder();
             sb.append("amount=>").append(amount.toString()).append("&datetime=>").append(datetime).append("&memberid=>").append(memberid).
                     append("&orderId=>").append(orderid).append("&returncode=>").append(returncode).append("&key=>").append(ConfigUtil.get("pay.980.key"));
 
             //签名成功
-            if ( null != sb && sb.toString().toUpperCase().equals(sign)) {
+            if (ConfigUtil.get("pay.980.id").equals(memberid) && Md5.getMd5ofStr(sb.toString()).equalsIgnoreCase(sign)) {
                 if (null != returncode && returncode.equals("00")) {
                     //如果到这里了，就证明处理成功了，则做逻辑处理
-                    payOrderCallbackTest2(orderid);
+                    settleOrder(orderid,"980",amount.toString());
                 }
 
             }else {
@@ -276,9 +279,9 @@ public class PayBy980Service extends BaseChargeService{
 
 
     //荣州支付
-    public Map rongZhouPayOrder(Long userId, Long goodsId, Integer amount, String payType) {
+    public Map<String,String> rongZhouPayOrder(Long userId, Long goodsId, Integer amount, String payType) {
         ImsGoods goods = goodsService.findImsGoodsById(goodsId);
-        System.out.println("支付用的是荣州");
+
         //商户号id
         String parter=ConfigUtil.get("rong.zhou.parterId");
         //支付类型
@@ -297,12 +300,11 @@ public class PayBy980Service extends BaseChargeService{
         }
         //订单金额
         Double value = goods.getPrice() * amount/100D;
-        System.out.println(goods.getPrice());
-        System.out.println(goods.getPrice()*amount*1D);
-        System.out.println(amount);
+
+
+
         //订单id
-        long l = System.currentTimeMillis() / 1000;
-        String orderid =  parter + "-" + l + "-" + userId;
+        String orderid =  parter + "-" + UUID.randomUUID().toString().replace("-","") + "-" + userId;
 
         String callbackurl=ConfigUtil.get("rong.zhou.callBack");
         String refbackurl=ConfigUtil.get("rong.zhou.refbackurl");
@@ -326,10 +328,10 @@ public class PayBy980Service extends BaseChargeService{
         map.put("orderid",orderid);
         map.put("callbackurl",callbackurl);
         map.put("hrefbackurl",refbackurl);
-        map.put("payerIp ",payerIp );
+        map.put("payerIp",payerIp );
         map.put("attach",attach);
         map.put("sign",sign);
-        map.put("url",ConfigUtil.get("rong.zhou.url"));
+
 
 //        if (StringUtils.isNotBlank(imgCode)){
         ImsTpOrders imsTpOrders = new ImsTpOrders();
@@ -355,6 +357,8 @@ public class PayBy980Service extends BaseChargeService{
         if (tUser.getAgentId() != null) {
             imsTpOrders.setParentId(Integer.parseInt(tUser.getAgentId().toString()));
         }
+        imsTpOrders.setJokerChannel("rongzhou");
+        imsTpOrders.setJokerUnits(Math.multiplyExact(goods.getAmount(),amount));
         imsTpOrdersMapper.insert(imsTpOrders);
         //}
 
@@ -364,9 +368,8 @@ public class PayBy980Service extends BaseChargeService{
         return map;
     }
 
-    public Map qilinPayOrder (Long userId, Long goodsId, Integer amount, String payType) {
+    public Map<String,String> qilinPayOrder (Long userId, Long goodsId, Integer amount, String payType) {
         ImsGoods goods = goodsService.findImsGoodsById(goodsId);
-        System.out.println("支付使用麒麟支付");
 
         String isType = "3";
         switch (payType.toUpperCase().charAt(0)) {
@@ -382,7 +385,7 @@ public class PayBy980Service extends BaseChargeService{
                 break;
         }
         //订单金额
-        int price = goods.getPrice() * amount/100;
+        String price = java.math.BigDecimal.valueOf(Math.multiplyExact(goods.getPrice(),amount),2).toPlainString();
 
         //订单id
         String payUid = ConfigUtil.get("qilin.uid");
@@ -392,8 +395,7 @@ public class PayBy980Service extends BaseChargeService{
         String returnUrl = ConfigUtil.get("qilin.return_url");
         String version = "2";
 
-        long l = System.currentTimeMillis() / 1000;
-        String orderid =  payUid + "-" + l + "-" + userId;
+        String orderid =  payUid + "-" + UUID.randomUUID().toString().replace("-","") + "-" + userId;
 
 
         Map<String,String> map = new HashMap<String,String>();
@@ -434,6 +436,8 @@ public class PayBy980Service extends BaseChargeService{
         if (tUser.getAgentId() != null) {
             imsTpOrders.setParentId(Integer.parseInt(tUser.getAgentId().toString()));
         }
+        imsTpOrders.setJokerChannel("qilin");
+        imsTpOrders.setJokerUnits(Math.multiplyExact(goods.getAmount(),amount));
         imsTpOrdersMapper.insert(imsTpOrders);
 
         return map;
@@ -441,9 +445,9 @@ public class PayBy980Service extends BaseChargeService{
     }
 
 
-    public Map maZhiFuPayOrder (Long userId, Long goodsId, Integer amount, String payType) throws UnsupportedEncodingException {
+    public Map<String,String> maZhiFuPayOrder (Long userId, Long goodsId, Integer amount, String payType) throws UnsupportedEncodingException {
         ImsGoods goods = goodsService.findImsGoodsById(goodsId);
-        System.out.println("支付用的是码支付");
+
         //商户号id
 //        String parter=URL.post_url_jft;
         //支付类型
@@ -461,16 +465,15 @@ public class PayBy980Service extends BaseChargeService{
                 break;
         }
         //订单金额
-        System.out.println(goods.getPrice() + amount);
-        int value = goods.getPrice() * amount/100;
+
+        String value = java.math.BigDecimal.valueOf(Math.multiplyExact(goods.getPrice(),amount),2).toPlainString();
 
         //订单id
         String codepayId = ConfigUtil.get("mazhifu.codepayId");
         String token = ConfigUtil.get("mazhifu.token");
 
 
-        long l = System.currentTimeMillis() / 1000;
-        String orderid =  codepayId + "-" + l + "-" + userId;
+        String orderid =  codepayId + "-" + UUID.randomUUID().toString().replace("-","") + "-" + userId;
 
 
         Map<String,String> map = new HashMap<String,String>();
@@ -507,6 +510,8 @@ public class PayBy980Service extends BaseChargeService{
         if (tUser.getAgentId() != null) {
             imsTpOrders.setParentId(Integer.parseInt(tUser.getAgentId().toString()));
         }
+        imsTpOrders.setJokerChannel("mazhifu");
+        imsTpOrders.setJokerUnits(Math.multiplyExact(goods.getAmount(),amount));
         imsTpOrdersMapper.insert(imsTpOrders);
 
         return map;
@@ -514,9 +519,9 @@ public class PayBy980Service extends BaseChargeService{
 
     }
 
-    public Map junfutongPayOrder(Long userId, Long goodsId, Integer amount, String payType) throws UnsupportedEncodingException {
+    public Map<String,String> junfutongPayOrder(Long userId, Long goodsId, Integer amount, String payType) throws UnsupportedEncodingException {
         ImsGoods goods = goodsService.findImsGoodsById(goodsId);
-        System.out.println("支付用的是骏付通");
+
         //商户号id
 //        String parter=URL.post_url_jft;
         //支付类型
@@ -534,9 +539,9 @@ public class PayBy980Service extends BaseChargeService{
                 break;
         }
         //订单金额
-        System.out.println(goods.getPrice() + amount);
+
         Double value = goods.getPrice() * amount/100D;
-        System.out.println(value);
+
         DecimalFormat df = new DecimalFormat("#.00");
         String value1 = df.format(value);
         //终端设备
@@ -546,8 +551,7 @@ public class PayBy980Service extends BaseChargeService{
         String p1_yingyongnum = ConfigUtil.get("jft.pay.yingyongnum");
 
 
-        long l = System.currentTimeMillis() / 1000;
-        String orderid =  p1_yingyongnum + "-" + l + "-" + userId;
+        String orderid =  p1_yingyongnum + "-" + UUID.randomUUID().toString().replace("-","") + "-" + userId;
 
         //商户密钥
         String key=ConfigUtil.get("jft.pay.key");
@@ -558,14 +562,10 @@ public class PayBy980Service extends BaseChargeService{
         String p6_ordertime = new SimpleDateFormat(dtLong).format(new Date());
 
         String before = p1_yingyongnum+"&"+orderid+"&"+value1+"&"+p6_ordertime+"&"+type+"&"+key;
-        System.out.println(before + "brfore");
 
         //sigin
         String p8_sign = Md5.getMd5ofStr(p1_yingyongnum+"&"+orderid+"&"+value1+"&"+p6_ordertime+"&"+type+"&"+key);
 //        String p8_sign = encoding(before.getBytes("UTF-8"));
-
-        System.out.println(p8_sign + "sign");
-
 
 //        String p9_signtype = "1";
         String p16_customip = "127_0_0_1";
@@ -582,7 +582,7 @@ public class PayBy980Service extends BaseChargeService{
         map.put("p16_customip",p16_customip);
 //        map.put("p25_terminal",p25_terminal);
         map.put("p26_ext1",p26_ext1);
-        map.put("url",URL.post_url_jft);
+
 
         ImsTpOrders imsTpOrders = new ImsTpOrders();
         imsTpOrders.setPlayerId(Integer.parseInt(userId.toString()));
@@ -608,6 +608,8 @@ public class PayBy980Service extends BaseChargeService{
         if (tUser.getAgentId() != null) {
             imsTpOrders.setParentId(Integer.parseInt(tUser.getAgentId().toString()));
         }
+        imsTpOrders.setJokerChannel("junfutong");
+        imsTpOrders.setJokerUnits(Math.multiplyExact(goods.getAmount(),amount));
         imsTpOrdersMapper.insert(imsTpOrders);
         //}
 
@@ -618,9 +620,9 @@ public class PayBy980Service extends BaseChargeService{
     }
 
 
-    public String shanyunPayOrder(Long userId, Long goodsId, Integer amount, String payType) throws UnsupportedEncodingException {
+    public Map<String,String> shanyunPayOrder(Long userId, Long goodsId, Integer amount, String payType) throws UnsupportedEncodingException {
         ImsGoods goods = goodsService.findImsGoodsById(goodsId);
-        System.out.println("支付用的是闪云支付");
+
         String type = "0";
         switch (payType.toUpperCase().charAt(0)) {
             case 'W':
@@ -635,7 +637,7 @@ public class PayBy980Service extends BaseChargeService{
 
         HashMap<String,String> map = new HashMap<String, String>();
         //订单金额
-        System.out.println(goods.getPrice() + amount);
+
         Double value = goods.getPrice() * amount/100D;
         String merchant_id = ConfigUtil.get("shanyun.merchantId");
         String buyer = ConfigUtil.get("shanyun.byuer");
@@ -647,8 +649,7 @@ public class PayBy980Service extends BaseChargeService{
         String value1 = df.format(value);
         map.put("amount",value1);
 
-        long l = System.currentTimeMillis() / 1000;
-        String orderid =  merchant_id + "-" + l + "-" + userId;
+        String orderid =  merchant_id + "-" + UUID.randomUUID().toString().replace("-","") + "-" + userId;
         map.put("orderid",orderid);
 
         map.put("pay_type",type);
@@ -665,12 +666,6 @@ public class PayBy980Service extends BaseChargeService{
         map.put("secretKey",secretKey);
 
         Map<String , String> paramMap = getParamString(map);
-        StringBuilder sb = new StringBuilder();
-        for (Map.Entry<String, String> entry : paramMap.entrySet()) {
-            sb.append("<input type='text' name=' " + entry.getKey() +  "' value='" + entry.getValue() + "' /><br />");
-        }
-
-
         ImsTpOrders imsTpOrders = new ImsTpOrders();
         imsTpOrders.setPlayerId(Integer.parseInt(userId.toString()));
         imsTpOrders.setPrice(goods.getPrice()*amount/100D);
@@ -695,9 +690,11 @@ public class PayBy980Service extends BaseChargeService{
         if (tUser.getAgentId() != null) {
             imsTpOrders.setParentId(Integer.parseInt(tUser.getAgentId().toString()));
         }
+        imsTpOrders.setJokerChannel("shanyun");
+        imsTpOrders.setJokerUnits(Math.multiplyExact(goods.getAmount(),amount));
         imsTpOrdersMapper.insert(imsTpOrders);
         //}
-        return sb.toString();
+        return paramMap;
     }
 
     private Map<String , String> getParamString(HashMap<String , String> paramMap) {
@@ -736,6 +733,7 @@ public class PayBy980Service extends BaseChargeService{
         }
 
         //放入paramMap中，然后返回
+        paramMap.remove("secretKey");
         paramMap.put("sign", sign);
         //删除值是空的数据
         for(String key : emptyKey) {
@@ -824,22 +822,21 @@ public class PayBy980Service extends BaseChargeService{
 
     public String payOrderCallbackRongZhou(String orderid, String ovalue, String completiontime, String opstate, String sign, String attach, String msg) throws Exception {
         try {
-            System.out.println("荣舟回调支付开始");
 
             StringBuilder sb = new StringBuilder();
             sb.append("orderid=").append(orderid).append("&opstate=").append(opstate).append("&ovalue=").append(ovalue).append(ConfigUtil.get("rong.zhou.key"));
 
             //回调失败，则直接结束
-            if ( null == opstate && !opstate.equals("0") ) {
+            if (!"0".equals(opstate)) {
                 return "opstate=-1";
             }else {
 
                 String sign1 = Md5.getMd5ofStr(sb.toString()).toLowerCase();
-                System.out.println(sign + "------");
-                System.out.println(sign1 + "+++++++");
+
+
                 //如果签名错误，直接GG
                 if(!StringUtil.isEmpty(sign) && sign.equals(sign1)){
-                        payOrderCallbackTest2(orderid);
+                        settleOrder(orderid,"rongzhou",ovalue);
                         return "opstate=0";
                 }
 
@@ -855,7 +852,6 @@ public class PayBy980Service extends BaseChargeService{
 
     public boolean payOrderCallbacShanyun(Map<String,String[]> map) throws Exception {
         try {
-            System.out.println("闪云回调支付开始");
 
             // 新建一个hashMap
             HashMap<String, String> hmap = new HashMap<String, String>();
@@ -868,11 +864,12 @@ public class PayBy980Service extends BaseChargeService{
             // 密钥放入参数中
             hmap.put("secretKey", ConfigUtil.get("shanyun.secretKey"));
             // 返回计算后的参数
+            String supplied = hmap.get("sign");
             Map<String, String> paramMap = getParamString(hmap);
 
-            if (paramMap.get("sign").equalsIgnoreCase(hmap.get("sign"))) {
-                System.out.println(paramMap);
-                payOrderCallbackTest2(hmap.get("order_id"));
+            if (paramMap.get("sign").equalsIgnoreCase(supplied) && hmap.get("order_id")!=null) {
+
+                settleOrder(hmap.get("order_id"),"shanyun",hmap.get("amount"));
                 return true;
             }else {
                 return false;
@@ -887,90 +884,26 @@ public class PayBy980Service extends BaseChargeService{
     }
 
     public String payOrderCallbackBiQi(HttpServletRequest request, HttpServletResponse response) throws Exception {
-        System.out.println("比奇支付回调 : -->");
+
         request.setCharacterEncoding("utf-8");
         response.setContentType("text/html;charset=utf-8");
         response.setCharacterEncoding("utf-8");
-        PrintWriter out = response.getWriter();
-        // 读取参数
-        InputStream inputStream;
-        inputStream = request.getInputStream();
-        BufferedInputStream bis=new BufferedInputStream(inputStream);
-        int b=0;
-        StringBuilder sb=new StringBuilder();
-        while ((b=bis.read())!=-1) {
-            sb.append((char)b);
-
-        }
-        bis.close();
-        System.out.println("比奇回调获得的数据: " + sb.toString());
-        // 解析xml成map
-        Map<String, String> m = new HashMap<String, String>();
-        m = XMLUtil.doXMLParse(sb.toString());
-
-        if (m.isEmpty()) {
-            out.print("false");
-            out.flush();
-            out.close();
-            inputStream.close();
-            return "false";
-        }
-        // 过滤空 设置 TreeMap
-        SortedMap<Object, Object> packageParams = new TreeMap<Object, Object>();
-        Iterator it = m.keySet().iterator();
-        while (it.hasNext())
-        {
-            String parameter = (String) it.next();
-            String parameterValue = m.get(parameter);
-            String v = "";
-            if (null != parameterValue)
-            {
-                v = parameterValue.trim();
-            }
-            packageParams.put(parameter, v);
-        }
-        System.out.println("packageParams is "+packageParams);
-        //以下为XML里的所有数据 根据实际需求使用   以上是获取数据
-
-        ImsTpOrders imsTpOrders = new ImsTpOrders();
-        imsTpOrders.setOrderNo(String.valueOf(packageParams.get("gameOrderId")));
-        imsTpOrders = imsTpOrdersMapper.selectOne(imsTpOrders);
-        if (null == imsTpOrders && !imsTpOrders.getThirdpartyOrderNum().equals(String.valueOf(packageParams.get("sign"))) && "1".equals(String.valueOf(packageParams.get("status")))  ) {
-            out.print("false");
-            out.flush();
-            out.close();
-            inputStream.close();
-            return "false";
-        }
-
-        payOrderCallbackTest2(String.valueOf(packageParams.get("gameOrderId")));
-
-        //比奇支付单号
-//        String OrderId = String.valueOf(packageParams.get("OrderId"));
-        //你们自己的订单号
-//        String gameOrderId = String.valueOf(packageParams.get("gameOrderId"));
-        //支付金额
-//        String pay_money = String.valueOf(packageParams.get("pay_money"));
-        //签名
-        String sign = String.valueOf(packageParams.get("sign"));
-        //交易状态 status==0代表支付成功 其余失败
-//        String status =String.valueOf(packageParams.get("status"));
-//        System.out.println("OrderId(比奇单号):"+OrderId+" gameOrderId（支付单号）:"+gameOrderId+" pay_money（支付金额）:"+pay_money+" sign（签名）:"+sign+" status（交易状态0成功）:"+status);
-        //根据实际业务逻辑修改（修改判断条件或者做其他处理，交易成功最终需返回success）
-        if(null != sign){
-            //向比奇返回success
-            out.print("success");
-            out.flush();
-            out.close();
-            inputStream.close();
-            return "success";
-        }
-        System.out.println("比奇支付失败 --> 订单号是 : " + imsTpOrders.getOrderNo() );
-        return "false";
+        byte[] body=request.getInputStream().readNBytes(16385);
+        if(body.length>16384) return "false";
+        Map<?,?> fields=XMLUtil.doXMLParse(new String(body,java.nio.charset.StandardCharsets.UTF_8));
+        if(fields==null || !"0".equals(fields.get("status")) || fields.get("gameOrderId")==null) return "false";
+        String orderId=fields.get("gameOrderId").toString();
+        var filter=new ImsTpOrders();
+        filter.setOrderNo(orderId);
+        var order=imsTpOrdersMapper.selectOne(filter);
+        if(order==null || order.getThirdpartyOrderNum()==null || !order.getThirdpartyOrderNum().equals(fields.get("sign"))
+                || order.getWxOrderNum()==null || !order.getWxOrderNum().equals(fields.get("OrderId"))) return "false";
+        String paid=new java.math.BigDecimal(String.valueOf(fields.get("pay_money"))).movePointLeft(2).toPlainString();
+        settleOrder(orderId,"biqi",paid);
+        return "success";
     }
 
     public String payOrderCallbackJFT(String p1_yingyongnum, String p2_ordernumber, String p3_money, String p4_zfstate, String p5_orderid, String p6_productcode, String p10_sign, String p11_pdesc, String p12_remark, String p13_zfmoney) throws Exception {
-        System.out.println("骏付通回调状态 : -->" + p4_zfstate);
 
         if (!"1".equals(p4_zfstate)) {
             logger.info("订单" + p2_ordernumber + "回调成功,但是支付结果为未支付!!");
@@ -978,28 +911,23 @@ public class PayBy980Service extends BaseChargeService{
         }
 
 
-        ImsTpOrders imsTpOrders = new ImsTpOrders();
-        imsTpOrders.setOrderNo(p2_ordernumber);
-        imsTpOrders = imsTpOrdersMapper.selectOne(imsTpOrders);
-        if (null == imsTpOrders && !imsTpOrders.getThirdpartyOrderNum().equals(p10_sign) && "1".equals(p4_zfstate)  ) {
-            return "false";
-        }
-
-        payOrderCallbackTest2(p2_ordernumber);
-
+        if(!Objects.equals(p1_yingyongnum,ConfigUtil.get("jft.pay.yingyongnum")) || p5_orderid==null || p6_productcode==null) return "false";
+        String signature=Md5.getMd5ofStr(String.join("&",p1_yingyongnum,p2_ordernumber,p3_money,p4_zfstate,p5_orderid,p6_productcode,ConfigUtil.get("jft.pay.key")));
+        if(!signature.equalsIgnoreCase(p10_sign)) return "false";
+        settleOrder(p2_ordernumber,"junfutong",p3_money);
 
         return "success";
 
     }
 
     public String payOrderCallbackQilin(String paysapi_id, String orderid, String price, String realprice, String orderuid, String key) throws Exception {
-        System.out.println("麒麟支付回调" + paysapi_id + orderid + price + realprice + orderid + key);
+
         String token = ConfigUtil.get("qilin.Token");
 
         String keyString = "orderid=" + orderid + "&orderuid=" + orderuid + "&paysapi_id=" + paysapi_id + "&price=" + price + "&realprice=" + realprice + "&token=" + token;
         String keyMd5 = Md5.getMd5ofStr(keyString);
         if (keyMd5.toLowerCase().equals(key)) {
-            payOrderCallbackTest2(orderid);
+            settleOrder(orderid,"qilin",price);
             return "success";
         }
 
@@ -1007,8 +935,6 @@ public class PayBy980Service extends BaseChargeService{
     }
 
     public String payOrderCallbackMZF(HttpServletRequest request) throws Exception {
-
-        System.out.println("码支付回调状态 : -->");
 
         String key = ConfigUtil.get("mazhifu.tongxunkey"); //记得更改 http://codepay.fateqq.com 后台可设置
         Map<String,String> params = new HashMap<String,String>(); //申明hashMap变量储存接收到的参数名用于排序
@@ -1021,7 +947,7 @@ public class PayBy980Service extends BaseChargeService{
             //乱码解决，这段代码在出现乱码时使用。如果sign不相等也可以使用这段代码转化
             //valueStr = new String(valueStr.getBytes("ISO-8859-1"), "gbk");
             params.put(name, valueStr);//增加到params保存
-            System.out.println("params --> " + name + ":" +valueStr);
+
         }
         List<String> keys = new ArrayList<String>(params.keySet()); //转为数组
         Collections.sort(keys); //重新排序
@@ -1040,21 +966,9 @@ public class PayBy980Service extends BaseChargeService{
                 prestr =  prestr +"&" + key_name + "=" + value;
             }
         }
-        MessageDigest md = MessageDigest.getInstance("MD5");
-        md.update((prestr+key).getBytes());
-        String  mySign = new BigInteger(1, md.digest()).toString(16).toLowerCase();
-        if(mySign.length()!=32)mySign="0"+mySign;
-        if(mySign.equals(sign)){
-            //编码要匹配 编码不一致中文会导致加密结果不一致
-            //参数合法处理业务
-            //request.getParameter("pay_no") 流水号
-            //request.getParameter("pay_id") 用户唯一标识
-            //request.getParameter("money") 付款金额
-            //request.getParameter("price") 提交的金额
-//            if (request.getParameter("money").equalsIgnoreCase(request.getParameter("price"))) {
-                payOrderCallbackTest2(request.getParameter("pay_id"));
-//            }
-
+        String mySign=MD5(prestr+key);
+        if(mySign.equalsIgnoreCase(sign) && request.getParameter("pay_no")!=null){
+            settleOrder(request.getParameter("pay_id"),"mazhifu",request.getParameter("money"));
             return "ok";
         }else{
             //参数不合法

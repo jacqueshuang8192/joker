@@ -58,7 +58,10 @@ public class TokenInterceptor implements HandlerInterceptor{
 			cache = CacheManager.getCache();
             String uid = req.getParameter(XYUid);
             boolean requiresPlayerSession = arg2 instanceof HandlerMethod handler
-                    && (HallReadController.class.isAssignableFrom(handler.getBeanType())
+                    && ((handler.getMethod().getName().equals("authIdCard") && handler.getBeanType()==com.j.joker.controller.gold.GoldController.class)
+                    || HallReadController.class.isAssignableFrom(handler.getBeanType())
+                    || com.j.joker.controller.common.LegacyHallController.class.isAssignableFrom(handler.getBeanType())
+                    || com.j.joker.wallet.HallWalletController.class.isAssignableFrom(handler.getBeanType())
                     || com.j.joker.wallet.ChipPurchaseController.class.isAssignableFrom(handler.getBeanType())
                     || com.j.joker.wallet.DiamondGiftController.class.isAssignableFrom(handler.getBeanType())
                     || com.j.joker.tables.interfaces.HundredTableController.class.isAssignableFrom(handler.getBeanType())

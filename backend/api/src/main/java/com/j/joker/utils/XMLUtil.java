@@ -38,7 +38,9 @@ public class XMLUtil {
 		{
 			in = new ByteArrayInputStream(strxml.getBytes("UTF-8"));
 			SAXBuilder builder = new SAXBuilder();
-			Document doc = builder.build(in);
+			builder.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+            builder.setExpandEntities(false);
+            Document doc = builder.build(in);
 			Element root = doc.getRootElement();
 			List list = root.getChildren();
 			Iterator it = list.iterator();

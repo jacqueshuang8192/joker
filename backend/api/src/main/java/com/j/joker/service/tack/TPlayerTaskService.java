@@ -45,12 +45,10 @@ public class TPlayerTaskService {
 
 
     public JSONObject getTaskList(Long playerId) {
-        long l = playerId % 10;
-
         JSONObject taskJson = selectTask();
         //绑定任务处理,根据绑定任务确定是否满足升级为代理的条件
         JSONObject taskTwo = taskJson.getJSONObject(Constants.TASK_CHENG_JIU);
-        if (StringUtil.isNotEmpty(taskTwo)){
+        if (taskTwo != null && !taskTwo.getJSONArray("task").isEmpty()){
             getTaskTwo(playerId,taskJson);
         }
 
@@ -62,7 +60,7 @@ public class TPlayerTaskService {
 
         //成就任务
         JSONObject taskOne = taskJson.getJSONObject(Constants.TASK_EVERY_DAY);
-        if (StringUtil.isNotEmpty(taskOne)){
+        if (taskOne != null && !taskOne.getJSONArray("task").isEmpty()){
             getTaskOne(playerId,taskJson);
         }
 
@@ -85,62 +83,22 @@ public class TPlayerTaskService {
     private void getTaskThree(Long playerId, JSONObject taskJson) {
         long l = playerId%10;
         JSONArray recTask = taskJson.getJSONObject(Constants.TASK_SHENG_JI).getJSONArray("task");
-        int count = goldMapper.selectPlayerTask(l,playerId);
-        //TPlayerTask t5 = playerTaskMapper.selectPlayerTaskByTaskId(playerId,l,5);
-        //如果还没有这个记录则插入这个记录
-        if(count > 0) {
-            //有的话直接处理
-            //TPlayerTask tpt = playerTaskMapper.selectByTask_id(l,playerId,5);
-            int recCount = userMapper.selectRechangeGoldCount(playerId);
-            List<TTask> t = playerTaskMapper.selectByTaskIdNotSquence(5);
-            for (TTask tt : t) {
-                TPlayerTask t5 = playerTaskMapper.selectPlayerTaskByTask(playerId,l,5,tt.getSquence());
-                JSONObject jso = new JSONObject();
-                jso.put("gife",tt.getGift());
-                jso.put("squence",tt.getSquence());
-                //jso.put("status",t5.getStatus());
-                jso.put("taskDescribe",tt.getTaskDescribe());
-                jso.put("taskId",tt.getTaskId());
-                jso.put("taskName",tt.getTaskName());
-                jso.put("taskTerm",tt.getTaskTerm());
-                jso.put("taskNow",recCount);
-
-                //0 : 未满足  2 : 已满足未领取 1 : 已领取
-                if (t5.getStatus() == 1 ) {
-                    jso.put("status",t5.getStatus());
-                }else if (recCount >= tt.getTaskTerm()) {
-                    jso.put("status","2");
-                }else {
-                    jso.put("status","0");
-                }
-
-                recTask.add(jso);
-            }
-        }else {
-            //没有的话插入一条记录
-            int recCount = userMapper.selectRechangeGoldCount(playerId);
-            List<TTask> t = playerTaskMapper.selectByTaskIdNotSquence(5);
-            for (TTask tt : t) {
-                goldMapper.insertPlayerTask(l,playerId,recCount,tt.getSquence());
-                //TTask t = playerTaskMapper.selectByTaskId(5,1);
-                JSONObject jso = new JSONObject();
-                jso.put("gife",tt.getGift());
-                jso.put("squence",tt.getSquence());
-                jso.put("status",0);
-                jso.put("taskDescribe",tt.getTaskDescribe());
-                jso.put("taskId",tt.getTaskId());
-                jso.put("taskName",tt.getTaskName());
-                jso.put("taskTerm",tt.getTaskTerm());
-                jso.put("taskNow",recCount);
-                if (recCount >= tt.getTaskTerm()) {
-                    jso.put("status","2");
-                }else {
-                    jso.put("status","0");
-                }
-                recTask.add(jso);
-            }
+        recTask.clear();
+        int recCount = userMapper.selectRechangeGoldCount(playerId);
+        for (TTask stage : playerTaskMapper.selectByTaskIdNotSquence(5)) {
+            TPlayerTask progress = playerTaskMapper.selectPlayerTaskByTask(playerId,l,5,stage.getSquence());
+            JSONObject row = new JSONObject();
+            row.put("gife",stage.getGift());
+            row.put("squence",stage.getSquence());
+            row.put("taskDescribe",stage.getTaskDescribe());
+            row.put("taskId",stage.getTaskId());
+            row.put("taskName",stage.getTaskName());
+            row.put("taskTerm",stage.getTaskTerm());
+            row.put("taskNow",recCount);
+            boolean claimed = progress != null && Integer.valueOf(1).equals(progress.getStatus());
+            row.put("status",claimed ? "1" : recCount >= stage.getTaskTerm() ? "2" : "0");
+            recTask.add(row);
         }
-
     }
 
     private void getTaskTwo(Long playerId, JSONObject taskJson) {

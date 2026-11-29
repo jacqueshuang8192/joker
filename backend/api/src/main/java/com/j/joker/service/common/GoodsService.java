@@ -224,7 +224,7 @@ public class GoodsService {
 	public String exchange(Long userId, Long goodsId) throws Exception {
 
 		List<FreeGameActivityInfo> list = userService.viewReganizeGames(userId.toString());
-		if (list == null || list.size() == 0) {
+		if (list != null && !list.isEmpty()) {
 			throw new InfServerException(Constants.RETURN_CODE_FAIL,"该用户正在游戏中,请在游戏结束后再进行兑换!!");
 		}
 		TFreeGameTotal total = freeGameTotalMapper.querytotal(userId);
@@ -232,7 +232,7 @@ public class GoodsService {
 			throw new InfServerException(Constants.RETURN_CODE_FAIL, "积分不足");
 		}
 		TGoods g = findGoodsById(goodsId);
-		if (g == null || !g.getCategoryType().equalsIgnoreCase(Constants.GOODS_TYPE_EXCHANGE)) {
+		if (g == null || !Constants.VALID.equals(g.getStatus()) || g.getPrice()==null || g.getPrice()<=0 || !Constants.GOODS_TYPE_EXCHANGE.equals(g.getCategoryType())) {
 			throw new InfServerException(Constants.RETURN_CODE_FAIL, "商品不存在");
 		}
 		TUser user = userMapper.findById(userId);
@@ -242,7 +242,7 @@ public class GoodsService {
 		if (total.getTotal() < g.getPrice()) {
 			throw new InfServerException(Constants.RETURN_CODE_FAIL, "积分不足");
 		}
-		freeGameTotalMapper.updateTotal(0, 0, 0, -g.getPrice(), userId);
+		if (freeGameTotalMapper.spend(userId,g.getPrice()) != 1) throw new InfServerException(Constants.RETURN_CODE_FAIL,"积分不足");
 		TExchangeHistory history = new TExchangeHistory();
 		String       exchangCode = UUID.randomUUID().toString().replaceAll("-", "");
 		history.setUserId(userId);

@@ -27,6 +27,7 @@
 #import "cocos2d.h"
 #import "AppDelegate.h"
 #import "RootViewController.h"
+#import "../../../../../../shared/ios/JokerWechat.mm"
 
 @implementation AppController
 
@@ -76,12 +77,20 @@ static AppDelegate s_sharedApplication;
     cocos2d::GLView *glview = cocos2d::GLViewImpl::createWithEAGLView((__bridge void *)_viewController.view);
     cocos2d::Director::getInstance()->setOpenGLView(glview);
     
+    [JokerWechat configure];
     //run the cocos2d-x game scene
     app->run();
 
     return YES;
 }
 
+
+- (BOOL)application:(UIApplication *)application openURL:(NSURL *)url options:(NSDictionary *)options {
+    return [JokerWechat handleURL:url];
+}
+- (BOOL)application:(UIApplication *)application continueUserActivity:(NSUserActivity *)activity restorationHandler:(void (^)(NSArray *))handler {
+    return [JokerWechat handleActivity:activity];
+}
 
 - (void)applicationWillResignActive:(UIApplication *)application {
     /*

@@ -21,9 +21,9 @@
         update
         t_user
         SET
-        phone=#{phone},
+        phone=COALESCE(NULLIF(phone,''),#{phone}),
         name = #{name},
-        QQ = #{idCardNo}
+        identity = #{idCardNo}
         where
         userid=#{playerId}
     </update>

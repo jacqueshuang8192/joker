@@ -63,6 +63,10 @@ end
 
 --获取用户数据
 function GameData:getUserInfo()
+    if device.platform=="ios" and USER_INFO and USER_INFO.loginMethod and UID and token then
+        USER_INFO.addres=USER_INFO.addres or ""
+        return
+    end
 
     USER_INFO.addres = ""
     if (cc.PLATFORM_OS_ANDROID == targetPlatform) then

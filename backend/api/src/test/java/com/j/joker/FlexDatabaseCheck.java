@@ -102,6 +102,7 @@ public class FlexDatabaseCheck {
     private static void checkScoreCache(ClassPathXmlApplicationContext context) {
         var beans = context.getBeanFactory();
         beans.registerSingleton("baseCacheLoader", beans.createBean(BaseCacheLoader.class));
+        beans.registerSingleton("roomCardAccounts",beans.createBean(com.j.joker.wallet.RoomCardAccounts.class));
         var controller = beans.createBean(BaseCacheController.class);
         var cache = CacheManager.getCache();
         try {

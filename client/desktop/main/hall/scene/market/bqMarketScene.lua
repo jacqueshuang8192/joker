@@ -20,7 +20,11 @@ local roomCardImgTable = {
 [5] ="hall/res/images/market/buy_fangka_big.png",
 [6] ="hall/res/images/market/buy_fangka_big.png",}
 
-function bqMarketScene:showScene(enterType)  --1是房卡，0是金币
+function bqMarketScene:showScene(enterType)
+    require("hall.login.ChannelSettings").recharge(self, function() self:openShop(enterType) end)
+end
+
+function bqMarketScene:openShop(enterType)  --1是房卡，0是金币
 
 	if shieldRecharging == true then
 		dump("shieldRecharging")
@@ -39,7 +43,7 @@ function bqMarketScene:showScene(enterType)  --1是房卡，0是金币
         if USER_INFO["agentId"] ~= nil and USER_INFO["agentId"] ~= "" then
         else
             --绑定代理
-            require("hall.BuyRoomCard.AgentScene"):showScene(0)
+            require("hall.tool.viewManager"):showTip({text = "请先在大厅设置中绑定代理"})
 
         end
     end
@@ -320,17 +324,15 @@ end
 
 function bqMarketScene:openPayPage(goodsId,amount)
 
-    if isCheckBindAgentBeforeBuyCard then
-
-        if USER_INFO["agentId"] ~= nil and USER_INFO["agentId"] ~= "" then
-            require("hall.BuyRoomCard.PayChannelScene"):showScene(USER_INFO["uid"], goodsId, amount)
-        else
-            require("hall.BuyRoomCard.AgentScene"):showScene(bindAgentSendCard)
+    require("hall.login.ChannelSettings").recharge(self,function()
+        if not s or tolua.isnull(s) or not s:getParent() then return end
+        if isCheckBindAgentBeforeBuyCard and (not USER_INFO.agentId or USER_INFO.agentId == "") then
+            require("hall.tool.viewManager"):showTip({text = "请先在大厅设置中绑定代理"})
+            return
         end
-
-    else
-        require("hall.BuyRoomCard.PayChannelScene"):showScene(USER_INFO["uid"], goodsId, amount)
-    end
+        local url = HttpAddr .. "/sfPay/rongZhouPayOrder?amount=1&payType=Z&goodsId=" .. tonumber(goodsId) .. "&userId=" .. tonumber(USER_INFO.uid)
+        cc.Application:getInstance():openURL(url)
+    end)
 
 end
 

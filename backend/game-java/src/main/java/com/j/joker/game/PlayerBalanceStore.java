@@ -39,6 +39,25 @@ final class PlayerBalanceStore {
         markPending(db, uid);
     }
 
+    Map<String,Object> hallOperation(DataGame game,Jedis redis,io.netty.buffer.ByteBuf input) throws SQLException {
+        int uid=input.readInt(), action=input.readInt(), a=input.readInt(), b=input.readInt();
+        String key=DataPacket.string(input);
+        if (input.isReadable() || uid<=0 || !key.matches("[A-Za-z0-9_-]{1,64}")) return Map.of("error","请求格式无效");
+        try(var db=database.connect()) {
+            db.setAutoCommit(false);
+            try {
+                if(action==0 && game.rounds.held(uid)) return Map.of("error","请先退出当前牌桌");
+                var result=new HallWallet(db,redis,table(uid),uid).execute(action,a,b,key);
+                markPending(db,uid);
+                db.commit();
+                return result;
+            } catch(IllegalArgumentException e) {
+                db.rollback();
+                return Map.of("error",e.getMessage());
+            } catch(Exception e) { db.rollback(); throw e; }
+        }
+    }
+
     private void markPending(Connection db, int uid) throws SQLException {
         ClubLedger.update(db, "INSERT INTO joker_player_cache_sync(game_id,uid) VALUES (?,?) ON DUPLICATE KEY UPDATE uid=VALUES(uid)", game, uid);
         pending = true;

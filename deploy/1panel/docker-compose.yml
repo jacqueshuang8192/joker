@@ -70,6 +70,10 @@ services:
     networks: [panel]
     environment:
       JOKER_REDIS_CONFIG: /srv/redis.json
+      # 后台岗位密码至少 12 位，留空停用对应岗位。
+      JOKER_OPS_ADMIN_PASSWORD: ${JOKER_OPS_ADMIN_PASSWORD:-}
+      JOKER_OPS_SUPPORT_PASSWORD: ${JOKER_OPS_SUPPORT_PASSWORD:-}
+      JOKER_OPS_FINANCE_PASSWORD: ${JOKER_OPS_FINANCE_PASSWORD:-}
       JOKER_CONFIG: /srv/config/api.properties
       # 与牛牛房间共用运行模式，使 API 在 Java 部署中启用密码房。
       JOKER_DOUNIU_RUNTIME: ${DOUNIU_RUNTIME:-native}

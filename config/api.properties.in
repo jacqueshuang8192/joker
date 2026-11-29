@@ -13,6 +13,8 @@ payChannel=
 # 骏付通渠道的应用编号和商户密钥。
 jft.pay.yingyongnum=
 jft.pay.key=
+# 商户提供的 HTTPS 收银台或沙箱地址。
+jft.pay.postUrl=
 # 闪云渠道：商户编号、买方参数（byuer 为原键名）、异步通知地址、页面返回地址、签名密钥及下单地址。
 shanyun.merchantId=
 shanyun.byuer=
@@ -21,12 +23,14 @@ shanyun.returnUrl=
 shanyun.secretKey=
 shanyun.postUrl=
 # 码支付渠道：令牌、支付账号、异步通知地址、页面返回地址及通信密钥。
+mazhifu.postUrl=
 mazhifu.token=
 mazhifu.codepayId=
 mazhifu.notify_url=
 mazhifu.return_url=
 mazhifu.tongxunkey=
 # 麒麟渠道：商户账号、异步通知地址、页面返回地址及令牌。
+qilin.postUrl=
 qilin.uid=
 qilin.notify_url=
 qilin.return_url=

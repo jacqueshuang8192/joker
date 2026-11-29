@@ -30,6 +30,10 @@ function ShopLayer:onExit()
 end
 
 function ShopLayer:showShop()
+    require("hall.login.ChannelSettings").recharge(self, function() self:loadShop() end)
+end
+
+function ShopLayer:loadShop()
     ReqMgr:addHandle("ShopLayer", EVENTNAME)
     local params = {}
     params["type"] = 1
@@ -112,8 +116,13 @@ function ShopLayer:loadAllGoods(datas)
 end
 
 function ShopLayer:onClickItem( event)
-    local target = event.target
-    local goodsId = target:getParent().goodsId
+    local goodsId = event.target:getParent().goodsId
+    require("hall.login.ChannelSettings").recharge(self,function()
+        if not tolua.isnull(self) and self:getParent() then self:openOrder(goodsId) end
+    end)
+end
+
+function ShopLayer:openOrder(goodsId)
     local userId = USER_INFO.uid
     local payType = 1
     local table = {}

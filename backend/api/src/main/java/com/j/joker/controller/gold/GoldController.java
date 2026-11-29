@@ -89,7 +89,7 @@ public class GoldController {
             if (flag1 && flag2 && flag3) {
                 goldService.authIdCard(XYUid,name,idCardNo,phone);
                 response.setReturnCode(Constants.RETURN_CODE_SUCCESS);
-                response.setData("实名认证成功!!");
+                response.setData("身份资料已登记");
             }else {
                 response.setReturnCode(Constants.RETURN_CODE_FAIL);
                 if (!flag1) {

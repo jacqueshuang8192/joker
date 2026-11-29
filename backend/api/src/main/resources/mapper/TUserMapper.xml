@@ -187,7 +187,7 @@
 	</select>
     <select id="selectRechangeGoldCount" resultType="java.lang.Integer">
 		select
-		recharge_gold
+		COALESCE(recharge_gold,0)
 		FROM
 		t_user
 		WHERE
@@ -471,7 +471,7 @@
 		where userid=#{playerId}
 	</update>
 	<update id="updateRecGoldCount">
-		update t_user SET recharge_gold=recharge_gold+${count} where userid=#{userId}
+		update t_user SET recharge_gold=COALESCE(recharge_gold,0)+${count} where userid=#{userId}
 	</update>
 	<update id="updateCommissionsCardA">
 		UPDATE ims_tpuser set commission_cardA=commission_cardA + ${count} WHERE id=#{agnet};

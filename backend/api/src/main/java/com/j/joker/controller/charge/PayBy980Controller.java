@@ -36,6 +36,36 @@ import java.util.*;
 @RequestMapping(value = "/sfPay")
 @Controller
 public class  PayBy980Controller {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.j.joker.operations.Channels channels;
+
+    private void requireMerchant(String... properties) {
+        for(String property:properties) {
+            String value=ConfigUtil.get(property);
+            if(value==null || value.isBlank()) throw unavailable();
+        }
+    }
+
+    private static org.springframework.web.server.ResponseStatusException unavailable() {
+        return new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,"充值渠道尚未完整配置");
+    }
+
+    private String checkoutAddress(String property) {
+        requireMerchant(property);
+        try {
+            var address=java.net.URI.create(ConfigUtil.get(property));
+            String host=address.getHost();
+            if(host!=null && address.getUserInfo()==null && ("https".equalsIgnoreCase(address.getScheme()) ||
+                    ("http".equalsIgnoreCase(address.getScheme()) && Set.of("127.0.0.1","localhost").contains(host))))
+                return address.toASCIIString();
+        } catch(IllegalArgumentException ignored) { }
+        throw unavailable();
+    }
+
+    private ModelAndView checkout(String address,String method,Map<String,String> fields) {
+        return new ModelAndView("checkout",Map.of("address",address,"method",method,"fields",fields));
+    }
 
     private static final Logger log = Logger.getLogger(PayBy980Controller.class);
 
@@ -52,37 +82,11 @@ public class  PayBy980Controller {
             @Parameter(name = "payType", description = "支付类型 wei_qr:微信支付   qq_qr:QQ支付", required = false) @RequestParam(value = "payType") String payType,
             @Parameter(required = false, name = "interfaceType", description = "接口类型，JSON传J，JSONP传P") @RequestParam(required = false, value = "interfaceType") String interfaceType,
             HttpServletRequest request,Model model) {
-        Response response = new Response();
-        ModelAndView modelAndView = null;
-        try {
-
-            Map<String,String> map = payBy980Service.payOrder(userId, goodsId, amount, payType);
-
-            System.out.println(map);
-
-
-            Iterator<Map.Entry<String, String>> entries = map.entrySet().iterator();
-
-            while (entries.hasNext()) {
-                Map.Entry<String, String> entry = entries.next();
-                model.addAttribute(entry.getKey(),entry.getValue());
-            }
-            modelAndView = new ModelAndView();
-            modelAndView.setViewName("payOrder");
-            return modelAndView;
-
-        } catch (InfServerException ie) {
-            log.error("980订单支付接口：", ie);
-            response.setReturnCode(ie.getErrorCode());
-            response.setError(ie.getErrorMsg());
-        } catch (Exception e) {
-            log.error("980订单支付接口：", e);
-            //response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            //response.setError("您的网络异常!!");
-            response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.getMessage());
-        }
-        return modelAndView;
+        channels.requireOpen("recharge");
+        requireMerchant("pay.980.id","pay.980.key","pay.980.callBack","pay.980.tongdao");
+        String address=checkoutAddress("pay.980.url");
+        channels.checkProduct(userId,goodsId,amount);
+        return checkout(address,"post",payBy980Service.payOrder(userId,goodsId,amount,payType));
     }
 
     @ResponseBody
@@ -91,13 +95,14 @@ public class  PayBy980Controller {
     public String payOrderCallback(
             @Parameter(required = false, name = "memberid", description = "商户Id") @RequestParam(required = false,value = "memberid") String memberid,
             @Parameter(required = false, name = "orderid", description = "orderid") @RequestParam(required = false,value = "orderid") String orderid,
-            @Parameter(required = false, name = "amount", description = "amount") @RequestParam(required = false,value = "amount") Long amount,
+            @Parameter(required = false, name = "amount", description = "amount") @RequestParam(required = false,value = "amount") String amount,
             @Parameter(required = false, name = "datetime", description = "datetime") @RequestParam(required = false,value = "datetime") String datetime,
             @Parameter(required = false, name = "returncode", description = "returncode") @RequestParam(required = false,value = "returncode") String returncode,
             @Parameter(required = false, name = "sign", description = "sign") @RequestParam(required = false,value = "sign") String sign,
 
 
             HttpServletRequest request) {
+        requireMerchant("pay.980.key");
         try {
 
             String result = payBy980Service.payOrderCallback(memberid,orderid,datetime,returncode,amount,sign);
@@ -126,83 +131,30 @@ public class  PayBy980Controller {
             @Parameter(name = "payType", description = "W : 微信支付 ， Z ： 支付宝支付 ， Y ： 银联支付", required = false) @RequestParam(value = "payType") String payType,
             @Parameter(required = false, name = "interfaceType", description = "接口类型，JSON传J，JSONP传P") @RequestParam(required = false, value = "interfaceType") String interfaceType,
             HttpServletRequest request,Model model) {
-        Response response = new Response();
-        ModelAndView modelAndView = null;
+        channels.requireOpen("recharge");
+        String channel=Objects.toString(ConfigUtil.get("payChannel"),"").toLowerCase(Locale.ROOT);
+        String property=switch(channel){
+            case "qilin" -> {requireMerchant("qilin.uid","qilin.Token","qilin.notify_url","qilin.return_url");yield "qilin.postUrl";}
+            case "shanyun" -> {requireMerchant("shanyun.merchantId","shanyun.byuer","shanyun.secretKey","shanyun.notifyUrl","shanyun.returnUrl");yield "shanyun.postUrl";}
+            case "mazhifu" -> {requireMerchant("mazhifu.codepayId","mazhifu.tongxunkey","mazhifu.token","mazhifu.notify_url","mazhifu.return_url");yield "mazhifu.postUrl";}
+            case "junfutong" -> {requireMerchant("jft.pay.yingyongnum","jft.pay.key");yield "jft.pay.postUrl";}
+            case "rongzhou" -> {requireMerchant("rong.zhou.parterId","rong.zhou.key","rong.zhou.callBack","rong.zhou.refbackurl");yield "rong.zhou.url";}
+            default -> throw unavailable();
+        };
+        String address=checkoutAddress(property);
+        channels.checkProduct(userId,goodsId,amount);
+        String type=payType==null || payType.isBlank()?"W":payType;
         try {
-
-            Map<String,String> map = null;
-            String payChannel = ConfigUtil.get("payChannel");
-
-            if ("qilin".equals(payChannel)) {
-                map = payBy980Service.qilinPayOrder(userId, goodsId, amount, payType);
-                Iterator<Map.Entry<String, String>> entries = map.entrySet().iterator();
-                while (entries.hasNext()) {
-                    Map.Entry<String, String> entry = entries.next();
-                    model.addAttribute(entry.getKey(),entry.getValue());
-                }
-                modelAndView = new ModelAndView();
-                modelAndView.setViewName("qilin");
-                return modelAndView;
-            }
-
-            if ("shanyun".equalsIgnoreCase(payChannel)) {
-                String s = payBy980Service.shanyunPayOrder(userId, goodsId, amount, payType);
-
-                model.addAttribute("input",s);
-                String s1 = ConfigUtil.get("shanyun.postUrl");
-                model.addAttribute("url",s1);
-                modelAndView = new ModelAndView();
-                modelAndView.setViewName("shanyun");
-                return modelAndView;
-            }
-
-            if ("mazhifu".equalsIgnoreCase(payChannel)) {
-                map = payBy980Service.maZhiFuPayOrder(userId, goodsId, amount, payType);
-                Iterator<Map.Entry<String, String>> entries = map.entrySet().iterator();
-                while (entries.hasNext()) {
-                    Map.Entry<String, String> entry = entries.next();
-                    model.addAttribute(entry.getKey(),entry.getValue());
-                }
-                modelAndView = new ModelAndView();
-                modelAndView.setViewName("mazhifu");
-                return modelAndView;
-            }
-
-            if ("junfutong".equalsIgnoreCase(payChannel)) {
-               map = payBy980Service.junfutongPayOrder(userId, goodsId, amount, payType);
-                Iterator<Map.Entry<String, String>> entries = map.entrySet().iterator();
-                while (entries.hasNext()) {
-                    Map.Entry<String, String> entry = entries.next();
-                    model.addAttribute(entry.getKey(),entry.getValue());
-                }
-                modelAndView = new ModelAndView();
-                if ("Z".equals(payType)) {
-                    modelAndView.setViewName("rongZhouPayOrder2");
-                }else {
-                    modelAndView.setViewName("rongZhouPayOrder");
-                }
-                return modelAndView;
-            }
-
-            return null;
-
-        } catch (InfServerException ie) {
-            log.error("980订单支付接口：", ie);
-            response.setReturnCode(ie.getErrorCode());
-            response.setError(ie.getErrorMsg());
-        } catch (Exception e) {
-            log.error("980订单支付接口：", e);
-            //response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            //response.setError("您的网络异常!!");
-            response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.getMessage());
-        }
-//        return JSON.toJSONString(response);
-        return modelAndView;
+            Map<String,String> fields=switch(channel){
+                case "qilin" -> payBy980Service.qilinPayOrder(userId,goodsId,amount,type);
+                case "shanyun" -> payBy980Service.shanyunPayOrder(userId,goodsId,amount,type);
+                case "mazhifu" -> payBy980Service.maZhiFuPayOrder(userId,goodsId,amount,type);
+                case "junfutong" -> payBy980Service.junfutongPayOrder(userId,goodsId,amount,type);
+                default -> payBy980Service.rongZhouPayOrder(userId,goodsId,amount,type);
+            };
+            return checkout(address,channel.equals("mazhifu")?"get":"post",fields);
+        } catch(java.io.UnsupportedEncodingException e){throw new IllegalStateException(e);}
     }
-
-
-
 
     @ResponseBody
     @RequestMapping(value = "/biqiPayOrder", method = { RequestMethod.POST, RequestMethod.GET})
@@ -214,13 +166,17 @@ public class  PayBy980Controller {
             @Parameter(name = "payType", description = "W : 微信支付 ， Z ： 支付宝支付 ， Y ： 银联支付", required = false) @RequestParam(value = "payType") String payType,
             @Parameter(required = false, name = "interfaceType", description = "接口类型，JSON传J，JSONP传P") @RequestParam(required = false, value = "interfaceType") String interfaceType,
             HttpServletRequest request,Model model) {
+        channels.requireOpen("recharge");
+        requireMerchant("niu.key","niu.serverId","niu.channelNum","niu.NotifyUrl");
+        checkoutAddress("niu.PostUrl");
+        channels.checkProduct(userId,goodsId,amount);
         Response response = null;
 //        ModelAndView modelAndView = null;
         try {
 
             response = payBy980Service.payOrderNiu(userId, goodsId, amount, payType);
             return JSON.toJSONString(response);
-//            System.out.println(map);
+//
 
 //            Iterator<Map.Entry<String, String>> entries = map.entrySet().iterator();
 //            while (entries.hasNext()) {
@@ -251,6 +207,7 @@ public class  PayBy980Controller {
     @Operation(summary = "比奇支付回调", responses = @ApiResponse(responseCode = "200", content = @Content(schema = @Schema(implementation = Response.class))))
     public String payOrderCallbackBiQi(HttpServletRequest request,
                                        HttpServletResponse response) throws Exception {
+        requireMerchant("niu.key");
 
         String s = "false";
 
@@ -281,6 +238,7 @@ public class  PayBy980Controller {
             @Parameter(required = false, name = "msg", description = "msg") @RequestParam(required = false,value = "msg") String msg,
 
             HttpServletRequest request) {
+        requireMerchant("rong.zhou.key");
         try {
 
             String result = payBy980Service.payOrderCallbackRongZhou(orderid,ovalue,completiontime,opstate,sign,attach,msg);
@@ -302,6 +260,7 @@ public class  PayBy980Controller {
     public void payOrderCallbackShanyun(
             HttpServletRequest request,
             HttpServletResponse response) {
+        requireMerchant("shanyun.secretKey");
         try {
 
             request.setCharacterEncoding("UTF-8");
@@ -337,6 +296,7 @@ public class  PayBy980Controller {
             @Parameter(required = false, name = "p13_zfmoney", description = "p13_zfmoney") @RequestParam(required = false,value = "p13_zfmoney") String p13_zfmoney,
 
             HttpServletRequest request) {
+        requireMerchant("jft.pay.key");
         try {
 
             String result = payBy980Service.payOrderCallbackJFT(p1_yingyongnum,p2_ordernumber,p3_money,p4_zfstate,p5_orderid,p6_productcode,p10_sign,p11_pdesc,p12_remark,p13_zfmoney);
@@ -357,6 +317,7 @@ public class  PayBy980Controller {
     @Operation(summary = "码支付通回调接口", responses = @ApiResponse(responseCode = "200", content = @Content(schema = @Schema(implementation = Response.class))))
     public String payOrderCallbackMZF(
             HttpServletRequest request) {
+        requireMerchant("mazhifu.tongxunkey");
         try {
 
             String result = payBy980Service.payOrderCallbackMZF(request);
@@ -384,6 +345,7 @@ public class  PayBy980Controller {
             @Parameter(required = false, name = "key", description = "key") @RequestParam(required = false,value = "key") String key,
 
             HttpServletRequest request) {
+        requireMerchant("qilin.Token");
         try {
 
             String result = payBy980Service.payOrderCallbackQilin(paysapi_id,orderid,price,realprice,orderuid,key);

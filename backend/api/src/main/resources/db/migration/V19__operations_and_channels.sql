@@ -1,0 +1,25 @@
+CREATE TABLE joker_channel (
+  name VARCHAR(32) CHARACTER SET ascii PRIMARY KEY,
+  enabled BOOLEAN NOT NULL DEFAULT FALSE
+) ENGINE=InnoDB;
+INSERT INTO joker_channel(name) VALUES ('wechatLogin'),('recharge');
+CREATE TABLE joker_ops_audit (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  operator_name VARCHAR(64) NOT NULL,
+  action VARCHAR(40) NOT NULL,
+  subject VARCHAR(120) NOT NULL,
+  detail VARCHAR(500) NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE joker_phone_challenge (
+  uid BIGINT PRIMARY KEY,
+  code_hash VARCHAR(255) NOT NULL,
+  issued_at DATETIME NOT NULL,
+  failures TINYINT NOT NULL DEFAULT 0
+) ENGINE=InnoDB;
+CREATE TABLE joker_wechat_account (
+  app_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  open_id VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  uid BIGINT NULL UNIQUE,
+  PRIMARY KEY(app_id,open_id)
+) ENGINE=InnoDB;

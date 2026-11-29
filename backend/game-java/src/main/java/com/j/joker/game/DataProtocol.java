@@ -48,6 +48,12 @@ final class DataProtocol extends SimpleChannelInboundHandler<ByteBuf> {
             game.rounds.recover(game, redis);
             if (game.balances != null) game.balances.recover(game, redis);
             DataPacket response = switch (command) {
+                case 0x101e -> {
+                    if (game.balances == null) yield null;
+                    var result=game.balances.hallOperation(game,redis,input);
+                    game.balances.recover(game,redis);
+                    yield new DataPacket(0x201e).utf8Text(com.j.joker.game.niuniu.util.Json.write(result));
+                }
                 case 0x101d -> {
                     if (game.hundred == null) yield null;
                     var result = game.hundred.handle(redis, input);

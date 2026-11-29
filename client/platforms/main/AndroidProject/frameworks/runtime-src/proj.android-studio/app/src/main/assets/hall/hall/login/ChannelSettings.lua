@@ -1,0 +1,41 @@
+local M = {}
+
+function M.base()
+    local base = (HttpAddr or ""):gsub("/+$", "")
+    if base:match("^https://") then return base end
+    local authority = base:match("^http://([^/]+)")
+    if authority then
+        local host = authority:match("^([^:]+):%d+$") or authority
+        if host == "localhost" or host == "127.0.0.1" then return base end
+    end
+end
+
+function M.read(callback)
+    local base = M.base()
+    if not base then callback({}); return end
+    local xhr = cc.XMLHttpRequest:new()
+    xhr:open("GET", base .. "/public/channels")
+    xhr.timeout = 8
+    xhr:registerScriptHandler(function()
+        if xhr.readyState ~= 4 and xhr.status ~= 0 then return end
+        xhr:unregisterScriptHandler()
+        local ok, flags = pcall(json.decode, xhr.response)
+        callback(xhr.status == 200 and ok and type(flags) == "table" and flags or {})
+    end)
+    xhr:send()
+end
+
+function M.recharge(view, proceed)
+    if view.channelCheckPending then return end
+    view.channelCheckPending = true
+    local scene = SCENENOW["scene"]
+    M.read(function(flags)
+        view.channelCheckPending = false
+        if tolua.isnull(scene) or scene ~= SCENENOW["scene"] then return end
+        if flags.recharge == true then proceed() else
+            require("hall.tool.viewManager"):showTip({text = "充值暂未开放"})
+        end
+    end)
+end
+
+return M

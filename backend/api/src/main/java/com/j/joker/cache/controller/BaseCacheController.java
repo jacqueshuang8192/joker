@@ -24,6 +24,10 @@ import java.util.*;
 
 @Service
 public class BaseCacheController {
+    @org.springframework.beans.factory.annotation.Value("${JOKER_PURE_JAVA:false}")
+    private boolean pureWallet;
+    @Autowired private com.j.joker.wallet.RoomCardAccounts cardAccounts;
+
     
     @Autowired
     private BaseCacheLoader baseCacheLoader;
@@ -920,6 +924,7 @@ public class BaseCacheController {
     }
 
     public Integer queryPlayerRoomCard(Long userId) {
+        if (pureWallet) return cardAccounts.balance(userId);
         ICache cache = null;
         try {
             cache = CacheManager.getCache();
@@ -944,6 +949,7 @@ public class BaseCacheController {
     }
 
     public void updateRoomCard(Long userId,Integer cardCount) {
+        if (pureWallet) { cardAccounts.adjust(userId,cardCount); return; }
         ICache cache = null;
         try {
             cache = CacheManager.getCache();

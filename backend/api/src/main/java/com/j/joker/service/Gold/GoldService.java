@@ -484,7 +484,7 @@ public class GoldService {
             cache = CacheManager.getCache();
 
             //计算这个月的收益
-            String date = year+"-"+month;
+            String date = String.format(java.util.Locale.ROOT,"%04d-%02d",year,month);
             List<pickUpGoldVo> everyDay = goldMapper.getPlayerCommissionList(playerId,date);
             int count=0;
             for (pickUpGoldVo aa:everyDay) {
@@ -495,7 +495,7 @@ public class GoldService {
             SimpleDateFormat formatter = new SimpleDateFormat("yyyy-MM-dd");
             String dateString = formatter.format(currentTime);
             String substring = dateString.substring(5, 7);
-            if (substring.equals(month.toString())) {
+            if (date.equals(dateString.substring(0,7))) {
                 Integer countToday = goldMapper.selectOwerIncomeToday(playerId);
                 pickUpGoldVo vo = new pickUpGoldVo();
                 vo.setPlayerId(Integer.parseInt(playerId.toString()));

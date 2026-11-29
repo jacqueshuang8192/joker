@@ -22,6 +22,15 @@ FROM (
   UNION ALL SELECT 'joker_friend_seat'
   UNION ALL SELECT 'joker_table_charge'
   UNION ALL SELECT 'joker_player_cache_sync'
+  UNION ALL SELECT 'joker_channel'
+  UNION ALL SELECT 'joker_phone_challenge'
+  UNION ALL SELECT 'joker_wechat_account'
+  UNION ALL SELECT 'joker_ops_audit'
+  UNION ALL SELECT 'joker_ops_case'
+  UNION ALL SELECT 'joker_hall_receipt'
+  UNION ALL SELECT 'repository_access_record'
+  UNION ALL SELECT 'joker_award_pool'
+  UNION ALL SELECT 'joker_award_pool_entry'
   UNION ALL SELECT 't_username_credential'
   UNION ALL
   SELECT 'ims_msg' AS table_name

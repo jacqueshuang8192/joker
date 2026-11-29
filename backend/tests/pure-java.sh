@@ -7,6 +7,7 @@ project="pure-${GITHUB_RUN_ID:-local}-$$"
 export PANEL_NETWORK="$project-panel" IMAGE_PREFIX=${PREFIX:?} IMAGE_TAG=${TAG:?}
 export ADVERTISE_IP=127.0.0.1 MYSQL_USER=joker_ci MYSQL_DATABASE=joker_ci MONGO_USER=mongo_ci
 randpass() { python3 -c 'import secrets; print(secrets.token_hex(16))'; }
+export JOKER_OPS_ADMIN_PASSWORD=$(randpass) JOKER_OPS_SUPPORT_PASSWORD=$(randpass) JOKER_OPS_FINANCE_PASSWORD=$(randpass)
 export CI_DB_PASSWORD=$(randpass) CI_CACHE_PASSWORD=$(randpass) CI_MONGO_PASSWORD=$(randpass)
 export MYSQL_PASSWORD=$CI_DB_PASSWORD REDIS_PASSWORD=$CI_CACHE_PASSWORD MONGO_PASSWORD=$CI_MONGO_PASSWORD
 infra=(docker compose -p "$project-infra" -f "$repo/backend/tests/ci-services.yml")
@@ -24,7 +25,7 @@ cleanup() {
 }
 "${dc[@]}" config --quiet
 mkdir "$stage/tests"
-javac --release 23 -cp "$repo/backend/game-java/target/classes" -d "$stage/tests" "$repo/backend/game-java/tests/"{PureRoomsCheck,HallRoomCheck,DouniuCheck,VariantsWireCheck,LegacyFlowsCheck,FriendTableCheck,HundredTableCheck,GatewayCheck,UsernameRecoveryCheck}.java
+javac --release 23 -cp "$repo/backend/game-java/target/classes" -d "$stage/tests" "$repo/backend/game-java/tests/"{PureRoomsCheck,HallRoomCheck,DouniuCheck,VariantsWireCheck,LegacyFlowsCheck,FriendTableCheck,HundredTableCheck,GatewayCheck,OperationsCheck,HallOperationsCheck,UsernameRecoveryCheck}.java
 docker network create --internal "$PANEL_NETWORK" >/dev/null
 trap cleanup EXIT
 "${infra[@]}" up -d --wait --wait-timeout 180
@@ -34,9 +35,9 @@ dbquery() {
 }
 missing=$(dbquery < "$repo/tools/check-schema.sql")
 if [[ -n $missing ]]; then echo "Missing database objects: $missing" >&2; exit 1; fi
-[[ $(dbquery <<<"SELECT COUNT(*) FROM flyway_schema_history WHERE type='SQL' AND success=1") == 18 ]]
-[[ $(dbquery <<<"SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name <> 'flyway_schema_history'") == 180 ]]
-echo 'Verified 18 Flyway migrations and 180 application tables on a fresh database.'
+[[ $(dbquery <<<"SELECT COUNT(*) FROM flyway_schema_history WHERE type='SQL' AND success=1") == 21 ]]
+[[ $(dbquery <<<"SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name <> 'flyway_schema_history'") == 189 ]]
+echo 'Verified 21 Flyway migrations and 189 application tables on a fresh database.'
 panel_ip() { docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$1"; }
 api_ip=$(panel_ip "$("${dc[@]}" ps -q api)")
 gateway=$(docker run -d --platform linux/amd64 --network "$PANEL_NETWORK" --network-alias ci-gateway \
@@ -51,7 +52,12 @@ testjava() {
   "${dc[@]}" exec -T api java -Dloader.path=/tmp/room-classes -Dloader.main="$main" \
      -cp /srv/joker/joker-api.jar org.springframework.boot.loader.launch.PropertiesLauncher "$@"
 }
+"${dc[@]}" cp "$repo/backend/tests/local-channel-flows.sh" api:/tmp/run-channel-flows.sh
+testjava OperationsCheck
+"${dc[@]}" cp "$repo/backend/api/target/test-classes/." api:/tmp/room-classes/
+"${dc[@]}" exec -T api sh /tmp/run-channel-flows.sh
 testjava UsernameRecoveryCheck
+testjava HallOperationsCheck
 testjava HundredTableCheck --seed
 docker kill "$("${dc[@]}" ps -q data)" >/dev/null
 "${dc[@]}" up -d --wait --wait-timeout 120 data

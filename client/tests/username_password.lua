@@ -59,6 +59,7 @@ local function reply(data,err)
     xhr.response={returnCode=err and "1" or "0",data=data,error=err}
     xhr.callback()
 end
+package.loaded["hall.login.ChannelSettings"]=dofile(arg[1]:gsub("UsernameView.lua$","ChannelSettings.lua"))
 local module=dofile(assert(arg[1]))
 local layer
 local function find(n,fn)
@@ -146,7 +147,14 @@ assert(endpoint("login").requestRecoveryCode); reply({userId=8,token="legacy",re
 assert(scenes==2); acknowledge(); assert(scenes==3)
 open("账号登录")
 fill("请输入手机号或用户名","13900000000"); fill("请输入密码",old)
-assert(not shown("修改密码") and not shown("忘记密码"))
+tap("修改密码")
+fill("输入原登录密码",old); fill("设置 8 至 64 字节的新密码",new); fill("再次输入新密码",new)
+tap("保存新密码"); assert(request.url==HttpAddr.."/playerUser/phone/changePassword" and request.body.oldPassword==old); reply("已修改")
+tap("忘记密码"); tap("获取验证码")
+assert(request.url==HttpAddr.."/playerUser/phone/requestCode" and request.body.phone=="13900000000"); reply("请查收")
+fill("输入六位短信验证码","123456"); fill("设置 8 至 64 字节的新密码",old); fill("再次输入新密码",old)
+tap("重设密码"); assert(request.url==HttpAddr.."/playerUser/phone/resetPassword" and request.body.code=="123456"); reply("已修改")
+fill("请输入密码",old)
 tap("登录游戏"); assert(request.url==HttpAddr.."/userLogin" and request.body:match("phone=13900000000"))
 reply({userId=9,token="phone"}); assert(scenes==4 and USER_INFO.loginMethod=="phone")
 print("Verified username change, reset, code acknowledgement, legacy enrollment and phone login.")

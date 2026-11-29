@@ -45,7 +45,7 @@ function LoginLayer:onClickBtnLogin(sender, event)
     end
     if self.checkBox:isSelected() then
         if not self.isCanLogin then return end
-        cct.getDateForApp("wxLogin", {}, "V")
+        require("hall.login.UsernameView").wechat(self)
 
         self.isCanLogin = false
         bm.SchedulerPool:delayCall(

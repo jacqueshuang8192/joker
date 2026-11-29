@@ -185,7 +185,6 @@ function LoginRegView:onRegister()
         requestMsg = "用户手机注册",
         callBack = handler(self, self.registerResp)
     }
-    dump(register_data, "register_data")
     cct.createHttRq(register_data)
 end
 
@@ -197,7 +196,6 @@ function LoginRegView:registerResp(resp)
         return
     end
     local netData = json.decode(resp.netData)
-    dump(netData, "register_resp")
     if not netData then
         print("===== registerResp: json.decode failed =====")
         dump(resp.netData, "registerResp raw netData")
@@ -348,7 +346,6 @@ function LoginRegView:onLogin(sender)
         callBack = handler(self, self.loginResp)
     }
 
-    dump(login_data, "login_data")
     cct.createHttRq(login_data)
 end
 
