@@ -37,6 +37,7 @@ function GameSetting.jniUpdate()
 			end
 			
             print("callBack",param)
+            if PURE_JAVA_HALL and require("hall.login.ChannelSettings").paymentEvent(param) then return end
             if "reload" == param then
                 print("java call back success")
                 -- self:onEnter()   
@@ -456,6 +457,7 @@ function GameSetting:regBridgeHandler()
             print("ocpartemp2")
             print(param,"ocpartemp",param2)
 
+            if PURE_JAVA_HALL and require("hall.login.ChannelSettings").paymentEvent(param) then return end
             if "reload" == param then
                 print("object c call back success")
                 -- self:onEnter()   
@@ -1265,7 +1267,9 @@ function GameSetting:applyChangeUser()
 end
 
 function GameSetting:showGameAwardPool()
-
+    if PURE_JAVA_HALL and SCENENOW and SCENENOW.scene then
+        require("hall.FriendTable").openAwards(SCENENOW.scene)
+    end
 end
 --结束奖池比赛报名
 function GameSetting:endGameAwardPool()
@@ -1294,22 +1298,7 @@ end
 --gameid：游戏ID
 --uid：用户ID
 function GameSetting:PostApplyGameAwardPool()
-    local xhr = cc.XMLHttpRequest:new()
-    xhr.responseType = cc.XMLHTTPREQUEST_RESPONSE_STRING
-    local httpurl = HttpAddr .. "/game/applyGameAwardPool"
-    xhr:open("POST", httpurl)
-    -- xhr:open("POST", "http://192.168.100.118/hbiInterface/game/applyGameAwardPool")
-    local function onReadyStateChange()
-        if xhr.readyState == 4 and (xhr.status >= 0 and xhr.status < 207) then
-            print(xhr.response)
-        else
-            print("xhr.readyState is:", xhr.readyState, "xhr.status is: ",xhr.status)
-        end
-    end
-    xhr:registerScriptHandler(onReadyStateChange)
-    local strPost = "gameId=1&XYUid="..USER_INFO.uid.."&XYToken="..string.urlencode(token)
-    xhr:send(strPost)
-    -- Do not log session tokens.
+    self:showGameAwardPool()
 end
 
 --进入比赛

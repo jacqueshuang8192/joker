@@ -252,18 +252,21 @@ public class TPlayerGroupService {
         }
     }
 
+    private void requireTemplateOwner(int groupId, Integer playerId) {
+        var club = groupPlayerMapper.findById(groupId);
+        if (club == null || playerId == null || !playerId.equals(club.getOwerId()))
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "仅本联盟盟主可管理玩法");
+    }
+
     public void updateGameConfig(Integer groupId, Integer playerId, Integer configId, String name, String config) throws Exception {
         ICache cache = null;
         try {
             cache = CacheManager.getCache();
 
-            JSONObject group = JSONObject.parseObject(cache.hget(Constants.GROUP_PLAYER, groupId.toString()));
-            Integer owerId1 = group.getInteger("owerId");
-            if (!playerId.equals(owerId1)) {
-                throw new InfServerException(Constants.RETURN_CODE_FAIL,"您不是盟主,不允许修改玩法");
-            }
+            requireTemplateOwner(groupId, playerId);
 
-            gameconfigService.updateOne(configId, name, config, null );
+            if (gameconfigService.updateOne(groupId, configId, name, config) != 1)
+                throw new InfServerException(Constants.RETURN_CODE_FAIL, "本联盟玩法不存在");
 
             String hget = cache.hget("GroupGameConfig_" + groupId, configId + "");
             TGroupGameconfig gameconfig = gameconfigService.selectOne(configId);
@@ -290,14 +293,11 @@ public class TPlayerGroupService {
         try {
             cache = CacheManager.getCache();
 
-            JSONObject group = JSONObject.parseObject(cache.hget(Constants.GROUP_PLAYER, groupId.toString()));
-            Integer owerId1 = group.getInteger("owerId");
-            if (!playerId.equals(owerId1)) {
-                throw new InfServerException(Constants.RETURN_CODE_FAIL,"您不是盟主,不允许删除玩法");
-            }
+            requireTemplateOwner(groupId, playerId);
             TGroupGameconfig gameconfig = gameconfigService.selectOne(configId);
 
-            gameconfigService.delOne(configId);
+            if (gameconfigService.delOne(groupId, configId) != 1)
+                throw new InfServerException(Constants.RETURN_CODE_FAIL, "本联盟玩法不存在");
             cache.hdel("GroupGameConfig_" + groupId, configId + "");
             if (!StringUtil.isEmpty(gameconfig)) {
                 GameServerUtil.notice2HallAboutCluConfig(groupId, configId, gameconfig.getGameType(), "", Constants.Club_GameConfig_Del,"");
@@ -314,11 +314,7 @@ public class TPlayerGroupService {
         try {
             cache = CacheManager.getCache();
 
-            JSONObject group = JSONObject.parseObject(cache.hget(Constants.GROUP_PLAYER, groupId.toString()));
-            Integer owerId1 = group.getInteger("owerId");
-            if (!playerId.equals(owerId1)) {
-                throw new InfServerException(Constants.RETURN_CODE_FAIL,"您不是盟主,不允许添加玩法");
-            }
+            requireTemplateOwner(groupId, playerId);
             TGame g = baseCacheController.queryGameById(Long.parseLong(level + ""), cache);
 
             Integer configCount = gameconfigService.selectConfigCountByGameType(g.getGameType(),groupId);

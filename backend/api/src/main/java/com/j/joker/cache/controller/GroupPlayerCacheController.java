@@ -33,6 +33,8 @@ import java.util.Map;
  */
 @Service
 public class GroupPlayerCacheController {
+    @org.springframework.beans.factory.annotation.Value("${JOKER_PURE_JAVA:false}")
+    private boolean pureJava;
     private static Logger log = Logger.getLogger(GroupPlayerCacheController.class);
     private static final Log pointLog = LogFactory.getLog("point");
 
@@ -301,7 +303,8 @@ public class GroupPlayerCacheController {
             return -1;
         }
 
-        String shangjiId = cache.hget(Constants.Group_Uid_Shangji_Id + groupId,uid + "");
+        // 纯 Java 允许盟主实时调配上级，直接读取已经提交的成员关系。
+        String shangjiId = pureJava ? null : cache.hget(Constants.Group_Uid_Shangji_Id + groupId,uid + "");
         if (StringUtil.isEmpty(shangjiId)) {
             TPlayerGroup tpg = playerGroupMapper.selectByPlayerIdAndGroupId(uid,groupId);
             if (StringUtil.isEmpty(tpg)) {
@@ -310,7 +313,7 @@ public class GroupPlayerCacheController {
 
                 TPlayerGroup tpgUp = playerGroupMapper.selectByPlayerIdAndGroupId(tpg.getUpPlayerId(),groupId);
                 if (!StringUtil.isEmpty(tpgUp) && tpgUp.getPlayerType() == PlayerTypeEnum.PARTNER) {
-                    cache.hset(Constants.Group_Uid_Shangji_Id + groupId,uid + "",tpg.getUpPlayerId() + "");
+                    if (!pureJava) cache.hset(Constants.Group_Uid_Shangji_Id + groupId,uid + "",tpg.getUpPlayerId() + "");
                     return tpg.getUpPlayerId();
                 }
 

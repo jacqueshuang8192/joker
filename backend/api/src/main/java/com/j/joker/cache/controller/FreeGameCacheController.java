@@ -9,7 +9,7 @@ import com.j.joker.model.TFreeGameResult;
 import com.j.joker.model.TFreeGameRound;
 import com.j.joker.model.TFreeGameSingleresult;
 import com.j.joker.model.TFreeGameTotal;
-import org.apache.commons.lang.StringUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 

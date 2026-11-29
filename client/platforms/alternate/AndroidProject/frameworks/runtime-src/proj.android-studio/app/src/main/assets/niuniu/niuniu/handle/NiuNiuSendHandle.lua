@@ -296,21 +296,10 @@ end
 
 --用户发送准备
 function NiuNiuSendHandle:readyNow(readyState)
-
-    dump(val, "-----用户发送准备2001-----")
-    readyState = readyState or 1
-    
-    if GROUP_MODE == 2 then
-        local pack = bm.server:createPacketBuilder(PROTOCOL.CLI_READYNOW_ROOM)
-            :setParameter("readyState",readyState)
-            :build()
-        bm.server:send(pack)
-    else
-        local pack = bm.server:createPacketBuilder(PROTOCOL.CLI_READYNOW_ROOM)
-            :build()
-        bm.server:send(pack)
-    end
-
+    local pack = bm.server:createPacketBuilder(PROTOCOL.CLI_READYNOW_ROOM)
+        :setParameter("readyState", readyState or 1)
+        :build()
+    bm.server:send(pack)
 end
 
 --抢庄

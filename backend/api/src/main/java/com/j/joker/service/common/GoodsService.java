@@ -7,6 +7,8 @@ import com.j.joker.constants.Constants;
 import com.j.joker.mapper.*;
 import com.j.joker.model.*;
 import com.j.joker.utils.InfServerException;
+import com.mybatisflex.core.query.QueryWrapper;
+import static com.mybatisflex.core.query.QueryMethods.column;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
@@ -259,6 +261,7 @@ public class GoodsService {
 	public List<TExchangeHistory> queryExchangeHistory(Long userId) {
 		TExchangeHistory history = new TExchangeHistory();
 		history.setUserId(userId);
-		return historyMapper.select(history);
+		return historyMapper.selectListByQuery(QueryWrapper.create(history)
+                .orderBy(column(TExchangeHistory::getTime).desc(), column(TExchangeHistory::getId).desc()));
 	}
 }

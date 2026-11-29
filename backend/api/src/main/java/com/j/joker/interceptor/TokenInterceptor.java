@@ -12,11 +12,8 @@ import com.j.joker.vo.response.Response;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.HandlerInterceptor;
-import org.springframework.web.servlet.ModelAndView;
 
 import org.springframework.web.method.HandlerMethod;
-import com.j.joker.controller.common.HallReadController;
-import com.j.joker.rooms.interfaces.DouniuRoomPasswordController;
 
 @Service
 public class TokenInterceptor implements HandlerInterceptor{
@@ -33,19 +30,6 @@ public class TokenInterceptor implements HandlerInterceptor{
 	private LoginCacheController loginCacheController;
 
 	@Override
-	public void afterCompletion(HttpServletRequest arg0,
-			HttpServletResponse arg1, Object arg2, Exception arg3)
-			throws Exception {
-
-	}
-
-	@Override
-	public void postHandle(HttpServletRequest arg0, HttpServletResponse arg1,
-			Object arg2, ModelAndView arg3) throws Exception {
-
-	}
-
-	@Override
 	public boolean preHandle(HttpServletRequest req, HttpServletResponse res,
 			Object arg2) {
 
@@ -58,15 +42,8 @@ public class TokenInterceptor implements HandlerInterceptor{
 			cache = CacheManager.getCache();
             String uid = req.getParameter(XYUid);
             boolean requiresPlayerSession = arg2 instanceof HandlerMethod handler
-                    && ((handler.getMethod().getName().equals("authIdCard") && handler.getBeanType()==com.j.joker.controller.gold.GoldController.class)
-                    || HallReadController.class.isAssignableFrom(handler.getBeanType())
-                    || com.j.joker.controller.common.LegacyHallController.class.isAssignableFrom(handler.getBeanType())
-                    || com.j.joker.wallet.HallWalletController.class.isAssignableFrom(handler.getBeanType())
-                    || com.j.joker.wallet.ChipPurchaseController.class.isAssignableFrom(handler.getBeanType())
-                    || com.j.joker.wallet.DiamondGiftController.class.isAssignableFrom(handler.getBeanType())
-                    || com.j.joker.tables.interfaces.HundredTableController.class.isAssignableFrom(handler.getBeanType())
-                    || com.j.joker.tables.interfaces.FriendTableController.class.isAssignableFrom(handler.getBeanType())
-                    || DouniuRoomPasswordController.class.isAssignableFrom(handler.getBeanType()));
+                    && (handler.hasMethodAnnotation(PlayerSessionRequired.class)
+                        || handler.getBeanType().isAnnotationPresent(PlayerSessionRequired.class));
             if (!requiresPlayerSession && ("1".equals(cache.hget(SYSCONFIG, DEBUG))
                     || (uid != null && Boolean.TRUE.equals(cache.sismember(SYSCONFIGUSERS, uid))))) return true;
 

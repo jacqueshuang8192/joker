@@ -171,6 +171,7 @@ function Request:ctor()
         request:start()
 
     end
+    cct.createHttRq = require("hall.WalletRequests").wrap(cct.createHttRq)
     cct.createHttRqNew = function(parm)
 
         local url = parm.url;
@@ -716,6 +717,9 @@ end
 
 --用户登录
 function Request:userLogin(uid)
+    local attempt, loginToken = {}, token
+    self.bootstrapAttempt = attempt
+    JAVA_DOUNIU, PURE_JAVA_HALL, DOUNIU_ROOM_KEY = CONFIG_JAVA_DOUNIU == true, false, nil
     print("=== userLogin 开始 ===")
     print("uid: " .. tostring(USER_INFO["uid"]))
     cct.createHttRq({
@@ -728,11 +732,11 @@ function Request:userLogin(uid)
         requestMsg = "",
         callBack = function(data)
             print("=== 原始返回 ===")
-            local responseData = json.decode(data.netData)
+            if self.bootstrapAttempt ~= attempt or token ~= loginToken or USER_INFO.uid ~= uid then return end
             local responseData = json.decode(data.netData)
 
             --登录失败,弹出登录界面
-            if  responseData == nil then
+            if type(responseData) ~= "table" then
                 local data = {type = 1, title = "提示", content = "登录失败"}
                 require(CommonTips_filePath):showTips(data)
                 require(LoginScene_filePath):show()
@@ -741,7 +745,11 @@ function Request:userLogin(uid)
 
             if responseData["returnCode"] == "0" then
 
-                if  responseData["data"]["mtKey"] == nil then
+                local bootstrap = responseData.data
+                local pure = type(bootstrap) == "table" and bootstrap.pureJavaHall == true
+                local javaRoom = pure or CONFIG_JAVA_DOUNIU == true
+                if type(bootstrap) ~= "table" or bootstrap.mtKey == nil
+                    or (javaRoom and (type(bootstrap.douniuKey) ~= "string" or bootstrap.douniuKey == "")) then
                     local data = {type = 1, title = "提示", content = "登录验证失败"}
                     require(CommonTips_filePath):showTips(data)
                     require(LoginScene_filePath):show()
@@ -774,8 +782,8 @@ function Request:userLogin(uid)
                 end
 
                 --记录用户信息
-                DOUNIU_ROOM_KEY = responseData["data"]["douniuKey"]
-                PURE_JAVA_HALL = responseData["data"]["pureJavaHall"] == true
+                JAVA_DOUNIU, PURE_JAVA_HALL = javaRoom, pure
+                DOUNIU_ROOM_KEY = javaRoom and bootstrap.douniuKey or nil
                 USER_INFO["nick"] = data["nickName"]
                 USER_INFO["msgCount"] = data["msgCount"]
                 USER_INFO["sex"] = tonumber(data["sex"]) or 1

@@ -17,9 +17,11 @@ function Gift:showGiftScene(typ)
 
     local box_content = GiftSceneCsb:getChildByName("box_content")
     --赠送人id
-    local gift_p = box_content:getChildByName("gift_p"):setTextHorizontalAlignment(cc.TEXT_ALIGNMENT_CENTER)
+    local amountInput = box_content:getChildByName("gift_p")
+    amountInput:setTextHorizontalAlignment(cc.TEXT_ALIGNMENT_CENTER)
     --赠送房卡数
-    local gift_k = box_content:getChildByName("gift_k"):setTextHorizontalAlignment(cc.TEXT_ALIGNMENT_CENTER)
+    local recipientInput = box_content:getChildByName("gift_k")
+    recipientInput:setTextHorizontalAlignment(cc.TEXT_ALIGNMENT_CENTER)
 
     local txt_title = GiftSceneCsb:getChildByName("txt_title")
 
@@ -35,28 +37,20 @@ function Gift:showGiftScene(typ)
 
     local function explain()
 
-        local p = gift_p:getString()
-        local k = gift_k:getString()
-         
-        if  k == tostring(USER_INFO["uid"]) then
-            require(CommonTips_filePath):showTips("提示", "", 3, "无法赠送给自己！")
+        local amount = tonumber(amountInput:getString())
+        local recipient = tonumber(recipientInput:getString())
+        if not recipient or recipient <= 0 or recipient ~= math.floor(recipient) or recipient > 2147483647 then
+            require(CommonTips_filePath):showTips({type=3,content="请输入有效的受赠人 ID"})
             return
-        elseif  k == "" then
-            require(CommonTips_filePath):showTips("提示", "", 3, "受赠人ID不能为空！")
+        end
+        if recipient == tonumber(USER_INFO.uid) then
+            require(CommonTips_filePath):showTips({type=3,content="无法赠送给自己"})
             return
-        elseif  tonumber(k) == nil then
-            require(CommonTips_filePath):showTips("提示", "", 3, "受赠人ID只能为数字！")
-            return    
-        elseif  p  == "" then
-            require(CommonTips_filePath):showTips("提示", "", 3, "赠送数额不能为空！")
+        end
+        if not amount or amount <= 0 or amount ~= math.floor(amount) or amount > 2147483647 then
+            require(CommonTips_filePath):showTips({type=3,content="赠送数量必须是正整数"})
             return
-        elseif  tonumber(p) == nil or math.floor(tonumber(p)) < tonumber(p) then
-            require(CommonTips_filePath):showTips("提示", "", 3, "赠送数额只能为整！")
-            return  
-        -- elseif  tonumber(p) > USER_INFO["gold"] then
-        --     require(CommonTips_filePath):showTips("提示", "", 3, "赠送数额超出您拥有的" .. giftName .. "！")
-        --     return  
-        end   
+        end
 
         --赠送房卡接口
         local params = {}
@@ -64,15 +58,15 @@ function Gift:showGiftScene(typ)
 
         if typ == 1 then 
             params["userId"] = USER_INFO["uid"]
-            params["toUserId"] = k
-            params["roomCard"] = p
+            params["toUserId"] = recipient
+            params["roomCard"] = amount
             _url = HttpAddr .. "/fortune/giftRoomCard"
 
         else
             params["playerId1"] = USER_INFO["uid"]
-            params["playerId2"] = k
-            params["count"] = p 
-            params["sign"] = crypto.md5(USER_INFO["uid"] .. "&"..k.."*"..p.."-yigelajidemima", false)  
+            params["playerId2"] = recipient
+            params["count"] = amount
+            params["sign"] = crypto.md5(USER_INFO["uid"] .. "&"..recipient.."*"..amount.."-yigelajidemima", false)
             dump(params["sign"],"xadadwdcaw") 
             _url = HttpAddr .. "/playerXXX"
 
@@ -90,41 +84,15 @@ function Gift:showGiftScene(typ)
                     return
                 end
 
-                local returnCode=data_netData["returnCode"]
-                if data_netData ~= nil then
-                    dump(data_netData,"赠送金币返回信息")
-
-                    if returnCode == "0"  then --成功状态
-
-                        local sData = data_netData.data 
-                        local sid = sData["userId"]
-                        local isd = tostring(sid)
-                        if p == isd then
-                            reuslt1 = "赠送自己无效"
-                        else
-                            reuslt1 = data_netData["data"] --sData["0"]
-
-                            local msg = {}
-                            msg["type"] = "roomCard"
-                            msg["handle"] = "refresh"
-                            --通知对方玩家更新房卡数量
-                            require(HallServer_filePath):SendHallMsg(tonumber(p), json.encode(msg))
-                        end
-
-                        require("hall.gameScene"):queryRoomCardCount()
-                        require(CommonTips_filePath):showTips("提示", "", 3, "赠送成功")  
-
-                        self:removeScene()      
-
-                    elseif returnCode == "1" then 
-                         reuslt1 = data_netData["error"]
-                         require(CommonTips_filePath):showTips("提示", "", 3, "赠送失败")  
-                    elseif returnCode == "2" then
-                         reuslt1 = data_netData["data"]  
-                         require(CommonTips_filePath):showTips("提示", "", 3, "赠送失败")   
-                    end
-                
-                 end   
+                if data_netData and tonumber(data_netData.returnCode) == 0 then
+                    local msg = {type="roomCard",handle="refresh"}
+                    require(HallServer_filePath):SendHallMsg(recipient, json.encode(msg))
+                    require("hall.gameScene"):queryRoomCardCount()
+                    require(CommonTips_filePath):showTips({type=3,content="赠送成功"})
+                    self:removeScene()
+                else
+                    require(CommonTips_filePath):showTips({type=3,content=data_netData and data_netData.error or "赠送失败"})
+                end
             end})
     end
 

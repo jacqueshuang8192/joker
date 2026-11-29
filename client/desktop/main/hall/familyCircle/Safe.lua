@@ -254,6 +254,8 @@ function Safe:setData(data)
             item.Text_19_1:setString("存储积分：")
         elseif data.type == 2 then
             item.Text_19_1:setString("提取百人场池：")
+        elseif data.type == 3 then
+            item.Text_19_1:setString("盟主清除积分：")
         end
         item.score:setString(point)
         item.time:setString(time_str)
@@ -286,6 +288,8 @@ function Safe:setData_1(data)
             item.Text_19_1:setString("存储积分：")
         elseif data.type == 2 then
             item.Text_19_1:setString("提取百人场池：")
+        elseif data.type == 3 then
+            item.Text_19_1:setString("盟主清除积分：")
         end
         item.score:setString(point)
     end
@@ -311,6 +315,8 @@ function Safe:setData_2(data)
             item.Text_19_1:setString("存储积分：")
         elseif data.type == 2 then
             item.Text_19_1:setString("提取百人场池：")
+        elseif data.type == 3 then
+            item.Text_19_1:setString("盟主清除积分：")
         end
         item.score:setString(point)
     end

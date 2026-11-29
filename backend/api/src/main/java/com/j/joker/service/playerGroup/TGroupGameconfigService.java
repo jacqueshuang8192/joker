@@ -31,36 +31,25 @@ public class TGroupGameconfigService {
         return gameConfig;
     }
 
-    public Integer delOne(Integer configId ) {
-
-        int i = gameconfigMapper.removeById(configId);
-
-        return i;
-
+    private QueryWrapper clubTemplate(int groupId, int configId) {
+        return QueryWrapper.create()
+                .where(column(TGroupGameconfig::getGroupId).eq(groupId))
+                .and(column(TGroupGameconfig::getId).eq(configId));
     }
 
-    public Integer updateOne(Integer configId, String name , String config,Integer status) {
+    public int delOne(int groupId, int configId) {
+        return gameconfigMapper.deleteByQuery(clubTemplate(groupId, configId));
+    }
 
-        if (!StringUtil.isEmpty(configId)) {
-
-            TGroupGameconfig gameConfig = new TGroupGameconfig();
-            gameConfig.setId(configId);
-            if (!StringUtil.isEmpty(name) ) {
-                gameConfig.setName(name);
-            }
-            if (!StringUtil.isEmpty(config) ) {
-                gameConfig.setConfig(config);
-            }
-            if (!StringUtil.isEmpty(status) ) {
-                gameConfig.setStatus(status);
-            }
-
-            return gameconfigMapper.updateSelective(gameConfig);
-
+    public int updateOne(int groupId, int configId, String name, String config) {
+        var query = clubTemplate(groupId, configId);
+        if (StringUtil.isEmpty(name) && StringUtil.isEmpty(config)) {
+            return Math.toIntExact(gameconfigMapper.selectCountByQuery(query));
         }
-
-        return 0;
-
+        var changes = new TGroupGameconfig();
+        changes.setName(name);
+        changes.setConfig(config);
+        return gameconfigMapper.updateSelectiveByQuery(changes, query);
     }
 
     public List<TGroupGameconfig> selectAll(Integer groupId,Integer level,Integer gameType ) {

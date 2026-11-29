@@ -246,17 +246,17 @@ end
 function missionScene:authIdCard(uid, name, idCardNo, phone)
 
     if name == nil or name == "" then
-        require(CommonTips_filePath):showTips("提示", "", 3, "请输入真实姓名")
+        require(CommonTips_filePath):showTips({type=3,title="提示",content="请输入真实姓名"})
         return
     end
 
     if idCardNo == nil or idCardNo == "" then
-        require(CommonTips_filePath):showTips("提示", "", 3, "请输入身份证号")
+        require(CommonTips_filePath):showTips({type=3,title="提示",content="请输入身份证号"})
         return
     end
 
     if phone == nil or phone == "" then
-        require(CommonTips_filePath):showTips("提示", "", 3, "请输入手机号码")
+        require(CommonTips_filePath):showTips({type=3,title="提示",content="请输入手机号码"})
         return
     end
     
@@ -284,15 +284,12 @@ function missionScene:authIdCard(uid, name, idCardNo, phone)
 
                 local returnCode = responseData.returnCode
                 if returnCode == "0" then
-                    require(CommonTips_filePath):showTips("提示", "", 3, "身份资料已登记")
-
+                    require(CommonTips_filePath):showTips({type=3,title="提示",content="身份资料已登记"})
                 else
                     if responseData.error ~= nil then
-                        require(CommonTips_filePath):showTips("提示", "", 3, responseData.error)
-
+                        require(CommonTips_filePath):showTips({type=3,title="提示",content=responseData.error})
                     else
-                        require(CommonTips_filePath):showTips("提示", "", 3, "未知错误，实名认证失败")
-
+                        require(CommonTips_filePath):showTips({type=3,title="提示",content="未知错误，实名认证失败"})
                     end
 
                 end
@@ -450,7 +447,7 @@ function missionScene:receiveRegisterBonus(prams)
                 date={
                     userId = USER_INFO["uid"]
                 },
-                type_= "GET",
+                type_= "POST",
                 callBack = function(data)
                     local data_netData = json.decode(data["netData"])
                     dump(data_netData,"data_netData")
@@ -460,14 +457,18 @@ function missionScene:receiveRegisterBonus(prams)
                         end
 
 
-                        --require(CommonTips_filePath):showTips("提示", "", 3, "！")
-                        require("hall.GameTips"):showTips("提示", "", 3, data_netData.data)
+                        --require(CommonTips_filePath):showTips({type=3,title="提示",content="！"})
+                        local reward = data_netData.data
+                        local message = type(reward) == "table" and reward.msg or reward
+                        require("hall.GameTips"):showTips("提示", "", 3, message or "领取成功")
                         USER_INFO["hasReceiveRegisterBonus"] = 1
 
                         if  tolua.isnull(s) == false then
                             s:removeFromParent()
                         end
 
+                    else
+                        require(CommonTips_filePath):showTips({type=3,title="提示",content=data_netData.error or "领取失败，请重试"})
                     end
 
                 end})
@@ -567,7 +568,10 @@ function missionScene:initTaskTable(data)
         local _itemW = self:loadChildrenWidget(itemLayout)
         local taskNow = v["taskNow"]
         local taskTerm = v["taskTerm"]
-        local gift = json.decode(v["gift"]) or {}
+        local value = v["gift"]
+        local gift = type(value) == "string" and json.decode(value) or value
+        if type(gift) == "number" then gift = {gold=gift} end
+        if type(gift) ~= "table" then gift = {} end
 
         local tiliRichText = ccui.RichText:create()
 
@@ -583,11 +587,11 @@ function missionScene:initTaskTable(data)
         _itemW["comming_ly"]:setVisible(false)
 
         --local _,bonusTxtPos = 
-        dump(v["taskDescribe"]:find("奖励"),"奖励文本的位置")
+        dump((v["taskDescribe"] or ""):find("奖励"),"奖励文本的位置")
 
-        local bonusTxtPos = v["taskDescribe"]:find("奖励")
+        local bonusTxtPos = (v["taskDescribe"] or ""):find("奖励")
 
-        local taskDescribe = v["taskDescribe"]
+        local taskDescribe = v["taskDescribe"] or v["taskName"] or ""
         local bonusDescribe = ""
 
         if  bonusTxtPos then
@@ -716,8 +720,7 @@ function missionScene:initTaskTable(data)
 
                                     SCENENOW["scene"]:addChild(officialAccountQRcodeImg)
 
-                                    require(CommonTips_filePath):showTips("提示", "", 3,"您已获得代理资格！请用另一台手机扫描二维码注册成为代理（也可截图保存，长按截图进行识别）")
-
+                                    require(CommonTips_filePath):showTips({type=3,title="提示",content="您已获得代理资格！请用另一台手机扫描二维码注册成为代理（也可截图保存，长按截图进行识别）"})
                                 elseif  data_netData.data  and data_netData.data ~= "" then
 
                                     local msg = data_netData.data
@@ -726,10 +729,9 @@ function missionScene:initTaskTable(data)
                                         msg = data_netData.data.msg
                                     end
 
-                                    require(CommonTips_filePath):showTips("消息", "", 3,msg)
-
+                                    require(CommonTips_filePath):showTips({type=3,title="消息",content=msg})
                                 else
-                                    require(CommonTips_filePath):showTips("消息", "", 3,"成功领取奖励")
+                                    require(CommonTips_filePath):showTips({type=3,title="消息",content="成功领取奖励"})
                                 end
 
                                 require(GameScene_filePath):queryRoomCardCount()
@@ -743,7 +745,7 @@ function missionScene:initTaskTable(data)
 
                                 local msg = data_netData.data
                                 if type(msg) == "string" then
-                                    require(CommonTips_filePath):showTips("消息", "", 3,msg)
+                                    require(CommonTips_filePath):showTips({type=3,title="消息",content=msg})
                                 end
                                 
                             end   

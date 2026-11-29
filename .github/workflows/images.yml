@@ -27,6 +27,28 @@ jobs:
             /client/**/ItremGame.lua
             /client/**/FriendTable.lua
             /client/**/ChipPurchase.lua
+            /client/**/config.lua
+            /client/**/PacketBuilder.lua
+            /client/**/NiuNiuProtocol.lua
+            /client/**/NiuNiuSendHandle.lua
+            /client/**/WalletRequests.lua
+            /client/**/data/AppMessage.lua
+            /client/**/data/Config.lua
+            /client/**/scene/getmoney/*.lua
+            /client/**/scene/gift/*.lua
+            /client/**/scene/market/*.lua
+            /client/**/scene/mission/*.lua
+            /client/**/scene/recommend/*.lua
+            /client/**/scene/safebox/*.lua
+            /client/**/scene/res/singlered/getmoney/*.csb
+            /client/**/scene/res/singlered/gift/*.csb
+            /client/**/scene/res/singlered/hall/agent_ad.csb
+            /client/**/scene/res/singlered/market/*.csb
+            /client/**/scene/res/singlered/mission/*.csb
+            /client/**/scene/res/singlered/recommend/*.csb
+            /client/**/scene/res/singlered/safebox/*.csb
+            /client/**/HallServices.lua
+            /client/**/HallMainLayer.lua
             /client/**/HundredTable.lua
             /client/**/HALL_PROTOCOL.lua
             /client/**/network/PacketParser.lua
@@ -39,8 +61,9 @@ jobs:
       - name: Check packaged Cocos hall, room, gift and invitation flows
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y lua5.4
-          python3 client/tests/check_douniu_client.py
+          sudo apt-get install -y lua5.1 lua5.4
+          LUA=lua5.4 python3 client/tests/check_douniu_client.py
+          HALL_LUA=lua5.1 python3 client/tests/check_hall_pages.py
   pure-java:
     name: Verify and publish pure Java images
     needs: client-protocol
@@ -57,6 +80,7 @@ jobs:
             backend/api
             backend/game-java
             backend/table-rules
+            client/desktop/main/hall/familyCircle
             backend/tests
             config
             deploy/1panel
@@ -69,6 +93,7 @@ jobs:
       - name: Verify the pure Java 1Panel stack and room recovery
         run: |
           bash backend/game-java/tests/domain.sh
+          bash backend/tests/flyway-upgrade.sh
           bash backend/tests/pure-java.sh
       - name: Log in to GitHub Container Registry
         if: github.event_name != 'pull_request'

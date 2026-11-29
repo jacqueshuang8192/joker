@@ -3,6 +3,8 @@ package com.j.joker.operations;
 import static org.springframework.http.HttpStatus.*;
 import com.j.joker.cache.CacheManager;
 import jakarta.servlet.http.HttpServletRequest;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.j.joker.service.player.RegistrationAssets;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.*;
@@ -19,10 +21,18 @@ public class OperationsRecords {
     private final OperationsController access;
     private final JdbcTemplate db;
     private final TransactionTemplate tx;
-    OperationsRecords(OperationsController access, Channels channels, @Qualifier("transactionManager") PlatformTransactionManager manager) {
+    private final RegistrationAssets assets;
+
+    OperationsRecords(OperationsController access, Channels channels, RegistrationAssets assets, @Qualifier("transactionManager") PlatformTransactionManager manager) {
+        this.assets = assets;
         this.access = access;
         this.db = channels.db;
         this.tx = new TransactionTemplate(manager);
+    }
+
+    @ModelAttribute
+    void noCache(jakarta.servlet.http.HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
     }
 
     record Catalog(String table, String id, List<String> fields) {
@@ -126,15 +136,63 @@ public class OperationsRecords {
         }
     }
 
-    public record Ticket(Long uid, Long room, String category, String description) {}
+    @GetMapping("/registration-assets")
+    public RegistrationAssets.Values registrationAssets(HttpServletRequest req) {
+        access.operator(req);
+        return assets.current();
+    }
+
+    private static int initialValue(JsonNode values, String field) {
+        JsonNode entry = values.path(field);
+        require(entry.isIntegralNumber() && entry.canConvertToInt() && entry.intValue() >= 0);
+        return entry.intValue();
+    }
+
+    @PostMapping(value="/registration-assets", headers="X-Joker-Ops=1", consumes="application/json")
+    public RegistrationAssets.Values changeAssets(HttpServletRequest req, @RequestBody JsonNode input) {
+        // 只有管理员能调整新账号初值，写配置和审计共用事务，已有玩家的资产不会被更新。
+        String who = access.operator(req);
+        require(input.isObject() && input.size() == 6);
+        var values = new RegistrationAssets.Values(initialValue(input,"roomCards"), initialValue(input,"coins"),
+                initialValue(input,"accountPoints"), initialValue(input,"claimableIncome"),
+                initialValue(input,"totalIncome"), initialValue(input,"referralCards"));
+        tx.executeWithoutResult(status -> {
+            assets.save(values);
+            access.audit(who, "注册初始资产", "新账号", values.toString());
+        });
+        return values;
+    }
+
+    @GetMapping("/room-owner-rebate")
+    public Map<String,Integer> ownerRebate(HttpServletRequest request) {
+        access.operator(request);
+        return Map.of("ratePercent",db.queryForObject(
+                "SELECT rate_percent FROM joker_room_owner_rebate_policy WHERE id=1",Integer.class));
+    }
+
+    @PostMapping(value="/room-owner-rebate",headers="X-Joker-Ops=1",consumes="application/json")
+    public void setOwnerRebate(HttpServletRequest request,@RequestBody JsonNode body) {
+        String who=access.operator(request);
+        var rate=body.path("ratePercent");
+        require(rate.isIntegralNumber() && rate.canConvertToInt() && rate.intValue()>=0 && rate.intValue()<=100);
+        tx.executeWithoutResult(s -> {
+            db.update("UPDATE joker_room_owner_rebate_policy SET rate_percent=? WHERE id=1",rate.intValue());
+            access.audit(who,"设置房主返利","筹码兑换手续费",rate.intValue()+"%");
+        });
+    }
+
+    public record Ticket(Long uid, String room, String roomKind, String category, String description) {}
     public record Resolution(String resolution) {}
     @PostMapping(value="/cases",headers="X-Joker-Ops=1",consumes="application/json")
     public void open(HttpServletRequest req,@RequestBody Ticket ticket) {
         String who=access.operator(req,"support");
         require(ticket.uid()!=null && ticket.uid()>0 && ticket.category()!=null && Set.of("账号申诉","结算争议","充值问题").contains(ticket.category()));
         require(ticket.description()!=null && !ticket.description().isBlank() && ticket.description().length()<=500);
+        String kind = ticket.roomKind() == null ? "friend" : ticket.roomKind();
+        require(ticket.room() == null || OperationsRooms.validReference(kind, ticket.room()));
         tx.executeWithoutResult(s -> {
-            db.update("INSERT INTO joker_ops_case(uid,room_code,category,description,opened_by) VALUES(?,?,?,?,?)",ticket.uid(),ticket.room(),ticket.category(),ticket.description(),who);
+            db.update("INSERT INTO joker_ops_case(uid,room_code,room_kind,category,description,opened_by) VALUES(?,?,?,?,?,?)",
+                    ticket.uid(),ticket.room(),ticket.room() == null ? "friend" : kind,ticket.category(),ticket.description(),who);
             access.audit(who,"登记工单",ticket.uid().toString(),ticket.category());
         });
     }

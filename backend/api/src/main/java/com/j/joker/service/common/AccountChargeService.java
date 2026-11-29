@@ -5,8 +5,8 @@ import java.util.List;
 import java.util.Map;
 import com.j.joker.mapper.*;
 import com.j.joker.model.*;
-import org.apache.commons.collections.CollectionUtils;
-import org.apache.commons.lang.StringUtils;
+import org.springframework.util.CollectionUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import com.alibaba.fastjson.JSONObject;
@@ -66,7 +66,7 @@ public class AccountChargeService extends BaseService<TAccountCharge> {
 			ac.setChargeOrder(chargeOrderId);
 			TAccountCharge accountCharge = null;
 			List<TAccountCharge> accountCharges = accountChargeMapper.select(ac);
-			if (CollectionUtils.isNotEmpty(accountCharges)) {
+			if (!CollectionUtils.isEmpty(accountCharges)) {
 				accountCharge = accountCharges.get(0);
 			}
 			if (accountCharge != null) {

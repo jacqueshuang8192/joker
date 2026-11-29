@@ -475,9 +475,11 @@ function FamilyPartner:SELECT_MY_SON_CONFIG_DIST(event)
 	local netData = event.netData
     local param = event.param
     local returnCode = netData.returnCode
+    if returnCode ~= 0 then
+        viewMgr:showTip({text = netData.error or "读取分成失败"})
+        return
+    end
     local data = netData.data or {}
-    local error = netData.error
-	dump("------几次")
 	local PointSetView = require("hall.familyCircle.PointSetView")
 	local newData = {}
 	for k,v in pairs(data) do

@@ -210,7 +210,11 @@ function RecordLayer:initCellInfo(ly, data, index)
         item.level = data.level
         local content = json.decode(data["content"])
         item.gameTypeStr:setString(content.gameName)
-        item.roomIdStr:setString("战绩码："..content.roomNum)
+        local roomCode = "战绩码："..content.roomNum
+        if PURE_JAVA_HALL and tonumber(data.level)==302 and data.activityId and require("hall.ChipPurchase").showActivityIds() then
+            roomCode = roomCode.."\n活动号："..data.activityId
+        end
+        item.roomIdStr:setString(roomCode)
         item.roomIdStr:show()
         item.state_0:show()
         for k, userInfo in ipairs(content.userinfos) do

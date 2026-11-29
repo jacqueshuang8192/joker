@@ -29,7 +29,7 @@ DATA_GOLD_RUNTIME=game-java
 DOUNIU_RUNTIME=game-java
 ```
 
-1. 在 1Panel 确认 `api` 已完成 Flyway V18，`hall-4700` 和 `douniu` 均显示 healthy。
+1. 在 1Panel 确认与本次镜像配套的 `api` 已完成 Flyway V25，`hall-4700` 和 `douniu` 均显示 healthy。
 2. 检查配置卷的 `runtime/hall-server.xml`。302 场次应同时有 `gameID="1"` 和 `gameID="0"` 两个 Node，均指向同一个 alloc。面板粘贴模式的 prepare 在 `PANEL_INI` 完全相同时会沿用卷内文件。旧卷若只有 1，备份该文件，复制现有 302 的 Node 并把副本的 gameID 改为 0，保存后重建 `hall-4700`。全新卷会直接使用新版模板。[大厅配置模板](../../config/hall-server.xml.in)
 3. 在本次源码实际打包的 `config.lua` 中设置 `JAVA_DOUNIU = true`，重新导出桌面资源或重打移动包，并重新登录。新版客户端将大厅消息发往路由 0，与 alloc 回包一致。使用两个账号创建、加入同一个邀请码房间，依次核对准备、结算和战绩。密码房可在 302 开房页勾选“设置六位密码”，再用第二个账号核验输错重试、入座和重连。
 4. 切回原生前先结束活动桌。将 `DOUNIU_RUNTIME` 恢复为 `native`，客户端使用 `JAVA_DOUNIU = false` 的资源重新登录。data 与 gold 的切换见上方步骤。

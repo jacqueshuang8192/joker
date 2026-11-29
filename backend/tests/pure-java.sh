@@ -25,7 +25,7 @@ cleanup() {
 }
 "${dc[@]}" config --quiet
 mkdir "$stage/tests"
-javac --release 23 -cp "$repo/backend/game-java/target/classes" -d "$stage/tests" "$repo/backend/game-java/tests/"{PureRoomsCheck,HallRoomCheck,DouniuCheck,VariantsWireCheck,LegacyFlowsCheck,FriendTableCheck,HundredTableCheck,GatewayCheck,OperationsCheck,HallOperationsCheck,UsernameRecoveryCheck}.java
+javac --release 23 -cp "$repo/backend/game-java/target/classes" -d "$stage/tests" "$repo/backend/game-java/tests/"{PureRoomsCheck,HallRoomCheck,DouniuCheck,VariantsWireCheck,LegacyFlowsCheck,FriendTableCheck,HundredTableCheck,GatewayCheck,OperationsCheck,ClubManagementCheck,HallOperationsCheck,UsernameRecoveryCheck}.java
 docker network create --internal "$PANEL_NETWORK" >/dev/null
 trap cleanup EXIT
 "${infra[@]}" up -d --wait --wait-timeout 180
@@ -35,9 +35,9 @@ dbquery() {
 }
 missing=$(dbquery < "$repo/tools/check-schema.sql")
 if [[ -n $missing ]]; then echo "Missing database objects: $missing" >&2; exit 1; fi
-[[ $(dbquery <<<"SELECT COUNT(*) FROM flyway_schema_history WHERE type='SQL' AND success=1") == 21 ]]
-[[ $(dbquery <<<"SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name <> 'flyway_schema_history'") == 189 ]]
-echo 'Verified 21 Flyway migrations and 189 application tables on a fresh database.'
+[[ $(dbquery <<<"SELECT COUNT(*) FROM flyway_schema_history WHERE type='SQL' AND success=1") == 25 ]]
+[[ $(dbquery <<<"SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name <> 'flyway_schema_history'") == 194 ]]
+echo 'Verified 25 Flyway migrations and 194 application tables on a fresh database.'
 panel_ip() { docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$1"; }
 api_ip=$(panel_ip "$("${dc[@]}" ps -q api)")
 gateway=$(docker run -d --platform linux/amd64 --network "$PANEL_NETWORK" --network-alias ci-gateway \
@@ -57,6 +57,13 @@ testjava OperationsCheck
 "${dc[@]}" cp "$repo/backend/api/target/test-classes/." api:/tmp/room-classes/
 "${dc[@]}" exec -T api sh /tmp/run-channel-flows.sh
 testjava UsernameRecoveryCheck
+# 只在隔离的回归 Redis 中生成短期会话，用线上实际注册的路由检查客户端契约。
+expires=$(( ($(date +%s) + 180) * 1000 ))
+"${infra[@]}" exec -T redis redis-cli HSET TOKEN_ci-docs token ci-docs timestamp "$expires" >/dev/null
+"${infra[@]}" exec -T redis redis-cli EXPIRE TOKEN_ci-docs 180 >/dev/null
+"${dc[@]}" exec -T api wget -qO- 'http://127.0.0.1:8080/hbiInterface/api-docs?XYUid=ci-docs&XYToken=ci-docs' |
+  python3 "$repo/backend/tests/check-hall-contracts.py"
+testjava ClubManagementCheck
 testjava HallOperationsCheck
 testjava HundredTableCheck --seed
 docker kill "$("${dc[@]}" ps -q data)" >/dev/null

@@ -67,10 +67,14 @@ CLIENT[P.CLI_QUIT_ROOM] = {
 }
 
 P.CLI_SIT_DOWN = 0x1031 --坐下
-CLIENT[P.CLI_SIT_DOWN] = {
-    ver = 1,
-    fmt = JAVA_DOUNIU and {{name = 'seat_id', type = T.INT}} or nil --座位id
-}
+-- 大厅登录可在同一进程切换房间协议；已加载的命令在组包时读取当前模式。
+local function javaIntCommand(name)
+    local format = {{name = name, type = T.INT}}
+    return setmetatable({ver = 1}, {__index = function(_, key)
+        if key == "fmt" and JAVA_DOUNIU then return format end
+    end})
+end
+CLIENT[P.CLI_SIT_DOWN] = javaIntCommand("seat_id")
 
 P.CLI_STAND_UP = 0x1032 --站起
 CLIENT[P.CLI_STAND_UP] = {
@@ -97,10 +101,7 @@ if GROUP_MODE == 2 then
     }
 
     P.CLI_READYNOW_ROOM = 0x2001 --用户发送准备
-    CLIENT[P.CLI_READYNOW_ROOM] = {
-        ver = 1,
-        fmt = JAVA_DOUNIU and {{name = 'readyState', type = T.INT}} or nil -- 0是取消准备，1是准备
-    }
+    CLIENT[P.CLI_READYNOW_ROOM] = javaIntCommand("readyState")
 
     P.CLI_LOGIN_ROOM = 0x1001 --登录房间
     CLIENT[P.CLI_LOGIN_ROOM] = {
@@ -150,9 +151,7 @@ else
     }
 
     P.CLI_READYNOW_ROOM = 0x2001 --用户发送准备
-    CLIENT[P.CLI_READYNOW_ROOM] = {
-        ver = 1
-    }
+    CLIENT[P.CLI_READYNOW_ROOM] = javaIntCommand("readyState")
 
     P.CLI_LOGIN_ROOM = 0x1001 --登录房间
     CLIENT[P.CLI_LOGIN_ROOM] = {

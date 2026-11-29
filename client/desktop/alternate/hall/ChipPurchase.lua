@@ -1,5 +1,11 @@
 -- 订单在发送前落盘。未收到明确回执时，重新进入大厅仍可确认同一笔。
 local M={}
+local positiveQuote
+
+function M.showActivityIds()
+    return positiveQuote and USER_INFO and positiveQuote.uid==USER_INFO.uid and positiveQuote.token==token
+end
+
 function M.open(parent,ui)
     if not parent or parent:getChildByName("chipPurchase") then return end
     local size=cc.Director:getInstance():getOpenGLView():getDesignResolutionSize()
@@ -8,65 +14,183 @@ function M.open(parent,ui)
     local scale=math.min(size.width/960,size.height/540)
     local panel=ui.box(root,960,540,(size.width-960*scale)/2,(size.height-540*scale)/2,ui.felt)
     panel:setScale(scale)
+    local uid,loginToken=USER_INFO.uid,token
     local store=cc.UserDefault:getInstance()
-    local key="chipPurchase."..tostring(USER_INFO.uid)
+    local key="chipPurchase."..tostring(uid)
     local saved=store:getStringForKey(key,"")
     local order=saved~="" and json.decode(saved) or nil
     local alive,busy=true,false
     local amount,notice=nil,""
+    local offer,room,draft,quoting,choosing=nil,nil,"",false,false
+    local recent={}
+    local quoteId, purchaseAttempt=0,0
     local render
+    local function current()
+        return alive and uid==USER_INFO.uid and loginToken==token
+    end
+    local function quote(activity)
+        quoteId=quoteId+1
+        local id=quoteId
+        local data={chips=amount,rebateActivityId=activity}
+        quoting=activity~=nil
+        local function valid() return current() and quoteId==id and not order end
+        local function failed(message)
+            if not valid() then return end
+            quoting=false
+            if activity then notice=message or "暂时无法核对房主收益，请重试"; render() end
+        end
+        cct.createHttRq({url=HttpAddr.."/wallet/chipRebateQuote",date=data,type_="POST",isshowfailTip=false,
+            onFailure=function() failed() end,callBack=function(reply)
+                if not valid() then return end
+                local ok,body=pcall(json.decode,reply.netData)
+                if not ok or type(body)~="table" or tonumber(body.returnCode)~=0 or type(body.data)~="table" then
+                    failed(ok and type(body)=="table" and body.error)
+                    return
+                end
+                local info=body.data
+                quoting=false
+                local rate,fee=tonumber(info.ratePercent),tonumber(info.feeGold)
+                local rebate=tonumber(info.rebateGold)
+                if info.enabled~=true or rate==0 then
+                    positiveQuote=nil
+                    offer,room,choosing=nil,nil,false
+                    if activity then notice="房主收益已关闭，请重新核对普通兑换" end
+                elseif rate and fee then
+                    positiveQuote={uid=uid,token=loginToken}
+                    -- 基础报价的 rebateGold 固定为零。按整金币取整后有收益才提供活动选择。
+                    if math.floor(fee*rate/100)<1 or (activity and rebate and rebate<1) then
+                        offer,room,choosing=nil,nil,false
+                        if activity then notice="本笔房主收益为 0 金币，请重新核对普通兑换" end
+                        render()
+                        return
+                    end
+                    offer=info
+                    if not activity then recent=type(info.recentRooms)=="table" and info.recentRooms or {} end
+                    if activity then
+                        if tonumber(info.rebateActivityId)~=tonumber(activity) or not tonumber(info.rebateOwnerId) or not rebate then
+                            failed("房主收益回执不完整，请重试")
+                            return
+                        end
+                        room={rebateActivityId=activity,rebateOwnerId=info.rebateOwnerId,expectedRebateGold=info.rebateGold,
+                            ownerName=info.ownerName,ratePercent=info.ratePercent,feeGold=info.feeGold}
+                        choosing=false
+                        notice=""
+                    end
+                end
+                render()
+            end})
+    end
     local function confirm()
-        if busy then return end
+        if busy or not current() or (not order and (not amount or choosing)) then return end
+        quoteId=quoteId+1
         if not order then
             local seq=store:getIntegerForKey(key..".seq",0)+1
             store:setIntegerForKey(key..".seq",seq)
             local entropy={tostring(token),tostring(os.time()),tostring(os.clock()),tostring(math.random()),tostring(seq)}
             order={chips=amount,requestId=crypto.md5(table.concat(entropy,":"),false)}
+            if room then for k,v in pairs(room) do order[k]=v end end
             store:setStringForKey(key,json.encode(order)); store:flush()
         end
+        purchaseAttempt=purchaseAttempt+1
+        local attempt,pending=purchaseAttempt,order
+        local function isPending() return current() and attempt==purchaseAttempt and pending==order end
+        local form={chips=order.chips,requestId=order.requestId,rebateActivityId=order.rebateActivityId,
+            rebateOwnerId=order.rebateOwnerId,expectedRebateGold=order.expectedRebateGold}
         busy=true; notice="正在确认订单…"; render()
-        cct.createHttRq({url=HttpAddr.."/wallet/purchaseChips",date={chips=order.chips,requestId=order.requestId},
-            type_="POST",encodeForm=true,isshowfailTip=false,
+        cct.createHttRq({url=HttpAddr.."/wallet/purchaseChips",date=form,type_="POST",encodeForm=true,isshowfailTip=false,
             onFailure=function()
-                if alive then busy=false; notice="尚未收到回执，请确认原订单"; render() end
+                if isPending() then busy=false; notice="尚未收到回执，请确认原订单"; render() end
             end,
             callBack=function(reply)
-                if not alive then return end
+                if not isPending() then return end
                 busy=false
-                local res=json.decode(reply.netData) or {}
-                if tostring(res.returnCode)=="0" and res.data and res.data.requestId==order.requestId then
-                    notice=string.format("本笔已兑换 %d 筹码",res.data.chips)
+                local ok,res=pcall(json.decode,reply.netData)
+                res=ok and type(res)=="table" and res or {}
+                local receipt=res.data
+                if tostring(res.returnCode)=="0" and type(receipt)=="table" and receipt.requestId==order.requestId
+                    and tonumber(receipt.chips)==tonumber(order.chips) and (not order.rebateActivityId
+                    or (tonumber(receipt.rebateActivityId)==tonumber(order.rebateActivityId)
+                    and tonumber(receipt.rebateOwnerId)==tonumber(order.rebateOwnerId)
+                    and tonumber(receipt.rebateGold)==tonumber(order.expectedRebateGold))) then
+                    notice=string.format("本笔已兑换 %.0f 筹码",receipt.chips)
+                    if order.rebateActivityId then notice=notice.."，房主收益 "..receipt.rebateGold.." 金币" end
                 elseif tostring(res.returnCode)=="1" and res.error then
                     notice=res.error
                 else
                     notice="尚未取得本笔回执，重新登录后可继续确认"; render(); return
                 end
                 store:setStringForKey(key,""); store:flush()
-                order=nil; amount=nil; render()
+                order,amount,room,offer,draft=nil,nil,nil,nil,""; render()
             end})
+    end
+    local function numberField(hint,value,y)
+        local field=ccui.EditBox:create(cc.size(295,48),ccui.Scale9Sprite:create())
+        field:setInputMode(cc.EDITBOX_INPUT_MODE_NUMERIC); field:setMaxLength(10)
+        field:setPlaceHolder(hint); field:setFontSize(24); field:setPosition(480,y); panel:addChild(field)
+        if value~="" then field:setText(value) end
+        return field
     end
     render=function()
         panel:removeAllChildren()
         ui.label(panel,"兑换筹码",480,460,34,ui.gold)
         ui.button(panel,"返回大厅",120,42,870,495,function() root:removeFromParent() end)
-        if order or amount then
+        if choosing then
+            ui.label(panel,"选择最近的 302 活动，或输入你与房主共同结算过的活动号",480,392,22)
+            for i=1,math.min(#recent,3) do
+                local activity=tonumber(recent[i].rebateActivityId)
+                if activity then
+                    ui.button(panel,"活动 "..activity,238,42,215+(i-1)*265,322,function()
+                        if quoting then return end
+                        draft=tostring(activity); notice=""; quote(activity); render()
+                    end)
+                end
+            end
+            if #recent==0 then ui.label(panel,"可在大厅战绩中查看活动号",480,312,19) end
+            local field=numberField("302 活动号",draft,243)
+            ui.button(panel,quoting and "正在核对" or "核对房主",160,48,370,155,function()
+                if quoting then return end
+                draft=field:getText()
+                if not draft:match("^%d+$") or tonumber(draft)<1 or tonumber(draft)>2147483647 then
+                    notice="请输入有效的活动号"; render(); return
+                end
+                notice=""; quote(tonumber(draft)); render()
+            end,true)
+            ui.button(panel,"普通兑换",160,48,590,155,function()
+                quoteId=quoteId+1; room,choosing,quoting,notice=nil,false,false,""; render()
+            end)
+        elseif order or amount then
             local chips=order and order.chips or amount
-            ui.label(panel,string.format("扣除钱包余额 %d，兑换 %d 筹码",math.floor(chips*1200/1000),chips),480,314,24)
-            ui.label(panel,string.format("百人场计分 %.2f 分",chips/100),480,256,20)
-            ui.button(panel,order and "确认原订单" or "确认兑换",175,50,480,185,confirm,true)
-            if not order then ui.button(panel,"修改数量",142,40,480,118,function() amount=nil; render() end) end
+            local selection=order or room
+            ui.label(panel,string.format("扣除钱包余额 %.0f，兑换 %.0f 筹码",math.floor(chips*1200/1000),chips),480,385,24)
+            ui.label(panel,string.format("百人场计分 %.2f 分",chips/100),480,344,19)
+            if selection and selection.rebateActivityId then
+                ui.label(panel,"302 活动 "..selection.rebateActivityId.."    房主 "..(selection.ownerName or "").."（"..selection.rebateOwnerId.."）",480,293,21,ui.gold)
+                ui.label(panel,string.format("手续费 %.0f 金币的 %d%% 计给房主，本笔收益 %.0f 金币",
+                    selection.feeGold,selection.ratePercent,selection.expectedRebateGold),480,255,19)
+            elseif offer and not order then
+                ui.label(panel,string.format("可指定 302 房主获得手续费 %.0f 金币的 %d%%",offer.feeGold,offer.ratePercent),480,282,19)
+            end
+            ui.button(panel,order and "确认原订单" or "确认兑换",175,50,480,180,confirm,true)
+            if not order then
+                ui.button(panel,"修改数量",142,40,offer and 330 or 480,110,function()
+                    quoteId=quoteId+1; amount,room,offer,notice=nil,nil,nil,""; render()
+                end)
+                if offer then
+                    ui.button(panel,room and "更换活动" or "指定房主",160,40,590,110,function()
+                        choosing=true; notice=""; render()
+                    end)
+                end
+            end
         else
             ui.label(panel,"输入筹码数量，下一步核对扣款金额",480,362,22)
-            local field=ccui.EditBox:create(cc.size(295,48),ccui.Scale9Sprite:create())
-            field:setInputMode(cc.EDITBOX_INPUT_MODE_NUMERIC); field:setMaxLength(10)
-            field:setPlaceHolder("筹码数量"); field:setFontSize(24); field:setPosition(480,278); panel:addChild(field)
+            local field=numberField("筹码数量","",278)
             ui.button(panel,"核对金额",165,50,480,177,function()
                 local value=field:getText()
                 local n=tonumber(value)
                 if not n or not value:match("^%d+$") or n<1 or n>2147483647 then
                     notice="请输入有效的正整数"; render(); return
                 end
-                amount=n; notice=""; render()
+                amount=n; notice=""; render(); quote(nil)
             end,true)
         end
         ui.label(panel,notice,480,54,19,ui.gold)

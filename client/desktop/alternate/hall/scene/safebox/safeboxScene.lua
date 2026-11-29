@@ -11,6 +11,7 @@ function safeboxScene:showScene()
 	if SCENENOW["scene"] ~= nil then
 
         self:removeScene()
+        if PURE_JAVA_HALL then require(GameScene_filePath):queryRoomCardCount() end
 
 	    local s = cc.CSLoader:createNode(SafeBoxSceneCsb_filePath)
 	    s:setName("safeboxScene")
@@ -76,7 +77,7 @@ function safeboxScene:showScene()
 
         --保险箱金币数
         local gold_tt = root_ly:getChildByName("gold_tt")
-        if USER_INFO["repositoryMony"] ~= nil or USER_INFO["repositoryMony"] ~= "" then
+        if USER_INFO["repositoryMony"] ~= nil then
             gold_tt:setString(require(NumberUtil_filePath):toWan(USER_INFO["repositoryMony"], 99999))
         end
 
@@ -308,7 +309,7 @@ end
 function safeboxScene:save2repository(playerId, count, type)
 
     if count == nil or count == "" then
-        require(CommonTips_filePath):showTips("提示", "", 3, "请输入金币数")
+        require(CommonTips_filePath):showTips({type=3,title="提示",content="请输入金币数"})
         return
     end
     
@@ -341,19 +342,16 @@ function safeboxScene:save2repository(playerId, count, type)
 
                 local returnCode = responseData.returnCode
                 if returnCode == "0" then
-                    require(CommonTips_filePath):showTips("提示", "", 3, "操作成功！")
-                    
+                    require(CommonTips_filePath):showTips({type=3,title="提示",content="操作成功！"})
                     gold_tf:setString("")
                     tbNumber = {}
                     numPos = 0
 
                 else
                     if responseData.error ~= nil then
-                        require(CommonTips_filePath):showTips("提示", "", 3, responseData.error)
-
+                        require(CommonTips_filePath):showTips({type=3,title="提示",content=responseData.error})
                     else
-                        require(CommonTips_filePath):showTips("提示", "", 3, "未知错误，操作失败")
-
+                        require(CommonTips_filePath):showTips({type=3,title="提示",content="未知错误，操作失败"})
                     end
 
                 end
@@ -375,7 +373,7 @@ function safeboxScene:updataGold()
     if s then
         local root_ly = s:getChildByName("root_ly")
         local gold_tt = root_ly:getChildByName("gold_tt")
-        if USER_INFO["repositoryMony"] ~= nil or USER_INFO["repositoryMony"] ~= "" then
+        if USER_INFO["repositoryMony"] ~= nil then
             gold_tt:setString(require(NumberUtil_filePath):toWan(USER_INFO["repositoryMony"], 99999))
         end
     end

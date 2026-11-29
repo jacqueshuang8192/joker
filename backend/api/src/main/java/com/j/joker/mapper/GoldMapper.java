@@ -64,8 +64,6 @@ public interface GoldMapper {
 
     public List<Integer> selectAllPlayerId();
 
-    Integer selectOwerIncomeToday(@Param("playerId") Long playerId);
-
     public List<pickUpGoldVo> getPlayerCommissionList(@Param("playerId") Long playerId,
                                                       @Param("date") String date);
 

@@ -10,7 +10,7 @@ import com.j.joker.cache.ICache;
 import com.j.joker.cache.controller.BaseCacheController;
 import com.j.joker.constants.Constants;
 import com.j.joker.model.TGroupGame;
-import org.apache.commons.lang.StringUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -149,7 +149,6 @@ public class GameServerUtil {
 			byte[] b = new byte[1024];
 			in.read(b);
 			JSONObject obj = parseQueryResponse(b);
-			System.out.println(obj.toJSONString() + "xxxxxxx");
 			return obj.toJSONString();
 		} catch (Exception e) {
 			throw new InfServerException(Constants.RETURN_CODE_FAIL, e.getMessage());
@@ -694,7 +693,6 @@ public class GameServerUtil {
 		writeInt(list, uid);
 		writeInt(list, gold);
 
-		System.out.println(level + "+++++" + tid + "+++++" + uid + "++++" + gold + "+++++");
 	}
 	
 	public static int invokeCloseFreeGame(Long activityId, String ip, int port) throws Exception {
@@ -799,7 +797,7 @@ public class GameServerUtil {
 					out.flush();
 
 				} catch (Exception e) {
-					System.out.println(e.getMessage());
+					org.slf4j.LoggerFactory.getLogger(GameServerUtil.class).warn("Room balance notification failed [{}]", e.getClass().getSimpleName());
 				} finally {
 					if (out != null) {
 						out.close();

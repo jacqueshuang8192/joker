@@ -5,25 +5,25 @@ package com.j.joker.vo.response.gold;
  */
 public class pickUpGoldVo {
 
-    private Integer playerId;
+    private Long playerId;
 
-    private Integer goldCount;
+    private Long goldCount;
 
     private String date;
 
-    public Integer getPlayerId() {
+    public Long getPlayerId() {
         return playerId;
     }
 
-    public void setPlayerId(Integer playerId) {
+    public void setPlayerId(Long playerId) {
         this.playerId = playerId;
     }
 
-    public Integer getGoldCount() {
+    public Long getGoldCount() {
         return goldCount;
     }
 
-    public void setGoldCount(Integer goldCount) {
+    public void setGoldCount(Long goldCount) {
         this.goldCount = goldCount;
     }
 

@@ -83,6 +83,12 @@ local function faces(cards,level)
     return table.concat(list," ")
 end
 
+local ui={box=box,label=label,button=button,faces=faces,gold=gold,felt=felt,rail=rail}
+
+function M.openAwards(parent)
+    require("hall.HallServices").awards(parent,ui)
+end
+
 -- 复用大厅游戏栏的卡槽和字号，好友入口与原有联盟入口分别保留。
 function M.addEntries(list,template)
     local row = template:clone()
@@ -96,7 +102,6 @@ function M.addEntries(list,template)
         slot:setVisible(true)
         slot:onClick(function() M.open(g_hallMainLayer,level) end)
     end
-    local ui={box=box,label=label,button=button,faces=faces,gold=gold,felt=felt,rail=rail}
     local wallet=row:getChildByName("btnGame4")
     wallet:removeAllChildren()
     local size=wallet:getContentSize()

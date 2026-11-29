@@ -1,5 +1,6 @@
 package com.j.joker.wallet;
 
+import com.j.joker.interceptor.PlayerSessionRequired;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.j.joker.core.util.ConfigUtil;
 import com.j.joker.game.transport.DataRequest;
@@ -11,9 +12,21 @@ import org.springframework.web.bind.annotation.*;
 
 @RestController
 @ConditionalOnProperty(name="JOKER_PURE_JAVA",havingValue="true")
+@PlayerSessionRequired
 public class HallWalletController {
     private final HallWalletClient wallet;
-    public HallWalletController(HallWalletClient wallet){this.wallet=wallet;}
+    private final RoomCardAccounts accounts;
+    public HallWalletController(HallWalletClient wallet, RoomCardAccounts accounts) {
+        this.wallet = wallet;
+        this.accounts = accounts;
+    }
+
+    @PostMapping("/wallet/summary")
+    public Response summary(@RequestParam("XYUid") long uid) {
+        var response = new Response();
+        response.setData(accounts.summary(uid));
+        return response;
+    }
 
     @PostMapping("/gold/save2repository")
     public Response vault(@RequestParam("XYUid") int uid,@RequestParam int type,@RequestParam int count,@RequestParam String requestId)throws IOException{

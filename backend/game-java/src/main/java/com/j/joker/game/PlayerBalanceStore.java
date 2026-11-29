@@ -1,5 +1,7 @@
 package com.j.joker.game;
 
+import com.j.joker.game.wallet.RoomOwnerRebate;
+
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Map;
@@ -46,8 +48,8 @@ final class PlayerBalanceStore {
         try(var db=database.connect()) {
             db.setAutoCommit(false);
             try {
-                if(action==0 && game.rounds.held(uid)) return Map.of("error","请先退出当前牌桌");
-                var result=new HallWallet(db,redis,table(uid),uid).execute(action,a,b,key);
+                boolean depositBlocked = action == 0 && game.rounds.held(uid);
+                var result=new HallWallet(db,redis,table(uid),uid).execute(action,a,b,key,depositBlocked);
                 markPending(db,uid);
                 db.commit();
                 return result;
@@ -91,29 +93,35 @@ final class PlayerBalanceStore {
 
     record Purchase(boolean accepted, int chips, long money, boolean newlyApplied) {}
 
-    Purchase buy(int uid, int activity, int wanted, int bring, String key, boolean held,
+    Purchase buy(int uid, int activity, int wanted, int bring, String key, RoomOwnerRebate.Selection rebate, boolean held,
                  DataGame.Player expected) throws SQLException {
         try (var db = database.connect()) {
             db.setAutoCommit(false);
             try {
                 // 所有本账号购买先锁同一钱包行，再读取原回执，跨连接重试也只扣一次。
                 var wallet = read(db, uid, true);
-                if (wallet == null) return new Purchase(false, 0, 0, false);
+                if (wallet == null || !rebate.valid()) return new Purchase(false, 0, 0, false);
                 try (var q = db.prepareStatement("""
-                        SELECT activity,wanted,bring_amount,accepted,chips_after,money_after
+                        SELECT activity,wanted,bring_amount,accepted,chips_after,money_after,rebate_activity,rebate_owner,expected_rebate_gold
                         FROM joker_chip_purchase WHERE game_id=? AND uid=? AND request_id=? FOR UPDATE""")) {
                     q.setShort(1, game); q.setInt(2, uid); q.setString(3, key);
                     try (var row = q.executeQuery()) {
                         if (row.next()) {
-                            if (row.getInt(1)!=activity || row.getInt(2)!=wanted || row.getInt(3)!=bring)
+                            if (row.getInt(1)!=activity || row.getInt(2)!=wanted || row.getInt(3)!=bring
+                                    || row.getInt(7)!=rebate.activity() || row.getInt(8)!=rebate.owner() || row.getInt(9)!=rebate.gold())
                                 return new Purchase(false, wallet.chips(), wallet.money(), false);
                             return new Purchase(row.getBoolean(4), row.getInt(5), row.getLong(6), false);
                         }
                     }
                 }
-                long cost = wanted * 1200L / 1000;
+                long cost = RoomOwnerRebate.purchaseCost(wanted);
                 boolean accepted = !held && wanted > 0 && wallet.equals(expected) && cost <= wallet.money()
                         && (long) wallet.chips() + wanted <= Integer.MAX_VALUE;
+                RoomOwnerRebate.Quote quote = null;
+                if (accepted && rebate.activity() > 0) {
+                    quote = RoomOwnerRebate.quote(db, uid, wanted, rebate.activity(), true);
+                    accepted = rebate.matches(quote) && RoomOwnerRebate.credit(db, quote);
+                }
                 if (accepted) {
                     wallet = wallet.balance(wallet.money()-cost, wallet.chips()+wanted);
                     ClubLedger.update(db, "UPDATE " + table(uid) + " SET money=?,chip=? WHERE mid=?",
@@ -123,8 +131,13 @@ final class PlayerBalanceStore {
                 }
                 if (accepted || !key.startsWith("legacy:"))
                     ClubLedger.update(db, """
-                            INSERT INTO joker_chip_purchase(game_id,uid,request_id,activity,wanted,bring_amount,accepted,chips_after,money_after)
-                            VALUES(?,?,?,?,?,?,?,?,?)""",game,uid,key,activity,wanted,bring,accepted,wallet.chips(),wallet.money());
+                            INSERT INTO joker_chip_purchase(game_id,uid,request_id,activity,wanted,bring_amount,accepted,chips_after,money_after,
+                                rebate_activity,rebate_owner,expected_rebate_gold,fee_gold,rebate_rate,rebate_gold,rebate_time)
+                            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,IF(?,NOW(),NULL))""",
+                        game,uid,key,activity,wanted,bring,accepted,wallet.chips(),wallet.money(),
+                        rebate.activity(),rebate.owner(),rebate.gold(),accepted ? cost-wanted : 0,
+                        accepted && quote!=null ? quote.ratePercent() : 0,accepted ? rebate.gold() : 0,
+                        accepted && rebate.activity()>0);
                 db.commit();
                 return new Purchase(accepted, wallet.chips(), wallet.money(), accepted);
             } catch (Exception failure) {

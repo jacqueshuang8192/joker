@@ -47,7 +47,7 @@ isupload2OSS=0
 # 邀请二维码的链接前缀；domain 是返回给俱乐部客户端的域名。
 mlink=
 domain=
-# 房卡充值佣金处理模式。设为 1 时写入 Redis 供后台处理。
+# 原生/混合房卡佣金设为 1 时写入 Redis。纯 Java 在订单事务中按 ims_tpcommissions 的三级费率写入 MySQL。
 commission.type=1
 # 联盟房间的会员检查。设为 1 时，非该联盟的会员无法加入。
 feiqunchengyuanjiaru=1

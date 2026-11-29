@@ -8,7 +8,7 @@ import com.j.joker.model.TGoods;
 import com.j.joker.service.common.GoodsService;
 import com.j.joker.utils.InfServerException;
 import com.j.joker.utils.XmlUtils;
-import org.apache.commons.lang.StringUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.apache.log4j.Logger;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;

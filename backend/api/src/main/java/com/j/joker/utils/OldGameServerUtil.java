@@ -3,7 +3,7 @@ package com.j.joker.utils;
 import com.alibaba.fastjson.JSONObject;
 import com.j.joker.core.util.ConfigUtil;
 import com.j.joker.constants.Constants;
-import org.apache.commons.lang.StringUtils;
+import org.apache.commons.lang3.StringUtils;
 
 import java.io.InputStream;
 import java.io.OutputStream;

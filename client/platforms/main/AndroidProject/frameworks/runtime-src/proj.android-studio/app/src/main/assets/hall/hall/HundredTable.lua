@@ -20,6 +20,17 @@ function M.addEntries(list,template,ui)
             slot:setVisible(true)
             slot:onClick(function() M.open(g_hallMainLayer,level,kind,ui) end)
         end
+        if levels[1]==9103 then
+            local services = {{"奖池报名","awards"},{"大厅服务","services"}}
+            for i,entry in ipairs(services) do
+                local slot=row:getChildByName("btnGame"..(i+2))
+                slot:removeAllChildren()
+                local size=slot:getContentSize()
+                ui.label(slot,entry[1],size.width/2,size.height/2,25,ui.gold)
+                slot:setVisible(true)
+                slot:onClick(function() require("hall.HallServices")[entry[2]](g_hallMainLayer,ui) end)
+            end
+        end
         list:pushBackCustomItem(row)
     end
 end

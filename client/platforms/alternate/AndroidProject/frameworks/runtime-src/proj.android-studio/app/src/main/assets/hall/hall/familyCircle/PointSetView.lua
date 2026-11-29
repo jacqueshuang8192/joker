@@ -122,7 +122,7 @@ function PointSetView:labelLayout(list)
     if list and next(list) then
         local countList = 0
         for k2, v2 in pairs(list or {}) do
-            if v2.name ~= nil then
+            if v2.name ~= nil and (not PURE_JAVA_HALL or self.data[k2]) then
                 countList = countList + 1
             end
         end
@@ -135,7 +135,7 @@ function PointSetView:labelLayout(list)
         dump(self.data)
 
         for k2, v2 in pairs(list or {}) do
-            if v2.name ~= nil then
+            if v2.name ~= nil and (not PURE_JAVA_HALL or self.data[k2]) then
                 local item = self.item:clone()
                 GameUtils.setNodeNameBindObj(item)
                 item:show()

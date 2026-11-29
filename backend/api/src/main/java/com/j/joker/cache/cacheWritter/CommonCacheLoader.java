@@ -12,7 +12,7 @@ import java.util.TimeZone;
 import com.j.joker.cache.model.*;
 import com.j.joker.mapper.*;
 import com.j.joker.model.*;
-import org.apache.commons.collections.CollectionUtils;
+import org.springframework.util.CollectionUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -59,14 +59,14 @@ public class CommonCacheLoader {
 //	public List<Long> loadTaskIdsByUserId(Long userId) throws Exception {
 //	    List<Long> taskIds = new ArrayList<Long>();
 //		List<Long> oneTimeTaskIds = userTaskMapper.queryOneTimeTaskIdByUserId(userId);
-//		if (CollectionUtils.isNotEmpty(oneTimeTaskIds)) {
+//		if (!CollectionUtils.isEmpty(oneTimeTaskIds)) {
 //            taskIds.addAll(oneTimeTaskIds);
 //        }
 //		SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
 //        sdf.setTimeZone(TimeZone.getTimeZone("GMT+8"));
 //        String nowDate = sdf.format(new Date());
 //        List<Long> dailyTaskIds = userTaskMapper.queryDailyTaskIdByUserId(userId, sdf.parse(nowDate));
-//        if (CollectionUtils.isNotEmpty(dailyTaskIds)) {
+//        if (!CollectionUtils.isEmpty(dailyTaskIds)) {
 //            taskIds.addAll(dailyTaskIds);
 //        }
 //		return taskIds;
@@ -80,7 +80,7 @@ public class CommonCacheLoader {
 //	    CacheTask task = null;
 //	    Date nowDate = new Date();
 //	    List<CacheTask> tasks = userTaskMapper.queryTasksByUserId(userId, taskId);
-//	    if (CollectionUtils.isNotEmpty(tasks)) {
+//	    if (!CollectionUtils.isEmpty(tasks)) {
 //	        for (CacheTask t : tasks) {
 //                if (Constants.ONE_TIME_TASK.equals(t.getTaskType())) {
 //                    task = t;

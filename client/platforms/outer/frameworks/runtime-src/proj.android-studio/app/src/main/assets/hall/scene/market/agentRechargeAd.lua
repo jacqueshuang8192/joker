@@ -5,6 +5,7 @@ local registerInfo = {}
 local agentGoodsList = nil
 
 function agentRechargeAd:showScene()
+    if PURE_JAVA_HALL then return require("hall.scene.market.AgentEnrollment"):showScene() end
 
     s = cc.CSLoader:createNode("hall/scene/res/" ..resFolder.. "/hall/agent_ad.csb")
     SCENENOW["scene"]:addChild(s)
@@ -117,7 +118,7 @@ function agentRechargeAd:showAgentGoods(agentGoodsList)
 				sender:setScale(1)
 
 				EnterAgentPayPage = true
-				require(".bqMarketScene"):openPayPage(good["goodsId"],good["amount"])
+				require("hall.scene.market.bqMarketScene"):openPayPage(good["goodsId"],good["amount"])
 			end
 
 		end)
@@ -126,6 +127,7 @@ function agentRechargeAd:showAgentGoods(agentGoodsList)
 end
 
 function agentRechargeAd:openRegisterPage()
+    if PURE_JAVA_HALL then return require("hall.scene.market.AgentEnrollment"):showScene() end
 
 	dump(self,"openRegisterPage")
 	if 	tolua.isnull(s) == true then

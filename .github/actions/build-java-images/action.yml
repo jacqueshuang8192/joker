@@ -11,6 +11,11 @@ runs:
     - name: Compile the API from source
       shell: bash
       run: mvn -B -s "$GITHUB_ACTION_PATH/maven-settings.xml" -f backend/api/pom.xml clean package
+    - name: Verify XLS export and XLSX import
+      shell: bash
+      run: |
+        java -Dloader.path="$GITHUB_WORKSPACE/backend/api/target/test-classes" -Dloader.main=MetadataExcelIoCheck \
+          -cp backend/api/target/joker-api.jar org.springframework.boot.loader.launch.PropertiesLauncher
     - name: Compile the Java game services
       shell: bash
       run: mvn -B -s "$GITHUB_ACTION_PATH/maven-settings.xml" -f backend/game-java/pom.xml clean package

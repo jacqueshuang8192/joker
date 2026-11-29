@@ -552,7 +552,7 @@ public class TGroupPlayerService {
             cache = CacheManager.getCache();
 
             Map<String, String> result = cache.hgetAll(Constants.PLAYER_GROUP_ + playerId);
-            if (org.apache.commons.collections.MapUtils.isEmpty(result)) {
+            if (org.springframework.util.CollectionUtils.isEmpty(result)) {
                 List<TPlayerGroup> lists = playerGroupMapper.selectByPlayerId(playerId);
 //              循环插入联盟和玩家
                 if (!StringUtil.isEmpty(result)) {

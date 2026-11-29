@@ -12,9 +12,8 @@ import com.j.joker.mapper.*;
 import com.j.joker.model.*;
 import com.j.joker.utils.InfServerException;
 import com.j.joker.vo.request.common.TLevelFenChangVo;
-import org.apache.commons.collections.CollectionUtils;
-import org.apache.commons.collections.MapUtils;
-import org.apache.commons.lang.StringUtils;
+import org.springframework.util.CollectionUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -292,10 +291,10 @@ public class BaseCacheController {
     public List<TGoods> queryGoodsByType(String type, ICache cache) {
     	String key = ITEM_KEY + type;
         Map<String, String> goodsMap = cache.hgetAll(key);
-        if(MapUtils.isEmpty(goodsMap)) {
+        if(CollectionUtils.isEmpty(goodsMap)) {
             List<TGoods> list = null;
             list = goodsMapper.findGoodsByCategoryType(type);
-            if (CollectionUtils.isNotEmpty(list)) {
+            if (!CollectionUtils.isEmpty(list)) {
             	for (TGoods gs : list) {
             		cache.hset(key, gs.getGoodsId().toString(), JSONObject.toJSONString(gs));
 				}
@@ -319,10 +318,10 @@ public class BaseCacheController {
     public List<ImsGoods> queryImsGoodsByType(String type,String status, ICache cache) {
         String key = ITEM_KEY+type;
         Map<String, String> goodsMap = cache.hgetAll(key);
-        if(MapUtils.isEmpty(goodsMap)) {
+        if(CollectionUtils.isEmpty(goodsMap)) {
             List<ImsGoods> list = null;
             list = goodsMapper.findImsGoodsByCategoryType(type,status);
-            if (CollectionUtils.isNotEmpty(list)) {
+            if (!CollectionUtils.isEmpty(list)) {
                 for (ImsGoods gs : list) {
                     cache.hset(key, gs.getGoodsId().toString(), JSONObject.toJSONString(gs));
                 }
@@ -372,14 +371,14 @@ public class BaseCacheController {
 //        List<TQuickGame> quickGames = null;
 //        String key = QUICK_GAME_LIST_KEY_PREFIX + gameId;
 //        Map<String, String> map = cache.hgetAll(key);
-//        if (MapUtils.isNotEmpty(map)) {
+//        if (!CollectionUtils.isEmpty(map)) {
 //            quickGames = new ArrayList<TQuickGame>();
 //            for (String k : map.keySet()) {
 //                quickGames.add(JSONObject.parseObject(map.get(k), TQuickGame.class));
 //            }
 //        } else {
 //            quickGames = quickGameMapper.queryValidQuickGamesByGameId(gameId);
-//            if (CollectionUtils.isNotEmpty(quickGames)) {
+//            if (!CollectionUtils.isEmpty(quickGames)) {
 //                for (TQuickGame tg : quickGames) {
 //                    cache.hset(key, tg.getId().toString(), JSONObject.toJSONString(tg));
 //                }
@@ -411,14 +410,14 @@ public class BaseCacheController {
         List<TGroupGame> groupGames = null;
         String key = GROUP_GAME_LIST_KEY_PREFIX + gameId;
         Map<String, String> map = cache.hgetAll(key);
-        if (MapUtils.isNotEmpty(map)) {
+        if (!CollectionUtils.isEmpty(map)) {
             groupGames = new ArrayList<TGroupGame>();
             for (String k : map.keySet()) {
                 groupGames.add(JSONObject.parseObject(map.get(k), TGroupGame.class));
             }
         } else {
             groupGames = groupGameMapper.queryValidGroupGamesByGameId(gameId);
-            if (CollectionUtils.isNotEmpty(groupGames)) {
+            if (!CollectionUtils.isEmpty(groupGames)) {
                 for (TGroupGame tg : groupGames) {
                     cache.hset(key, tg.getLevel().toString(), JSONObject.toJSONString(tg));
                 }
@@ -436,7 +435,7 @@ public class BaseCacheController {
         List<TGame> games = null;
         String key = GAME_CATEGORY_LIST_KEY;
         Map<String, String> map = cache.hgetAll(key);
-        if(MapUtils.isEmpty(map)) {
+        if(CollectionUtils.isEmpty(map)) {
             TGame game = new TGame();
             game.setStatus(Constants.NORMAL_STATUS_PUBLISH);
             games = gameMapper.select(game);
@@ -522,7 +521,7 @@ public class BaseCacheController {
     public void updateConfig(String field, String value, ICache cache) throws Exception {
         String key = CONFIG_KEY;
         Map<String, String> map = cache.hgetAll(key);
-        if(MapUtils.isNotEmpty(map)) {
+        if(!CollectionUtils.isEmpty(map)) {
             cache.hset(key, field, value);
         } else {
             List<TConfig> list = baseCacheLoader.queryConfig();
@@ -621,13 +620,13 @@ public class BaseCacheController {
 //    	CacheExtractStrategyProfile extractStrategy = null;
 //    	String key = BASE_EXTRACT_STRATEGY_KEY;
 //    	Map<String, String> map = cache.hgetAll(key);
-//    	if (MapUtils.isNotEmpty(map)) {
+//    	if (!CollectionUtils.isEmpty(map)) {
 //    	    if (map.containsKey(source)) {
 //    	        extractStrategy = JSONObject.parseObject(map.get(source), CacheExtractStrategyProfile.class);
 //    	    }
 //    	} else {
 //    		List<CacheExtractStrategyProfile> extractStrategies = baseCacheLoader.loadBaseExtractStrategies();
-//    		if (CollectionUtils.isNotEmpty(extractStrategies)) {
+//    		if (!CollectionUtils.isEmpty(extractStrategies)) {
 //    			for (CacheExtractStrategyProfile es : extractStrategies) {
 //    			    if (es.getSource().equals(source)) {
 //    			        extractStrategy = es;
@@ -649,7 +648,7 @@ public class BaseCacheController {
 //    public CacheExtractStrategyProfile queryTodayIndividuationExtractStrategiesByManagerId(String source, Long managerId, Date nowDate, ICache cache) throws Exception {
 //        CacheExtractStrategyProfile extractStrategy = null;
 //        List<CacheExtractStrategyProfile> extractStrategies = queryIndividuationExtractStrategiesByManagerId(source, managerId, cache);
-//        if (CollectionUtils.isNotEmpty(extractStrategies)) {
+//        if (!CollectionUtils.isEmpty(extractStrategies)) {
 //            SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd");
 //            nowDate = sdf.parse(sdf.format(nowDate));
 //            for (CacheExtractStrategyProfile cesp : extractStrategies) {
@@ -674,14 +673,14 @@ public class BaseCacheController {
 //        List<CacheExtractStrategyProfile> extractStrategies = null;
 //        String key = INDIVIDUATION_EXTRACT_STRATEGY_KEY_PREFIX + source + managerId;
 //        List<String> list = cache.lgetAll(key);
-//        if (CollectionUtils.isNotEmpty(list)) {
+//        if (!CollectionUtils.isEmpty(list)) {
 //            extractStrategies = new ArrayList<CacheExtractStrategyProfile>();
 //            for (String l : list) {
 //                extractStrategies.add(JSONObject.parseObject(l, CacheExtractStrategyProfile.class));
 //            }
 //        } else {
 //            extractStrategies = baseCacheLoader.loadIndividuationExtractStrategiesByManagerId(source, managerId);
-//            if (CollectionUtils.isNotEmpty(extractStrategies)) {
+//            if (!CollectionUtils.isEmpty(extractStrategies)) {
 //                CacheExtractStrategyProfile baseExtractStrategy = queryBaseExtractStrategiesBySource(source, cache);
 //                if (baseExtractStrategy != null) {
 //                    String[] strs = new String[extractStrategies.size()];
@@ -721,13 +720,13 @@ public class BaseCacheController {
         TVersion version = null;
         String key = APPLICATION_VERSION_KEY;
         Map<String, String> map = cache.hgetAll(key);
-        if (MapUtils.isNotEmpty(map)) {
+        if (!CollectionUtils.isEmpty(map)) {
             if (map.containsKey(applicationType)) {
                 version = JSONObject.parseObject(map.get(applicationType), TVersion.class);
             }
         } else {
             Map<String, TVersion> versionMaps = baseCacheLoader.loadNewestApplicationVersions();
-            if (MapUtils.isNotEmpty(versionMaps)) {
+            if (!CollectionUtils.isEmpty(versionMaps)) {
                 if (versionMaps.containsKey(applicationType)) {
                     version = versionMaps.get(applicationType);
                 }
@@ -811,14 +810,14 @@ public class BaseCacheController {
         List<TAnnouncement> announcements = null;
         String key = ANNOUNCEMENT_KEY_PREFIX + type;
         List<String> list = cache.lgetAll(key);
-        if (CollectionUtils.isNotEmpty(list)) {
+        if (!CollectionUtils.isEmpty(list)) {
             announcements = new ArrayList<TAnnouncement>();
             for (String l : list) {
                 announcements.add(JSONObject.parseObject(l, TAnnouncement.class));
             }
         } else {
             announcements = baseCacheLoader.loadAnnouncementsByType(type);
-            if (CollectionUtils.isNotEmpty(announcements)) {
+            if (!CollectionUtils.isEmpty(announcements)) {
                 list = new ArrayList<String>();
                 for (TAnnouncement announcement : announcements) {
                     list.add(JSON.toJSONString(announcement));

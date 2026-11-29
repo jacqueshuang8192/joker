@@ -4,8 +4,8 @@ import java.util.List;
 
 import com.alibaba.fastjson.JSONArray;
 import com.j.joker.constants.AnnounceConstants;
-import org.apache.commons.collections.CollectionUtils;
-import org.apache.commons.lang.StringUtils;
+import org.springframework.util.CollectionUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import com.j.joker.cache.CacheManager;
@@ -26,7 +26,7 @@ public class BaseDataService {
             cache = CacheManager.getCache();
             if (StringUtils.isNotBlank(type)) {
                 List<TAnnouncement> list = baseCacheController.queryAnnouncementsByType(type, cache);
-                if (CollectionUtils.isNotEmpty(list)) {
+                if (!CollectionUtils.isEmpty(list)) {
                     array.add(list);
                 }
             } else {

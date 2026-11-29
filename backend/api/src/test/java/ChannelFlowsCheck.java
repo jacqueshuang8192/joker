@@ -128,17 +128,169 @@ public class ChannelFlowsCheck {
                 for(var result:calls)check(result.get().equals("success"),"signed callback");
             }
             check(db.queryForObject(balance,Integer.class,uid)==before+14,"single credit of purchased quantity");
+            var cardLedger=db.queryForList("SELECT c.* FROM ims_tpcard c JOIN ims_tporders o ON o.orderid=c.joker_order_id WHERE o.order_no=?",order);
+            if(category==0) {
+                check(cardLedger.size()==1 && ((Number)cardLedger.getFirst().get("money")).intValue()==250
+                        && ((Number)cardLedger.getFirst().get("surplus")).intValue()==250,"ordinary cards retained by platform");
+            } else check(cardLedger.isEmpty(),"gold credited to room card ledger");
             check(call("ops/ledger?kind=payments&key="+uid,null,false).body().contains(order),"finance player lookup");
         }
     }
+    record Shopper(int uid, String token) {
+        Map<String,Object> form(String name) {
+            return Map.of("XYUid",uid,"XYToken",token,"loginName",name,"passWord","fixture-for-agent","phone","13900000000");
+        }
+    }
+
+    Shopper shopper() throws Exception {
+        var credentials=Map.of("username","Pay"+UUID.randomUUID().toString().substring(0,8),
+                "password",UUID.randomUUID().toString(),"device",1);
+        player("playerUser/username/register",credentials,true,true);
+        var login=player("playerUser/username/login",credentials,true,true);
+        return new Shopper(login.path("userId").asInt(),login.path("token").asText());
+    }
+
+    void agentStatus(Shopper who, boolean registered, boolean eligible) throws Exception {
+        var status=player("playerAgentStatus",Map.of("XYUid",who.uid(),"XYToken",who.token()),false,true);
+        check(status.path("registered").isBoolean() && status.path("registered").asBoolean()==registered
+                && status.path("eligible").isBoolean() && status.path("eligible").asBoolean()==eligible,"agent status "+status);
+    }
+
+    HttpResponse<String> order(Shopper buyer,int goods,int count) throws Exception {
+        return call("sfPay/rongZhouPayOrder?"+form(Map.of("amount",count,"goodsId",goods,"userId",buyer.uid(),"payType","Z")),null,false);
+    }
+
+    void agentPackages() throws Exception {
+        var buyer=shopper();
+        var guest=shopper();
+        var direct=shopper();
+        var parent=shopper();
+        var grand=shopper();
+        db.update("INSERT INTO ims_tpuser(id,userid,parentid) VALUES(?,?,?),(?,?,?),(?,?,1)",
+                direct.uid(),direct.uid(),parent.uid(),parent.uid(),parent.uid(),grand.uid(),grand.uid(),grand.uid());
+        db.update("UPDATE t_user SET agent_id=? WHERE userid=?",direct.uid(),buyer.uid());
+        db.update("INSERT INTO ims_tpcommissions(id,commissions1,commissions2,commissions3) VALUES(0,11,7,3) ON DUPLICATE KEY UPDATE commissions1=11,commissions2=7,commissions3=3");
+        String register="playerRegister2Agent", name="agent"+buyer.uid();
+        String product="agent-"+UUID.randomUUID();
+        db.update("INSERT INTO ims_tpgoods(goodsname,goodsprice,cardnum,goodsstatus,category_type) VALUES(?,3.50,11,1,3)",product);
+        int goods=db.queryForObject("SELECT goodsid FROM ims_tpgoods WHERE goodsname=?",Integer.class,product);
+        String cards="SELECT card_count FROM t_user WHERE userid=?";
+        int before=db.queryForObject(cards,Integer.class,buyer.uid());
+        agentStatus(buyer,false,false);
+        player(register,buyer.form(name),false,false);
+        check(order(buyer,goods,1).statusCode()==403,"closed checkout");
+        toggle("recharge",true);
+        check(order(buyer,goods,2).statusCode()==400,"multiple qualifications in one order");
+        var page=order(buyer,goods,1);
+        check(page.statusCode()==200 && page.body().contains("3.50"),"agent checkout");
+        String order=db.queryForObject("SELECT order_no FROM ims_tporders WHERE goodsid=?",String.class,goods);
+        check(order(buyer,goods,1).statusCode()==200,"second checkout while payment is pending");
+        String late=db.queryForObject("SELECT order_no FROM ims_tporders WHERE goodsid=? AND order_no<>?",String.class,goods,order);
+        agentStatus(buyer,false,false);
+        db.update("UPDATE t_user SET agent_id=1 WHERE userid=?",buyer.uid());
+        // 修改商品后，旧单仍按购买时的类别、数量结算。关闭充值后仍接收此前真实付款。
+        db.update("UPDATE ims_tpgoods SET category_type='0',cardnum=99 WHERE goodsid=?",goods);
+        toggle("recharge",false);
+        check(!callback(order,""+buyer.uid(),"3.50",false).equals("success"),"agent signature");
+        check(!callback(order,""+buyer.uid(),"3.00",true).equals("success"),"agent amount");
+        // 在最后一级累加时制造溢出，前两级分成、房卡及订单付款状态必须共同回滚。
+        db.update("UPDATE ims_tpuser SET commission_cardC=? WHERE id=?",Integer.MAX_VALUE,grand.uid());
+        check(!callback(order,""+buyer.uid(),"3.50",true).equals("success"),"overflowing agent balance accepted");
+        check(db.queryForObject(cards,Integer.class,buyer.uid())==before
+                && db.queryForObject("SELECT ordersstatus FROM ims_tporders WHERE order_no=?",Integer.class,order)==0
+                && db.queryForObject("SELECT COALESCE(commission_cardA,0) FROM ims_tpuser WHERE id=?",Integer.class,direct.uid())==0
+                && db.queryForObject("SELECT COALESCE(commission_cardB,0) FROM ims_tpuser WHERE id=?",Integer.class,parent.uid())==0
+                && db.queryForObject("SELECT COUNT(*) FROM ims_tpcard WHERE userid=?",Integer.class,buyer.uid())==0,
+                "partial commission settlement escaped rollback");
+        db.update("UPDATE ims_tpuser SET commission_cardC=0 WHERE id=?",grand.uid());
+        agentStatus(buyer,false,false);
+        try(var pool=Executors.newFixedThreadPool(2)){
+            var replies=pool.invokeAll(Collections.nCopies(2,(Callable<String>)()->callback(order,""+buyer.uid(),"3.50",true)));
+            for(var reply:replies)check(reply.get().equals("success"),"agent callback");
+        }
+        check(db.queryForObject(cards,Integer.class,buyer.uid())==before+11,"agent package room cards");
+        agentStatus(buyer,false,true);
+        agentStatus(guest,false,false);
+        var unrelated=new HashMap<>(guest.form(name));
+        unrelated.put("userId",buyer.uid());
+        player(register,unrelated,false,false);
+        player(register,guest.form(name),false,false);
+        db.update("UPDATE ims_tpgoods SET category_type='3' WHERE goodsid=?",goods);
+        toggle("recharge",true);
+        check(order(buyer,goods,1).statusCode()==409,"purchased agent checkout");
+        toggle("recharge",false);
+        try(var pool=Executors.newFixedThreadPool(2)){
+            var calls=pool.invokeAll(Collections.nCopies(2,(Callable<JsonNode>)()->player(register,buyer.form(name),false,true)));
+            for(var result:calls)result.get();
+        }
+        agentStatus(buyer,true,false);
+        player(register,buyer.form(name+"x"),false,false);
+        check(db.queryForObject("SELECT COUNT(*) FROM joker_agent_registration r JOIN ims_tporders o ON o.orderid=r.order_id WHERE r.uid=? AND r.uid=o.player_id AND o.order_no=?",Integer.class,buyer.uid(),order)==1,"agent receipt");
+        check(callback(order,""+buyer.uid(),"3.50",true).equals("success")
+                && db.queryForObject(cards,Integer.class,buyer.uid())==before+11,"agent replay after enrollment");
+        // 第二笔订单早于代理登记创建，付款晚到仍按单发卡；重复通知保持同一笔到账。
+        check(callback(late,""+buyer.uid(),"3.50",true).equals("success")
+                && callback(late,""+buyer.uid(),"3.50",true).equals("success")
+                && db.queryForObject(cards,Integer.class,buyer.uid())==before+22,"late paid second package");
+        agentStatus(buyer,true,false);
+        check(db.queryForObject("""
+                SELECT COUNT(*) FROM ims_tpcard c JOIN ims_tporders o ON o.orderid=c.joker_order_id
+                WHERE o.order_no IN (?,?) AND c.userid=? AND c.money=350 AND c.agentid=? AND c.agentincome=38
+                  AND c.parentid=? AND c.parentincome=24 AND c.grandparentid=? AND c.grandparentincome=10 AND c.surplus=278
+                """, Integer.class,order,late,buyer.uid(),direct.uid(),parent.uid(),grand.uid())==2,"paid agent order commissions");
+        check(db.queryForObject("SELECT commission_cardA FROM ims_tpuser WHERE id=?",Integer.class,direct.uid())==76
+                && db.queryForObject("SELECT commission_cardB FROM ims_tpuser WHERE id=?",Integer.class,parent.uid())==48
+                && db.queryForObject("SELECT commission_cardC FROM ims_tpuser WHERE id=?",Integer.class,grand.uid())==20,"duplicate or missing commission");
+        check(db.queryForObject("SELECT COUNT(*) FROM ims_tporders WHERE player_id=? AND good_type=3 AND ordersstatus=1",Integer.class,buyer.uid())==2
+                && db.queryForObject("SELECT COUNT(*) FROM joker_agent_registration WHERE uid=?",Integer.class,buyer.uid())==1,"two paid orders, one enrollment");
+        toggle("recharge",true);
+        check(order(buyer,goods,1).statusCode()==409,"registered agent checkout");
+        toggle("recharge",false);
+
+        // 已付旧单没有本次新增的回执，也没有渠道快照；升级后保留资格且不会再次发卡。
+        int previous=db.queryForObject(cards,Integer.class,guest.uid());
+        db.update("INSERT INTO ims_tporders(player_id,good_type,ordersstatus) VALUES(?,3,1)",guest.uid());
+        agentStatus(guest,false,true);
+        player(register,guest.form(name),false,false);
+        agentStatus(guest,false,true);
+        player(register,guest.form("agent"+guest.uid()),false,true);
+        check(db.queryForObject(cards,Integer.class,guest.uid())==previous,"historical order re-credited");
+        var old=shopper();
+        var collision=shopper();
+        db.update("INSERT INTO ims_tpuser(id,userid,username,status) VALUES(?,?,?,1)",collision.uid(),old.uid(),"old"+old.uid());
+        agentStatus(collision,false,false);
+        db.update("INSERT INTO ims_tporders(player_id,good_type,ordersstatus) VALUES(?,3,1)",collision.uid());
+        player(register,collision.form("agent"+collision.uid()),false,true);
+        agentStatus(collision,true,false);
+        check(db.queryForObject("SELECT COUNT(*) FROM ims_tpuser WHERE (id=? AND userid=? AND username=?) OR (id<>? AND userid=? AND username=?)",
+                Integer.class,collision.uid(),old.uid(),"old"+old.uid(),collision.uid(),collision.uid(),"agent"+collision.uid())==2,"agent ID collision");
+        agentStatus(old,true,false);
+        player(register,old.form("old"+old.uid()),false,true);
+        check(db.queryForObject("SELECT COUNT(*) FROM joker_agent_registration WHERE uid=?",Integer.class,old.uid())==0,"historic agent overwritten");
+
+        var left=shopper();
+        var right=shopper();
+        String shared="same"+left.uid();
+        db.update("INSERT INTO ims_tporders(player_id,good_type,ordersstatus) VALUES(?,3,1),(?,3,1)",left.uid(),right.uid());
+        try(var pool=Executors.newFixedThreadPool(2)){
+            var requests=List.<Callable<Boolean>>of(
+                    () -> json.readTree(call(register,left.form(shared),false).body()).path("returnCode").asText().equals("0"),
+                    () -> json.readTree(call(register,right.form(shared),false).body()).path("returnCode").asText().equals("0"));
+            var replies=pool.invokeAll(requests);
+            boolean leftSucceeded=replies.getFirst().get();
+            check(leftSucceeded!=replies.getLast().get(),"concurrent duplicate agent name");
+            agentStatus(leftSucceeded?right:left,false,true);
+        }
+    }
+
     public static void main(String[] args)throws Exception{
         try(var ctx=(ServletWebServerApplicationContext)new SpringApplicationBuilder(JokerApiApplication.class,LocalChannels.class)
                 .run("--server.port=0","--server.address=127.0.0.1","--weixin.AppId=local-app","--weixin.appsecret="+UUID.randomUUID(),"--sms.APPKEY="+UUID.randomUUID(),"--sms.tpl_id=local-template")){
             var check=new ChannelFlowsCheck(ctx);
             check(check.call("ops/login",Map.of("username","admin","password",System.getenv("JOKER_OPS_ADMIN_PASSWORD")),true).statusCode()==200,"ops login");
-            try {check.identities();check.payments();}
+            try {check.identities();check.payments();check.agentPackages();}
             finally {check.toggle("wechatLogin",false);check.toggle("recharge",false);}
         }
-        System.out.println("Verified phone recovery, WeChat identity, closed-channel settlement and duplicate signed callbacks with local providers.");
+        System.out.println("Verified phone recovery, WeChat identity, closed-channel settlement and duplicate signed callbacks, room card commission ledger rollback, agent ID collisions and paid registration with local providers.");
     }
 }

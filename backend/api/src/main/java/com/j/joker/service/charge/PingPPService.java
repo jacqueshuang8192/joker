@@ -22,8 +22,8 @@ import com.j.joker.utils.InfServerException;
 import com.j.joker.vo.response.Response;
 import com.pingplusplus.Pingpp;
 import com.pingplusplus.model.Charge;
-import org.apache.commons.collections.MapUtils;
-import org.apache.commons.lang.StringUtils;
+import org.springframework.util.CollectionUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.apache.log4j.Logger;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -159,7 +159,7 @@ public class PingPPService extends BaseChargeService{
             if (chargeMaps == null) {
                 rechargeLog.info("chargeMaps is null");
             }
-            if (MapUtils.isNotEmpty(chargeMaps)) {
+            if (!CollectionUtils.isEmpty(chargeMaps)) {
                 JSONObject obj = (JSONObject) chargeMaps.get("object");
                 Charge charge = JSON.toJavaObject(obj, Charge.class);
                 //判断是否支付成功

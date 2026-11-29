@@ -1,7 +1,7 @@
 local MarketScene = class("MarketScene")
 
-local datas = 0
-local points = 0   --积分
+
+
 local isShow = false
 
 
@@ -45,7 +45,7 @@ function MarketScene:showMarketScene()
    
 
            
-    market_text:setString(points)        --积分显示   
+    market_text:setString("…")        --积分显示
     --商品接口
     local params = {}
     params["type"] = "1"
@@ -58,16 +58,16 @@ function MarketScene:showMarketScene()
            
             local data_netData = json.decode(data["netData"])
             dump(data_netData,"----dddmarekkd----")
-            if  not isShow then
+            if not isShow or self.sene_ ~= MarketSceneCsb or tolua.isnull(MarketSceneCsb) then
                   return
                 end
             if data_netData.returnCode == "0" then
                 --todo
                 local sData = data_netData.data
-                if sData ~= nil and table.getn(sData) > 0 then
+                if sData ~= nil and #sData > 0 then
                     --todo
                     local histories = {}
-                    for k,v in pairs(sData) do
+                    for k,v in ipairs(sData) do
                       table.insert(histories, v)
 
                       if k == 6 then
@@ -83,29 +83,9 @@ function MarketScene:showMarketScene()
     })
 
     --积分 引用房接口
-    local params = {}
-    params["userId"] = USER_INFO["uid"]
-    params["interfaceType"] = "J"
-    cct.createHttRq({
-        url=HttpAddr .. "/roomCard/queryRoomCardCount",
-        date= params,
-        type_="GET",
-        callBack = function(data)
-            if not isShow then
-               return
-            end
+    self:refreshPoints()
 
-            local data_netData = json.decode(data["netData"])
-
-            local sData = data_netData.data
-            points=sData["points"]
-            
-          
-        end
-    })
-
-     
-     --商品历史
+         --商品历史
     local params = {}
     params["userId"] = USER_INFO["uid"]
     params["interfaceType"] = "J"
@@ -120,7 +100,7 @@ function MarketScene:showMarketScene()
 
             local  returnCode = data_netData["returnCode"]
 
-            if  not isShow then
+            if not isShow or self.sene_ ~= MarketSceneCsb or tolua.isnull(MarketSceneCsb) then
                 return
             end
 
@@ -128,10 +108,10 @@ function MarketScene:showMarketScene()
 
                 local sData = data_netData.data
                   
-                if sData and table.getn(sData) > 0 then
+                if sData and #sData > 0 then
                  
                         local intergras = {}
-                        for k,v in pairs(sData) do
+                        for k,v in ipairs(sData) do
                           table.insert(intergras, v)
 
                           if k == 12 then
@@ -160,6 +140,8 @@ function MarketScene:showMarketScene()
     })
 
 
+end
+
 --兑换商品界面
 function MarketScene:MarketPoint(histories)
 
@@ -171,11 +153,11 @@ function MarketScene:MarketPoint(histories)
 
   if self.sene_ then
 
-    for k,v in pairs(histories) do
+    for k,v in ipairs(histories) do
 
 
       local data = v[ "name"]
-       datas = v["price"]
+       local datas = v["price"]
       local photos  = v["photo"]
 
     	--获取商品csb
@@ -202,84 +184,11 @@ function MarketScene:MarketPoint(histories)
         end
      
         --商品图片的
-        local photopng = require("hall.GameCommon"):getUrlPicture(photos)
-
-        if photopng == nil or photopng == "" then
-            return
-        end
         local picture = market_board:getChildByName("picture")
-
-    --先在本地获取
-    local imgFullPath = device.writablePath..photopng
-
-    local file,fileErr = io.open(imgFullPath)
-
-
-     if fileErr == nil then
-
-            local x = file:seek("end")
-            if x > 0 then
-                  spHead = display.newSprite(imgFullPath)
-                  cc.Director:getInstance():getTextureCache():reloadTexture(imgFullPath)
-            else
-               
-            end
-                picture:loadTexture(imgFullPath)  
-                picture:setAnchorPoint(0, 0)
-            
-     else
-
-            local function onRequestFinished(event,filename)
-            -- body    
-            local ok = (event.name == "completed")
-            print("onRequestFinished")
-            local request = event.request
-            if not ok then
-                -- 请求失败，显示错误代码和错误消息
-                print(request:getErrorCode(), request:getErrorMessage())
-                return
-            end
-
-            local code = request:getResponseStatusCode()
-            if code ~= 200 then
-                -- 请求结束，但没有返回 200 响应代码
-                print(code)
-                return
-            end
-
-            -- 请求成功，显示服务端返回的内容
-            local response = request:getResponseString()
-            print(response)
-            
-            --保存下载数据到本地文件，如果不成功，重试30次。
-            local times = 1
-            print("savedata:"..filename)
-            while (not request:saveResponseData(filename)) and times < 30 do
-                times = times + 1
-            end
-            local isOvertime = (times == 30) --是否超时
-
-            cc.Director:getInstance():getTextureCache():reloadTexture(imgFullPath)
-           
-                photos = imgFullPath
-                    
-      end
-
-
-        local request = network.createHTTPRequest(function (event)
-            -- body
-            if event.name == "completed" then
-                onRequestFinished(event,imgFullPath)
-            end
-        end,photos,"GET")
-
-        request:start()
-
-    end
-
-
-
-
+        if photos and photos:match("^https?://[^/]+/.+") then
+            local cached = require("hall.GameCommon"):downloadNetworkPic(photos)
+            if cached then picture:loadTexture(cached) end
+        end
 
         --商品兑换积分
         local prices = market_board:getChildByName("prices")
@@ -291,7 +200,7 @@ function MarketScene:MarketPoint(histories)
            number:setString("") 
          end
 
-         local goodsId = v["goodsId"]
+         local sourcePanel = self.sene_
 
          prices:setTouchEnabled(true)
          prices:addTouchEventListener(
@@ -307,7 +216,7 @@ function MarketScene:MarketPoint(histories)
                    date = params,
                    type_ = "POST",
                    callBack = function(data)
-                            if not isShow then
+                            if not isShow or self.sene_ ~= sourcePanel or tolua.isnull(sourcePanel) then
                               return
                             end
                            local data_netData = json.decode(data["netData"])  
@@ -331,6 +240,17 @@ function MarketScene:MarketPoint(histories)
 end   
 
 --兑换结果
+function MarketScene:refreshPoints()
+    local panel = self.sene_
+    cct.createHttRq({url=HttpAddr .. (PURE_JAVA_HALL and "/wallet/summary" or "/roomCard/queryRoomCardCount"),
+        date={userId=USER_INFO.uid}, type_="POST", callBack=function(reply)
+            if not isShow or self.sene_ ~= panel or tolua.isnull(panel) then return end
+            local body = json.decode(reply.netData)
+            local points = body and tonumber(body.returnCode) == 0 and body.data and tonumber(body.data.points)
+            if points then panel:getChildByName("market_integral"):getChildByName("market_text"):setString(tostring(points)) end
+        end})
+end
+
 function MarketScene:Exchanger(returnCode,errorjf,data_result)
        
         local market_integral = self.sene_:getChildByName("market_integral")
@@ -350,7 +270,6 @@ function MarketScene:Exchanger(returnCode,errorjf,data_result)
             if event == TOUCH_EVENT_ENDED then
                 --背景触摸
                 if sender == bg_changer then
-                    isShow = false
                      ChangerCsb:removeSelf()
                 end
           end
@@ -358,18 +277,14 @@ function MarketScene:Exchanger(returnCode,errorjf,data_result)
     bg_changer:addTouchEventListener(touchButtonEvent) 
 
 
-        local pointsdd = 0
         if returnCode == "0" then
-            pointsdd = points - datas 
-             success:setVisible(true) 
-            code:setString(data_result) 
-        else 
-            pointsdd = points  
-            extext:setString(errorjf)     
+            success:setVisible(true)
+            code:setString(tostring(data_result or ""))
+            self:refreshPoints()
+        else
+            extext:setString(errorjf or "兑换失败")
         end
-            
-        market_text:setString(pointsdd)        
-        
+
 end
 
 
@@ -415,9 +330,9 @@ function MarketScene:Exppain ()
             if data_netData.returnCode == "0" then
 
                 local sData = data_netData.data
-                if sData ~= nil and table.getn(sData) > 0 then
+                if sData ~= nil and #sData > 0 then
                     local histories = {}
-                    for k,v in pairs(sData) do
+                    for k,v in ipairs(sData) do
                       table.insert(histories, v)
 
                       if k == 6 then
@@ -494,7 +409,8 @@ function MarketScene:intergra(intergras)
         if intergras[i] then
             scoredl1:setString(intergras[i]["goodsName"])
             scoredl2:setString(intergras[i]["nickname"])
-            local time_str = os.date("%Y-%m-%d %H:%M:%S",intergras[i]["time"]/1000)
+            local timestamp = tonumber(intergras[i]["time"])
+            local time_str = timestamp and os.date("%Y-%m-%d %H:%M:%S",math.floor(timestamp/1000)) or "时间未知"
             scoredl3:setString(time_str)
         end
         
@@ -512,7 +428,6 @@ function MarketScene:intergra(intergras)
 
 end
 
-end
 
 
 return MarketScene

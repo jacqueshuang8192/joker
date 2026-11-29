@@ -1,5 +1,7 @@
 package com.j.joker.game;
 
+import com.j.joker.game.wallet.RoomOwnerRebate;
+
 import lombok.RequiredArgsConstructor;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
@@ -181,15 +183,18 @@ final class DataProtocol extends SimpleChannelInboundHandler<ByteBuf> {
         int bring = in.readInt();
         if (game.balances != null) {
             String key;
+            var rebate = RoomOwnerRebate.Selection.NONE;
             if (in.isReadable()) {
                 key = string(in);
+                if (in.readableBytes()==12)
+                    rebate = new RoomOwnerRebate.Selection(in.readInt(),in.readInt(),in.readInt());
                 if (in.isReadable() || !key.matches("[a-zA-Z0-9_-]{8,64}"))
                     throw new IllegalArgumentException("购买订单号无效");
             } else {
                 // 旧调用方没有序号。同一账号、活动和购买参数只接受一次成功购买。
                 key = "legacy:" + activity + ":" + wanted + ":" + bring;
             }
-            var receipt = game.balances.buy(uid, activity, wanted, bring, key,
+            var receipt = game.balances.buy(uid, activity, wanted, bring, key, rebate,
                     game.rounds.held(uid), game.find(redis, uid));
             game.balances.recover(game, redis);
             if (receipt.newlyApplied()) game.logBalance(uid,game.find(redis,uid),false,0,"","");

@@ -35,7 +35,7 @@ public interface TSecUserMapper extends EntityMapper<TSecUser> {
 
     String selectByLoginName(@Param("loginName") String loginName);
 
-    void insertIntoImsTpUser(@Param("userId")Long userId,
+    void insertIntoImsTpUser(@Param("recordId") Long recordId, @Param("userId") Long userId,
                              @Param("loginName")String loginName,
                              @Param("password")String password,
                              @Param("phone")String phone,

@@ -119,19 +119,39 @@
         FROM
         t_user
     </select>
-    <select id="selectOwerIncomeToday" resultType="java.lang.Integer">
-        SELECT sum(owerincome) FROM ims_tpgold where isower=1 and userid=#{playerId} and date_format(createtime,'%Y-%m-%d')= curdate()
-    </select>
+    <!-- 当天可能尚在入账，有流水时以流水汇总为准。历史优先取当日归档，未归档日期回退流水。 -->
     <select id="getPlayerCommissionList" resultType="com.j.joker.vo.response.gold.pickUpGoldVo">
-        SELECT
-        player as playerId,
-        date as date,
-        gold_count as goldCount
-        FROM
-        ims_tpplayergoldreport
-        WHERE
-        player=#{playerId} and date_format(date,'%Y-%m')=#{date} order by date
-  </select>
+        SELECT #{playerId} AS playerId, DATE_FORMAT(d.business_day, '%Y-%m-%d') AS date,
+               CASE WHEN d.business_day = CURRENT_DATE
+                    THEN COALESCE(MAX(d.live_amount), MAX(d.archived_amount), 0)
+                    ELSE COALESCE(MAX(d.archived_amount), MAX(d.live_amount), 0)
+               END + COALESCE(MAX(d.purchase_amount),0) AS goldCount
+        FROM (
+            SELECT date AS business_day, COALESCE(SUM(gold_count), 0) AS archived_amount, NULL AS live_amount, NULL AS purchase_amount
+            FROM ims_tpplayergoldreport
+            WHERE player = #{playerId} AND date >= CONCAT(#{date}, '-01')
+              AND date &lt; DATE_ADD(CONCAT(#{date}, '-01'), INTERVAL 1 MONTH)
+            GROUP BY date
+            UNION ALL
+            SELECT DATE(createtime), NULL, COALESCE(SUM(owerincome), 0), NULL
+            FROM ims_tpgold
+            WHERE userid = #{playerId} AND isower = 1 AND createtime >= CONCAT(#{date}, '-01')
+              AND createtime &lt; DATE_ADD(CONCAT(#{date}, '-01'), INTERVAL 1 MONTH)
+            GROUP BY DATE(createtime)
+            UNION ALL
+            SELECT DATE(rebate_time), NULL, NULL, SUM(rebate_gold)
+            FROM joker_chip_purchase
+            WHERE rebate_owner = #{playerId} AND accepted=1 AND rebate_gold>0
+              AND rebate_time >= CONCAT(#{date}, '-01')
+              AND rebate_time &lt; DATE_ADD(CONCAT(#{date}, '-01'), INTERVAL 1 MONTH)
+            GROUP BY DATE(rebate_time)
+            UNION ALL
+            SELECT CURRENT_DATE, NULL, NULL, NULL
+            WHERE DATE_FORMAT(CURRENT_DATE, '%Y-%m') = #{date}
+        ) d
+        GROUP BY d.business_day
+        ORDER BY d.business_day DESC
+    </select>
     <select id="selectPlayerTask" resultType="java.lang.Integer">
         select
         count(1)

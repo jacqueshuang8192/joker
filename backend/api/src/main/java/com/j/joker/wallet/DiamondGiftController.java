@@ -1,5 +1,6 @@
 package com.j.joker.wallet;
 
+import com.j.joker.interceptor.PlayerSessionRequired;
 import com.j.joker.service.player.PlayerService;
 import com.j.joker.vo.response.Response;
 import lombok.RequiredArgsConstructor;
@@ -9,6 +10,7 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequiredArgsConstructor
 @ConditionalOnProperty(name="JOKER_PURE_JAVA", havingValue="true")
+@PlayerSessionRequired
 public class DiamondGiftController {
     private final DiamondGifts gifts;
     private final PlayerService players;

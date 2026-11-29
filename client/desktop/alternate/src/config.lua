@@ -1,6 +1,7 @@
 -- GAME_WSS_URL = "wss://game.example.com"  -- 启用游戏网关时取消注释，填写自己的域名。
--- 测试 Java 牛牛时设为 true，原生牛牛使用 false。
+-- 混合部署且牛牛使用 Java 时设为 true。纯 Java 大厅会在登录后自动启用。
 JAVA_DOUNIU = false
+CONFIG_JAVA_DOUNIU = JAVA_DOUNIU
 
 function resolveGameApiAddress(nativeAddress)
     if type(nativeAddress) == "string" and nativeAddress:match("^https?://") then

@@ -19,7 +19,7 @@
   </resultMap>
 	<insert id="insertIntoImsTpUser">
 		INSERT INTO ims_tpuser (id, username, password, loginnum, last_login_ip, last_login_time, phone, status, typeid, parentid, cardcount, userid, openid, unionid, type, nickname, headimgurl, addtime, leftrebate, withdrawrebate, real_name, commission_goldA, commission_goldB, commission_goldC,commission_cardA, commission_cardB, commission_cardC)
-		VALUES (#{userId},#{loginName},#{password},0,null,null,#{phone},1,0,#{agentId},0,#{userId},#{wechat},0,0,#{nickName},#{smallIcon},now(),0,0,null,0,0,0,0,0,0)
+		VALUES (#{recordId,jdbcType=INTEGER},#{loginName},#{password},0,null,null,#{phone},1,0,#{agentId},0,#{userId},#{wechat},0,0,#{nickName},#{smallIcon},now(),0,0,null,0,0,0,0,0,0)
 	</insert>
 
 	<update id="updateJewelAmount">

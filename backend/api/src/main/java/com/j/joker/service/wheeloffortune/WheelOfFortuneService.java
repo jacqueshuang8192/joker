@@ -15,8 +15,8 @@ import com.j.joker.model.TFortuneAddress;
 import com.j.joker.model.TFortuneRecord;
 import com.j.joker.utils.InfServerException;
 import com.j.joker.vo.request.common.TAdvertVo;
-import org.apache.commons.lang.StringUtils;
-import org.apache.commons.lang.math.RandomUtils;
+import org.apache.commons.lang3.StringUtils;
+import java.util.concurrent.ThreadLocalRandom;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -145,7 +145,7 @@ public class WheelOfFortuneService {
     }
 
     private int rollByArray(int[] points) {
-        int point = RandomUtils.nextInt(points[points.length - 1]);
+        int point = ThreadLocalRandom.current().nextInt(points[points.length - 1]);
         for (int i = 0; i < points.length; i++) {
             if (point > points[i]) {
                 continue;

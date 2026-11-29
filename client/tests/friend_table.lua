@@ -26,6 +26,7 @@ function Node:addClickEventListener(fn) self.click=fn end
 function Node:onClick(fn) self.click=fn end
 function Node:registerScriptHandler(fn) self.listener=fn end
 function Node:setString(s) self.text=s end
+function Node:setText(s) self.text=s end
 function Node:getText() return self.text or "" end
 function Node:setPlaceHolder(s) self.hint=s end
 function Node:pushBackCustomItem(item) self:addChild(item) end
@@ -71,6 +72,7 @@ local function respond(data)
 end
 package.preload["hall.HundredTable"]=function() return dofile(arg[1]:gsub("FriendTable.lua$","HundredTable.lua")) end
 package.preload["hall.ChipPurchase"]=function() return dofile(arg[1]:gsub("FriendTable.lua$","ChipPurchase.lua")) end
+package.preload["hall.HallServices"]=function() return dofile(arg[1]:gsub("FriendTable.lua$","HallServices.lua")) end
 local ui=dofile(arg[1])
 g_hallMainLayer=node()
 local list=node()
@@ -268,3 +270,92 @@ respond({requestId=original,chips=100}); tap(root,"返回大厅"); root=openWall
 assert(find(root,function(n) return n.hint=="筹码数量" end))
 tap(root,"返回大厅")
 print("Verified account history, replay navigation, dissolution and persistent purchase confirmation.")
+
+-- 后端开户主收益后，只有玩家主动填写且经核实的活动会加入订单；断线重登不重新计算归属。
+local function review(chips)
+    root=openWallet()
+    find(root,function(n) return n.hint=="筹码数量" end).text=tostring(chips)
+    tap(root,"核对金额")
+    assert(request.url==HttpAddr.."/wallet/chipRebateQuote" and not request.date.rebateActivityId)
+end
+review(100);respond({enabled=false,ratePercent=0,feeGold=20,rebateGold=0})
+assert(not hasText(root,"指定房主"));tap(root,"确认兑换")
+assert(not request.date.rebateActivityId and not request.date.expectedRebateGold)
+respond({requestId=request.date.requestId,chips=100});tap(root,"返回大厅")
+-- 开关开启但 2 金币手续费的 25% 不足一个整金币时，沿用普通兑换。
+review(10);respond({enabled=true,ratePercent=25,feeGold=2,rebateGold=0})
+assert(not hasText(root,"指定房主"))
+tap(root,"确认兑换")
+local low=request.date
+assert(request.url==HttpAddr.."/wallet/purchaseChips" and not low.rebateOwnerId and not low.rebateActivityId and not low.expectedRebateGold)
+request.onFailure();tap(root,"返回大厅");root=openWallet();tap(root,"确认原订单")
+assert(request.date.requestId==low.requestId and request.date.chips==10 and not request.date.rebateActivityId)
+respond({requestId=low.requestId,chips=10});tap(root,"返回大厅")
+-- 基础报价可返利，指定活动的新报价却为零，不能落盘或提交零额归属。
+review(20);respond({enabled=true,ratePercent=25,feeGold=4,rebateGold=0,recentRooms={{rebateActivityId=8}}})
+tap(root,"指定房主");tap(root,"活动 8")
+respond({enabled=true,ratePercent=25,feeGold=4,rebateGold=0,rebateActivityId=8,rebateOwnerId=99})
+assert(hasText(root,"本笔房主收益为 0 金币，请重新核对普通兑换") and not hasText(root,"更换活动") and not hasText(root,"指定房主"))
+assert(request.url==HttpAddr.."/wallet/chipRebateQuote" and defaults:getStringForKey("chipPurchase.8","")=="")
+tap(root,"确认兑换");assert(not request.date.rebateActivityId and not request.date.rebateOwnerId and not request.date.expectedRebateGold)
+respond({requestId=request.date.requestId,chips=20});tap(root,"返回大厅")
+review(105)
+local offer={enabled=true,ratePercent=25,feeGold=21,rebateGold=0,recentRooms={{rebateActivityId=72,rebateOwnerId=123,ownerName="房主甲"}}}
+respond(offer);tap(root,"指定房主")
+local function enterActivity(id)
+    find(root,function(n) return n.hint=="302 活动号" end).text=id
+    tap(root,"核对房主")
+    assert(request.url==HttpAddr.."/wallet/chipRebateQuote" and request.date.chips==105 and request.date.rebateActivityId==tonumber(id))
+end
+enterActivity("7");request.callBack({netData={returnCode="1",error="请指定已共同结算的活动"}})
+assert(hasText(root,"请指定已共同结算的活动") and not hasText(root,"确认兑换"))
+enterActivity("71")
+local delayed=request;tap(root,"普通兑换");delayed.callBack({netData={returnCode="0",data=offer}})
+assert(hasText(root,"指定房主") and not hasText(root,"更换活动"))
+tap(root,"指定房主");tap(root,"活动 72")
+assert(request.date.rebateActivityId==72)
+respond({enabled=true,ratePercent=25,feeGold=21,rebateGold=5,rebateActivityId=72,rebateOwnerId=123,ownerName="房主甲"})
+assert(hasText(root,"手续费 21 金币的 25% 计给房主，本笔收益 5 金币"))
+tap(root,"确认兑换")
+local selected=request.date
+assert(selected.rebateActivityId==72 and selected.rebateOwnerId==123 and selected.expectedRebateGold==5)
+request.onFailure();tap(root,"返回大厅");token="session-after-relogin";root=openWallet()
+assert(hasText(root,"302 活动 72    房主 房主甲（123）") and not hasText(root,"更换活动"))
+tap(root,"确认原订单")
+for k,v in pairs(selected) do assert(request.date[k]==v) end
+respond({requestId=selected.requestId,chips=105,rebateActivityId=72,rebateOwnerId=123,rebateGold=6})
+assert(hasText(root,"确认原订单"))
+tap(root,"确认原订单")
+respond({requestId=selected.requestId,chips=105,rebateActivityId=72,rebateOwnerId=123,rebateGold=5})
+assert(hasText(root,"本笔已兑换 105 筹码，房主收益 5 金币"))
+tap(root,"返回大厅")
+print("Verified opt-in 302 owner rebate quotes, changed activity, regular purchases and receipt replay.")
+
+-- 驱动游戏列表上的实际入口，覆盖同玩法不同活动、断网和返回后迟到的回包。
+list.children[3]:getChildByName("btnGame3").click()
+local awards=assert(g_hallMainLayer:getChildByName("awardPools"))
+local pool={poolId="17",gameId="302",title="周末牛牛",endsAt="2026-12-01 12:30",enrolled=0}
+respond({pools={pool},hasMore=true})
+tap(awards,"报名")
+assert(request.url=="test/game/applyGameAwardPool" and request.date.poolId=="17" and request.date.gameId=="302")
+request.onFailure()
+tap(awards,"刷新")
+respond({pools={pool},hasMore=true})
+tap(awards,"报名")
+respond("报名成功")
+assert(find(awards,function(n) return n.text=="已报名" end))
+tap(awards,"下一页")
+assert(request.date.before=="17")
+respond({pools={},hasMore=false})
+tap(awards,"上一页")
+assert(request.date.before=="0")
+tap(awards,"返回大厅")
+respond({pools={},hasMore=false})
+local opened=0
+SafeBoxScene_filePath="test.SafeBox"
+package.loaded[SafeBoxScene_filePath]={showScene=function() opened=opened+1 end}
+list.children[3]:getChildByName("btnGame4").click()
+local services=assert(g_hallMainLayer:getChildByName("hallServices"))
+tap(services,"保险柜")
+assert(opened==1 and not g_hallMainLayer:getChildByName("hallServices"))
+print("Verified award registration, pagination, retry and hall services entry.")

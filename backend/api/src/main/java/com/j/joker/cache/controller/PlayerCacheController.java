@@ -18,9 +18,8 @@ import com.j.joker.model.TTown;
 import com.j.joker.model.TUser;
 import com.j.joker.utils.GameServerUtil;
 import com.j.joker.utils.InfServerException;
-import org.apache.commons.collections.CollectionUtils;
-import org.apache.commons.collections.MapUtils;
-import org.apache.commons.lang.StringUtils;
+import org.springframework.util.CollectionUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import com.j.joker.mapper.TUserMapper;
@@ -312,7 +311,7 @@ public class PlayerCacheController {
 //        } else {
 //            attentionComperes = playerCacheLoader
 //                    .loadAttentionCompereByPlayerId(playerId);
-//            if (CollectionUtils.isNotEmpty(attentionComperes)) {
+//            if (!CollectionUtils.isEmpty(attentionComperes)) {
 //                for (CacheCompereListProfile cclp : attentionComperes) {
 //                    cache.hset(key, cclp.getUserId(), JSON.toJSONString(cclp));
 //                }
@@ -326,7 +325,7 @@ public class PlayerCacheController {
 //        CachePlayerRelation playerRelation = null;
 //        String key = PLAYER_RELATION_KEY_PREFIX + playerId;
 //        Map<String, String> map = cache.hgetAll(key);
-//        if (MapUtils.isNotEmpty(map)) {
+//        if (!CollectionUtils.isEmpty(map)) {
 //            playerRelation = (CachePlayerRelation) BeanMapUtils
 //                    .toBeanBySelective(CachePlayerRelation.class, map);
 //        } else {
@@ -425,7 +424,7 @@ public class PlayerCacheController {
         if (country != null) {
             boolean isAddressMatched = false;
             List<TProvince> provinces = country.getProvinces();
-            if (CollectionUtils.isNotEmpty(provinces)) {
+            if (!CollectionUtils.isEmpty(provinces)) {
                 for (TProvince province : provinces) {
                     if (isAddressMatched) {
                         break;
@@ -434,7 +433,7 @@ public class PlayerCacheController {
                         cache.hset(playerDetailKey, PLAYER_FIELD_PROVINCE,
                                 province.getName());
                         List<TCity> cities = province.getCities();
-                        if (CollectionUtils.isNotEmpty(cities)) {
+                        if (!CollectionUtils.isEmpty(cities)) {
                             for (TCity city : cities) {
                                 if (isAddressMatched) {
                                     break;
@@ -443,7 +442,7 @@ public class PlayerCacheController {
                                     cache.hset(playerDetailKey,
                                             PLAYER_FIELD_CITY, city.getName());
                                     List<TTown> towns = city.getTowns();
-                                    if (CollectionUtils.isNotEmpty(towns)) {
+                                    if (!CollectionUtils.isEmpty(towns)) {
                                         for (TTown town : towns) {
                                             if (player.getTownId() == town
                                                     .getTownId()) {
@@ -483,7 +482,7 @@ public class PlayerCacheController {
                     // 更新主播粉丝信息
 //                    List<CachePlayerListProfile> fans = compereCacheController
 //                            .queryFansPlayerByCompereId(userId, cache);
-//                    if (CollectionUtils.isNotEmpty(fans)) {
+//                    if (!CollectionUtils.isEmpty(fans)) {
 //                        for (int i = 0; i < fans.size(); i++) {
 //                            CachePlayerListProfile fan = fans.get(i);
 //                            if (fan.getUserId()
@@ -567,7 +566,7 @@ public class PlayerCacheController {
     public void addPromoCodePlayer(Long playerId, Long subPlayerId, ICache cache) {
         String key = PROMO_CODE_SUB_PLAYER_KEY_PREFIX + playerId;
         List<String> subPlayers = cache.lgetAll(key);
-        if (CollectionUtils.isNotEmpty(subPlayers)) {
+        if (!CollectionUtils.isEmpty(subPlayers)) {
             cache.rpush(key, subPlayerId.toString());
         } else {
             subPlayers = playerCacheLoader.loadSubPlayers(playerId);
@@ -576,7 +575,7 @@ public class PlayerCacheController {
         
         String playerKey = PLAYER_KEY_PREFIX + subPlayerId;
         Map<String, String> fieldsMap = cache.hgetAll(playerKey);
-        if (MapUtils.isNotEmpty(fieldsMap)) {
+        if (!CollectionUtils.isEmpty(fieldsMap)) {
             cache.hset(playerKey, PLAYER_FIELD_PROMOTER_ID, playerId.toString());
         }
     }

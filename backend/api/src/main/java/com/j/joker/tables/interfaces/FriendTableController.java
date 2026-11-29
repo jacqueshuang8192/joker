@@ -1,5 +1,6 @@
 package com.j.joker.tables.interfaces;
 
+import com.j.joker.interceptor.PlayerSessionRequired;
 import com.j.joker.tables.application.FriendTables;
 import com.j.joker.game.mahjong.domain.HongzhongOptions;
 import com.j.joker.vo.response.Response;
@@ -13,6 +14,7 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/friendTable")
 @RequiredArgsConstructor
 @ConditionalOnProperty(name="JOKER_PURE_JAVA", havingValue="true")
+@PlayerSessionRequired
 public class FriendTableController {
     private final FriendTables tables;
 

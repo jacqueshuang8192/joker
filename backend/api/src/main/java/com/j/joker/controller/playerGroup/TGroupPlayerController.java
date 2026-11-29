@@ -1,5 +1,6 @@
 package com.j.joker.controller.playerGroup;
 
+import com.j.joker.interceptor.PlayerSessionRequired;
 import com.alibaba.fastjson.JSONObject;
 import com.j.joker.core.util.StringUtil;
 import com.j.joker.base.BaseController;
@@ -1367,6 +1368,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
     }
 
     @ResponseBody
+    @PlayerSessionRequired
     @RequestMapping(value = "/addGameConfig", method = RequestMethod.POST, produces = "application/json; charset=utf-8")
     @Operation(summary = "添加玩法", responses = @ApiResponse(responseCode = "200", content = @Content(schema = @Schema(implementation = Response.class))))
     public String addGameConfig(
@@ -1396,6 +1398,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
     }
 
     @ResponseBody
+    @PlayerSessionRequired
     @RequestMapping(value = "/delGameConfig", method = RequestMethod.POST, produces = "application/json; charset=utf-8")
     @Operation(summary = "删除玩法", responses = @ApiResponse(responseCode = "200", content = @Content(schema = @Schema(implementation = Response.class))))
     public String delGameConfig(
@@ -1423,6 +1426,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
     }
 
     @ResponseBody
+    @PlayerSessionRequired
     @RequestMapping(value = "/updateGameConfig", method = RequestMethod.POST, produces = "application/json; charset=utf-8")
     @Operation(summary = "更新玩法", responses = @ApiResponse(responseCode = "200", content = @Content(schema = @Schema(implementation = Response.class))))
     public String updateGameConfig(

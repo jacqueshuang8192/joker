@@ -16,7 +16,7 @@ import com.j.joker.service.common.GoodsService;
 import com.j.joker.utils.InfServerException;
 import com.j.joker.vo.response.Response;
 import org.apache.commons.codec.binary.Base64;
-import org.apache.commons.lang.StringUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.apache.log4j.Logger;
 import org.json.JSONObject;
 import org.springframework.beans.factory.annotation.Autowired;

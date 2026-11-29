@@ -30,7 +30,8 @@ final class GameSettings {
     static JedisPool redis(Environment env) throws Exception {
         var settings = new ObjectMapper().readValue(Path.of(env.getProperty("JOKER_REDIS_CONFIG",
                 "/srv/redis.json")).toFile(), RedisSettings.class);
-        var credentials = DefaultJedisClientConfig.builder().timeoutMillis(3000);
+        // 现有 Jedis 连接池使用 RESP2，与 1Panel 部署和旧 Redis 的命令格式保持一致。
+        var credentials = DefaultJedisClientConfig.builder().autoNegotiateProtocol(false).timeoutMillis(3000);
         if (settings.user() != null && !settings.user().isEmpty()) credentials.user(settings.user());
         if (settings.password() != null && !settings.password().isEmpty()) credentials.password(settings.password());
         var pool = new JedisPool(new HostAndPort(settings.host(), settings.port()), credentials.build());

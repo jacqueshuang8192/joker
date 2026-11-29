@@ -68,16 +68,8 @@ public class TPlayerTaskService {
     }
 
     private void getTaskOne(Long playerId, JSONObject taskJson) {
-        long l = playerId % 10;
-        JSONObject recTask = taskJson.getJSONObject(Constants.TASK_EVERY_DAY).getJSONArray("task").getJSONObject(0);
-        TPlayerTask t6 = playerTaskMapper.selectPlayerTaskByTask(playerId,l,6,0);
-        if (t6 == null) {
-            goldMapper.insertPlayerTask4(l,playerId,6);
-            playerTaskMapper.updateTaskStatus(l,playerId,Constants.GIFT_EVERY_DAY,0,2);
-            recTask.put("status","2");
-        }else {
-            recTask.put("status",t6.getStatus().toString());
-        }
+        JSONObject dailyTask = taskJson.getJSONObject(Constants.TASK_EVERY_DAY).getJSONArray("task").getJSONObject(0);
+        dailyTask.put("status", playerTaskMapper.claimedDailyRewardToday(playerId) ? "1" : "2");
     }
 
     private void getTaskThree(Long playerId, JSONObject taskJson) {
@@ -89,6 +81,7 @@ public class TPlayerTaskService {
             TPlayerTask progress = playerTaskMapper.selectPlayerTaskByTask(playerId,l,5,stage.getSquence());
             JSONObject row = new JSONObject();
             row.put("gife",stage.getGift());
+            row.put("gift",stage.getGift());
             row.put("squence",stage.getSquence());
             row.put("taskDescribe",stage.getTaskDescribe());
             row.put("taskId",stage.getTaskId());
@@ -159,8 +152,9 @@ public class TPlayerTaskService {
                     taskJosn.put(task.getTaskId().toString(),sonTask);
                 }
 
-                cache.set(TASK,taskJosn.toJSONString());
-                return taskJosn;
+                String catalog = taskJosn.toJSONString();
+                cache.set(TASK,catalog);
+                return JSONObject.parseObject(catalog);
             }
         }catch (Exception e ) {
             System.out.println(e.getMessage());

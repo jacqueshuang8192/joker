@@ -8,8 +8,8 @@ import com.j.joker.core.util.EncryptUtils;
 import com.j.joker.core.util.StringUtil;
 import com.j.joker.constants.Constants;
 import com.j.joker.utils.InfServerException;
-import org.apache.commons.collections.MapUtils;
-import org.apache.commons.lang.StringUtils;
+import org.springframework.util.CollectionUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -35,7 +35,7 @@ public class LoginCacheController {
         String key = TOKEN_KEY + phone;
         Long expireTime = Long.parseLong(ConfigUtil.get("tokenExpireTime", "10800")); // token过期时间3小时
         Map<String, String> map = cache.hgetAll(key);
-        if(MapUtils.isEmpty(map)) { //缓存中没有
+        if(CollectionUtils.isEmpty(map)) { //缓存中没有
             throw new InfServerException(Constants.RETURN_CODE_TOKEN_INVALID, "token验证失败");
         } else {
             String token = map.get("token");
@@ -57,7 +57,7 @@ public class LoginCacheController {
 //        String key = TOKEN_KEY + phone;
 //        Long expireTime = Long.parseLong(ConfigUtil.get("tokenExpireTime", "10800")); // token过期时间3小时
 //        Map<String, String> map = cache.hgetAll(key);
-//        if(MapUtils.isEmpty(map)) { //缓存中没有
+//        if(CollectionUtils.isEmpty(map)) { //缓存中没有
 //            return false;
 //        } else {
 //            String token = map.get("token");
@@ -79,7 +79,7 @@ public class LoginCacheController {
         String key = TOKEN_KEY + phone;
         Long expireTime = Long.parseLong(ConfigUtil.get("tokenExpireTime", "10800")); // token过期时间3小时
         Map<String, String> map = cache.hgetAll(key);
-        if(MapUtils.isEmpty(map)) { //缓存中没有
+        if(CollectionUtils.isEmpty(map)) { //缓存中没有
             String token = updateToken(phone, cache);
             return token;
         } else {

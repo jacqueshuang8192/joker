@@ -12,7 +12,7 @@ import com.j.joker.servlet.AesHttpServletRequestWrapper;
 import com.j.joker.servlet.AesHttpServletResponseWrapper;
 import com.j.joker.utils.InfServerException;
 import com.j.joker.vo.response.Response;
-import org.apache.commons.lang.StringUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.apache.log4j.Logger;
 
 import jakarta.servlet.*;

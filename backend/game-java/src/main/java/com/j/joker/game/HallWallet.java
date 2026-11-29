@@ -43,7 +43,7 @@ record HallWallet(Connection db, Jedis redis, String shard, int uid) {
         return Map.of("msg","领取成功","cardCount",card,"goldCount",gold);
     }
 
-    Map<String,Object> execute(int action,int a,int b,String key)throws SQLException{
+    Map<String,Object> execute(int action,int a,int b,String key,boolean depositBlocked)throws SQLException{
         boolean paired=action==3 || action==7 || action==8;
         if(paired){require(a!=uid,"双方玩家不能相同");lock(Math.min(uid,a));lock(Math.max(uid,a));} else lock(uid);
         String kind=switch(action){
@@ -59,6 +59,7 @@ record HallWallet(Connection db, Jedis redis, String shard, int uid) {
             require(prior.equals(signature),"请求编号已用于其他操作");
             return Json.parseObject(value("SELECT result FROM joker_hall_receipt WHERE uid=? AND action=? AND request_id=?",uid,kind,id));
         }
+        require(!depositBlocked, "请先退出当前牌桌");
         Map<String,Object> result=switch(action){
             case 0,1,2 -> savings(action,a);
             case 3 -> {
@@ -73,7 +74,8 @@ record HallWallet(Connection db, Jedis redis, String shard, int uid) {
             }
             case 4 -> {
                 require(number("SELECT first_login FROM t_user WHERE userid=?",uid)==0,"首次登录奖励已领取");
-                var gift=reward(config("giftOfPlayerFirstLogin"),0,4,1);
+                require(!"0".equals(value("SELECT v FROM t_config WHERE k='firstBlood' ORDER BY id DESC LIMIT 1")), "首登奖励未开放");
+                var gift=reward(config("giftOfPlayerFirstLogin"),config("giftOfPlayerFirstLogin2Gold"),4,1);
                 update(db,"UPDATE t_user SET first_login=1 WHERE userid=?",uid);yield gift;
             }
             case 5 -> daily();
@@ -89,7 +91,8 @@ record HallWallet(Connection db, Jedis redis, String shard, int uid) {
                 require(update(db,"UPDATE t_yaoqing_bangding SET is_getRoomcard=1 WHERE promoter_id=? AND user_id=? AND COALESCE(is_getRoomcard,0)=0",uid,a)==1,"没有可领取的该玩家推荐奖励");
                 int count=config("bindPromoterSendCard");require(count>0,"当前未配置推荐奖励");cards(uid,count);
                 update(db,"UPDATE t_user SET yaoqing_roomcards=COALESCE(yaoqing_roomcards,0)+? WHERE userid=?",count,uid);
-                yield Map.of("cardCount",count,"userId",a);
+                long total = number("SELECT yaoqing_roomcards FROM t_user WHERE userid=?",uid);
+                yield Map.of("cardCount",count,"userId",a,"referralTotal",total);
             }
             default -> throw new IllegalStateException();
         };

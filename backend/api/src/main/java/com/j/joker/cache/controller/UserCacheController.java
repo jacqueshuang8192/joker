@@ -5,8 +5,8 @@ import com.j.joker.cache.ICache;
 import com.j.joker.cache.cacheWritter.UserCacheLoader;
 import com.j.joker.mapper.TUserMapper;
 import com.j.joker.model.TUser;
-import org.apache.commons.lang.StringUtils;
-import org.apache.commons.lang.time.DateUtils;
+import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.time.DateUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -285,7 +285,14 @@ public class UserCacheController {
         cache.hset(key, userId.toString(), "1");
     }
 
+    @org.springframework.beans.factory.annotation.Value("${JOKER_PURE_JAVA:false}")
+    private boolean pureWallet;
+
     public Integer getIsFirstLogin(Long userId, ICache cache) {
+        if (pureWallet) {
+            Integer claimed = userCacheLoader.isFirstLogin(userId);
+            return claimed == null ? 0 : claimed;
+        }
         String key = IS_FIRST_LOGIN_KEY;
         String isFirst = cache.hget(key, userId.toString());
         if (StringUtil.isEmpty(isFirst)) {

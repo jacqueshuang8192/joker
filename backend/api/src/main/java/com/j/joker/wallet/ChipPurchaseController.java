@@ -1,5 +1,9 @@
 package com.j.joker.wallet;
 
+import com.j.joker.interceptor.PlayerSessionRequired;
+import com.j.joker.game.wallet.RoomOwnerRebate;
+import javax.sql.DataSource;
+import org.springframework.beans.factory.annotation.Qualifier;
 import com.j.joker.core.util.ConfigUtil;
 import com.j.joker.vo.response.Response;
 import java.io.*;
@@ -11,12 +15,43 @@ import org.springframework.web.bind.annotation.*;
 
 @RestController
 @ConditionalOnProperty(name="JOKER_PURE_JAVA", havingValue="true")
+@PlayerSessionRequired
 public class ChipPurchaseController {
+    private final DataSource db;
+
+    public ChipPurchaseController(@Qualifier("flexDataSource") DataSource db) { this.db=db; }
+
+    @PostMapping("/wallet/chipRebateQuote")
+    public Response quote(@RequestParam("XYUid") int uid, @RequestParam int chips,
+                          @RequestParam(defaultValue="0") int rebateActivityId) throws java.sql.SQLException {
+        var response=new Response();
+        if (chips>0 && rebateActivityId>=0) {
+            try(var connection=db.getConnection()) {
+                var quote=RoomOwnerRebate.quote(connection,uid,chips,rebateActivityId,false);
+                if(quote!=null) {
+                    response.setData(Map.of("enabled",quote.enabled(),"ratePercent",quote.ratePercent(),
+                            "feeGold",quote.feeGold(),"rebateGold",quote.rebateGold(),"ownerName",quote.ownerName(),
+                            "rebateOwnerId",quote.rebateOwnerId(),"rebateActivityId",quote.rebateActivityId(),
+                            "recentRooms",quote.enabled() && rebateActivityId==0
+                                    ? RoomOwnerRebate.recentRooms(connection,uid) : java.util.List.of()));
+                    return response;
+                }
+            }
+        }
+        response.setReturnCode("1");
+        response.setError("当前无法为此活动报价，请确认收益已启用，且您与其他玩家担任的房主在同一局 302 牛牛实际结算");
+        return response;
+    }
+
     @PostMapping("/wallet/purchaseChips")
     public Response purchase(@RequestParam("XYUid") int uid, @RequestParam int chips,
-                             @RequestParam String requestId) throws IOException {
+                             @RequestParam String requestId,
+                             @RequestParam(defaultValue="0") int rebateActivityId,
+                             @RequestParam(defaultValue="0") int rebateOwnerId,
+                             @RequestParam(defaultValue="0") int expectedRebateGold) throws IOException {
+        var rebate=new RoomOwnerRebate.Selection(rebateActivityId,rebateOwnerId,expectedRebateGold);
         var response = new Response();
-        if (chips <= 0 || !requestId.matches("[a-zA-Z0-9_-]{8,64}")) {
+        if (chips <= 0 || !rebate.valid() || !requestId.matches("[a-zA-Z0-9_-]{8,64}")) {
             response.setReturnCode("1");
             response.setError("筹码数量或订单号无效");
             return response;
@@ -26,10 +61,14 @@ public class ChipPurchaseController {
             socket.setSoTimeout(5000);
             var key = requestId.getBytes(StandardCharsets.US_ASCII);
             var out = new DataOutputStream(socket.getOutputStream());
-            out.writeInt(39+key.length); out.writeShort(0x4259); out.writeShort(0);
+            out.writeInt(39+key.length+(rebateActivityId>0 ? 12 : 0)); out.writeShort(0x4259); out.writeShort(0);
             out.writeInt(0x301a); out.writeInt(0); out.writeShort(0);
             out.writeInt(uid); out.writeInt(0); out.writeInt(chips); out.writeInt(1200); out.writeInt(0);
-            out.writeInt(key.length+1); out.write(key); out.writeByte(0); out.flush();
+            out.writeInt(key.length+1); out.write(key); out.writeByte(0);
+            if (rebateActivityId>0) {
+                out.writeInt(rebateActivityId); out.writeInt(rebateOwnerId); out.writeInt(expectedRebateGold);
+            }
+            out.flush();
             var in = new DataInputStream(socket.getInputStream());
             if (in.readInt()!=30 || in.readUnsignedShort()!=0x4259) throw new IOException("筹码购买回执长度错误");
             in.readShort();
@@ -38,10 +77,11 @@ public class ChipPurchaseController {
             int accepted=in.readInt(), after=in.readInt();
             in.readInt(); // 旧报文的钱包余额只有 32 位。这里只展示本单筹码。
             if (in.readInt()!=chips) throw new IOException("筹码购买回执数量错误");
-            if (accepted==1) response.setData(Map.of("requestId",requestId,"chips",chips,"chipsAfter",after));
+            if (accepted==1) response.setData(Map.of("requestId",requestId,"chips",chips,"chipsAfter",after,
+                    "rebateActivityId",rebateActivityId,"rebateOwnerId",rebateOwnerId,"rebateGold",expectedRebateGold));
             else {
                 response.setReturnCode("1");
-                response.setError("购买未执行，请核对余额、在桌状态及订单号");
+                response.setError("购买未执行，请核对余额、在桌状态和订单号；指定房主的订单请重新确认报价");
             }
             return response;
         }

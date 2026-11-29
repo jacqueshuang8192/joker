@@ -85,7 +85,6 @@ public class  PayBy980Controller {
         channels.requireOpen("recharge");
         requireMerchant("pay.980.id","pay.980.key","pay.980.callBack","pay.980.tongdao");
         String address=checkoutAddress("pay.980.url");
-        channels.checkProduct(userId,goodsId,amount);
         return checkout(address,"post",payBy980Service.payOrder(userId,goodsId,amount,payType));
     }
 
@@ -109,10 +108,10 @@ public class  PayBy980Controller {
             return result;
 
         } catch (InfServerException ie) {
-            log.error("980支付回调接口inf：", ie);
+            log.warn("980支付回调接口inf失败 [" + ie.getClass().getSimpleName() + "]");
             return "false";
         } catch (Exception e) {
-            log.error("980支付回调接口：", e);
+            log.warn("980支付回调接口失败 [" + e.getClass().getSimpleName() + "]");
             return "false";
         }
 
@@ -142,7 +141,6 @@ public class  PayBy980Controller {
             default -> throw unavailable();
         };
         String address=checkoutAddress(property);
-        channels.checkProduct(userId,goodsId,amount);
         String type=payType==null || payType.isBlank()?"W":payType;
         try {
             Map<String,String> fields=switch(channel){
@@ -169,35 +167,19 @@ public class  PayBy980Controller {
         channels.requireOpen("recharge");
         requireMerchant("niu.key","niu.serverId","niu.channelNum","niu.NotifyUrl");
         checkoutAddress("niu.PostUrl");
-        channels.checkProduct(userId,goodsId,amount);
-        Response response = null;
-//        ModelAndView modelAndView = null;
+        Response response = new Response();
         try {
-
-            response = payBy980Service.payOrderNiu(userId, goodsId, amount, payType);
-            return JSON.toJSONString(response);
-//
-
-//            Iterator<Map.Entry<String, String>> entries = map.entrySet().iterator();
-//            while (entries.hasNext()) {
-//                Map.Entry<String, String> entry = entries.next();
-//                model.addAttribute(entry.getKey(),entry.getValue());
-//            }
-//            return null;
-//            modelAndView = new ModelAndView();
-//            modelAndView.setViewName("biqiPayOrder");
-//            return modelAndView;
-
+            return JSON.toJSONString(payBy980Service.payOrderNiu(userId, goodsId, amount, payType));
+        } catch (org.springframework.web.server.ResponseStatusException rejected) {
+            throw rejected;
         } catch (InfServerException ie) {
-            log.error("比奇订单支付接口：", ie);
+            log.warn("比奇订单支付接口失败 [" + ie.getClass().getSimpleName() + "]");
             response.setReturnCode(ie.getErrorCode());
             response.setError(ie.getErrorMsg());
         } catch (Exception e) {
-            log.error("比奇订单支付接口：", e);
-            //response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            //response.setError("您的网络异常!!");
+            log.warn("比奇订单支付接口失败 [" + e.getClass().getSimpleName() + "]");
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.getMessage());
+            response.setError("支付渠道暂不可用");
         }
         return JSON.toJSONString(response);
     }
@@ -214,10 +196,9 @@ public class  PayBy980Controller {
         try {
             return payBy980Service.payOrderCallbackBiQi(request, response);
         } catch (InfServerException ie) {
-            log.error("比奇订单支付接口：", ie);
+            log.warn("比奇订单支付接口失败 [" + ie.getClass().getSimpleName() + "]");
         } catch (Exception e) {
-            System.out.println(e.getMessage());
-            log.error("比奇订单支付接口：", e);
+            log.warn("比奇订单支付接口失败 [" + e.getClass().getSimpleName() + "]");
         }
         return "false";
     }
@@ -245,10 +226,10 @@ public class  PayBy980Controller {
             return result;
 
         } catch (InfServerException ie) {
-            log.error("980支付回调接口inf：", ie);
+            log.warn("980支付回调接口inf失败 [" + ie.getClass().getSimpleName() + "]");
             return "false";
         } catch (Exception e) {
-            log.error("980支付回调接口：", e);
+            log.warn("980支付回调接口失败 [" + e.getClass().getSimpleName() + "]");
             return "false";
         }
 
@@ -273,9 +254,9 @@ public class  PayBy980Controller {
                 response.getWriter().println("fail");
             }
         } catch (InfServerException ie) {
-            log.error("闪云支付回调接口：", ie);
+            log.warn("闪云支付回调接口失败 [" + ie.getClass().getSimpleName() + "]");
         } catch (Exception e) {
-            log.error("闪云支付回调接口：", e);
+            log.warn("闪云支付回调接口失败 [" + e.getClass().getSimpleName() + "]");
         }
 
     }
@@ -303,10 +284,10 @@ public class  PayBy980Controller {
             return result;
 
         } catch (InfServerException ie) {
-            log.error("980支付回调接口inf：", ie);
+            log.warn("980支付回调接口inf失败 [" + ie.getClass().getSimpleName() + "]");
             return "false";
         } catch (Exception e) {
-            log.error("980支付回调接口：", e);
+            log.warn("980支付回调接口失败 [" + e.getClass().getSimpleName() + "]");
             return "false";
         }
 
@@ -324,10 +305,10 @@ public class  PayBy980Controller {
             return result;
 
         } catch (InfServerException ie) {
-            log.error("980支付回调接口inf：", ie);
+            log.warn("980支付回调接口inf失败 [" + ie.getClass().getSimpleName() + "]");
             return "false";
         } catch (Exception e) {
-            log.error("980支付回调接口：", e);
+            log.warn("980支付回调接口失败 [" + e.getClass().getSimpleName() + "]");
             return "false";
         }
 
@@ -352,10 +333,10 @@ public class  PayBy980Controller {
             return result;
 
         } catch (InfServerException ie) {
-            log.error("980支付回调接口inf：", ie);
+            log.warn("980支付回调接口inf失败 [" + ie.getClass().getSimpleName() + "]");
             return "false";
         } catch (Exception e) {
-            log.error("980支付回调接口：", e);
+            log.warn("980支付回调接口失败 [" + e.getClass().getSimpleName() + "]");
             return "false";
         }
 

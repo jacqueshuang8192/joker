@@ -1,5 +1,6 @@
 package com.j.joker.tables.interfaces;
 
+import com.j.joker.interceptor.PlayerSessionRequired;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.j.joker.core.util.ConfigUtil;
 import com.j.joker.game.hundred.infrastructure.HundredClient;
@@ -13,6 +14,7 @@ import java.io.IOException;
 @RequestMapping("/hundredTable")
 @RequiredArgsConstructor
 @ConditionalOnProperty(name="JOKER_PURE_JAVA",havingValue="true")
+@PlayerSessionRequired
 public class HundredTableController {
     private final ObjectMapper json;
 

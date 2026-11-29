@@ -1,5 +1,6 @@
 package com.j.joker.controller.gold;
 
+import com.j.joker.interceptor.PlayerSessionRequired;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
 import com.j.joker.cache.controller.BaseCacheController;
@@ -72,6 +73,7 @@ public class GoldController {
 //    }
 
     @ResponseBody
+    @PlayerSessionRequired
     @RequestMapping(value = "authIdCard", method = { RequestMethod.POST, RequestMethod.GET }, produces = "application/json; charset=utf-8")
     @Operation(summary = "实名认证", responses = @ApiResponse(responseCode = "200", content = @Content(schema = @Schema(implementation = Response.class))))
     public String authIdCard(

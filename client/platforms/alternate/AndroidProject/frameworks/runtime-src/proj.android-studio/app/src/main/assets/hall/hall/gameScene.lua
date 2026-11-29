@@ -126,7 +126,24 @@ function gameScene:loadClubForRoom()
    
 end
 
-function gameScene:queryRoomCardCount()
+function gameScene:queryRoomCardCount(afterRefresh)
+    if PURE_JAVA_HALL then
+        local scene, uid = SCENENOW["scene"], USER_INFO.uid
+        cct.createHttRq({url=HttpAddr .. "/wallet/summary", type_="POST", callBack=function(reply)
+            if USER_INFO.uid ~= uid or SCENENOW["scene"] ~= scene or tolua.isnull(scene) then return end
+            local body = json.decode(reply.netData)
+            if not body or tonumber(body.returnCode) ~= 0 or type(body.data) ~= "table" then return end
+            for _,key in ipairs({"cardCount","gold","repositoryMony","owerIncome","goldCount","points"}) do
+                USER_INFO[key] = tonumber(body.data[key]) or 0
+            end
+            USER_INFO.hasReceiveRegisterBonus = tonumber(body.data.firstLogin)
+            if scene.hallMainLayer then scene.hallMainLayer:updateGold() end
+            if scene:getChildByName("safeboxScene") then require(SafeBoxScene_filePath):updataGold() end
+            if scene:getChildByName("getmoneyScene") then require(GetMoneyScene_filePath):updataGold() end
+            if afterRefresh then afterRefresh(body.data) end
+        end})
+        return
+    end
     local this = self
     local params = {}
     params["userId"] = USER_INFO["uid"]
@@ -195,7 +212,13 @@ function gameScene:onEnter()
 
     
 
-    if USER_INFO["hasReceiveRegisterBonus"] == 0 then
+    if PURE_JAVA_HALL then
+        self:queryRoomCardCount(function(summary)
+            firstLoginBonusRoomCard = tonumber(summary.welcomeCards) or 0
+            firstLoginBonusGold = tonumber(summary.welcomeGold) or 0
+            if USER_INFO.hasReceiveRegisterBonus == 0 then require(MissionScene_filePath):receiveRegisterBonus(self) end
+        end)
+    elseif USER_INFO["hasReceiveRegisterBonus"] == 0 then
         require(MissionScene_filePath):receiveRegisterBonus(self)
     end
 

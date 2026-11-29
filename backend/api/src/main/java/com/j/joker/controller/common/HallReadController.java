@@ -1,5 +1,6 @@
 package com.j.joker.controller.common;
 
+import com.j.joker.interceptor.PlayerSessionRequired;
 import com.j.joker.constants.Constants;
 import com.j.joker.mapper.TActivityMapper;
 import com.j.joker.service.Gold.GoldService;
@@ -12,6 +13,7 @@ import java.util.Map;
 
 /** 大厅客户端读取商品、兑换、任务、财富榜和牌局记录的入口。 */
 @RestController
+@PlayerSessionRequired
 public class HallReadController {
     private final GoodsService goods;
     private final GoldService gold;

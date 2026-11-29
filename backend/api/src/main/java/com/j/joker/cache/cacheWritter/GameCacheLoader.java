@@ -10,7 +10,7 @@ import com.j.joker.model.TGameServer;
 import com.j.joker.model.TGroupGame;
 import com.j.joker.model.TMemdataServer;
 import com.j.joker.utils.InfServerException;
-import org.apache.commons.collections.CollectionUtils;
+import org.springframework.util.CollectionUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -82,7 +82,7 @@ public class GameCacheLoader {
 
     public List<TGameConfig> queryGameConfig() throws Exception {
         List<TGameConfig> list = gameConfigMapper.select(new TGameConfig());
-        if (CollectionUtils.isNotEmpty(list)) {
+        if (!CollectionUtils.isEmpty(list)) {
             return list;
         }
         throw new InfServerException(Constants.RETURN_CODE_FAIL, "找不到组局配置");

@@ -7,7 +7,7 @@ import com.j.joker.constants.Constants;
 import com.j.joker.mapper.TConfigMapper;
 import com.j.joker.model.TConfig;
 import com.j.joker.utils.InfServerException;
-import org.apache.commons.collections.CollectionUtils;
+import org.springframework.util.CollectionUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -60,7 +60,7 @@ public class InviteCodeGen {
         TConfig config = new TConfig();
         config.setK("inviteCodeIndex");
         List<TConfig> list = configMapper.select(config);
-        if (CollectionUtils.isNotEmpty(list)) {
+        if (!CollectionUtils.isEmpty(list)) {
             config = list.get(0);
             index = config.getV();
             Integer next = Integer.parseInt(index) + 1;

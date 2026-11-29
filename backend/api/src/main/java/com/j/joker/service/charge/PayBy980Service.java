@@ -11,7 +11,7 @@ import com.j.joker.mapper.TUserMapper;
 import com.j.joker.model.ImsGoods;
 import com.j.joker.model.ImsTpOrders;
 import com.j.joker.model.TUser;
-import com.j.joker.service.common.GoodsService;
+import com.j.joker.operations.Channels;
 import com.j.joker.utils.InfServerException;
 import com.j.joker.utils.XMLUtil;
 import com.j.joker.utils.yeepay.HttpClient4Utils;
@@ -38,7 +38,7 @@ public class PayBy980Service extends BaseChargeService{
     private static Logger logger = Logger.getLogger(PayBy980Service.class);
 
     @Autowired
-    private GoodsService goodsService;
+    private Channels channels;
     @Autowired
     private ImsTpOrdersMapper imsTpOrdersMapper;
     @Autowired
@@ -47,7 +47,7 @@ public class PayBy980Service extends BaseChargeService{
 
     public Map<String,String> payOrder(Long userId, Long goodsId, Integer amount, String payType) {
         Response response = new Response();
-        ImsGoods goods = goodsService.findImsGoodsById(goodsId);
+        ImsGoods goods = channels.purchaseProduct(userId,goodsId,amount);
 
         //商户号id
         String pay_memberid=ConfigUtil.get("pay.980.id");
@@ -125,7 +125,7 @@ public class PayBy980Service extends BaseChargeService{
     public Response payOrderNiu(Long userId, Long goodsId, Integer amount, String type) {
 
         Response response = new Response();
-        ImsGoods goods = goodsService.findImsGoodsById(goodsId);
+        ImsGoods goods = channels.purchaseProduct(userId,goodsId,amount);
 
         //商户号id
         String serverId=ConfigUtil.get("niu.serverId");
@@ -183,7 +183,7 @@ public class PayBy980Service extends BaseChargeService{
             s = HttpClientUtil.httpPost(PostUrl,map);
 
         } catch (IOException e) {
-            e.printStackTrace();
+            logger.warn("比奇支付渠道请求失败 [" + e.getClass().getSimpleName() + "]");
             throw new InfServerException(Constants.RETURN_CODE_FAIL,"网络异常,请稍后再试");
         }
         JSONObject orderJson = JSONObject.parseObject(s);
@@ -280,7 +280,7 @@ public class PayBy980Service extends BaseChargeService{
 
     //荣州支付
     public Map<String,String> rongZhouPayOrder(Long userId, Long goodsId, Integer amount, String payType) {
-        ImsGoods goods = goodsService.findImsGoodsById(goodsId);
+        ImsGoods goods = channels.purchaseProduct(userId,goodsId,amount);
 
         //商户号id
         String parter=ConfigUtil.get("rong.zhou.parterId");
@@ -369,7 +369,7 @@ public class PayBy980Service extends BaseChargeService{
     }
 
     public Map<String,String> qilinPayOrder (Long userId, Long goodsId, Integer amount, String payType) {
-        ImsGoods goods = goodsService.findImsGoodsById(goodsId);
+        ImsGoods goods = channels.purchaseProduct(userId,goodsId,amount);
 
         String isType = "3";
         switch (payType.toUpperCase().charAt(0)) {
@@ -446,7 +446,7 @@ public class PayBy980Service extends BaseChargeService{
 
 
     public Map<String,String> maZhiFuPayOrder (Long userId, Long goodsId, Integer amount, String payType) throws UnsupportedEncodingException {
-        ImsGoods goods = goodsService.findImsGoodsById(goodsId);
+        ImsGoods goods = channels.purchaseProduct(userId,goodsId,amount);
 
         //商户号id
 //        String parter=URL.post_url_jft;
@@ -520,7 +520,7 @@ public class PayBy980Service extends BaseChargeService{
     }
 
     public Map<String,String> junfutongPayOrder(Long userId, Long goodsId, Integer amount, String payType) throws UnsupportedEncodingException {
-        ImsGoods goods = goodsService.findImsGoodsById(goodsId);
+        ImsGoods goods = channels.purchaseProduct(userId,goodsId,amount);
 
         //商户号id
 //        String parter=URL.post_url_jft;
@@ -621,7 +621,7 @@ public class PayBy980Service extends BaseChargeService{
 
 
     public Map<String,String> shanyunPayOrder(Long userId, Long goodsId, Integer amount, String payType) throws UnsupportedEncodingException {
-        ImsGoods goods = goodsService.findImsGoodsById(goodsId);
+        ImsGoods goods = channels.purchaseProduct(userId,goodsId,amount);
 
         String type = "0";
         switch (payType.toUpperCase().charAt(0)) {
@@ -728,8 +728,7 @@ public class PayBy980Service extends BaseChargeService{
             //url解码->md5加密->转大写
             sign = MD5(URLDecoder.decode(httpParam,"UTF-8")).toUpperCase();
         } catch (UnsupportedEncodingException e) {
-            // TODO Auto-generated catch block
-            e.printStackTrace();
+            throw new IllegalStateException("支付签名编码不可用", e);
         }
 
         //放入paramMap中，然后返回
@@ -876,7 +875,7 @@ public class PayBy980Service extends BaseChargeService{
             }
 
         } catch (Exception e) {
-            logger.error(e);
+            logger.warn("闪云支付回调失败 [" + e.getClass().getSimpleName() + "]");
             return false;
         } finally {
 
@@ -906,7 +905,7 @@ public class PayBy980Service extends BaseChargeService{
     public String payOrderCallbackJFT(String p1_yingyongnum, String p2_ordernumber, String p3_money, String p4_zfstate, String p5_orderid, String p6_productcode, String p10_sign, String p11_pdesc, String p12_remark, String p13_zfmoney) throws Exception {
 
         if (!"1".equals(p4_zfstate)) {
-            logger.info("订单" + p2_ordernumber + "回调成功,但是支付结果为未支付!!");
+            logger.info("竣付通回调尚未付款");
             return "success";
         }
 

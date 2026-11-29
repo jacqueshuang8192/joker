@@ -35,6 +35,9 @@ import java.util.*;
  */
 @Service
 public class BaseChargeService {
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(BaseChargeService.class);
+    @Autowired private CardOrderCommissions cardCommissions;
+
 
     @Autowired
     private TAccountChargeMapper accountChargeMapper;
@@ -61,7 +64,6 @@ public class BaseChargeService {
     public void payOrderCallbackTest(String orderId) throws Exception {
         ICache cache = null;
         try {
-        	System.out.println("开始");
             cache = CacheManager.getCache();
             TAccountCharge accountCharge = new TAccountCharge();
             accountCharge.setChargeOrder(orderId);
@@ -74,7 +76,6 @@ public class BaseChargeService {
             change.setChargeDate(new Date());
             QueryWrapper query = QueryWrapper.create();
             query.and(column(TAccountCharge::getChargeOrder).eq(orderId));
-            System.out.println("change"+change);
             accountChargeMapper.updateSelectiveByQuery(change, query);
 
             //Double rate             = baseCacheController.getDoubleConfig("chargeSendPointRate", cache);
@@ -88,23 +89,19 @@ public class BaseChargeService {
             //  充值的种类, 0:房卡  1:房卡
             //String type = goods.getCategoryType();
             //if ("0".equals(type)) {
-            //    System.out.println("userId"+userId);
-            //    System.out.println("roomCardCount"+count);
             //    userMapper.increaseRoomCard(userId, count);
-            //    System.out.println("point"+point);
             //    poolMapper.increasePool(point);
             //    calcExtract(agentId, userId, 1, chargeRmbAmount, 1);
             //}
             ////如果是房卡场则去增加房卡
             //if ("1".equals(type)) {
-                boolean flag = playerGoldRecharge(1, userId, count);
+                playerGoldRecharge(1, userId, count);
                 //通知大厅服这个ID的人已经充值了
                 try {
                     GameServerUtil.notice2GameServerGoldRec(userId,count);
                 }catch (Exception e) {
-                    System.out.println("发送刷新对面的玩家的房卡+"+e.getMessage());
+                    LOG.warn("充值后的大厅刷新通知失败 [{}]",e.getClass().getSimpleName());
                 }
-                System.out.println("房卡增加是否成功 : " + flag);
 
                 //任务体系,统计玩家的充值房卡的数量
                 userMapper.updateRecGoldCount(userId,count);
@@ -174,27 +171,28 @@ public class BaseChargeService {
 
             Integer count = imsTpOrders.getJokerUnits();
             if(count==null) count=Math.multiplyExact(goodsService.findImsGoodsById(imsTpOrders.getGoodsId().longValue()).getAmount(),imsTpOrders.getCount());
-            if(count<=0 || !Set.of(0,1).contains(imsTpOrders.getGoodType())) throw new IllegalStateException("订单商品无效");
+            // 代理礼包沿用下单时的房卡数量；付款状态和房卡余额在同一事务中提交。
+            boolean agentPackage = pureJava && Integer.valueOf(3).equals(imsTpOrders.getGoodType());
+            if(count<=0 || (!agentPackage && !Set.of(0,1).contains(imsTpOrders.getGoodType()))) throw new IllegalStateException("订单商品无效");
             Long userId             = Long.parseLong(imsTpOrders.getPlayerId().toString());
 
             Integer goodType = imsTpOrders.getGoodType();
             //如果是房卡场则增加房卡
-            if (goodType == 0 ) {
-                String s = ConfigUtil.get("commission.type");
-                if (StringUtil.isNotEmpty(s) && "1".equals(s)) {
-                    //放入redis中,由后台小程序处理
+            if (goodType == 0 || agentPackage) {
+                if (pureJava) {
+                    baseCacheController.updateRoomCard(userId,count);
+                    cardCommissions.record(imsTpOrders);
+                    userMapper.updatePingTaiCard(count);
+                } else if ("1".equals(ConfigUtil.get("commission.type"))) {
                     lpupRedis(userId,imsTpOrders.getPrice()*100,count,orderId);
                     userMapper.updatePingTaiCard(count);
                     baseCacheController.updateRoomCard(userId,count);
-                }else {
-                    //查找三级代理
+                } else {
                     String agents = getSanJiAgent(userId);
                     baseCacheController.updateRoomCard(userId,count);
-                    //插入记录
                     insertIntoImsTpCard(agents,imsTpOrders.getPrice()*100,userId);
                     userMapper.updatePingTaiCard(count);
                 }
-
             }
             //如果是金币就去增加金币
             if(goodType == 1 ) {
@@ -206,7 +204,7 @@ public class BaseChargeService {
                 try {
                     GameServerUtil.notice2GameServerGoldRec(userId,count);
                 }catch (Exception e) {
-                    System.out.println("发送刷新对面的玩家的房卡+"+e.getMessage());
+                    LOG.warn("充值后的大厅刷新通知失败 [{}]",e.getClass().getSimpleName());
                 }
 
 
@@ -247,10 +245,9 @@ public class BaseChargeService {
             jsonArray.add(jsonb);
             a.put("insertList",jsonArray);
             a.put("updateList",null);
-            System.out.println(a.toJSONString() + "房卡的类型");
             RedisUtil.getRu().lpush("DB_QUEUE",a.toJSONString());
         }catch (Exception e ) {
-            System.out.println("房卡订单:" + orderId + "分销失败");
+            LOG.warn("原生房卡分销入队失败 [{}]",e.getClass().getSimpleName());
         }finally {
 
         }
@@ -273,7 +270,6 @@ public class BaseChargeService {
                 ImsTpCard imsTpCard = new ImsTpCard();
                 imsTpCard.setUserId(userId);
             String[] agents = agent.split(",");
-            System.out.println(agents[0]);
             imsTpCard.setMoney(Long.parseLong(money+""));
                 if ( agents.length < 0 || "1".equals(agents[0].trim())) {
                     imsTpCard.setAgentId(1);
@@ -351,7 +347,7 @@ public class BaseChargeService {
             }
 
         }catch (Exception e ) {
-            System.out.println(e.getMessage());
+            LOG.warn("读取代理关系失败 [{}]",e.getClass().getSimpleName());
         }finally {
             CacheManager.releaseCache(cache);
         }
@@ -365,8 +361,6 @@ public class BaseChargeService {
         InputStream in = socket.getInputStream();
         try {
             byte[] packet = updateCoin(i,Integer.parseInt(userId.toString()), count);
-//			System.out.println(str2HexStr(packet));
-            System.out.println(Arrays.toString(packet));
             out.write(packet);
             out.flush();
 
@@ -640,7 +634,6 @@ public class BaseChargeService {
 
             byte[] b = new byte[1024];
 //            in.read(b);
-//            System.out.println(Arrays.toString(b));
 //            Boolean result = b[21] <= 0 ? true : false;
 
 //            return result;

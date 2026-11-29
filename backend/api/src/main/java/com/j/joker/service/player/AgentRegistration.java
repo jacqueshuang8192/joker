@@ -1,0 +1,114 @@
+package com.j.joker.service.player;
+
+import com.j.joker.mapper.TSecUserMapper;
+import com.j.joker.mapper.TUserMapper;
+import com.j.joker.utils.IDCardUtil;
+import com.j.joker.utils.InfServerException;
+import org.apache.commons.codec.digest.DigestUtils;
+import java.util.List;
+import javax.sql.DataSource;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+@Service
+public class AgentRegistration {
+    public record Status(boolean registered, boolean eligible) {}
+
+    private final JdbcTemplate db;
+    private final TUserMapper users;
+    private final TSecUserMapper agents;
+    private final boolean pureJava;
+
+    public AgentRegistration(@Qualifier("flexDataSource") DataSource source, TUserMapper users, TSecUserMapper agents,
+            @Value("${JOKER_PURE_JAVA:false}") boolean pureJava) {
+        db = new JdbcTemplate(source);
+        this.users = users;
+        this.agents = agents;
+        this.pureJava = pureJava;
+    }
+
+    private List<String> agentNames(long uid) {
+        // 历史数据有两种关联方式。若已填写 userid，则以明确归属的玩家为准。
+        return db.queryForList("""
+                SELECT username FROM ims_tpuser WHERE userid=? OR (id=? AND COALESCE(userid,0)=0)
+                """, String.class, uid, uid);
+    }
+
+    private List<Long> paidOrders(long uid) {
+        // 使用下单时保存的类别。商品下架、改类或改价均不会改变已付订单的资格。
+        return db.queryForList("""
+                SELECT orderid FROM ims_tporders WHERE player_id=? AND good_type=3 AND ordersstatus=1
+                ORDER BY orderid LIMIT 1
+                """, Long.class, uid);
+    }
+
+    public boolean registered(long uid) {
+        return !agentNames(uid).isEmpty();
+    }
+
+    @Transactional(readOnly = true)
+    public Status status(long uid) {
+        boolean registered = registered(uid);
+        return new Status(registered, !registered && !paidOrders(uid).isEmpty());
+    }
+
+    public void checkPurchase(long uid, String category, int count) {
+        if (!pureJava) return;
+        if (category == null || !List.of("0","1","3").contains(category))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不支持该商品类型");
+        if (!"3".equals(category)) return;
+        if (count != 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "每次可购买一份代理礼包");
+        Status current = status(uid);
+        if (current.registered() || current.eligible())
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "已经取得代理资格");
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void register(long uid, String loginName, String password, String phone) throws Exception {
+        if (!loginName.matches("[a-zA-Z0-9_]{3,32}") || password.length()<6 || password.length()>64)
+            throw new InfServerException("1","代理账号或密码长度无效");
+        if (!IDCardUtil.isChinaPhoneLegal(phone)) throw new InfServerException("1","请输入正确的手机号码");
+        if (users.lockUser(uid) == null) throw new InfServerException("1","玩家不存在");
+        var existing = agentNames(uid);
+        if (!existing.isEmpty()) {
+            if (existing.contains(loginName)) return;
+            throw new InfServerException("1","已登记其他代理账号");
+        }
+        if (pureJava) {
+            var orders = paidOrders(uid);
+            if (orders.isEmpty()) throw new InfServerException("1","请先购买代理礼包并等待支付到账");
+            // 与代理账号一起提交。数据库唯一键还会裁决不同玩家同时申请同一登录名的情况。
+            try {
+                db.update("INSERT INTO joker_agent_registration(uid,login_name,order_id) VALUES(?,?,?)",
+                        uid, loginName, orders.getFirst());
+            } catch (DuplicateKeyException duplicate) {
+                throw new InfServerException("1","代理资格或登录名已使用");
+            }
+        }
+        if (db.queryForObject("SELECT EXISTS(SELECT 1 FROM ims_tpuser WHERE username=?)", Boolean.class, loginName))
+            throw new InfServerException("1","此用户名已经被使用");
+        var user = users.findById(uid);
+        long parent = user.getAgentId() == null ? 1 : user.getAgentId();
+        // 旧代理后台校验 ims_tpuser.password 的 UTF-8 MD5 小写十六进制值，保留其登录格式。
+        var digest = DigestUtils.md5Hex(password);
+        try {
+            agents.insertIntoImsTpUser(uid, uid, loginName, digest, phone, user.getWechat(),
+                    user.getSmallIcon(), user.getNickName(), parent);
+        } catch (DuplicateKeyException conflict) {
+            // 旧后台可独立分配代理主键。如果别人的代理号恰好等于该 UID，保留旧行，
+            // 纯 Java 用自增代理号并继续通过 userid 关联。原生按 UID 查主键，保持原业务拒绝。
+            var owners = db.queryForList("SELECT userid FROM ims_tpuser WHERE id=? FOR UPDATE",Long.class,uid);
+            if (owners.isEmpty() || owners.getFirst() == null || owners.getFirst() == 0 || owners.getFirst() == uid)
+                throw conflict;
+            if (!pureJava) throw new InfServerException("1","该编号已登记代理账号");
+            agents.insertIntoImsTpUser(null, uid, loginName, digest, phone, user.getWechat(),
+                    user.getSmallIcon(), user.getNickName(), parent);
+        }
+    }
+}

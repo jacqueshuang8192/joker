@@ -38,4 +38,22 @@ function M.recharge(view, proceed)
     end)
 end
 
+local paymentMessages = {
+    payRoomCardSuccess="支付结果已返回，到账状态请以账户记录为准",
+    payRoomCardFail="支付未完成", payRoomCardCancel="已取消支付", payRoomCardInvalid="支付参数无效"
+}
+
+function M.paymentEvent(event)
+    local text=paymentMessages[event]
+    if not text then return false end
+    if SCENENOW and SCENENOW.scene and not tolua.isnull(SCENENOW.scene) then
+        if event=="payRoomCardSuccess" then
+            require("hall.scene.market.AgentEnrollment").refreshOpen()
+            if USER_INFO and USER_INFO.uid and token then require(GameScene_filePath):queryRoomCardCount() end
+        end
+        require("hall.tool.viewManager"):showTip({text=text})
+    end
+    return true
+end
+
 return M

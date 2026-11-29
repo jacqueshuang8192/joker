@@ -1,0 +1,84 @@
+import com.j.joker.service.player.RegistrationAssets;
+import org.flywaydb.core.Flyway;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+
+/** 从已运行的 V21 业务库升级，校验工单、总表及分表余额的兼容性。 */
+public class FlywayUpgradeCheck {
+    private static Flyway target(DriverManagerDataSource source, String version) {
+        // 使用镜像 JAR 中的同一套迁移。临时库先停在旧版，再模拟正式升级。
+        return Flyway.configure().dataSource(source).target(version).cleanDisabled(true).load();
+    }
+
+    public static void main(String[] args) {
+        var source = new DriverManagerDataSource(
+                "jdbc:mysql://upgrade-mysql:3306/joker_upgrade?useSSL=false&characterEncoding=UTF-8",
+                "joker_upgrade", System.getenv("MYSQL_PASSWORD"));
+        var db = new JdbcTemplate(source);
+        var old = target(source, "21");
+        require(old.migrate().migrationsExecuted == 21, "旧库未完整启动到 V21");
+
+        db.update("""
+                INSERT INTO t_user(userid,nick_name,card_count,point,gift_gold,gift_gold_count,
+                yaoqing_roomcards,joker_card_sql) VALUES(731,'历史玩家',11,12,13,14,15,1)""");
+        db.update("INSERT INTO bullfight_gameinfo(mid,money,chip) VALUES(731,16,17)");
+        db.update("INSERT INTO bullfight_gameinfo1(mid,money,chip,money_repository) VALUES(731,20,21,22)");
+        db.update("""
+                INSERT INTO joker_ops_case(id,uid,room_code,category,description,state,resolution,opened_by,resolved_by)
+                VALUES(41,731,12345678,'结算争议','历史描述','resolved','旧结论','support','admin'),
+                      (42,731,NULL,'账号申诉','无房号工单','open',NULL,'support',NULL)""");
+
+        // 历史代理商品订单已付款；升级不能再发一次房卡或将未付款的订单计为资格。
+        db.update("""
+                INSERT INTO ims_tporders(order_no,player_id,good_type,ordersstatus)
+                VALUES('upgrade-agent-paid',731,3,1),('upgrade-agent-pending',731,3,0)""");
+
+        db.update("INSERT INTO ims_tpcard(userid,money,surplus) VALUES(731,225,125),(731,300,150)");
+        // 验证扩展回执字段时，过去的兑换仍能按原订单号和期末余额查到。
+        db.update("""
+                INSERT INTO joker_chip_purchase(game_id,uid,request_id,activity,wanted,bring_amount,accepted,chips_after,money_after)
+                VALUES(1,731,'old-chip-purchase',0,10,0,1,25,300)""");
+        var upgrade = target(source, "25");
+        require(upgrade.migrate().migrationsExecuted == 4, "未依次执行 V22 至 V25");
+        require(upgrade.validateWithResult().validationSuccessful, "已有迁移的校验和发生变化");
+        require(upgrade.migrate().migrationsExecuted == 0, "重复启动不应再次应用迁移");
+        require(rows(db, """
+                SELECT COUNT(*) FROM joker_ops_case WHERE id=41 AND uid=731 AND room_code='12345678'
+                AND room_kind='friend' AND category='结算争议' AND description='历史描述' AND state='resolved'
+                AND resolution='旧结论' AND opened_by='support' AND resolved_by='admin'""") == 1, "旧房号工单丢失");
+        require(rows(db, """
+                SELECT COUNT(*) FROM joker_ops_case WHERE id=42 AND room_code IS NULL AND state='open'
+                AND room_kind='friend' AND resolution IS NULL""") == 1, "无房号工单丢失");
+        require(rows(db, """
+                SELECT COUNT(*) FROM t_user WHERE userid=731 AND card_count=11 AND point=12 AND gift_gold=13
+                AND gift_gold_count=14 AND yaoqing_roomcards=15 AND joker_card_sql=1""") == 1, "玩家资产变更");
+        require(rows(db, "SELECT COUNT(*) FROM bullfight_gameinfo WHERE mid=731 AND money=16 AND chip=17")==1,
+                "游戏总表变更");
+        require(rows(db, """
+                SELECT COUNT(*) FROM bullfight_gameinfo1 WHERE mid=731 AND money=20 AND chip=21
+                AND money_repository=22""") == 1, "玩家分表资产被覆盖");
+        require(rows(db, "SELECT COUNT(*) FROM joker_club_distribution") == 0 &&
+                rows(db, "SELECT COUNT(*) FROM joker_club_vault_receipt") == 0, "旧联盟应沿用原分成");
+        require(rows(db, "SELECT COUNT(*) FROM ims_tpcard WHERE userid=731 AND joker_order_id IS NULL AND (money,surplus) IN ((225,125),(300,150))")==2,
+                "历史房卡分销流水被改写或错误关联了新订单");
+        require(rows(db, "SELECT COUNT(*) FROM ims_tporders WHERE player_id=731 AND good_type=3 AND ordersstatus=1") == 1,
+                "历史代理商品的付款状态变更");
+        require(rows(db, """
+                SELECT COUNT(*) FROM joker_chip_purchase WHERE uid=731 AND request_id='old-chip-purchase'
+                AND chips_after=25 AND money_after=300 AND rebate_activity=0 AND rebate_owner=0
+                AND rebate_gold=0 AND rebate_time IS NULL""") == 1, "历史兑换余额或收益归属发生变化");
+        require(rows(db, "SELECT COUNT(*) FROM joker_room_owner_rebate_policy WHERE id=1 AND rate_percent=0") == 1,
+                "升级后不应自行开启房主返利");
+        require(new RegistrationAssets(source).current().equals(
+                new RegistrationAssets.Values(9999,9999,9999,9999,9999,9999)), "新注册默认资产不兼容");
+        System.out.println("Verified V21 to V25 upgrade and repeat startup, preserving old cases, player assets and registration defaults.");
+    }
+
+    private static int rows(JdbcTemplate db, String sql) {
+        return db.queryForObject(sql, Integer.class);
+    }
+
+    private static void require(boolean valid,String message) {
+        if(!valid) throw new AssertionError(message);
+    }
+}

@@ -15,10 +15,9 @@ import com.j.joker.mapper.TActivityUserMapper;
 import com.j.joker.mapper.TFreeGameActivityMapper;
 import com.j.joker.model.*;
 import com.j.joker.utils.InfServerException;
-import org.apache.commons.collections.CollectionUtils;
-import org.apache.commons.collections.MapUtils;
-import org.apache.commons.lang.StringUtils;
-import org.apache.commons.lang.math.RandomUtils;
+import org.springframework.util.CollectionUtils;
+import org.apache.commons.lang3.StringUtils;
+import java.util.concurrent.ThreadLocalRandom;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -516,7 +515,7 @@ public class CommonCacheController {
             return cache.hget(key, userId);
         } else {
             Map<String, String> userTypeMap = commonCacheLoader.loadUserTypes();
-            if (MapUtils.isNotEmpty(userTypeMap)) {
+            if (!CollectionUtils.isEmpty(userTypeMap)) {
                 cache.hmset(key, userTypeMap);
                 return userTypeMap.get(userId);
             } else {
@@ -531,7 +530,7 @@ public class CommonCacheController {
             cache.hset(key, userId, userType);
         } else {
             Map<String, String> userTypeMap = commonCacheLoader.loadUserTypes();
-            if (MapUtils.isNotEmpty(userTypeMap)) {
+            if (!CollectionUtils.isEmpty(userTypeMap)) {
                 cache.hmset(key, userTypeMap);
             }
         }
@@ -565,7 +564,7 @@ public class CommonCacheController {
             return defaultPhoto;
         }
 
-        int index = RandomUtils.nextInt(list.size());
+        int index = ThreadLocalRandom.current().nextInt(list.size());
         return list.get(index);
     }
     

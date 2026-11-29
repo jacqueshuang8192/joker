@@ -142,6 +142,7 @@ public class VariantsWireCheck {
             replayCharge(db,activity);
             check(fee>0 && fee+charges==scalar(db,"SELECT SUM(profit) FROM t_group_xiaohao_history WHERE activity_id=?",activity),"balanced fee distribution");
             check(fee==scalar(db,"SELECT SUM(base_fee+additional_fee) FROM joker_douniu_club_debit WHERE activity_id=? AND projected=1",activity),"fee charged and projected");
+            if (!gong) verifyOwnerRebate(db,owner,guest,activity);
             if(!gong) {
                 var committedRules = Map.of("profit",20,"profitLimit",0,"rateOrConstant",1,"oneOrAll",1);
                 var prefix = new BinaryWriter().i32(club).i32(activity).i32(302).i32(1).toByteArray();
@@ -153,6 +154,61 @@ public class VariantsWireCheck {
             }
         }
     }
+    private static void verifyOwnerRebate(Connection db, HallRoomCheck.Client owner,
+                                          HallRoomCheck.Client buyer, int activity) throws Exception {
+        String quote="/wallet/chipRebateQuote", buy="/wallet/purchaseChips";
+        var outsider=HallRoomCheck.Client.register();
+        var selection=Map.of("chips",100,"rebateActivityId",activity);
+        var off=(Map<?,?>)buyer.request(quote,Map.of("chips",100));
+        check(Boolean.FALSE.equals(off.get("enabled")),"owner rebate defaults off");
+        HallOperationsCheck.denied(buyer,quote,selection);
+        var funding = new BinaryWriter().i32(0).string("rebate-test").i32(buyer.uid()).i32(1000).string("");
+        check(ByteBuffer.wrap(data(0x1005,funding.toByteArray())).getInt(4)==0,"fund purchase in gold");
+        var before=(Map<?,?>)owner.request("/wallet/summary",Map.of());
+        int oldClaim=((Number)before.get("owerIncome")).intValue(),oldTotal=((Number)before.get("goldCount")).intValue();
+        HallOperationsCheck.sql(db,"UPDATE joker_room_owner_rebate_policy SET rate_percent=50 WHERE id=1");
+        try {
+            var rooms=(List<?>)((Map<?,?>)buyer.request(quote,Map.of("chips",100))).get("recentRooms");
+            check(rooms.stream().anyMatch(r -> ((Number)((Map<?,?>)r).get("rebateActivityId")).intValue()==activity),"own settled room found");
+            var offered=(Map<?,?>)buyer.request(quote,selection);
+            check(((Number)offered.get("feeGold")).intValue()==20 && ((Number)offered.get("rebateGold")).intValue()==10
+                    && ((Number)offered.get("rebateOwnerId")).intValue()==owner.uid(),"quote actual fee and other seated owner");
+            HallOperationsCheck.denied(owner,quote,selection);
+            HallOperationsCheck.denied(outsider,quote,selection);
+            buyer.request(buy,Map.of("chips",100,"requestId",UUID.randomUUID().toString()));
+            String key=UUID.randomUUID().toString();
+            var order=Map.of("chips",100,"requestId",key,"rebateActivityId",activity,"rebateOwnerId",owner.uid(),"expectedRebateGold",10);
+            var changed=new HashMap<String,Object>(order);
+            changed.put("requestId",UUID.randomUUID().toString()); changed.put("expectedRebateGold",9);
+            HallOperationsCheck.denied(buyer,buy,changed);
+            long goldBefore=LegacyFlowsCheck.money(buyer.uid());
+            var receipt=(Map<?,?>)buyer.request(buy,order);
+            HallOperationsCheck.sql(db,"UPDATE joker_room_owner_rebate_policy SET rate_percent=0 WHERE id=1");
+            check(receipt.equals(buyer.request(buy,order)),"retry preserves return after rule closes");
+            HallOperationsCheck.denied(buyer,buy,Map.of("chips",100,"requestId",key));
+            check(LegacyFlowsCheck.money(buyer.uid())==goldBefore-120,"one purchase debit");
+            check(scalar(db,"SELECT SUM(rebate_gold) FROM joker_chip_purchase WHERE rebate_owner=? AND accepted=1",owner.uid())==10,"only explicit verified purchase earned");
+            var updated=(Map<?,?>)owner.request("/wallet/summary",Map.of());
+            check(((Number)updated.get("owerIncome")).intValue()==oldClaim+10 && ((Number)updated.get("goldCount")).intValue()==oldTotal+10,
+                    "claimable and accumulated income match");
+            var month=Map.of("year",HallOperationsCheck.value(db,"SELECT YEAR(CURRENT_DATE)"),"month",HallOperationsCheck.value(db,"SELECT MONTH(CURRENT_DATE)"));
+            var statement=(Map<?,?>)owner.request("/gold/getPlayerCommissionList",month);
+            check(((Number)statement.get("count")).longValue()==10,"owner sees new fee on statement");
+            long ownerGold=LegacyFlowsCheck.money(owner.uid());
+            var claim=Map.of("count",10,"requestId",UUID.randomUUID().toString());
+            owner.request("/gold/pickUpGold",claim);owner.request("/gold/pickUpGold",claim);
+            check(LegacyFlowsCheck.money(owner.uid())==ownerGold+10,"earned gold claimed exactly once");
+            HallOperationsCheck.sql(db,"UPDATE joker_room_owner_rebate_policy SET rate_percent=50 WHERE id=1");
+            HallOperationsCheck.sql(db,"UPDATE t_user SET gift_gold_count=2147483647 WHERE userid=?",owner.uid());
+            changed.put("requestId",UUID.randomUUID().toString());changed.put("expectedRebateGold",10);
+            HallOperationsCheck.denied(buyer,buy,changed);
+            check(LegacyFlowsCheck.money(buyer.uid())==goldBefore-120,"overflow rejects whole purchase");
+        } finally {
+            HallOperationsCheck.sql(db,"UPDATE joker_room_owner_rebate_policy SET rate_percent=0 WHERE id=1");
+        }
+        System.out.println("Verified optional 302 room-owner rebate from the actual chip-purchase fee, settlement seats, retry, overflow and claim.");
+    }
+
     static void replayCharge(Connection db,int activity) throws Exception {
         try (var q=db.prepareStatement("SELECT event_id,kind,club_id,level_id,round_index,uid,before_chips,amount FROM joker_table_charge WHERE activity_id=? LIMIT 1")) {
             q.setInt(1,activity);

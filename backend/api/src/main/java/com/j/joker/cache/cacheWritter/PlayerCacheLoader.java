@@ -3,7 +3,7 @@ package com.j.joker.cache.cacheWritter;
 import com.j.joker.cache.model.CachePlayerProfile;
 import com.j.joker.mapper.TPlayerMapper;
 //import com.j.joker.mapper.TVipLevelMapper;
-import org.apache.commons.lang.StringUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 

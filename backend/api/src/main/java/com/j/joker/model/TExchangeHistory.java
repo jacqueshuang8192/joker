@@ -1,5 +1,6 @@
 package com.j.joker.model;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import com.mybatisflex.annotation.Id;
 import com.mybatisflex.annotation.Table;
 import java.util.Date;
@@ -59,6 +60,7 @@ public class TExchangeHistory {
         this.goodsName = goodsName;
     }
 
+    @JsonFormat(shape = JsonFormat.Shape.NUMBER)
     public Date getTime() {
         return time;
     }

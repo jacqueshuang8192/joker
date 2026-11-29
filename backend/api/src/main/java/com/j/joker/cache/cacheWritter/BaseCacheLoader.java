@@ -10,7 +10,7 @@ import java.util.Map;
 import com.mybatisflex.core.query.QueryWrapper;
 import com.j.joker.mapper.*;
 import com.j.joker.model.*;
-import org.apache.commons.collections.CollectionUtils;
+import org.springframework.util.CollectionUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -134,7 +134,7 @@ public class BaseCacheLoader {
 //    	List<TExtractStrategy> extractStrategies = extractStrategyMapper.select(temp);
 //    	TExtractStrategyDetail esdTemp = new TExtractStrategyDetail();
 //        List<TExtractStrategyDetail> extractStrategyDetails = extractStrategyDetailMapper.select(esdTemp);
-//        if (CollectionUtils.isNotEmpty(extractStrategies) && CollectionUtils.isNotEmpty(extractStrategyDetails)) {
+//        if (!CollectionUtils.isEmpty(extractStrategies) && !CollectionUtils.isEmpty(extractStrategyDetails)) {
 //            strategyProfiles = new ArrayList<CacheExtractStrategyProfile>();
 //            for (TExtractStrategy extractStrategy : extractStrategies) {
 //                CacheExtractStrategyProfile cesp = new CacheExtractStrategyProfile();
@@ -202,7 +202,7 @@ public class BaseCacheLoader {
     public Map<String, TVersion> loadNewestApplicationVersions() {
         Map<String, TVersion> versionMaps = null;
         List<TVersion> versions = versionMapper.queryNewestApplicationVersions();
-        if (CollectionUtils.isNotEmpty(versions)) {
+        if (!CollectionUtils.isEmpty(versions)) {
             versionMaps = new HashMap<String, TVersion>();
             for (TVersion version : versions) {
                 if (versionMaps.containsKey(version.getApplicationType())) {
@@ -225,7 +225,7 @@ public class BaseCacheLoader {
     public TVersion loadNewestGameHallVersions() {
         TVersion versionResult = null;
         List<TVersion> versions = versionMapper.queryNewestGameHallVersions();
-        if (CollectionUtils.isNotEmpty(versions)) {
+        if (!CollectionUtils.isEmpty(versions)) {
             for (TVersion version : versions) {
                 if (versionResult != null) {
                     if (compareVersion(version.getVersion(), versionResult.getVersion()) > 0) {
@@ -242,7 +242,7 @@ public class BaseCacheLoader {
     public TVersion loadNewestGameVersionByGameId(Long gameId) {
         TVersion versionResult = null;
         List<TVersion> versions = versionMapper.queryNewestGameVersionByGameIds(gameId);
-        if (CollectionUtils.isNotEmpty(versions)) {
+        if (!CollectionUtils.isEmpty(versions)) {
             for (TVersion version : versions) {
                 if (versionResult != null) {
                     if (compareVersion(version.getVersion(), versionResult.getVersion()) > 0) {

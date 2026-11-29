@@ -1,6 +1,10 @@
 -- 使用打包脚本的实际请求与邀请入口。这里只替换网络、弹窗和设备存储。
 local function noop() end
-local seq, failed, retry, posted = 0
+local seq, failed, completed, retry, posted = 0
+local strings = {}
+local hallRoot=arg[2]:match("^(.*)/familyCircle/")
+package.loaded["hall.WalletRequests"]=dofile(hallRoot .. "/WalletRequests.lua")
+json={decode=function() return {returnCode="0"} end}
 function class() return {} end
 function dump() end
 function print() end
@@ -11,11 +15,14 @@ package.loaded[NetworkLoadingView_filePath] = {removeView=noop}
 package.loaded["hall.GameCommon"] = {landLoading=noop, getUserHead=noop}
 package.loaded["framework.scheduler"] = {}
 cc = {PACKAGE_NAME="framework", UserDefault={getInstance=function()
-    return {getIntegerForKey=function() return seq end, setIntegerForKey=function(_,_,v) seq=v end, flush=noop}
+    return {getIntegerForKey=function() return seq end, setIntegerForKey=function(_,_,v) seq=v end, getStringForKey=function(_,k) return strings[k] or "" end,
+        setStringForKey=function(_,k,v) strings[k]=v end, flush=noop}
 end}}
 crypto = {md5=function(s) return s end}
 network = {createHTTPRequest=function(handler)
     failed, posted = function() handler({name="failed"}) end, {}
+    completed=function() handler({name="completed",request={getResponseStatusCode=function() return 200 end,
+        getResponseString=function() return '{"returnCode":"0"}' end}}) end
     return {addRequestHeader=noop, setTimeout=noop, start=noop, addPOSTValue=function(_,k,v) posted[k]=v end}
 end}
 if arg[3] then
@@ -24,7 +31,10 @@ if arg[3] then
     package.loaded["cocos.framework.extends.UIWidget"] = {}
     cc.XMLHttpRequest = {new=function()
         local xhr={readyState=4,status=503,open=noop,unregisterScriptHandler=noop}
-        function xhr:registerScriptHandler(handler) failed=handler end
+        function xhr:registerScriptHandler(handler)
+            failed=handler
+            completed=function() self.status=200; self.response='{"returnCode":"0"}'; handler() end
+        end
         function xhr:send(body)
             posted={}
             for k,v in body:gmatch("([^&=]+)=([^&]*)") do
@@ -44,6 +54,9 @@ assert(posted.remark=="礼物 & + %")
 assert(failed)()
 assert(retry)()
 assert(posted.requestId==id and seq==1)
+gift()
+assert(posted.requestId==id and seq==1)
+completed()
 gift()
 assert(posted.requestId~=id and seq==2)
 cct.createHttRq({url=HttpAddr.."/other"})

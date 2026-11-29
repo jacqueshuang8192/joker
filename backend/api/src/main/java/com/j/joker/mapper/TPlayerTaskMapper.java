@@ -12,6 +12,9 @@ import java.util.List;
  */
 public interface TPlayerTaskMapper extends EntityMapper<TPlayerTask> {
 
+    @org.apache.ibatis.annotations.Select("SELECT EXISTS(SELECT 1 FROM t_player_sharegift_record WHERE player_id=#{uid} AND type=8 AND create_time>=CURRENT_DATE())")
+    boolean claimedDailyRewardToday(@Param("uid") long uid);
+
     public Integer selectTermIsOk(@Param("l") Long l,
                                   @Param("playerId") Long playerId);
 

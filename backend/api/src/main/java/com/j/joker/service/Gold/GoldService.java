@@ -27,7 +27,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
-import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -478,46 +477,12 @@ public class GoldService {
     }
 
     public JSONObject getPlayerCommissionList(Long playerId, Long year, Long month) throws Exception {
-        ICache cache = null;
-        try {
-            JSONObject result = new JSONObject();
-            cache = CacheManager.getCache();
-
-            //计算这个月的收益
-            String date = String.format(java.util.Locale.ROOT,"%04d-%02d",year,month);
-            List<pickUpGoldVo> everyDay = goldMapper.getPlayerCommissionList(playerId,date);
-            int count=0;
-            for (pickUpGoldVo aa:everyDay) {
-                count += aa.getGoldCount();
-            }
-            //如果是这个月,则加上当天的收益
-            Date currentTime = new Date();
-            SimpleDateFormat formatter = new SimpleDateFormat("yyyy-MM-dd");
-            String dateString = formatter.format(currentTime);
-            String substring = dateString.substring(5, 7);
-            if (date.equals(dateString.substring(0,7))) {
-                Integer countToday = goldMapper.selectOwerIncomeToday(playerId);
-                pickUpGoldVo vo = new pickUpGoldVo();
-                vo.setPlayerId(Integer.parseInt(playerId.toString()));
-                vo.setGoldCount(StringUtil.isEmpty(countToday)?0:countToday);
-                vo.setDate(dateString);
-                everyDay.add(0,vo);
-
-            }
-
-            result.put("everyDay",everyDay);
-
-            result.put("count",count);
-
-            return result;
-        }catch (Exception e ) {
-            LOGGER.error(e.getMessage());
-            throw e;
-        }finally {
-            if (cache != null) {
-                CacheManager.releaseCache(cache);
-            }
-        }
+        var monthRequested = java.time.YearMonth.of(Math.toIntExact(year), Math.toIntExact(month));
+        List<pickUpGoldVo> days = goldMapper.getPlayerCommissionList(playerId, monthRequested.toString());
+        JSONObject result = new JSONObject();
+        result.put("everyDay", days);
+        result.put("count", days.stream().mapToLong(pickUpGoldVo::getGoldCount).sum());
+        return result;
     }
 
     public String queryConfigByPayType() throws Exception {

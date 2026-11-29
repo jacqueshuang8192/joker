@@ -1,5 +1,6 @@
 package com.j.joker.rooms.interfaces;
 
+import com.j.joker.interceptor.PlayerSessionRequired;
 import lombok.RequiredArgsConstructor;
 import com.j.joker.rooms.application.DouniuRoomPasswordService;
 import com.j.joker.utils.InfServerException;
@@ -10,6 +11,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequiredArgsConstructor
+@PlayerSessionRequired
 public class DouniuRoomPasswordController {
     private final DouniuRoomPasswordService passwords;
 

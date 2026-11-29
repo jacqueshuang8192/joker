@@ -15,8 +15,8 @@ import com.j.joker.model.TGameServer;
 import com.j.joker.model.TGroupGame;
 import com.j.joker.model.TMemdataServer;
 import com.j.joker.vo.response.game.UserOnlineGame;
-import org.apache.commons.collections.CollectionUtils;
-import org.apache.commons.lang.StringUtils;
+import org.springframework.util.CollectionUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -303,7 +303,7 @@ public class GameCacheController {
 //            TCompereGame temp = new TCompereGame();
 //            temp.setGameId(gameId);
 //            List<TCompereGame> compereGames = compereGameMapper.select(temp);
-//            if (CollectionUtils.isNotEmpty(compereGames)) {
+//            if (!CollectionUtils.isEmpty(compereGames)) {
 //                compereGame = compereGames.get(0);
 //                cache.set(key, JSONObject.toJSONString(compereGame));
 //            }
@@ -323,7 +323,7 @@ public class GameCacheController {
 //        TGameAwardPoolDefinition gameAwardPoolDefinition = null;
 //        String key = GAME_AWARD_POOL_DEFINITION_KEY;
 //        Map<String, String> map = cache.hgetAll(key);
-//        if (MapUtils.isNotEmpty(map)) {
+//        if (!CollectionUtils.isEmpty(map)) {
 //            gameAwardPoolDefinition = (TGameAwardPoolDefinition) BeanMapUtils
 //                    .toBeanBySelective(TGameAwardPoolDefinition.class, map);
 //            gameAwardPoolDefinition
@@ -336,7 +336,7 @@ public class GameCacheController {
 //            temp.setStatus(Constants.VALID);
 //            List<TGameAwardPoolDefinition> gapds = gameAwardPoolDefinitionMapper
 //                    .select(temp);
-//            if (CollectionUtils.isNotEmpty(gapds)) {
+//            if (!CollectionUtils.isEmpty(gapds)) {
 //                gameAwardPoolDefinition = gapds.get(0);
 //                List<TGameAwardPoolDeductPond> gameAwardPoolDeductPonds = gameAwardPoolDeductPondMapper
 //                        .select(new TGameAwardPoolDeductPond());
@@ -362,13 +362,13 @@ public class GameCacheController {
 //        TGameAwardPool gameAwardPool = null;
 //        String key = GAME_AWARD_POOL_KEY;
 //        Map<String, String> map = cache.hgetAll(key);
-//        if (MapUtils.isNotEmpty(map)) {
+//        if (!CollectionUtils.isEmpty(map)) {
 //            gameAwardPool = (TGameAwardPool) BeanMapUtils
 //                    .toBeanBySelective(TGameAwardPool.class, map);
 //        } else {
 //            List<TGameAwardPool> gaps = gameAwardPoolMapper
 //                    .queryAvailGameAwardPool();
-//            if (CollectionUtils.isNotEmpty(gaps)) {
+//            if (!CollectionUtils.isEmpty(gaps)) {
 //                gameAwardPool = gaps.get(0);
 //                cache.hmset(key, BeanMapUtils.toMapBySelective(gameAwardPool));
 //            }
@@ -386,13 +386,13 @@ public class GameCacheController {
 //            throws Exception {
 //        String key = GAME_AWARD_POOL_KEY;
 //        Map<String, String> map = cache.hgetAll(key);
-//        if (MapUtils.isNotEmpty(map)) {
+//        if (!CollectionUtils.isEmpty(map)) {
 //            cache.hincrby(key, GAME_AWARD_POOL_FIELD_COIN_AMOUNT,
 //                    addCoinAmount);
 //        } else {
 //            List<TGameAwardPool> gaps = gameAwardPoolMapper
 //                    .queryAvailGameAwardPool();
-//            if (CollectionUtils.isNotEmpty(gaps)) {
+//            if (!CollectionUtils.isEmpty(gaps)) {
 //                TGameAwardPool gameAwardPool = gaps.get(0);
 //                cache.hmset(key, BeanMapUtils.toMapBySelective(gameAwardPool));
 //            }
@@ -425,7 +425,7 @@ public class GameCacheController {
 //        List<TGameAwardPoolApplyRecord> applyRecords = null;
 //        String key = GAME_AWARD_POOL_APPLY_USER_KEY;
 //        Map<String, String> map = cache.hgetAll(key);
-//        if (MapUtils.isNotEmpty(map)) {
+//        if (!CollectionUtils.isEmpty(map)) {
 //            applyRecords = new ArrayList<TGameAwardPoolApplyRecord>();
 //            for (String k : map.keySet()) {
 //                applyRecords.add(JSONObject.parseObject(map.get(k),
@@ -433,7 +433,7 @@ public class GameCacheController {
 //            }
 //        } else {
 //            applyRecords = gameAwardPoolApplyRecordMapper.queryApplyRecordByPoolIdDistinctUserId(gameAwardPoolId);
-//            if (CollectionUtils.isNotEmpty(applyRecords)) {
+//            if (!CollectionUtils.isEmpty(applyRecords)) {
 //                for (TGameAwardPoolApplyRecord ar : applyRecords) {
 //                    cache.hset(key, ar.getUserId().toString(), JSON.toJSONString(ar));
 //                }
@@ -460,11 +460,11 @@ public class GameCacheController {
 //            TGameAwardPoolApplyRecord awardPoolApplyRecord, ICache cache) {
 //        String key = GAME_AWARD_POOL_APPLY_USER_KEY;
 //        Map<String, String> map = cache.hgetAll(key);
-//        if (MapUtils.isNotEmpty(map)) {
+//        if (!CollectionUtils.isEmpty(map)) {
 //            cache.hset(key, awardPoolApplyRecord.getUserId().toString(), JSON.toJSONString(awardPoolApplyRecord));
 //        } else {
 //            List<TGameAwardPoolApplyRecord> applyRecords = gameAwardPoolApplyRecordMapper.queryApplyRecordByPoolIdDistinctUserId(awardPoolApplyRecord.getGameAwardPoolId());
-//            if (CollectionUtils.isNotEmpty(applyRecords)) {
+//            if (!CollectionUtils.isEmpty(applyRecords)) {
 //                for (TGameAwardPoolApplyRecord ar : applyRecords) {
 //                    cache.hset(key, ar.getUserId().toString(), JSON.toJSONString(ar));
 //                }
@@ -502,7 +502,7 @@ public class GameCacheController {
 //                String gameIdStr = gameIdAndTypeStr.substring(0, gameIdAndTypeStr.indexOf(","));
 //
 //                List<TFreeGame> freeGames = queryFreeGames(Long.parseLong(gameIdStr), cache);
-//                if (CollectionUtils.isNotEmpty(freeGames)) {
+//                if (!CollectionUtils.isEmpty(freeGames)) {
 //                    for (TFreeGame fg : freeGames) {
 //                        if (level.equals(fg.getLevel().toString())) {
 //                            freeGame = fg;
@@ -553,28 +553,28 @@ public class GameCacheController {
             gameIdAndType = cache.hget(key, level);
         } else {
 //            List<TQuickGame> quickGames = gameCacheLoader.loadAllQuickGames();
-//            if (CollectionUtils.isNotEmpty(quickGames)) {
+//            if (!CollectionUtils.isEmpty(quickGames)) {
 //                for (TQuickGame qg : quickGames) {
 //                    cache.hset(key, qg.getLevel().toString(), qg.getGameId().toString() + "," + Constants.QUICK_GAME);
 //                }
 //            }
 //
 //            List<TGameMatch> gameMatchs = gameCacheLoader.loadAllGameMatchs();
-//            if (CollectionUtils.isNotEmpty(gameMatchs)) {
+//            if (!CollectionUtils.isEmpty(gameMatchs)) {
 //                for (TGameMatch gm : gameMatchs) {
 //                    cache.hset(key, gm.getLevel().toString(), gm.getGameId().toString() + "," + Constants.GAME_MATCH);
 //                }
 //            }
 //
 //            List<TCompereGame> compereGames = gameCacheLoader.loadAllCompereGames();
-//            if (CollectionUtils.isNotEmpty(compereGames)) {
+//            if (!CollectionUtils.isEmpty(compereGames)) {
 //                for (TCompereGame cg : compereGames) {
 //                    cache.hset(key, cg.getLevel().toString(), cg.getGameId().toString() + "," + Constants.COMPERE_GAME);
 //                }
 //            }
 
             List<TGroupGame> freeGames = gameCacheLoader.loadAllFreeGames();
-            if (CollectionUtils.isNotEmpty(freeGames)) {
+            if (!CollectionUtils.isEmpty(freeGames)) {
                 for (TGroupGame fg : freeGames) {
                     cache.hset(key, fg.getLevel().toString(), fg.getGameId().toString() + "," + Constants.FREE_GAME);
                 }
@@ -593,7 +593,7 @@ public class GameCacheController {
 //        Map<String, Integer> playerCountMap = new HashMap<String, Integer>();
 //        String key = USER_ONLINE_GAME_KEY;
 //        Map<String, String> map = cache.hgetAll(key);
-//        if (MapUtils.isNotEmpty(map)) {
+//        if (!CollectionUtils.isEmpty(map)) {
 //            Collection<String> levels = map.values();
 //            for (String level : levels) {
 //                String gameIdAndTypeStr = this.queryGameIdAndTypeByGameLevel(level, cache);
@@ -624,14 +624,14 @@ public class GameCacheController {
 //        playerCountMap.put("gm", 0);
 //        String key = USER_ONLINE_GAME_KEY;
 //        Map<String, String> map = cache.hgetAll(key);
-//        if (MapUtils.isNotEmpty(map)) {
+//        if (!CollectionUtils.isEmpty(map)) {
 //            List<TQuickGame> quickGames = baseCacheController.queryQuickGame(gameId, cache);
 //            List<TGameMatch> gameMatchs = queryGameMatches(gameId, cache);
 //
 //            Collection<String> levels = map.values();
 //            for (String level : levels) {
 //                boolean isQuickGame = false;
-//                if (CollectionUtils.isNotEmpty(quickGames)) {
+//                if (!CollectionUtils.isEmpty(quickGames)) {
 //                    for (TQuickGame qg : quickGames) {
 //                        if (qg.getLevel().toString().equals(level)) {
 //                            playerCountMap.put("qg", playerCountMap.get("qg") + 1);
@@ -641,7 +641,7 @@ public class GameCacheController {
 //                    }
 //                }
 //
-//                if (CollectionUtils.isNotEmpty(gameMatchs)) {
+//                if (!CollectionUtils.isEmpty(gameMatchs)) {
 //                    if (!isQuickGame) {
 //                        for (TGameMatch gm : gameMatchs) {
 //                            if (gm.getLevel().toString().equals(level)) {
@@ -667,9 +667,9 @@ public class GameCacheController {
 //        Map<String, Integer> playerCountMap = new HashMap<String, Integer>();
 //        String key = USER_ONLINE_GAME_KEY;
 //        Map<String, String> map = cache.hgetAll(key);
-//        if (MapUtils.isNotEmpty(map)) {
+//        if (!CollectionUtils.isEmpty(map)) {
 //            List<TQuickGame> quickGames = baseCacheController.queryQuickGame(gameId, cache);
-//            if (CollectionUtils.isNotEmpty(quickGames)) {
+//            if (!CollectionUtils.isEmpty(quickGames)) {
 //                Collection<String> levels = map.values();
 //                for (String level : levels) {
 //                    for (TQuickGame qg : quickGames) {
@@ -699,9 +699,9 @@ public class GameCacheController {
 //        Map<String, Integer> playerCountMap = new HashMap<String, Integer>();
 //        String key = USER_ONLINE_GAME_KEY;
 //        Map<String, String> map = cache.hgetAll(key);
-//        if (MapUtils.isNotEmpty(map)) {
+//        if (!CollectionUtils.isEmpty(map)) {
 //            List<TGameMatch> gameMatchs = queryGameMatches(gameId, cache);
-//            if (CollectionUtils.isNotEmpty(gameMatchs)) {
+//            if (!CollectionUtils.isEmpty(gameMatchs)) {
 //                Collection<String> levels = map.values();
 //                for (String level : levels) {
 //                    for (TGameMatch gm : gameMatchs) {

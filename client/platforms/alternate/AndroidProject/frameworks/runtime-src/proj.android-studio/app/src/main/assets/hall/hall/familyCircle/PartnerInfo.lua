@@ -55,6 +55,10 @@ function PartnerInfo:SELECT_MY_SON_CONFIG_DIST(event)
     local netData = event.netData
     local param = event.param
     local returnCode = netData.returnCode
+    if netData.returnCode ~= 0 then
+        viewMgr:showTip({text = netData.error or "读取分成失败"})
+        return
+    end
     local data = netData.data.distMap or {}
     local roleType = netData.data.roleType or 3
     local error = netData.error

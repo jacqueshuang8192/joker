@@ -15,6 +15,7 @@ function getmoneyScene:showScene()
 	if SCENENOW["scene"] ~= nil then
 
         self:removeScene()
+        if PURE_JAVA_HALL then require(GameScene_filePath):queryRoomCardCount() end
 
 	    local s = cc.CSLoader:createNode(GetMoneySceneCsb_filePath)
 	    s:setName("getmoneyScene")
@@ -155,13 +156,13 @@ function getmoneyScene:showScene()
         ----------------------------------------------------提现部分-----------------------------------------------------------
         --总收益
         local gold_tt_0 = getmoney_ly:getChildByName("gold_tt_0")
-        if USER_INFO["goldCount"] ~= nil or USER_INFO["goldCount"] ~= "" then
+        if USER_INFO["goldCount"] ~= nil then
             gold_tt_0:setString(require(NumberUtil_filePath):toWan(USER_INFO["goldCount"], 99999))
         end
 
         --当前收益
         local gold_tt = getmoney_ly:getChildByName("gold_tt")
-        if USER_INFO["owerIncome"] ~= nil or USER_INFO["owerIncome"] ~= "" then
+        if USER_INFO["owerIncome"] ~= nil then
             gold_tt:setString(require(NumberUtil_filePath):toWan(USER_INFO["owerIncome"], 99999))
         end
 
@@ -298,8 +299,9 @@ function getmoneyScene:showScene()
         local year_sv = year_ly:getChildByName("year_sv")
         local year_content_ly = year_sv:getChildByName("content_ly")
         local year_state = 0
-        local year_list = {"2017", "2018"}
         local year = os.date("%Y")
+        local year_list = {}
+        for y = tonumber(year), 2017, -1 do year_list[#year_list + 1] = tostring(y) end
         year_tt:setString(year .. "年")
 
         --月
@@ -366,7 +368,7 @@ function getmoneyScene:showScene()
 
         )
 
-        for k,v in pairs(year_list) do
+        for k,v in ipairs(year_list) do
             
             local DateCell = cc.CSLoader:createNode(DateCellScene_filePath)
             DateCell:setPosition(0, 30 * k * -1 - 15)
@@ -379,7 +381,7 @@ function getmoneyScene:showScene()
             --定义一个按钮
             local typeButton = ccui.Button:create()
             typeButton:setTouchEnabled(true)
-            typeButton:setAnchorPoint(0.5, 0.5)
+            typeButton:setAnchorPoint(cc.p(0.5, 0.5))
             typeButton:loadTextures(DateCellBlank_filePath, nil, nil)
             typeButton:setPosition(50, 31 * k * -1 + 15)
             typeButton:addTouchEventListener(
@@ -405,6 +407,8 @@ function getmoneyScene:showScene()
 
         end
         year_sv:setCascadeOpacityEnabled(true)
+        year_sv:setInnerContainerSize(cc.size(100, 30 * #year_list + 15))
+        year_content_ly:setPositionY(30 * #year_list + 15)
 
         for k,v in pairs(month_list) do
             
@@ -419,7 +423,7 @@ function getmoneyScene:showScene()
             --定义一个按钮
             local typeButton = ccui.Button:create()
             typeButton:setTouchEnabled(true)
-            typeButton:setAnchorPoint(0.5, 0.5)
+            typeButton:setAnchorPoint(cc.p(0.5, 0.5))
             typeButton:loadTextures(DateCellBlank_filePath, nil, nil)
             typeButton:setPosition(50, 31 * k * -1 + 15)
             typeButton:addTouchEventListener(
@@ -545,7 +549,7 @@ end
 function getmoneyScene:pickUpGold(playerId, count)
 
     if count == nil or count == "" then
-        require(CommonTips_filePath):showTips("提示", "", 3, "请输入金币数")
+        require(CommonTips_filePath):showTips({type=3,title="提示",content="请输入金币数"})
         return
     end
     
@@ -568,19 +572,16 @@ function getmoneyScene:pickUpGold(playerId, count)
 
                 local returnCode = responseData.returnCode
                 if returnCode == "0" then
-                    require(CommonTips_filePath):showTips("提示", "", 3, "操作成功！")
-                    
+                    require(CommonTips_filePath):showTips({type=3,title="提示",content="操作成功！"})
                     gold_tf:setString("")
                     tbNumber = {}
                     numPos = 0
 
                 else
                     if responseData.error ~= nil then
-                        require(CommonTips_filePath):showTips("提示", "", 3, responseData.error)
-
+                        require(CommonTips_filePath):showTips({type=3,title="提示",content=responseData.error})
                     else
-                        require(CommonTips_filePath):showTips("提示", "", 3, "未知错误，操作失败")
-
+                        require(CommonTips_filePath):showTips({type=3,title="提示",content="未知错误，操作失败"})
                     end
 
                 end
@@ -598,6 +599,8 @@ end
 
 --查询返利
 function getmoneyScene:getPlayerCommissionList(playerId, year, month)
+    local request, panel = {}, bill_content_ly
+    self.commissionRequest = request
     
     local params = {}
     params["playerId"] = playerId
@@ -611,6 +614,7 @@ function getmoneyScene:getPlayerCommissionList(playerId, year, month)
         requestMsg = "",
         callBack = function(data)
 
+            if self.commissionRequest ~= request or panel ~= bill_content_ly or tolua.isnull(panel) then return end
             local responseData = data.netData
             if responseData then
 
@@ -651,11 +655,9 @@ function getmoneyScene:getPlayerCommissionList(playerId, year, month)
 
                 else
                     if responseData.error ~= nil then
-                        require(CommonTips_filePath):showTips("提示", "", 3, responseData.error)
-
+                        require(CommonTips_filePath):showTips({type=3,title="提示",content=responseData.error})
                     else
-                        require(CommonTips_filePath):showTips("提示", "", 3, "未知错误，操作失败")
-
+                        require(CommonTips_filePath):showTips({type=3,title="提示",content="未知错误，操作失败"})
                     end
 
                 end
@@ -676,14 +678,18 @@ function getmoneyScene:updataGold()
         local root_ly = s:getChildByName("root_ly")
         local getmoney_ly = root_ly:getChildByName("getmoney_ly")
         local gold_tt = getmoney_ly:getChildByName("gold_tt")
-        if USER_INFO["owerIncome"] ~= nil or USER_INFO["owerIncome"] ~= "" then
+        if USER_INFO["owerIncome"] ~= nil then
             gold_tt:setString(require(NumberUtil_filePath):toWan(USER_INFO["owerIncome"], 99999))
+        end
+        if USER_INFO.goldCount ~= nil then
+            getmoney_ly:getChildByName("gold_tt_0"):setString(require(NumberUtil_filePath):toWan(USER_INFO.goldCount, 99999))
         end
     end
 
 end
 
 function getmoneyScene:removeScene()
+    self.commissionRequest = nil
 
 	local s = SCENENOW["scene"]:getChildByName("getmoneyScene")
     if s then

@@ -322,10 +322,11 @@ function bqMarketScene:showMerchandise(list)
 
 end
 
-function bqMarketScene:openPayPage(goodsId,amount)
+function bqMarketScene:openPayPage(goodsId,amount,source,canPurchase)
 
     require("hall.login.ChannelSettings").recharge(self,function()
-        if not s or tolua.isnull(s) or not s:getParent() then return end
+        local panel = source or s
+        if not panel or tolua.isnull(panel) or not panel:getParent() or (canPurchase and not canPurchase()) then return end
         if isCheckBindAgentBeforeBuyCard and (not USER_INFO.agentId or USER_INFO.agentId == "") then
             require("hall.tool.viewManager"):showTip({text = "请先在大厅设置中绑定代理"})
             return

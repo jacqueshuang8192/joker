@@ -353,7 +353,7 @@ function HallMainLayer:onClickBtnSetting(sender, event)
 end
 
 function HallMainLayer:onClickBtnShop(sender, event)
-    if Shangcheng ==true then
+    if PURE_JAVA_HALL or Shangcheng == true then
         require("hall.shop.ShopLayer"):showShop()
     end
 end
@@ -476,7 +476,7 @@ end
 --end
 
 function HallMainLayer:onClickBtnAddGlod(sender, event)
-    if Shangcheng ==true then
+    if PURE_JAVA_HALL or Shangcheng == true then
         require("hall.shop.ShopLayer"):showShop()
     end
 end

@@ -123,13 +123,6 @@ public class OperationsController {
         });
     }
 
-    @GetMapping("/ops/rooms")
-    public Map<String,Object> room(HttpServletRequest req,@RequestParam int code) {
-        operator(req,"support");
-        return Map.of("rooms",db.queryForList("SELECT code,level,owner_uid,phase,round_no,changed_at FROM joker_friend_table WHERE code=?",code),
-                "scores",db.queryForList("SELECT round_no,uid,points FROM joker_friend_round_score WHERE code=? ORDER BY round_no,uid",code));
-    }
-
     @GetMapping("/ops/ledger")
     public List<Map<String,Object>> ledger(HttpServletRequest req,@RequestParam String kind,@RequestParam String key) {
         operator(req,"finance");
@@ -138,6 +131,10 @@ public class OperationsController {
         return switch(kind) {
             case "payments" -> db.queryForList("SELECT order_no,player_id,price,ordersstatus,create_at FROM ims_tporders WHERE order_no=? OR player_id=? ORDER BY orderid DESC LIMIT 100",key,id);
             case "chips" -> db.queryForList("SELECT request_id,uid,wanted,accepted,money_after,chips_after FROM joker_chip_purchase WHERE request_id=? OR uid=? ORDER BY activity DESC LIMIT 100",key,id);
+            case "roomOwnerRebates" -> db.queryForList("""
+                    SELECT request_id,uid,rebate_activity,rebate_owner,fee_gold,rebate_rate,rebate_gold,rebate_time
+                    FROM joker_chip_purchase WHERE accepted=1 AND rebate_gold>0 AND (request_id=? OR rebate_owner=? OR uid=?)
+                    ORDER BY rebate_time DESC,uid,request_id LIMIT 100""",key,id,id);
             case "gifts" -> db.queryForList("SELECT id,user_id,to_user_id,roomcard_num,create_time FROM t_gift_room_card WHERE user_id=? OR to_user_id=? ORDER BY id DESC LIMIT 100",id,id);
             case "club" -> db.queryForList("SELECT activity_id,round_index,club_id,fee_total,created_at FROM joker_douniu_club_bill WHERE activity_id=? OR club_id=? ORDER BY created_at DESC LIMIT 100",id,id);
             default -> throw new ResponseStatusException(BAD_REQUEST);

@@ -8,7 +8,7 @@ import com.j.joker.model.TFreeGameResult;
 import com.j.joker.model.TFreeGameRound;
 import com.j.joker.model.TFreeGameSingleresult;
 import com.j.joker.model.TFreeGameTotal;
-import org.apache.commons.collections.CollectionUtils;
+import org.springframework.util.CollectionUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -39,7 +39,7 @@ public class FreeGameCacheLoader {
         TFreeGameResult result = new TFreeGameResult();
         result.setActivityId(activityId);
         List<TFreeGameResult> list = resultMapper.select(result);
-        if (CollectionUtils.isNotEmpty(list)) {
+        if (!CollectionUtils.isEmpty(list)) {
             return list.get(0);
         }
         return null;

@@ -37,3 +37,23 @@ status,response=200,"on"
 attempt(); SCENENOW.scene={}; pending(); assert(orders==1 and tips==3)
 HttpAddr="http://127.0.0.1:8080/hbiInterface"; assert(flags.base()==HttpAddr)
 print("Verified channel availability, retries, network failures and scene changes")
+
+-- 从实际大厅的两个按钮进入，纯 Java 模式以服务器的充值开关为准。
+for _,name in ipairs({"hall.familyCircle.FamilyData","hall.familyCircle.FamilyMainLayer","hall.ViewBaseLayer",
+    "hall.util.CocosUtil","hall.familyCircle.FamilyCreateTip","hall.ItremGame","hall.familyCircle.addNumber"}) do
+    package.loaded[name]={}
+end
+class=function() return {} end
+local hall=dofile(arg[1]:gsub("login/ChannelSettings.lua$","HallMainLayer.lua"))
+local shopEntries=0
+package.loaded["hall.shop.ShopLayer"]={showShop=function() shopEntries=shopEntries+1 end}
+PURE_JAVA_HALL,Shangcheng=true,nil
+hall:onClickBtnShop()
+hall:onClickBtnAddGlod()
+assert(shopEntries==2)
+PURE_JAVA_HALL=false
+hall:onClickBtnShop()
+assert(shopEntries==2)
+Shangcheng=true
+hall:onClickBtnShop()
+assert(shopEntries==3)

@@ -1,11 +1,13 @@
 package com.j.joker.controller.common;
 
+import com.j.joker.interceptor.PlayerSessionRequired;
 import com.j.joker.mapper.TUserMapper;
 import com.j.joker.service.Gold.GoldService;
 import com.j.joker.service.common.GameService;
 import com.j.joker.service.common.GoodsService;
 import com.j.joker.service.game.FreeGameService;
 import com.j.joker.service.player.PlayerService;
+import com.j.joker.service.player.AgentRegistration;
 import com.j.joker.service.wheeloffortune.WheelOfFortuneService;
 import com.j.joker.utils.InfServerException;
 import com.j.joker.vo.response.Response;
@@ -18,10 +20,12 @@ import org.springframework.web.bind.annotation.*;
 
 @RestController
 @Transactional(rollbackFor=Exception.class)
+@PlayerSessionRequired
 public class LegacyHallController {
     private final GameService games;
     private final FreeGameService rooms;
     private final PlayerService players;
+    private final AgentRegistration agentRegistration;
     private final GoodsService goods;
     private final GoldService gold;
     private final WheelOfFortuneService adverts;
@@ -29,9 +33,9 @@ public class LegacyHallController {
     private final JdbcTemplate db;
 
     public LegacyHallController(GameService games, FreeGameService rooms, PlayerService players, GoodsService goods,
-            GoldService gold, WheelOfFortuneService adverts, TUserMapper users, @Qualifier("flexDataSource") DataSource source) {
+            GoldService gold, WheelOfFortuneService adverts, TUserMapper users, AgentRegistration agentRegistration, @Qualifier("flexDataSource") DataSource source) {
         this.games=games;this.rooms=rooms;this.players=players;this.goods=goods;this.gold=gold;
-        this.adverts=adverts;this.users=users;this.db=new JdbcTemplate(source);
+        this.agentRegistration=agentRegistration;this.adverts=adverts;this.users=users;this.db=new JdbcTemplate(source);
     }
     static Response ok(Object value){var r=new Response();r.setData(value);return r;}
     static void require(boolean valid,String message){if(!valid)throw new InfServerException("1",message);}
@@ -86,12 +90,15 @@ public class LegacyHallController {
         db.update("INSERT INTO joker_hall_receipt(uid,action,request_id,arguments,result) VALUES(?,'exchange',?,?,?)",uid,requestId,Long.toString(goodsId),code);
         return ok(code);
     }
+    @PostMapping("/playerAgentStatus")
+    public Response agentStatus(@RequestParam("XYUid") long uid) {
+        return ok(agentRegistration.status(uid));
+    }
+
     @PostMapping("/playerRegister2Agent")
-    public Response agent(@RequestParam("XYUid") long uid,@RequestParam String loginName,@RequestParam String passWord,@RequestParam String phone)throws Exception{
-        require(loginName.matches("[a-zA-Z0-9_]{3,32}") && passWord.length()>=6 && passWord.length()<=64,"代理账号或密码长度无效");
-        users.lockUser(uid);
-        require(db.queryForObject("SELECT COUNT(*) FROM ims_tpuser WHERE id=? OR userid=?",Integer.class,uid,uid)==0,"已登记代理账号");
-        players.playerRegister2Agent(uid,loginName,passWord,phone);
+    public Response agent(@RequestParam("XYUid") long uid, @RequestParam String loginName,
+            @RequestParam String passWord, @RequestParam String phone) throws Exception {
+        agentRegistration.register(uid, loginName, passWord, phone);
         return ok("已登记");
     }
     @PostMapping("/queryPromoterList")
@@ -108,11 +115,35 @@ public class LegacyHallController {
         require(year>=2000 && year<=9999 && month>=1 && month<=12,"年月无效");
         return ok(gold.getPlayerCommissionList(uid,year,month));
     }
+    @PostMapping("/game/awardPools")
+    public Response awardPools(@RequestParam("XYUid") long uid, @RequestParam(defaultValue="0") long before) {
+        require(before >= 0, "活动页码无效");
+        var rows = db.queryForList("""
+                SELECT CAST(p.id AS CHAR) AS poolId, CAST(p.game_id AS CHAR) AS gameId, p.title,
+                       DATE_FORMAT(p.ends_at,'%Y-%m-%d %H:%i') AS endsAt,
+                       IF(e.uid IS NULL,0,1) AS enrolled
+                FROM joker_award_pool p
+                LEFT JOIN joker_award_pool_entry e ON e.pool_id=p.id AND e.uid=?
+                WHERE p.enabled=1 AND NOW() BETWEEN p.starts_at AND p.ends_at AND (?=0 OR p.id<?)
+                ORDER BY p.id DESC LIMIT 5
+                """, uid, before, before);
+        int pageSize = 4;
+        boolean more = rows.size() > pageSize;
+        return ok(Map.of("pools", more ? rows.subList(0, pageSize) : rows, "hasMore", more));
+    }
+
     @PostMapping("/game/applyGameAwardPool")
-    public Response apply(@RequestParam("XYUid") long uid,@RequestParam long gameId){
-        var pools=db.queryForList("SELECT id FROM joker_award_pool WHERE game_id=? AND enabled=1 AND NOW() BETWEEN starts_at AND ends_at ORDER BY starts_at DESC,id DESC LIMIT 1 FOR UPDATE",Long.class,gameId);
-        require(!pools.isEmpty(),"当前没有开放报名的奖池活动");
-        db.update("INSERT INTO joker_award_pool_entry(pool_id,uid) VALUES(?,?) ON DUPLICATE KEY UPDATE uid=VALUES(uid)",pools.getFirst(),uid);
+    public Response apply(@RequestParam("XYUid") long uid, @RequestParam long gameId,
+                          @RequestParam(required=false) Long poolId) {
+        // 旧客户端只提供游戏编号。新版始终锁定玩家点选的活动。
+        var pools = db.queryForList("""
+                SELECT id FROM joker_award_pool WHERE game_id=? AND (? IS NULL OR id=?)
+                AND enabled=1 AND NOW() BETWEEN starts_at AND ends_at
+                ORDER BY starts_at DESC,id DESC LIMIT 1 FOR UPDATE
+                """, Long.class, gameId, poolId, poolId);
+        require(!pools.isEmpty(), "这场活动当前未开放报名");
+        db.update("INSERT INTO joker_award_pool_entry(pool_id,uid) VALUES(?,?) ON DUPLICATE KEY UPDATE uid=VALUES(uid)",
+                pools.getFirst(), uid);
         return ok("报名成功");
     }
 }

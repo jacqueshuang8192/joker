@@ -2,7 +2,7 @@ package com.j.joker.cache.controller;
 
 import com.j.joker.core.util.DateUtils;
 import com.j.joker.cache.ICache;
-import org.apache.commons.lang.StringUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
 
 import java.util.Date;

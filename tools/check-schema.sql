@@ -1,5 +1,5 @@
--- Read only. Run with the game database selected.
--- Expand the same 0-9 suffixes used by the game before checking physical table names.
+-- 选中业务库后执行只读检查，返回缺少的表和字段。
+-- 分表按游戏服使用的 0 至 9 后缀逐一核对。
 SELECT expected.table_name AS missing_table
 FROM (
   SELECT 'bullfight_gameinfo' AS table_name
@@ -31,6 +31,11 @@ FROM (
   UNION ALL SELECT 'repository_access_record'
   UNION ALL SELECT 'joker_award_pool'
   UNION ALL SELECT 'joker_award_pool_entry'
+  UNION ALL SELECT 'joker_club_distribution'
+  UNION ALL SELECT 'joker_club_vault_receipt'
+  UNION ALL SELECT 'joker_registration_assets'
+  UNION ALL SELECT 'joker_agent_registration'
+  UNION ALL SELECT 'joker_room_owner_rebate_policy'
   UNION ALL SELECT 't_username_credential'
   UNION ALL
   SELECT 'ims_msg' AS table_name
@@ -211,8 +216,15 @@ LEFT JOIN information_schema.tables AS actual
 WHERE actual.table_name IS NULL
 ORDER BY expected.table_name;
 
-SELECT CONCAT('t_activity_user.', expected.column_name) AS missing_column
-FROM (SELECT 'bring_chip' AS column_name UNION ALL SELECT 'present_chip') AS expected
+-- 核对 1Panel 运行时依赖的筹码、分销和返利字段，兼容 MySQL 5.7。
+SELECT CONCAT(expected.table_name, '.', expected.column_name) AS missing_column
+FROM (
+  SELECT 't_activity_user' AS table_name, 'bring_chip' AS column_name
+  UNION ALL SELECT 't_activity_user', 'present_chip'
+  UNION ALL SELECT 'ims_tpcard', 'joker_order_id'
+  UNION ALL SELECT 'joker_chip_purchase', 'rebate_gold'
+  UNION ALL SELECT 'joker_room_owner_rebate_policy', 'rate_percent'
+) AS expected
 LEFT JOIN information_schema.columns AS actual ON actual.table_schema = DATABASE()
-  AND actual.table_name = 't_activity_user' AND actual.column_name = expected.column_name
+  AND actual.table_name = expected.table_name AND actual.column_name = expected.column_name
 WHERE actual.column_name IS NULL;

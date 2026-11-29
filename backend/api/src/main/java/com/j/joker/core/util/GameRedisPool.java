@@ -38,7 +38,8 @@ public final class GameRedisPool {
                 throw new IllegalStateException("Cannot read panel Redis configuration at " + path, e);
             }
         }
-        var client = DefaultJedisClientConfig.builder().timeoutMillis(timeoutMillis);
+        // 现有 Jedis 连接池使用 RESP2，与 1Panel 部署和旧 Redis 的命令格式保持一致。
+        var client = DefaultJedisClientConfig.builder().autoNegotiateProtocol(false).timeoutMillis(timeoutMillis);
         if (endpoint.user() != null && !endpoint.user().isEmpty()) client.user(endpoint.user());
         if (endpoint.password() != null && !endpoint.password().isEmpty()) client.password(endpoint.password());
         return new JedisPool(pool, new HostAndPort(endpoint.host(), endpoint.port()), client.build());

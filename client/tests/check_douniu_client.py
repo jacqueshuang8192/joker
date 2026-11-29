@@ -1,10 +1,12 @@
 """从仓库根目录运行，核对各打包目录实际使用的心跳、大厅登录和密码房脚本。"""
+import os
 from pathlib import Path
 import subprocess
 
 
 tests = Path(__file__).resolve().parent
 client = tests.parent
+lua = os.environ.get("LUA", "lua")
 sockets = [p for p in sorted(client.rglob("ScoketGame.lua")) if "archive" not in p.parts]
 assert sockets, "缺少打包的大厅脚本"
 for socket in sockets:
@@ -19,20 +21,31 @@ for socket in sockets:
         cipher = source / "socket/Encrypt.lua"
         if not cipher.is_file():
             cipher = root / "socket/Encrypt.lua"
-    subprocess.run(["lua", tests / "douniu_heartbeat.lua", socket, byte_array, cipher], check=True)
+    subprocess.run([lua, tests / "douniu_heartbeat.lua", socket, byte_array, cipher], check=True)
     keypad = socket.parent / "scene/group/join/group_join.lua"
-    subprocess.run(["lua", tests / "douniu_password.lua", keypad], check=True)
-    subprocess.run(["lua", tests / "hall_login.lua", socket.parent / "HallServer.lua"], check=True)
-    subprocess.run(["lua", tests / "hall_gold_list.lua", socket.parent, byte_array], check=True)
+    subprocess.run([lua, tests / "douniu_password.lua", keypad], check=True)
+    subprocess.run([lua, tests / "hall_login.lua", socket.parent / "HallServer.lua"], check=True)
+    subprocess.run([lua, tests / "hall_gold_list.lua", socket.parent, byte_array], check=True)
     friend = socket.parent / "FriendTable.lua"
     assert 'require("hall.FriendTable").addEntries' in (socket.parent / "ItremGame.lua").read_text()
-    subprocess.run(["lua", tests / "friend_table.lua", friend], check=True)
-    subprocess.run(["lua", tests / "username_password.lua", socket.parent / "login/UsernameView.lua"], check=True)
-    subprocess.run(["lua", tests / "channel_settings.lua", socket.parent / "login/ChannelSettings.lua"], check=True)
+    subprocess.run([lua, tests / "friend_table.lua", friend], check=True)
+    subprocess.run([lua, tests / "username_password.lua", socket.parent / "login/UsernameView.lua"], check=True)
+    subprocess.run([lua, tests / "channel_settings.lua", socket.parent / "login/ChannelSettings.lua"], check=True)
+    subprocess.run([lua, tests / "hall_wallet.lua", socket.parent], check=True)
     bootstrap = root / "hall/network/Request.lua"
     invitation = socket.parent / "familyCircle/TheInvitationLayer.lua"
     xhr = root / "TTLuaHelps.lua"
     args = [xhr] if xhr.is_file() else []
-    subprocess.run(["lua", tests / "douniu_gift.lua", bootstrap, invitation, *args], check=True)
-    assert 'PURE_JAVA_HALL = responseData["data"]["pureJavaHall"] == true' in bootstrap.read_text(), bootstrap
+    subprocess.run([lua, tests / "douniu_gift.lua", bootstrap, invitation, *args], check=True)
+    config = source / "config.lua" if (source / "config.lua").is_file() else root / "config.lua"
+    types = socket.parent / "network/PACKET_DATA_TYPE.lua"
+    if not types.is_file():
+        types = root / "hall/network/PACKET_DATA_TYPE.lua"
+    builder = cipher.with_name("PacketBuilder.lua")
+    protocols = [p for p in (root / "games" if (root / "games").is_dir() else root).rglob("NiuNiuProtocol.lua")
+                 if "niuniu" in {part.lower() for part in p.parts} or "NewNiuniu" in p.parts]
+    assert protocols, root
+    for protocol in protocols:
+        subprocess.run([lua, tests / "douniu_bootstrap.lua", config, socket.parent, bootstrap,
+                        types, byte_array, builder, protocol], check=True)
 print(f"Verified username recovery, history navigation, heartbeat, room PIN, hall login, gift retries, invitations and gold table lists in {len(sockets)} packaged halls.")

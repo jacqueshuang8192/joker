@@ -12,7 +12,7 @@ import com.j.joker.model.TGame;
 import com.j.joker.model.TGameTypeByGold;
 import com.j.joker.vo.request.common.MapVo;
 import com.j.joker.vo.request.common.TLevelFenChangVo;
-import org.apache.commons.collections.MapUtils;
+import org.springframework.util.CollectionUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -47,7 +47,7 @@ public class GoldCacheController {
         String key = PLAYER + playerId;
         Map<String, String> result = new HashMap<String, String>();
         Map<String, String> map = cache.hgetAll(key);
-        if (MapUtils.isEmpty(map)) {
+        if (CollectionUtils.isEmpty(map)) {
             Integer count = goldMapper.getPlayerCountByPlayerBind(playerId);
             cache.hset(key, "playerCount", count.toString());
             Integer isAgent = goldMapper.isAgent(playerId);

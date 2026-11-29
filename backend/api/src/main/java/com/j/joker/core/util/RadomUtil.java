@@ -1,78 +1,43 @@
 package com.j.joker.core.util;
 
-import java.util.Random;
-
-import org.apache.commons.lang.StringUtils;
-import org.apache.commons.lang.math.RandomUtils;
-
 import com.j.joker.core.constants.YTConstants;
+import java.security.SecureRandom;
+import java.util.concurrent.ThreadLocalRandom;
 
+/** 旧接口保留原有字符集、长度和首位规则，供短信、邀请码和支付调用方使用。 */
 public class RadomUtil {
+    private static final SecureRandom RANDOM = new SecureRandom();
 
-	/**
-	 * 随机输出，默认输出数字
-	 * @param length
-	 * @param outType
-	 * @return
-	 */
-	public static String getCharAndNumr(int length,String outType) {
-		String val = "";
-
-		String charOrNum =outType;
-		Random random = new Random();
-		for (int i = 0; i < length; i++) {
-			if(StringUtils.isEmpty(outType)|| outType.equalsIgnoreCase(YTConstants.RADOM_OUT_ALL)){
-				charOrNum = random.nextInt(2) % 2 == 0 ? "char" : "num"; // 输出字母还是数字
-			}
-			if ("char".equalsIgnoreCase(charOrNum)) // 字符串
-			{
-				int choice = random.nextInt(2) % 2 == 0 ? 65 : 97; // 取得大写字母还是小写字母
-				val += (char) (choice + random.nextInt(26));
-			} else // 数字
-			{
-				val += String.valueOf(random.nextInt(10));
-			}
-		}
-
-		return val;
-	}
-
-	public static String getRadomNum(int length) {
-
-		String result = "";
-		Random random = new Random();
-		for (int i = 0; i < length; i++) {
-			int num = random.nextInt(10);
-			if (i == 0 && num == 0 ) {
-				num = 1;
-			}
-			result += String.valueOf(num);
-		}
-
-		return result;
-	}
-	
-	public static String getRadom(int length) {
-		Random random = new Random();
-		String radomKey=String.valueOf(random.nextInt(length));
-		return radomKey;
-	}
-	
-	/**
-	 * 根据概率计算是否发生
-	 * @param probability
-	 * @return
-	 */
-	public static boolean calProbability(Double probability) {
-	    Double threshold = probability * 1000;
-	    Integer randomInt = RandomUtils.nextInt(1000);
-	    if (randomInt < threshold) {
-            return true;
+    public static String getCharAndNumr(int length, String outType) {
+        StringBuilder result = new StringBuilder(Math.max(length, 0));
+        boolean mixed = outType == null || outType.isEmpty() || YTConstants.RADOM_OUT_ALL.equalsIgnoreCase(outType);
+        for (int i = 0; i < length; i++) {
+            boolean letter = mixed ? RANDOM.nextBoolean() : "char".equalsIgnoreCase(outType);
+            if (letter) {
+                char base = RANDOM.nextBoolean() ? 'A' : 'a';
+                result.append((char) (base + RANDOM.nextInt(26)));
+            } else {
+                result.append(RANDOM.nextInt(10));
+            }
         }
-	    return false;
-	}
-	
-	public static void main(String[] args) {
-		System.out.println(RadomUtil.getCharAndNumr(5,"as"));
-	}
+        return result.toString();
+    }
+
+    public static String getRadomNum(int length) {
+        StringBuilder result = new StringBuilder(Math.max(length, 0));
+        for (int i = 0; i < length; i++) {
+            int digit = RANDOM.nextInt(10);
+            result.append(i == 0 && digit == 0 ? 1 : digit);
+        }
+        return result.toString();
+    }
+
+    public static String getRadom(int length) {
+        return Integer.toString(RANDOM.nextInt(length));
+    }
+
+    /** 千分位概率，用于业务抽样。 */
+    public static boolean calProbability(Double probability) {
+        return ThreadLocalRandom.current().nextInt(1000) < probability * 1000;
+    }
 }

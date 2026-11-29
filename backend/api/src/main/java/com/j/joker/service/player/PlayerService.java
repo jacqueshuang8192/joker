@@ -25,9 +25,9 @@ import com.j.joker.utils.yeepay.RandomUtil;
 import com.j.joker.vo.request.common.MapVo;
 import com.j.joker.vo.response.Response;
 import com.j.joker.vo.response.user.OAuthVo;
-import org.apache.commons.collections.CollectionUtils;
-import org.apache.commons.lang.StringUtils;
-import org.apache.commons.lang.math.RandomUtils;
+import org.springframework.util.CollectionUtils;
+import org.apache.commons.lang3.StringUtils;
+import java.util.concurrent.ThreadLocalRandom;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
@@ -47,6 +47,10 @@ public class PlayerService {
 
     @Autowired
     private TUserMapper userMapper;
+    @Autowired
+    private RegistrationAssets registrationAssets;
+    @Autowired
+    private AgentRegistration agentRegistration;
     @Autowired
     private TPlayerMapper playerMapper;
     @Autowired
@@ -264,7 +268,7 @@ public class PlayerService {
             if (StringUtils.isNotBlank(sex)) {
                 user.setGender(sex);
             } else {
-                int ran = RandomUtils.nextInt(2);
+                int ran = ThreadLocalRandom.current().nextInt(2);
                 if (ran == 0) {
                     user.setGender(Constants.USER_GENDER_MALE);
                 } else {
@@ -281,12 +285,9 @@ public class PlayerService {
             user.setGrade(0F);
             user.setCreateDate(new Date());
             user.setDeprecated(Constants.USER_NOT_DEPRECATED);
-            user.setCardCount(9999);
+            var assets = registrationAssets.current();
+            assets.apply(user);
             user.setClubLimit(1);
-            user.setPoint(9999);
-            user.setGiftGold(9999);
-            user.setGiftGoldCount(9999);
-            user.setYaoqingRoomcards(9999);
             userMapper.insertUser(user);
 
             Long userId = user.getUserid();
@@ -300,11 +301,11 @@ public class PlayerService {
             commonCacheController.addUserType(userId.toString(), Constants.USER_TYPE_P, cache);
 
             //初始化房卡缓存
-            if (!pureWallet) baseCacheController.updateRoomCard(userId, 9999);
+            if (!pureWallet) baseCacheController.updateRoomCard(userId, assets.roomCards());
 
             BullfightGameinfo gameInfo = new BullfightGameinfo();
             gameInfo.setMid(userId.intValue());
-            gameInfo.setMoney(9999);
+            gameInfo.setMoney(assets.coins());
             bullFightGameInfoMapper.createUser(gameInfo);
 
             vo.setPhone(code);
@@ -409,12 +410,9 @@ public class PlayerService {
         user.setGrade(0F);
         user.setCreateDate(new Date());
         user.setDeprecated(Constants.USER_NOT_DEPRECATED);
-        user.setCardCount(9999);
+        var assets = registrationAssets.current();
+        assets.apply(user);
         user.setClubLimit(1);
-        user.setPoint(9999);
-        user.setGiftGold(9999);
-        user.setGiftGoldCount(9999);
-        user.setYaoqingRoomcards(9999);
         userMapper.insertUser(user);
 
         Long userId = user.getUserid();
@@ -425,7 +423,7 @@ public class PlayerService {
 
         BullfightGameinfo gameInfo = new BullfightGameinfo();
         gameInfo.setMid(userId.intValue());
-        gameInfo.setMoney(9999);
+        gameInfo.setMoney(assets.coins());
         bullFightGameInfoMapper.createUser(gameInfo);
         return userId;
     }
@@ -705,7 +703,7 @@ public class PlayerService {
             user.setQq(code);
         }
         List<TUser> list = userMapper.select(user);
-        if (CollectionUtils.isNotEmpty(list)) {
+        if (!CollectionUtils.isEmpty(list)) {
             OAuthVo vo = new OAuthVo();
             vo.setPhone(list.get(0).getAccount());
             vo.setPassword(list.get(0).getPassword());
@@ -729,7 +727,7 @@ public class PlayerService {
             user.setQq(code);
         }
         List<TUser> list = userMapper.select(user);
-        if (CollectionUtils.isNotEmpty(list)) {
+        if (!CollectionUtils.isEmpty(list)) {
             return true;
         }
         return false;
@@ -921,27 +919,6 @@ public class PlayerService {
         return response;
     }
 
-    public void playerRegister2Agent(Long userId, String loginName, String passWord, String phone) throws Exception {
-        try {
-            String name =  secUserMapper.selectByLoginName(loginName);
-            if (!IDCardUtil.isChinaPhoneLegal(phone)) {
-                throw new InfServerException(Constants.RETURN_CODE_FAIL,"您好,请输入正确的手机号码!!");
-            }
-            if (StringUtil.isNotEmpty(name)) {
-                throw new InfServerException(Constants.RETURN_CODE_FAIL,"您好,此用户名已经被使用!!");
-            }else {
-                TUser tUser = userMapper.findById(userId);
-                Long agnetId = 1L;
-                if (StringUtil.isNotEmpty(tUser.getAgentId())) {
-                    agnetId = tUser.getAgentId();
-                }
-                secUserMapper.insertIntoImsTpUser(userId,loginName,MD5.sign(passWord,"","utf-8"),phone,tUser.getWechat(),tUser.getSmallIcon(),tUser.getNickName(),agnetId);
-            }
-        }catch (Exception e ) {
-            throw e;
-        }
-    }
-
     public Response playerXXX(Integer playerId1, Integer playerId2, Integer count,String sign,String remark) throws Exception {
         Response response = new Response();
         Long goldCount = goldService.queryGoldCount(Long.parseLong(playerId1+""));
@@ -1095,6 +1072,10 @@ public class PlayerService {
         Response res = new Response();
         res.setReturnCode(Constants.RETURN_CODE_SUCCESS);
         try {
+            if (pureJavaHall) {
+                res.setData(agentRegistration.registered(userId) ? "1" : "0");
+                return res;
+            }
             Integer agentId = playerMapper.isAgent(userId);
             if (StringUtil.isNotEmpty(agentId)) {
                 res.setData("1");

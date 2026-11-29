@@ -16,7 +16,7 @@ function Recommend:showView()
         if isiOSVerify then
             s = cc.CSLoader:createNode(path)
         else
-            s = cc.CSLoader:createNode(cc.FileUtils:getInstance():getWritablePath() .. path)
+            s = cc.CSLoader:createNode(cc.FileUtils:getInstance():isFileExist(cc.FileUtils:getInstance():getWritablePath() .. path) and cc.FileUtils:getInstance():getWritablePath() .. path or path)
         end
     else
         s = cc.CSLoader:createNode(path)
@@ -51,7 +51,7 @@ function Recommend:showView()
                 local bindingsuccess = binding:getChildByName("bindingsuccess")                    --二级容器
                       local nickname = bindingsuccess:getChildByName("nickname")
                       local uid = bindingsuccess:getChildByName("uid")
-                      local head = bindingsuccess:getChildByName("uid")
+                      local head = bindingsuccess:getChildByName("head")
                       local Receive_card_bt = bindingsuccess:getChildByName("Receive_card_bt")
                             Receive_card_bt:setVisible(false)
 
@@ -86,8 +86,7 @@ function Recommend:showView()
 
              end 
             
-        USER_INFO["agentId"] = USER_INFO["uid"]
-        USER_INFO["agentName"] = USER_INFO["nick"]
+
 
         local function getUserInfo()
 
@@ -95,7 +94,7 @@ function Recommend:showView()
             table['userId'] = tonumber(USER_INFO["uid"])
 
             cct.createHttRq({
-            url = HttpAddr .. "/playerUser/getUserInfo4GameServer",
+            url = HttpAddr .. (PURE_JAVA_HALL and "/wallet/summary" or "/playerUser/getUserInfo4GameServer"),
             date = table,
             type_= "POST",
             callBack = function(data)
@@ -152,7 +151,7 @@ function Recommend:showView()
                         table['userId'] = tonumber(USER_INFO["uid"])
 
                         cct.createHttRq({
-                        url = HttpAddr .. "/playerUser/getUserInfo4GameServer",
+                        url = HttpAddr .. (PURE_JAVA_HALL and "/wallet/summary" or "/playerUser/getUserInfo4GameServer"),
                         date = table,
                         type_= "POST",
                         callBack = function(data)
@@ -207,7 +206,7 @@ function Recommend:showView()
                           table["promoterId"] = binding_input:getString() or ""
 
                           if table["promoterId"] == "" then
-                             require(CommonTips_filePath):showTips("提示", "", 3, "请输入推荐者ID！")
+                             require(CommonTips_filePath):showTips({type=3,title="提示",content="请输入推荐者ID！"})
                              return
                           end
 
@@ -219,7 +218,7 @@ function Recommend:showView()
                         local netData = json.decode(data["netData"])                   
                         dump(netData,"----绑定返回------")
                             if netData.returnCode == "0" then
-                                require(CommonTips_filePath):showTips("提示", "", 3, "恭喜您绑定成功！您已成功获得房卡")
+                                require(CommonTips_filePath):showTips({type=3,title="提示",content="恭喜您绑定成功！您已成功获得房卡"})
                                 if not has_not_binding then
                                    return
                                 end
@@ -230,7 +229,7 @@ function Recommend:showView()
                                 bindingsuccess:setVisible(true)
                                 s:removeSelf()
                             else
-                                require(CommonTips_filePath):showTips("提示", "", 3, "绑定失败！")
+                                require(CommonTips_filePath):showTips({type=3,title="提示",content="绑定失败！"})
                             end
 
                         end
@@ -284,7 +283,7 @@ function Recommend:showView()
                                    playlistcacheState = 1
                                    playerlist_sv:addChild(player)
                                    player:setPositionY(-i*(player:getSize().height+5)+playerlist_sv:getInnerContainerSize().height+50)
-                                   self:showBinding_to_me_list(v,player)
+                                   self:showBinding_to_me_list(v,player,getUserInfo)
                             end
 
                         end
@@ -298,12 +297,12 @@ function Recommend:showView()
             end)   --) end addTouchEventListener
 
             --分享接口
-            wx_bt,pyq_bt=require(Share_filePath):showShareLayerForBinding(appName, "", "url", "输入我的推荐号码"..tostring(USER_INFO["agentId"])..",即可免费领取房卡！",wx_bt,pyq_bt)
+            wx_bt,pyq_bt=require(Share_filePath):showShareLayerForBinding(appName, "", "url", "输入我的推荐号码"..tostring(USER_INFO["uid"])..",即可免费领取房卡！",wx_bt,pyq_bt)
 
 end
 
 
-function Recommend:showBinding_to_me_list(data,player)
+function Recommend:showBinding_to_me_list(data,player,refresh)
      
       dump(data, "---------用户单次数据-------")
 
@@ -322,7 +321,7 @@ function Recommend:showBinding_to_me_list(data,player)
       local Receive_card_bt = player:getChildByName("Receive_card_bt")
       local Receive_txt = Receive_card_bt:getChildByName("Receive_txt")
             if  Receive_state == 0 then 
-                Receive_card_bt:loadTextures("hall/scene/res/"..resFolder.."/image/Recommend/join_green_bt.png",nil,nil)
+                Receive_card_bt:loadTextures("hall/scene/res/"..resFolder.."/image/Recommend/yaoqingyouli_green_bt.png",nil,nil)
                 Receive_txt:setString("未领取")
                 Receive_card_bt:addTouchEventListener(function(sender,event)          
 
@@ -340,25 +339,24 @@ function Recommend:showBinding_to_me_list(data,player)
                           local netData = json.decode(data["netData"])                   
                           dump(netData,"----绑定返回------")
                               if netData.returnCode == "0" then
-                                  require(CommonTips_filePath):showTips("提示", "", 3, "成功获得房卡！再接再厉")
-                                  
+                                  require(CommonTips_filePath):showTips({type=3,title="提示",content="成功获得房卡！再接再厉"})
                                   if tolua.isnull(Receive_card_bt) then 
                                       return
                                   end
                                    
-                                  local receive_room_card = tonumber(netData.data.yaoqingRoomcards)
-
-
-                                  if receive_room_card and (not tolua.isnull(fangka_count_lb)) then
-                                     fangka_count_lb:setString(tonumber(fangka_count_lb:getString())+ receive_room_card)
-                                  end 
-                                  
+                                  local total = tonumber(netData.data.referralTotal)
+                                  if total and not tolua.isnull(fangka_count_lb) then
+                                      fangka_count_lb:setString(tostring(total))
+                                  elseif refresh then
+                                      refresh()
+                                  end
+                                  Receive_card_bt:setTouchEnabled(false)
                                   Receive_card_bt:loadTextures("hall/scene/res/"..resFolder.."/image/Recommend/yaoqingyouli_text_yilingqu.png",nil,nil)
                                   Receive_txt:setString("")
                                   Receive_state = 1
                                   require(GameScene_filePath):queryRoomCardCount()
                               else
-                                  require(CommonTips_filePath):showTips("提示", "", 3, "领取失败")
+                                  require(CommonTips_filePath):showTips({type=3,title="提示",content="领取失败"})
                               end
 
                           end

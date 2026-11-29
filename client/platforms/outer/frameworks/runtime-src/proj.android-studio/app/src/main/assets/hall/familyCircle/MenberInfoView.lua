@@ -83,7 +83,7 @@ function MenberInfoView:initEvent()
     self.btn_del:onClick(handler(self, self.onClick_del))
     --调配成员
     self.btn_give_master_0:onClick(handler(self, self.onClick_fpyh))
-    self.btn_give_master_0:setVisible(false)
+    self.btn_give_master_0:setVisible(PURE_JAVA_HALL == true and self.roleType == 0 and self.uid ~= USER_INFO.uid)
     self.btn_xianzhi:onClick(handler(self, self.onClick_xianzhi))
     self.btn_guanli:onClick(handler(self, self.onClick_guanli))
     self.btn_game_result:onClick(handler(self, self.onClick_game_result))

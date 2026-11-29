@@ -396,8 +396,11 @@ end
 
 function statistical_qzj:resultAllInfo(event)
     local netData = event.netData
+    if netData.returnCode ~= 0 then
+        viewMgr:showTip({text = netData.error or "查询失败"})
+        return
+    end
     local data = netData.data
-
 
     self.rightListInfo = data.ClubPlayInfoVo
 
