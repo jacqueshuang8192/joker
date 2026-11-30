@@ -7,7 +7,8 @@
             如果没这两个节点这不会适配。
 --]]
 local disclaimer_content = cc.FileUtils:getInstance():getStringFromFile("hall/playerInstruction/PlayerInstructionLayer.json")
-local disclaimer_config = json.decode(disclaimer_content)
+local decoded, rules = pcall(json.decode, disclaimer_content)
+local disclaimer_config = decoded and type(rules) == "table" and rules or {}
 -- 游戏ID和游戏名字的对应表 
 local GAME_ID_TO_NAME = 
 {
@@ -35,7 +36,7 @@ local GAME_ID_TO_NAME =
     [21] ={[391] = {fontS = "font_paohuzi_s.png", fontN = "font_tuiduizi.png", name="溆浦老牌", desc="溆浦老牌"},},
     [22] ={[392] = {fontS = "font_paohuzi_s.png", fontN = "font_tuiduizi.png", name="溆浦跑胡子", desc="溆浦跑胡子"},},
 }
-local BASE_PATH = "hall/res/playerInstruction/image/"
+
 
 -- local ViewBaseLayer = require("hall.ViewBaseLayer")
 local PlayerInstructionLayer = class("PlayerInstructionLayer", NewViewBaseLayer)
@@ -43,6 +44,9 @@ local CocosUtil = require("hall.util.CocosUtil")
 function PlayerInstructionLayer:ctor()
     local csbPath = "hall/res/playerInstruction/playerInstructionLayer.csb"
     PlayerInstructionLayer.super.ctor(self, csbPath)
+    self.gameListView:setContentSize(cc.size(190,550))
+    self.gameListView:setPositionX(174)
+    self.gameListView:setItemsMargin(12)
     self:loadAllGameLst()
     self:enableMask(true)
     self.btn_item:hide()
@@ -71,6 +75,12 @@ function PlayerInstructionLayer:createButtonByGameID(gameId, state)
     -- local buttonNode = self:loadCSB("hall/res/playerInstruction/gameNode.csb")
     
     local button = self.btn_item:clone()
+    button:ignoreContentAdaptWithSize(false)
+    button:setScale9Enabled(true)
+    button:setContentSize(cc.size(190,66))
+    local caption=button:getChildByName("anbtntext")
+    caption:setPosition(95,33)
+    caption:setFontSize(30)
     button:show()
     button:setName("btn>"..tostring(gameId))
     button:addTouchEventListener(handler(self, self.touchCallBack))
@@ -102,8 +112,7 @@ end
 
 function PlayerInstructionLayer:exchangeBtnState(gameId, state)
     local button = self["btn>"..tostring(gameId)]
-    local path = (state == nil or state == 0) and "btn_sel_n.png" or "btn_sel.png" -- 0 表示没选中状态
-    require("hall.util.CocosUtil"):toReplaceButtonImg(button, BASE_PATH..path, BASE_PATH..path, nil, 1)
+    require("hall.PopupReader").tab(button, state == 1, button:getChildByName("anbtntext"))
     local info = nil
     for k,v in CocosUtil:pairsByKeys(GAME_ID_TO_NAME or {}) do
         for k2, v2 in pairs( v or {} ) do
@@ -120,7 +129,7 @@ function PlayerInstructionLayer:exchangeBtnState(gameId, state)
     local node = self["game>"..tostring(gameId)]
     dump(node:getChildByName("anbtntext"))
      local anbtntext = node:getChildByName("anbtntext") 
-     anbtntext:setText(info["name"])
+     anbtntext:setString(info["name"])
      --[[if (state == nil or state == 0) then
         anbtntext:setFontSize(38)
         anbtntext:setTextColor(cc.c3b(255,255,255))
@@ -139,12 +148,8 @@ end
 
 function PlayerInstructionLayer:touchCallBack(sender, event)
     if event == TOUCH_EVENT_BEGAN then
-        sender:setScale(0.9)
         require("hall.GameCommon"):playEffectSound("hall/scene/res/common/music/Audio_Button_Click.mp3")
-    elseif  event == TOUCH_EVENT_CANCELED then
-        sender:setScale(1)
     elseif event == TOUCH_EVENT_ENDED then
-        sender:setScale(1)
         local gameId = tonumber(string.split(sender:getName(), ">")[2])
         if gameId then
             self:showInstructionByGameID(gameId)
@@ -172,29 +177,9 @@ function PlayerInstructionLayer:showInstructionByGameID(gameId)
     end
     -- dump(disclaimer_content)
     -- dump(disclaimer_config[desc])
-    local content = disclaimer_config[desc] or ""
+    local content = disclaimer_config[desc] or "此玩法的说明暂未加载"
 
-    local txtWidth = 740
-    local txtCount = string.len(content)
-    local lineCount = (txtCount * 10) / txtWidth
-
-    local label = display.newTTFLabel({
-        text = content,
-        font = "hall/res/font/FZY3JW.TTF",
-        size = 26,
-        color = cc.c3b(103, 113, 150),
-        align = cc.TEXT_ALIGNMENT_LEFT,
-        valign = cc.VERTICAL_TEXT_ALIGNMENT_TOP,
-        dimensions = cc.size(txtWidth, 0)
-    })
-    -- label:setLineHeight(40) 
-    label:setAnchorPoint(cc.p(0,0))
-    local groupLY = ccui.Layout:create()
-    groupLY:setAnchorPoint(cc.p(0,0))
-    groupLY:setTouchEnabled(false)
-    groupLY:setContentSize(cc.size(750, label:getContentSize().height))
-    groupLY:addChild(label)
-    self.contentListView:pushBackCustomItem(groupLY)
+    require("hall.PopupReader").render(self.contentListView, {{title=desc, body=content}})
 end
 
 function PlayerInstructionLayer:refrashAllBtnState( gameId )

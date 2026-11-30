@@ -19,5 +19,13 @@ public final class WXEntryActivity extends Activity implements IWXAPIEventHandle
         } finally { finish(); }
     }
     @Override public void onReq(BaseReq request) {}
-    @Override public void onResp(BaseResp response) { WechatLogin.receive(response); }
+    @Override public void onResp(BaseResp response) {
+        if (response instanceof com.tencent.mm.opensdk.modelmsg.SendMessageToWX.Resp) {
+            String message = response.errCode == BaseResp.ErrCode.ERR_OK ? "分享已返回"
+                    : response.errCode == BaseResp.ErrCode.ERR_USER_CANCEL ? "已取消分享" : "微信分享未完成";
+            android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show();
+        } else {
+            WechatLogin.receive(response);
+        }
+    }
 }

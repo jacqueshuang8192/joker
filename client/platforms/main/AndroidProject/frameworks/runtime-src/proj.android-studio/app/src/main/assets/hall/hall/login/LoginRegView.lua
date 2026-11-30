@@ -22,6 +22,7 @@ function LoginRegView:ctor(profileOnly)
 
     self:initData()
     self:initUI()
+    self:applyProfileTheme()
     self:bindButton()
     if profileOnly then
         self:switchPanel("register")
@@ -62,6 +63,49 @@ function LoginRegView:initUI()
         local size = self.HeadImage:getContentSize()
         print("头像初始大小：", size.width, size.height)
     end
+end
+
+-- 头像上传层、可编辑字段、页签节点继续使用 CSB 中的原实例。
+function LoginRegView:applyProfileTheme()
+    local skin = require("hall.PopupSkin")
+    local theme = require("hall.Theme")
+    skin.surface(self.layer_bg, "panel")
+    skin.button(self.close_btn, "button", "selected", "disabled", "×")
+    skin.button(self.Button_login, "accent", "pressed", "disabled", "登录")
+    skin.button(self.Button_register, "accent", "pressed", "disabled", "注册")
+    for _, tab in ipairs({self.Button_tab1, self.Button_tab2}) do
+        for _, state in ipairs({"normal", "select"}) do
+            local group = tab:getChildByName(state)
+            skin.surface(group:getChildByName("Sprite"), state == "select" and "selected" or "button")
+            skin.readable(group:getChildByName("Text"), theme.paper)
+        end
+    end
+    for _, panel in ipairs({self.Panel_register, self.Panel_login}) do
+        for _, node in ipairs(panel:getChildren()) do
+            local kind = tolua.type(node)
+            if kind == "cc.Sprite" and node:getName():match("^input_bg") then
+                skin.surface(node, "field")
+            elseif kind == "ccui.Text" then
+                skin.readable(node, theme.paper)
+            elseif kind == "ccui.TextField" then
+                node:setColor(cc.c3b(255,255,255))
+                node:setTextColor(cc.c4b(theme.ink.r,theme.ink.g,theme.ink.b,255))
+                node:setPlaceHolderColor(cc.c4b(theme.muted.r,theme.muted.g,theme.muted.b,255))
+            end
+        end
+    end
+    self:updateSexButtons()
+end
+
+local function markChoice(button, selected)
+    local skin = require("hall.PopupSkin")
+    local state = selected and "selected" or "button"
+    skin.button(button, state, "selected", "disabled", selected and "●" or "○")
+end
+
+function LoginRegView:updateSexButtons()
+    markChoice(self.Button_girl, self.register_sex == 2)
+    markChoice(self.Button_boy, self.register_sex == 1)
 end
 
 function LoginRegView:bindButton()
@@ -267,14 +311,12 @@ end
 
 function LoginRegView:onGirl()
     self.register_sex = 2
-    self.Button_girl:loadTextureNormal("hall/res/login/new_login/radio2.png", 0)
-    self.Button_boy:loadTextureNormal("hall/res/login/new_login/radio1.png", 0)
+    self:updateSexButtons()
 end
 
 function LoginRegView:onBoy()
     self.register_sex = 1
-    self.Button_girl:loadTextureNormal("hall/res/login/new_login/radio1.png", 0)
-    self.Button_boy:loadTextureNormal("hall/res/login/new_login/radio2.png", 0)
+    self:updateSexButtons()
 end
 
 function LoginRegView:onRemember()
@@ -284,11 +326,7 @@ function LoginRegView:onRemember()
 end
 
 function LoginRegView:updateRememberBtn()
-    local res = "hall/res/login/new_login/radio1.png"
-    if self.is_keep_pwd then
-        res = "hall/res/login/new_login/radio2.png"
-    end
-    self.Button_remember:loadTextureNormal(res, 0)
+    markChoice(self.Button_remember, self.is_keep_pwd)
 end
 
 function LoginRegView:onLogin(sender)

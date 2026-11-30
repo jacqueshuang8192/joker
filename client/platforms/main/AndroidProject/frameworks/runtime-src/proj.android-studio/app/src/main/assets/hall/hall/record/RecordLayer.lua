@@ -80,8 +80,7 @@ function RecordLayer:setBtns( isInit )
     for i=1,3 do
         local flag = i == self.type
         local btn = self["btn_"..i]
-        local color = i == self.type and cc.c3b(255, 255, 255) or cc.c3b(33, 73, 140)
-        btn:setTitleColor(color)
+        require("hall.PopupSkin").tab(btn, flag)
         btn:setEnabled(not flag)
     end
     if isInit then
@@ -195,7 +194,8 @@ function RecordLayer:initCellInfo(ly, data, index)
     local state = false
     local time_str = ""
     local score = 0
-    local scoreColor = cc.c3b(60, 152, 240)
+    local theme = require("hall.Theme")
+    local scoreColor = theme.paper
 
     if self.type == type_bairen then
         item.roomIdStr:hide()
@@ -230,13 +230,13 @@ function RecordLayer:initCellInfo(ly, data, index)
     end
 
     if score >= 0 then
-        scoreColor = cc.c3b(255, 0, 0)
+        scoreColor = theme.brass
         score = "+"..score
         state = true
     end
     item.tiemStr:setString(time_str)
     item.txt_score:setString(score)
-    item.txt_score:setTextColor(scoreColor)
+    item.txt_score:setTextColor(cc.c4b(scoreColor.r, scoreColor.g, scoreColor.b, 255))
     local path = "hall/res/record/icon_1.png"
     if state then
          path = "hall/res/record/icon_2.png"

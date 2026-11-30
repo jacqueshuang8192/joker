@@ -69,16 +69,41 @@ function ChannelSettings() {
     </Panel>
   );
 }
+function HallShareSettings() {
+  const state = useLoad("../public/hall-share");
+  return (
+    <Panel title="大厅分享" hint="玩家下次打开分享窗口时，会看到这里保存的内容。">
+      <Load state={state}>
+        {(data) => (
+          <Form
+            initial={data}
+            fields={[
+              { name: "title", label: "分享标题", maxLength: 64 },
+              { name: "description", label: "分享正文", type: "textarea", maxLength: 256 },
+              { name: "url", label: "邀请链接", type: "url", pattern: "https://.+", maxLength: 1024 },
+            ]}
+            onSave={async (content) => {
+              await request("hall-share", content);
+              return "大厅分享已保存。";
+            }}
+          />
+        )}
+      </Load>
+    </Panel>
+  );
+}
+
 export function Settings() {
   const [tab, setTab] = useState("channels");
   const configPath =
     tab === "assets" ? "registration-assets" : "room-owner-rebate";
-  const state = useLoad(tab === "channels" ? null : configPath);
+  const state = useLoad(tab === "channels" || tab === "share" ? null : configPath);
   return (
     <>
       <Tabs
         items={{
           channels: "渠道开关",
+          share: "大厅分享",
           assets: "注册初始资产",
           rebate: "房主收益",
         }}
@@ -87,6 +112,8 @@ export function Settings() {
       />
       {tab === "channels" ? (
         <ChannelSettings />
+      ) : tab === "share" ? (
+        <HallShareSettings />
       ) : (
         <Panel
           title={tab === "assets" ? "新账号初始资产" : "房主返利费率"}

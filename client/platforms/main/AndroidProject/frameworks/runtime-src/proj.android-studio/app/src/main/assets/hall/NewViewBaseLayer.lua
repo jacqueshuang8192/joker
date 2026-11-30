@@ -54,6 +54,7 @@ function NewViewBaseLayer:ctor(path, isAutoObj, isDoLayout)
      --node:setPositionY(y*precent)
     self._csbNode = node
     self:_initUI()
+    require("hall.PopupSkin").apply(node, path)
     self:setMask()
 end
 

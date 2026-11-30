@@ -6,6 +6,8 @@ runtime/
 **/__pycache__/
 *.log
 *.pem
+# 主版游戏随包发布的 Mozilla 公共根证书。
+!/client/platforms/main/AndroidProject/frameworks/runtime-src/proj.android-studio/app/src/main/assets/certs/mozilla-????-??-??.pem
 *.p12
 *.key
 *.war

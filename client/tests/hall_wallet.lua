@@ -4,6 +4,8 @@ local store, requests, callbacks, nodes = {}, {}, {}, {}
 local function noop() end
 function class() return {} end
 function dump() end
+-- 这里单测请求幂等，服务页控件和材质由 hall_pages 的真实 CSB 树覆盖。
+package.loaded["hall.ServiceSkin"]={apply=noop}
 local function node(name)
     local n = {}
     function n:getChildByName(key)

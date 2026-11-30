@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">千玺</string>
+    <string name="app_name">强运</string>
     <!-- 填微信开放平台的移动应用 AppID -->
     <string name="joker_wechat_app_id" translatable="false"></string>
 </resources>

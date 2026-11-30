@@ -1,0 +1,124 @@
+-- 大厅顶栏沿用 CSB 的数据节点和按钮。票面与触摸区分开，换肤后房卡、头像和未读状态仍可独立刷新。
+local M = {}
+local theme = require("hall.Theme")
+local art = "hall/res/hallMain/image/qiangyun/"
+local function texture(name) return art .. "header-" .. name .. ".png" end
+
+local function sprite(parent, path, x, y, w, h, order)
+    local node = cc.Sprite:create(path)
+    local size = node:getContentSize()
+    node:setScaleX(w / size.width)
+    node:setScaleY(h / size.height)
+    node:setPosition(x, y)
+    parent:addChild(node, order or 0)
+    return node
+end
+
+local function styleText(label, points, color, x, y)
+    label:ignoreContentAdaptWithSize(true)
+    label:setFontName(theme.font)
+    label:setFontSize(points)
+    label:setColor(cc.c3b(255, 255, 255))
+    label:setTextColor(cc.c4b(color.r, color.g, color.b, 255))
+    label:setAnchorPoint(cc.p(0, 0.5))
+    label:setPosition(x, y)
+end
+
+local function skinButton(node, face, down, w, h)
+    node:setScale9Enabled(false)
+    node:ignoreContentAdaptWithSize(false)
+    node:loadTextures(texture(face), texture(down), texture(face))
+    node:setTitleText("")
+    node:setContentSize(cc.size(w, h))
+    node:setPressedActionEnabled(false)
+    -- Cocos 自行切换按下纹理，沿用大厅的点击监听，保证拖出按钮时不会改变热区。
+    node.setHallPressed = function() end
+end
+
+function M.apply(hall)
+    local user = hall.userName:getParent()
+    local width = CONFIG_DESIGN_WIDTH * hall:_getScaleParam2()
+    local left, right, centerY = 46, width - 46, 667
+    user:setPosition(left, centerY)
+    user:getChildByName("userinfo_bg"):setVisible(false)
+    user:getChildByName("headkuang"):setVisible(false)
+    sprite(user, texture("pass"), 218, 0, 436, 70, -2)
+    styleText(hall.userName, 24, theme.paper, 76, 10)
+    styleText(hall.userID, 17, theme.lightMuted, 77, -14)
+    local head = hall.headImg
+    head:ignoreContentAdaptWithSize(false)
+    head:loadTexture(texture("crest"))
+    head:setContentSize(cc.size(48, 48))
+    head:setPosition(38, 1)
+    head:setTouchEnabled(true)
+    head:onClick(function()
+        require("hall.GameCommon"):showPlayerInfoForGetHead(USER_INFO.icon_url or "", USER_INFO.uid, USER_INFO.sex, USER_INFO.nick)
+    end)
+
+    local wallet = hall.glod:getParent()
+    wallet:setPosition(left + 249, centerY)
+    wallet:getChildByName("glod_bg"):setVisible(false)
+    sprite(wallet, texture("tickets"), 30, 0, 29, 29)
+    local unit = ccui.Text:create()
+    wallet:addChild(unit)
+    styleText(unit, 16, theme.lightMuted, 53, 12)
+    unit:setString("房卡")
+    styleText(hall.glod, 24, theme.paper, 52, -10)
+    local plus = wallet:getChildByName("btnAddGlod")
+    skinButton(plus, "add", "add-down", 46, 46)
+    plus:setPosition(156, 0)
+
+    local mail = hall.btnMsg
+    skinButton(mail, "mail", "mail-down", 108, 46)
+    mail:setPosition(right - 54, centerY)
+    local caption = ccui.Text:create()
+    mail:addChild(caption)
+    styleText(caption, 20, theme.paper, 53, 23)
+    caption:setString("消息")
+    local dot = hall.btnMsgRed
+    dot:ignoreContentAdaptWithSize(false)
+    dot:loadTexture(texture("dot"))
+    dot:setContentSize(cc.size(14, 14))
+    dot:setPosition(95, 37)
+    dot:setTouchEnabled(false)
+    dot:setLocalZOrder(2)
+
+    -- 广播和消息沿右边缘排列，窄屏会先缩短广播，始终给玩家资料留出间距。
+    local room = math.min(384, right - 108 - 12 - (left + 436 + 16))
+    local news = hall.braodPlane:getParent()
+    news:ignoreContentAdaptWithSize(false)
+    news:loadTexture(texture("bulletin"))
+    news:setContentSize(cc.size(math.max(1, room), 42))
+    news:setPosition(right-120-room/2, centerY)
+    local plane = hall.braodPlane
+    plane:ignoreContentAdaptWithSize(false)
+    plane:setAnchorPoint(cc.p(0, 0.5))
+    plane:setPosition(49, 21)
+    plane:setContentSize(cc.size(math.max(0, room - 64), 30))
+    plane:setClippingEnabled(true)
+    plane:setTouchEnabled(false)
+    sprite(news, art .. "nav-notice.png", 22, 21, 23, 23)
+    news:setVisible(false)
+end
+
+-- 以真实字宽截断，保留完整的 UTF-8 字符；短昵称和账号能充分利用票面。
+local function fitName(label, value)
+    label:setString(value)
+    if label:getVirtualRendererSize().width <= 161 then return end
+    local prefix = ""
+    for glyph in value:gmatch("[^\128-\191][\128-\191]*") do
+        label:setString(prefix .. glyph .. "…")
+        if label:getVirtualRendererSize().width > 161 then break end
+        prefix = prefix .. glyph
+    end
+    label:setString(prefix .. "…")
+end
+
+function M.updateProfile(hall, info)
+    fitName(hall.userName, tostring(info.nick or ""))
+    hall.userID:setString("ID  " .. tostring(info.uid or ""))
+    hall.userID:setScale(math.min(1, 161 / math.max(1, hall.userID:getVirtualRendererSize().width)))
+    require("hall.HallAvatar").set(hall.headImg, info.icon_url, 48)
+end
+
+return M

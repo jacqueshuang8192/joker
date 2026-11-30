@@ -7,7 +7,7 @@
 
 -- Bit operations: use LuaJIT's built-in bit library
 local bit = require("bit")
-local band, bor, bnot, lshift, rshift, tobit = bit.band, bit.bor, bit.bnot, bit.lshift, bit.rshift, bit.tobit
+local band, bor, lshift, rshift = bit.band, bit.bor, bit.lshift, bit.rshift
 
 -- Try to use FFI for float/double conversion (much faster and more reliable)
 local ffi_ok, ffi = pcall(require, "ffi")
@@ -22,54 +22,27 @@ end
 -- Internal helpers
 ----------------------------------------------------------------------
 
--- Pack integer to bytes (little-endian)
-local function _pack_int_le(val, size, signed)
+-- LuaJIT 的位移运算只有 32 位。按字节运算才能同时保留网络字节序和负数的符号。
+local function packInteger(value, size, bigEndian)
     local bytes = {}
-    for i = 0, size - 1 do
-        bytes[i + 1] = string.char(band(rshift(val, i * 8), 0xFF))
+    for index = 1, size do
+        local position = bigEndian and size - index + 1 or index
+        bytes[position] = string.char(value % 256)
+        value = math.floor(value / 256)
     end
     return table.concat(bytes)
 end
 
--- Pack integer to bytes (big-endian)
-local function _pack_int_be(val, size, signed)
-    local bytes = {}
-    for i = size - 1, 0, -1 do
-        bytes[i + 1] = string.char(band(rshift(val, i * 8), 0xFF))
+local function unpackInteger(data, pos, size, signed, bigEndian)
+    local index = bigEndian and pos or pos + size - 1
+    local step = bigEndian and 1 or -1
+    local value = assert(data:byte(index), "truncated integer")
+    if signed and value >= 128 then value = value - 256 end
+    for _ = 2, size do
+        index = index + step
+        value = value * 256 + assert(data:byte(index), "truncated integer")
     end
-    return table.concat(bytes)
-end
-
--- Unpack integer from bytes (little-endian)
-local function _unpack_int_le(s, pos, size, signed)
-    local val = 0
-    for i = 0, size - 1 do
-        local b = string.byte(s, pos + i) or 0
-        val = val + lshift(b, i * 8)
-    end
-    if signed then
-        local max = lshift(1, size * 8 - 1)
-        if val >= max then
-            val = val - lshift(1, size * 8)
-        end
-    end
-    return val
-end
-
--- Unpack integer from bytes (big-endian)
-local function _unpack_int_be(s, pos, size, signed)
-    local val = 0
-    for i = 0, size - 1 do
-        local b = string.byte(s, pos + i) or 0
-        val = val + lshift(b, (size - 1 - i) * 8)
-    end
-    if signed then
-        local max = lshift(1, size * 8 - 1)
-        if val >= max then
-            val = val - lshift(1, size * 8)
-        end
-    end
-    return val
+    return value
 end
 
 -- Pack float using FFI
@@ -284,7 +257,7 @@ function string.pack(fmt, ...)
             local val = tostring(args[arg_idx] or ""); arg_idx = arg_idx + 1
             if c == "a" then
                 -- "a" format: 4-byte length prefix + string bytes
-                local len_prefix = endian_mode == ">" and _pack_int_be(#val, 4, false) or _pack_int_le(#val, 4, false)
+                local len_prefix = packInteger(#val, 4, endian_mode == ">")
                 result[#result + 1] = len_prefix
                 result[#result + 1] = val
             elseif num_str ~= "" then
@@ -300,7 +273,7 @@ function string.pack(fmt, ...)
         elseif c == "P" then
             -- "P" format: uint16 length prefix + string (no repetition support)
             local val = tostring(args[arg_idx] or ""); arg_idx = arg_idx + 1
-            local len_prefix = endian_mode == ">" and _pack_int_be(#val, 2, false) or _pack_int_le(#val, 2, false)
+            local len_prefix = packInteger(#val, 2, endian_mode == ">")
             result[#result + 1] = len_prefix
             result[#result + 1] = val
             i = i + 1
@@ -318,13 +291,13 @@ function string.pack(fmt, ...)
             for _ = 1, rep do
                 local val = args[arg_idx]; arg_idx = arg_idx + 1
                 if c == "i" then  -- int32
-                    result[#result + 1] = endian_mode == ">" and _pack_int_be(val, 4, true) or _pack_int_le(val, 4, true)
+                    result[#result + 1] = packInteger(val, 4, endian_mode == ">")
                 elseif c == "I" then  -- uint32
-                    result[#result + 1] = endian_mode == ">" and _pack_int_be(val, 4, false) or _pack_int_le(val, 4, false)
+                    result[#result + 1] = packInteger(val, 4, endian_mode == ">")
                 elseif c == "h" then  -- int16
-                    result[#result + 1] = endian_mode == ">" and _pack_int_be(val, 2, true) or _pack_int_le(val, 2, true)
+                    result[#result + 1] = packInteger(val, 2, endian_mode == ">")
                 elseif c == "H" then  -- uint16
-                    result[#result + 1] = endian_mode == ">" and _pack_int_be(val, 2, false) or _pack_int_le(val, 2, false)
+                    result[#result + 1] = packInteger(val, 2, endian_mode == ">")
                 elseif c == "b" then  -- unsigned byte
                     result[#result + 1] = string.char(band(val, 0xFF))
                 elseif c == "c" then  -- char (signed byte, same as unsigned for pack)
@@ -334,9 +307,9 @@ function string.pack(fmt, ...)
                 elseif c == "n" or c == "d" then  -- lua number / double (8 bytes)
                     result[#result + 1] = endian_mode == ">" and _pack_double_be(val) or _pack_double_le(val)
                 elseif c == "l" then  -- signed long (8 bytes)
-                    result[#result + 1] = endian_mode == ">" and _pack_int_be(val, 8, true) or _pack_int_le(val, 8, true)
+                    result[#result + 1] = packInteger(val, 8, endian_mode == ">")
                 elseif c == "L" then  -- unsigned long (8 bytes)
-                    result[#result + 1] = endian_mode == ">" and _pack_int_be(val, 8, false) or _pack_int_le(val, 8, false)
+                    result[#result + 1] = packInteger(val, 8, endian_mode == ">")
                 end
             end
             i = j  -- advance past the digits
@@ -377,7 +350,7 @@ function string.unpack(s, fmt, pos)
             end
             if c == "a" then
                 -- "a" format: 4-byte length prefix + string
-                local len = endian_mode == ">" and _unpack_int_be(s, pos, 4, false) or _unpack_int_le(s, pos, 4, false)
+                local len = unpackInteger(s, pos, 4, false, endian_mode == ">")
                 pos = pos + 4
                 local strval = s:sub(pos, pos + len - 1)
                 results[#results + 1] = strval
@@ -395,7 +368,7 @@ function string.unpack(s, fmt, pos)
             i = j
         elseif c == "P" then
             -- "P" format: uint16 length prefix + string (no repetition)
-            local len = endian_mode == ">" and _unpack_int_be(s, pos, 2, false) or _unpack_int_le(s, pos, 2, false)
+            local len = unpackInteger(s, pos, 2, false, endian_mode == ">")
             pos = pos + 2
             local strval = s:sub(pos, pos + len - 1)
             results[#results + 1] = strval
@@ -431,19 +404,19 @@ function string.unpack(s, fmt, pos)
             else
                 for _ = 1, rep do
                     if c == "i" then  -- int32
-                        local val = endian_mode == ">" and _unpack_int_be(s, pos, 4, true) or _unpack_int_le(s, pos, 4, true)
+                        local val = unpackInteger(s, pos, 4, true, endian_mode == ">")
                         results[#results + 1] = val
                         pos = pos + 4
                     elseif c == "I" then  -- uint32
-                        local val = endian_mode == ">" and _unpack_int_be(s, pos, 4, false) or _unpack_int_le(s, pos, 4, false)
+                        local val = unpackInteger(s, pos, 4, false, endian_mode == ">")
                         results[#results + 1] = val
                         pos = pos + 4
                     elseif c == "h" then  -- int16
-                        local val = endian_mode == ">" and _unpack_int_be(s, pos, 2, true) or _unpack_int_le(s, pos, 2, true)
+                        local val = unpackInteger(s, pos, 2, true, endian_mode == ">")
                         results[#results + 1] = val
                         pos = pos + 2
                     elseif c == "H" then  -- uint16
-                        local val = endian_mode == ">" and _unpack_int_be(s, pos, 2, false) or _unpack_int_le(s, pos, 2, false)
+                        local val = unpackInteger(s, pos, 2, false, endian_mode == ">")
                         results[#results + 1] = val
                         pos = pos + 2
                     elseif c == "b" then  -- unsigned byte
@@ -463,11 +436,11 @@ function string.unpack(s, fmt, pos)
                         results[#results + 1] = val
                         pos = pos + 8
                     elseif c == "l" then  -- signed long (8 bytes)
-                        local val = endian_mode == ">" and _unpack_int_be(s, pos, 8, true) or _unpack_int_le(s, pos, 8, true)
+                        local val = unpackInteger(s, pos, 8, true, endian_mode == ">")
                         results[#results + 1] = val
                         pos = pos + 8
                     elseif c == "L" then  -- unsigned long (8 bytes)
-                        local val = endian_mode == ">" and _unpack_int_be(s, pos, 8, false) or _unpack_int_le(s, pos, 8, false)
+                        local val = unpackInteger(s, pos, 8, false, endian_mode == ">")
                         results[#results + 1] = val
                         pos = pos + 8
                     end

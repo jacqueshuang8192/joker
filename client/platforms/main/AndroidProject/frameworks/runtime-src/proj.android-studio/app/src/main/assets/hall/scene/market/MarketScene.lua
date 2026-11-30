@@ -1,3 +1,4 @@
+local serviceSkin = require("hall.ServiceSkin")
 local MarketScene = class("MarketScene")
 
 
@@ -10,6 +11,7 @@ function MarketScene:showMarketScene()
 	 --获取界面
     isShow = true
     local MarketSceneCsb = cc.CSLoader:createNode(MarketCsb_filePath)
+    serviceSkin.apply(MarketSceneCsb,"market")
     SCENENOW["scene"]:addChild(MarketSceneCsb)
     --获取滚动容器
     local market_list = MarketSceneCsb:getChildByName("market_list")

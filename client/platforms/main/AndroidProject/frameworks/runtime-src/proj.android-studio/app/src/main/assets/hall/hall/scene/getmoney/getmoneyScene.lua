@@ -1,3 +1,4 @@
+local serviceSkin = require("hall.ServiceSkin")
 local getmoneyScene = class("getmoneyScene")
 
 local state
@@ -18,6 +19,7 @@ function getmoneyScene:showScene()
         if PURE_JAVA_HALL then require(GameScene_filePath):queryRoomCardCount() end
 
 	    local s = cc.CSLoader:createNode(GetMoneySceneCsb_filePath)
+        serviceSkin.apply(s,"income")
 	    s:setName("getmoneyScene")
 	    SCENENOW["scene"]:addChild(s)
         action = cc.CSLoader:createTimeline(GetMoneySceneCsb_filePath)
@@ -85,8 +87,8 @@ function getmoneyScene:showScene()
         local bill_bt = root_ly:getChildByName("bill_bt")
         local bill_ly = root_ly:getChildByName("bill_ly")
 
-        getmoney_bt:loadTextures(GetMoney_Select_S_filePath, nil, nil)
-        bill_bt:loadTextures(Bill_Select_N_filePath, nil, nil)
+        serviceSkin.incomeTab(getmoney_bt,true,"领取收益")
+        serviceSkin.incomeTab(bill_bt,false,"收益账单")
 
         getmoney_ly:setVisible(true)
         bill_ly:setVisible(false)
@@ -109,8 +111,8 @@ function getmoneyScene:showScene()
                 if event == TOUCH_EVENT_ENDED then
                     sender:setScale(1.0)
 
-                    getmoney_bt:loadTextures(GetMoney_Select_S_filePath, nil, nil)
-                    bill_bt:loadTextures(Bill_Select_N_filePath, nil, nil)
+                    serviceSkin.incomeTab(getmoney_bt,true,"领取收益")
+                    serviceSkin.incomeTab(bill_bt,false,"收益账单")
 
                     getmoney_ly:setVisible(true)
                     bill_ly:setVisible(false)
@@ -140,8 +142,8 @@ function getmoneyScene:showScene()
                 if event == TOUCH_EVENT_ENDED then
                     sender:setScale(1.0)
 
-                    getmoney_bt:loadTextures(GetMoney_Select_N_filePath, nil, nil)
-                    bill_bt:loadTextures(Bill_Select_S_filePath, nil, nil)
+                    serviceSkin.incomeTab(getmoney_bt,false,"领取收益")
+                    serviceSkin.incomeTab(bill_bt,true,"收益账单")
 
                     getmoney_ly:setVisible(false)
                     bill_ly:setVisible(true)

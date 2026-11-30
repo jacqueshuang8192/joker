@@ -1,5 +1,7 @@
 -- 现有封包器按字节流工作。WebSocket 文本使用 Base64，保留包头和正文中的零字节。
 local scheduler = require("framework.scheduler")
+-- Cocos 3.16 未收到根证书时会跳过验证。Android 引擎按文件名缓存证书，升级时须换名。
+local caBundle = "certs/mozilla-2026-11-05.pem"
 local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 local indices = {}
 for i = 1, #alphabet do indices[alphabet:byte(i)] = i - 1 end
@@ -67,8 +69,8 @@ return function(socket, events, url)
             self:dispatchEvent({name = connected and events.EVENT_CLOSED or events.EVENT_CONNECT_FAILURE})
             if generation == current then self:_reconnect() end
         end
-        if cc.WebSocket then
-            local ok, instance = pcall(function() return cc.WebSocket:create(url) end)
+        if cc.WebSocket and cc.FileUtils:getInstance():isFileExist(caBundle) then
+            local ok, instance = pcall(function() return cc.WebSocket:create(url, caBundle) end)
             if ok then ws = instance end
         end
         if not ws then

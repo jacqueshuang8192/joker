@@ -42,6 +42,41 @@ public class OperationsController {
     @GetMapping("/public/channels")
     public Map<String,Boolean> channels() { return channels.current(); }
 
+    public record ShareContent(String title, String description, String url) {}
+    private static final String SHARE_TABLE = "joker_hall_share";
+
+    @GetMapping("/public/hall-share")
+    public ShareContent hallShare() {
+        var row = db.one(select(SHARE_TABLE, "title", "description", "url").where(field("id").eq(1)));
+        return new ShareContent(row.getString("title"), row.getString("description"), row.getString("url"));
+    }
+
+    @PostMapping(value="/ops/hall-share", consumes="application/json", headers="X-Joker-Ops=1")
+    public void updateHallShare(HttpServletRequest req, @RequestBody ShareContent input) {
+        String who = permit(req, "settings");
+        String title = shareText(input.title(), 64);
+        String description = shareText(input.description(), 256);
+        String url = shareText(input.url(), 1024);
+        try {
+            var uri = java.net.URI.create(url);
+            if (!"https".equals(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null)
+                throw new IllegalArgumentException();
+        } catch (IllegalArgumentException ex) {
+            throw new ResponseStatusException(BAD_REQUEST, "请输入有效的 HTTPS 分享链接");
+        }
+        tx.executeWithoutResult(status -> {
+            db.update(SHARE_TABLE, Row.of("title", title).set("description", description).set("url", url), field("id").eq(1));
+            audit(who, "修改大厅分享", "大厅", title);
+        });
+    }
+
+    private static String shareText(String raw, int limit) {
+        String value = raw == null ? "" : raw.strip();
+        if (value.isBlank() || value.length() > limit || value.chars().anyMatch(c -> Character.isISOControl(c) && c != '\n'))
+            throw new ResponseStatusException(BAD_REQUEST, "请检查分享内容及长度");
+        return value;
+    }
+
     public record Login(String username, String password) {}
     public record Switch(Boolean enabled) {}
     public record State(Boolean banned, String reason) {}

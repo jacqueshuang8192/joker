@@ -1,4 +1,7 @@
--- GAME_WSS_URL = "wss://game.example.com"  -- 启用游戏网关时取消注释，填写自己的域名。
+-- 同一个域名提供登录 API，以及大厅、游戏的 WebSocket 网关。
+local serverDomain = "joker.sk29.pw"
+HttpAddr = "https://" .. serverDomain .. "/hbiInterface"
+GAME_WSS_URL = "wss://" .. serverDomain
 -- 混合部署且牛牛使用 Java 时设为 true。纯 Java 大厅会在登录后自动启用。
 JAVA_DOUNIU = false
 CONFIG_JAVA_DOUNIU = JAVA_DOUNIU
@@ -65,15 +68,9 @@ CONFIG_SCREEN_AUTOSCALE = "FIXED_WIDTH"
 
 
 
-urlUpdate = "38.12.31.236:8080/gameUpdate"
-
-
-
-HttpAddr = "http://38.12.31.236:8232/hbiInterface"  --你的服务器
-
-
 isVerify = false
-needUpdate = true
+-- 当前版本的游戏资源随 APK 分发。
+needUpdate = false
 
 ios_class="CocosCaller"
 

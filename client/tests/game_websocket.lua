@@ -19,8 +19,17 @@ function class()
 end
 function printInfo() end
 local last
+local expectedCA = arg[2]
+local caExists = true
 cc = setmetatable({WEBSOCKET_OPEN = 0, WEBSOCKET_MESSAGE = 1, WEBSOCKET_CLOSE = 2, WEBSOCKET_ERROR = 3,
-    WebSocket = {create = function(_, url)
+    FileUtils = {getInstance = function() return {
+        isFileExist = function(_, path)
+            if expectedCA then assert(path == expectedCA) end
+            return caExists
+        end
+    } end},
+    WebSocket = {create = function(_, url, ca)
+        if expectedCA then assert(ca == expectedCA) end
         local ws = {url = url}
         function ws:registerScriptHandler(fn, event) self[event] = fn end
         function ws:sendString(data) self.sent = data end
@@ -58,5 +67,12 @@ for _, record in ipairs({{4700, "/ws/hall"}, {"13600", "/ws/douniu"}}) do
     first[0](); assert(not client.isConnected)
     last[0](); client:disconnect()
     assert(last.closed and not client.isConnected and next(timers) == nil)
+end
+if expectedCA then
+    caExists = false
+    last = nil
+    local socket = TCP.new("localhost", 4700, false)
+    socket:connect()
+    assert(not last and not socket.isConnected and socket.events[1].name == TCP.EVENT_CONNECT_FAILURE)
 end
 print("Passed transport selection, Base64 bytes, close and reconnect: " .. dir)

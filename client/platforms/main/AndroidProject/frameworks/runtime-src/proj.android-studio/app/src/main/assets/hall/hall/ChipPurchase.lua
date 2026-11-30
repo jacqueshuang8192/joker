@@ -124,16 +124,19 @@ function M.open(parent,ui)
             end})
     end
     local function numberField(hint,value,y)
+        local surround=ui.box(panel,317,50,321,y-25,ui.theme.line)
+        ui.box(surround,315,48,1,1,ui.theme.field)
         local field=ccui.EditBox:create(cc.size(295,48),ccui.Scale9Sprite:create())
         field:setInputMode(cc.EDITBOX_INPUT_MODE_NUMERIC); field:setMaxLength(10)
+        field:setFontColor(ui.theme.ink); field:setPlaceholderFontColor(ui.theme.muted)
         field:setPlaceHolder(hint); field:setFontSize(24); field:setPosition(480,y); panel:addChild(field)
         if value~="" then field:setText(value) end
         return field
     end
     render=function()
         panel:removeAllChildren()
-        ui.label(panel,"兑换筹码",480,460,34,ui.gold)
-        ui.button(panel,"返回大厅",120,42,870,495,function() root:removeFromParent() end)
+        ui.stageHeader(panel,"兑换筹码")
+        ui.button(panel,"返回大厅",120,42,870,508,function() root:removeFromParent() end)
         if choosing then
             ui.label(panel,"选择最近的 302 活动，或输入你与房主共同结算过的活动号",480,392,22)
             for i=1,math.min(#recent,3) do
@@ -154,7 +157,7 @@ function M.open(parent,ui)
                     notice="请输入有效的活动号"; render(); return
                 end
                 notice=""; quote(tonumber(draft)); render()
-            end,true)
+            end,"primary")
             ui.button(panel,"普通兑换",160,48,590,155,function()
                 quoteId=quoteId+1; room,choosing,quoting,notice=nil,false,false,""; render()
             end)
@@ -170,7 +173,7 @@ function M.open(parent,ui)
             elseif offer and not order then
                 ui.label(panel,string.format("可指定 302 房主获得手续费 %.0f 金币的 %d%%",offer.feeGold,offer.ratePercent),480,282,19)
             end
-            ui.button(panel,order and "确认原订单" or "确认兑换",175,50,480,180,confirm,true)
+            ui.button(panel,order and "确认原订单" or "确认兑换",175,50,480,180,confirm,"primary")
             if not order then
                 ui.button(panel,"修改数量",142,40,offer and 330 or 480,110,function()
                     quoteId=quoteId+1; amount,room,offer,notice=nil,nil,nil,""; render()
@@ -191,7 +194,7 @@ function M.open(parent,ui)
                     notice="请输入有效的正整数"; render(); return
                 end
                 amount=n; notice=""; render(); quote(nil)
-            end,true)
+            end,"primary")
         end
         ui.label(panel,notice,480,54,19,ui.gold)
     end

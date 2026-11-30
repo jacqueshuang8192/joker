@@ -8,9 +8,11 @@
 |---|---|
 | 登录与注册界面 | [hall/login](desktop/main/hall/login/) |
 | 启动流程 | [main.lua](desktop/main/src/main.lua)、[MainScene.lua](desktop/main/src/app/scenes/MainScene.lua) |
-| 登录 API 域名 | Windows 修改[桌面配置](desktop/main/src/config.lua)中的 `HttpAddr`。Android 修改[打包资源](platforms/main/AndroidProject/frameworks/runtime-src/proj.android-studio/app/src/main/assets/config.lua)中的 `HttpAddr`，也可用 Android 字符串资源 `joker_api_url` 覆盖。 |
+| 登录 API 域名 | Windows 修改[桌面配置](desktop/main/src/config.lua)中的 `HttpAddr`。主版 Android 在[打包资源](platforms/main/AndroidProject/frameworks/runtime-src/proj.android-studio/app/src/main/assets/config.lua)中修改 `serverDomain`，HTTPS 登录和 WSS 大厅、游戏共用这个域名。 |
 | 游戏玩法与公共资源 | [games](desktop/main/games/)、[assets](desktop/main/assets/) |
 | 客户端网络回归测试 | [tests](tests/) |
+
+主版移动端的 WSS 会校验服务端证书和域名。更新根证书时，从 [curl 的 Mozilla CA 证书包](https://curl.se/docs/caextract.html) 下载并核对 SHA-256，在 `assets/certs/` 中按日期命名，同时更新 `WebSocketTransport.lua` 的文件名，确保旧版引擎刷新缓存。
 
 ## 移动端工程
 
@@ -34,6 +36,14 @@ Windows 运行还需要从本地配套运行包补入 EXE、DLL，并使用自�
 纯 Java 部署中，客户端登录后根据 API 返回的 `pureJavaHall` 启用 Java 牛牛协议。将 `HttpAddr` 配为实际 API 地址，重新导出同一提交的整套大厅与玩法资源。混合部署仍按发行配置 `JAVA_DOUNIU` 选择牛牛协议，原生默认值为 `false`。[纯 Java 部署](../DEPLOYMENT.md#纯-java-牛牛部署) · [混合版切换](../deploy/java/README.md#在测试环境切换牛牛房间)
 
 纯 Java 大厅提供 35 个好友积分场次和三种百人桌。带“独立规则”标记的入口会在开桌或加入前显示本服规则，百家乐在下注前显示赔率。好友凭八位房号加入，重新登录后从服务端恢复。点“我的战绩”按账号查看已结束的房间、逐局积分和操作回放，换设备后也可查看。游戏栏的“兑换筹码”先显示扣款金额；遇到断网，重新进入并点“确认原订单”即可。[场次清单](../backend/game-java/README.md#其他游戏的-java-实现范围) · [部署与查分](../DEPLOYMENT.md#部署好友积分桌)
+
+### 主版 Android 安装包体积
+
+从 1.2.3 起，主版 Android 源码构建会在打包阶段合并字节完全相同的图片、字体和声音。每个旧文件名都保留在包里，Cocos 按原搜索顺序找到它后，从同一包中的完整副本读取内容。首次启动无需下载或解压游戏资源。场景、图集描述和脚本保留原目录，以便正确加载相邻文件。
+
+继续在 `app/src/main/assets` 修改原素材即可。两张相同图片中的一张发生变化时，下次构建会自动将它单独打包。Gradle 源码构建会自动调用[发布资源整理工具](tools/stage_android_assets.py)，需要 Python 3。使用旧的预编译引擎并设置 `PROP_NDK_MODE=none` 时，Gradle 会使用完整资源。
+
+需要生成带签名的双 ARM 安装包和微信传输 ZIP 时，运行 `python3 client/tools/build_android_apk.py --help` 查看 SDK、签名和原生库参数。传入的原生库应通过当前工程的 `app/jni/Android.mk` 构建，使其支持包内索引。保留既有签名即可覆盖安装。
 
 ### 移动端微信登录
 

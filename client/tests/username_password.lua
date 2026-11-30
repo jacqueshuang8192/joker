@@ -26,17 +26,20 @@ function Node:getPositionX() return 0 end
 function Node:getPositionY() return 0 end
 function Node:getScaleX() return 1 end
 function Node:getScaleY() return 1 end
-function Node:getContentSize() return {width=312,height=85} end
+function Node:setContentSize(size) self.size=size end
+function Node:getContentSize() return self.size or {width=312,height=85} end
+function Node:setPosition(x,y) self.x,self.y=x,y end
 function Node:addTouchEventListener(fn) self.touch=fn end
 function Node:registerScriptEditBoxHandler(fn) self.edit=fn end
 Node.enableOutline=noop
 Node.ignoreContentAdaptWithSize=noop
+function Node:loadTextures(normal,pressed,disabled) self.skins={normal,pressed,disabled} end
 
 local widget={create=function() return node() end}
-ccui={Layout=widget, ImageView=widget, EditBox=widget, Scale9Sprite=widget,
-      Text={create=function(_,s) return node(s) end}, TouchEventType={ended=2}}
+ccui={Button=widget, Layout=widget, ImageView=widget, EditBox=widget, Scale9Sprite=widget,
+      Text={create=function(_,s) return node(s) end}, TouchEventType={began=0,moved=1,ended=2,canceled=3}}
 local gl={getDesignResolutionSize=function() return {width=960,height=540} end}
-cc={Sprite=widget, p=noop,c3b=noop,c4b=noop,rect=noop,size=noop,
+cc={Sprite=widget, p=noop,c3b=noop,c4b=noop,rect=noop,size=function(w,h) return {width=w,height=h} end,
     Director={getInstance=function() return {getOpenGLView=function() return gl end} end}}
 tolua={isnull=function() return false end}
 device={platform="windows"}
@@ -60,6 +63,9 @@ local function reply(data,err)
     xhr.callback()
 end
 package.loaded["hall.login.ChannelSettings"]=dofile(arg[1]:gsub("UsernameView.lua$","ChannelSettings.lua"))
+package.preload["hall.PopupSkin"]=function() return dofile(arg[1]:gsub("login/UsernameView.lua$","PopupSkin.lua")) end
+package.preload["hall.TicketSkin"]=function() return dofile(arg[1]:gsub("login/UsernameView.lua$","TicketSkin.lua")) end
+package.preload["hall.Theme"]=function() return dofile(arg[1]:gsub("login/UsernameView.lua$","Theme.lua")) end
 local module=dofile(assert(arg[1]))
 local layer
 local function find(n,fn)
@@ -91,7 +97,16 @@ end
 local function open(action)
     layer=node(); layer.btnPhone=node(); layer.btnLogin=node()
     layer:addChild(layer.btnPhone); layer:addChild(layer.btnLogin)
-    module.attach(layer); tap(action)
+    module.attach(layer)
+    local login,register=assert(shown("账号登录")).parent,assert(shown("注册账号") or shown("注册")).parent
+    if login.skins then
+        assert(login.skins[1]~=login.skins[2] and login.skins[2]~=login.skins[3])
+        assert(login.y==register.y and login.x+login.size.width/2 < register.x-register.size.width/2)
+        login.touch(login,ccui.TouchEventType.began)
+        login.touch(login,ccui.TouchEventType.canceled)
+        assert(not layer:getChildByName("usernameForm"))
+    end
+    tap(action=="注册" and shown("注册账号") and "注册账号" or action)
 end
 local function endpoint(action)
     assert(request and request.url==HttpAddr.."/playerUser/username/"..action,action)

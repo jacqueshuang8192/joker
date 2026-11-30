@@ -26,6 +26,7 @@ end
 
 function SingleCell:initItem(obj, info)
     local cell = obj:getChildByName("cell")
+    require("hall.GameTableSkin").roundPlayer(cell)
     -- cell:getChildByName("jScore"):setVisible(false)
     -- cell:getChildByName("rScore"):setString(info.bombchip or "0")
     -- cell:getChildByName("sScore"):setString(info.turnchip or "0")

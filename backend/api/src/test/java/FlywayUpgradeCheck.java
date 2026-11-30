@@ -42,8 +42,8 @@ public class FlywayUpgradeCheck {
         db.update("""
                 INSERT INTO joker_chip_purchase(game_id,uid,request_id,activity,wanted,bring_amount,accepted,chips_after,money_after)
                 VALUES(1,731,'old-chip-purchase',0,10,0,1,25,300)""");
-        var upgrade = target(source, "26");
-        require(upgrade.migrate().migrationsExecuted == 5, "未依次执行 V22 至 V26");
+        var upgrade = target(source, "27");
+        require(upgrade.migrate().migrationsExecuted == 6, "未依次执行 V22 至 V27");
         require(upgrade.validateWithResult().validationSuccessful, "已有迁移的校验和发生变化");
         require(upgrade.migrate().migrationsExecuted == 0, "重复启动不应再次应用迁移");
         require(rows(db, """
@@ -78,7 +78,7 @@ public class FlywayUpgradeCheck {
         var assets = new RegistrationAssets(new FlexStore(new SqlSessionTemplate(factory.getObject())));
         require(assets.current().equals(
                 new RegistrationAssets.Values(9999,9999,9999,9999,9999,9999)), "新注册默认资产不兼容");
-        System.out.println("Verified V21 to V26 upgrade and repeat startup, preserving old cases, player assets and registration defaults.");
+        System.out.println("Verified V21 to V27 upgrade and repeat startup, preserving old cases, player assets and registration defaults.");
     }
 
     private static int rows(JdbcTemplate db, String sql) {

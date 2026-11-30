@@ -11,7 +11,7 @@ local function panel(parent, name, title, ui)
     local scale = math.min(size.width / 960, size.height / 540)
     local stage = ui.box(root,960,540,(size.width-960*scale)/2,(size.height-540*scale)/2,ui.felt)
     stage:setScale(scale)
-    ui.label(stage,title,160,500,30,ui.gold)
+    ui.stageHeader(stage,title)
     ui.button(stage,"返回大厅",125,44,866,505,function() root:removeFromParent() end)
     return root, stage
 end
@@ -19,21 +19,33 @@ end
 function M.services(parent, ui)
     local root, stage = panel(parent,"hallServices","大厅服务",ui)
     if not root then return end
-    local pages = {
-        {"保险柜",SafeBoxScene_filePath,"showScene"},
-        {"领取收益",GetMoneyScene_filePath,"showScene"},
-        {"房卡转赠",Gift_filePath,"showGiftScene",1},
-        {"积分商城",Marketce_filePath,"showMarketScene"},
-        {"任务奖励",MissionScene_filePath,"showScene"},
-        {"好友推荐",Recommend_filePath,"showView"},
-        {"代理服务","hall.scene.market.AgentEnrollment","showScene"}
+    local groups={
+        {title="账户与资产",pages={
+            {"保险柜",SafeBoxScene_filePath,"showScene"},
+            {"领取收益",GetMoneyScene_filePath,"showScene"},
+            {"房卡转赠",Gift_filePath,"showGiftScene",1},
+            {"积分商城",Marketce_filePath,"showMarketScene"}
+        }},
+        {title="玩家服务",pages={
+            {"任务奖励",MissionScene_filePath,"showScene"},
+            {"好友推荐",Recommend_filePath,"showView"},
+            {"代理服务","hall.scene.market.AgentEnrollment","showScene"}
+        }}
     }
-    for i,page in ipairs(pages) do
-        ui.button(stage,page[1],225,76,196+((i-1)%3)*284,332-math.floor((i-1)/3)*130,function()
-            root:removeFromParent()
-            local view = require(page[2])
-            view[page[3]](view,page[4])
-        end)
+    -- 两组服务各占一整行。卡片随组内入口数等宽排布，整张卡均可点按。
+    for i,group in ipairs(groups) do
+        local tray=ui.box(stage,904,198,28,247-(i-1)*216,ui.rail)
+        ui.label(tray,group.title,22,162,23,ui.gold):setAnchorPoint(cc.p(0,0.5))
+        ui.box(tray,860,1,22,132,ui.theme.darkEdge)
+        local gap=12
+        local width=(860-(#group.pages-1)*gap)/#group.pages
+        for j,page in ipairs(group.pages) do
+            ui.button(tray,page[1],width,88,22+width/2+(j-1)*(width+gap),74,function()
+                root:removeFromParent()
+                local view=require(page[2])
+                view[page[3]](view,page[4])
+            end,"entry")
+        end
     end
 end
 

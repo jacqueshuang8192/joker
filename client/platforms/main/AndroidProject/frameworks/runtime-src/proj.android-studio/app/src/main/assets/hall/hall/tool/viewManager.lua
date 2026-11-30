@@ -37,23 +37,8 @@ function viewMgr:runTipAction(target)
     local moveBy2 = cc.MoveBy:create(0.7, cc.p(0, 70))
     local fadeOut = cc.FadeOut:create(0.7)
     local easeIn2 = cc.EaseIn:create(cc.Spawn:create({fadeOut, moveBy2}), 1)
-    local callFunc =
-        cc.CallFunc:create(
-        function()
-            target:release()
-            target:removeFromParent()
-            -- for pos, tip in pairs(self.tipTb) do
-            --     if tip == target then
-            --         tip.tipNode:release()
-            --         tip.tipNode:removeFromParent()
-            --         table.remove(self.tipTb, pos)
-            --         break
-            --     end
-            -- end
-        end
-    )
-
-    target:runAction(cc.Sequence:create({easeIn1, easeIn2, callFunc}))
+    -- 提示由场景托管，动画结束移除一次即可。
+    target:runAction(cc.Sequence:create({easeIn1, easeIn2, cc.RemoveSelf:create()}))
 end
 
 --[[

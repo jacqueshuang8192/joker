@@ -84,15 +84,25 @@ public class CocosCaller {
     }
     
     public static String getToken() {
-        Log.d(TAG, "getToken() = " + sToken);
         return sToken;
     }
     
     public static void setToken(String token) {
-        Log.d(TAG, "setToken(" + token + ")");
         sToken = token;
     }
     
+    // 退出时释放 JNI 侧缓存的身份和房间参数，避免下一位玩家继承旧邀请。
+    public static void clearPlayerSession() {
+        sUid = sScore = sCardCount = sSendCardCount = 0;
+        sToken = sNickName = sUserType = sCity = "";
+        sLatitude = sLongitude = "0";
+        sEnterGame = sReloadGameId = sGroupChip = sGroupLevel = sGroupCostRate = sTableId = sActivityId = 0;
+        sInviteCode = sGameCode = sCityId = sStartLiveData = "";
+        sSex = 1;
+        sPresenterId = "0";
+        sPresenterSex = "1";
+    }
+
     public static String getUserType() {
         Log.d(TAG, "getUserType() = " + sUserType);
         return sUserType;

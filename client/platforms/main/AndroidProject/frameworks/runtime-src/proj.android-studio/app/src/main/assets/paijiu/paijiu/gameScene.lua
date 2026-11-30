@@ -391,6 +391,7 @@ function PaiJiuGameScene:ctor()
 
     self._scene = cc.CSLoader:createNode(TpackageName.."/csb/NewgameScene/NewgameScene.csb"):addTo(self)
     self._scene:setScale(SCREEN_WIDTH/DESIGN_SCREEN_WIDTH, SCREEN_HEIGHT/DESIGN_SCREEN_HEIGHT)
+    require("hall.GameTableSkin").tabletop(self._scene:getChildByName("background"))
     
     GameUtils.setNodeNameBindObj(self._scene)
     PAIJIU_GAME_SCENE = self._scene

@@ -25,10 +25,22 @@ THE SOFTWARE.
 ****************************************************************************/
 package org.cocos2dx.lua;
 
+import android.os.Build;
 import android.os.Bundle;
 import org.cocos2dx.lib.Cocos2dxActivity;
+import org.cocos2dx.lib.Cocos2dxGLSurfaceView;
 
-public class AppActivity extends Cocos2dxActivity{
+public class AppActivity extends Cocos2dxActivity {
+    @Override
+    public Cocos2dxGLSurfaceView onCreateView() {
+        Cocos2dxGLSurfaceView gameView = super.onCreateView();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            // 输入法关闭后焦点回到整块游戏画布。具体输入框由客户端绘制自己的焦点边框。
+            gameView.setDefaultFocusHighlightEnabled(false);
+        }
+        return gameView;
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.setEnableVirtualButton(false);

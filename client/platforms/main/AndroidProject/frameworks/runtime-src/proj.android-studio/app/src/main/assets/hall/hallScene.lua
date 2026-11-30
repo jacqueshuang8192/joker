@@ -37,8 +37,6 @@ bm.Logger = import("socket.Logger")
 import("socket.functions").exportMethods(bm)
 local HallServer = import(HallServer_filePath)
 bm.localGameList = {}
-local hall_ip = "38.12.31.236"
-local hall_port = 4701
 local phpLogined = 0
 local robot_test = true --机器人测试
 

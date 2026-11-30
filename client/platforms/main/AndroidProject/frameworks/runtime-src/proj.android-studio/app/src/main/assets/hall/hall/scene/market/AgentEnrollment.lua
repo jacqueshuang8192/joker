@@ -1,3 +1,4 @@
+local serviceSkin = require("hall.ServiceSkin")
 local M = {}
 local active
 
@@ -14,6 +15,7 @@ function M:showScene()
     local channels = require("hall.login.ChannelSettings")
     local scene, uid, loginToken = SCENENOW.scene, USER_INFO.uid, token
     local root = cc.CSLoader:createNode("hall/scene/res/" .. resFolder .. "/hall/agent_ad.csb")
+    serviceSkin.apply(root,"agent")
     root:setScale(1280/1920)
     scene:addChild(root, 1200)
     local shop = root:getChildByName("buycard_plane")

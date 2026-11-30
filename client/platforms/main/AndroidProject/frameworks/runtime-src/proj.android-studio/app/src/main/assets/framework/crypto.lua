@@ -144,7 +144,10 @@ end
 function crypto.md5(input, isRawOutput)
     input = tostring(input)
     if type(isRawOutput) ~= "boolean" then isRawOutput = false end
-    return cc.Crypto:MD5(input, isRawOutput)
+    if cc.Crypto then return cc.Crypto:MD5(input, isRawOutput) end
+    local raw = require("cocos.md5")(input)
+    if isRawOutput then return raw end
+    return (raw:gsub(".", function(byte) return string.format("%02x", byte:byte()) end))
 end
 
 -- start --
@@ -166,7 +169,10 @@ function crypto.md5file(path)
     if DEBUG > 1 then
         printInfo("crypto.md5file() - filename: %s", path)
     end
-    return cc.Crypto:MD5File(path)
+    if cc.Crypto then return cc.Crypto:MD5File(path) end
+    local files = cc.FileUtils:getInstance()
+    if not files:isFileExist(path) then return nil end
+    return crypto.md5(files:getStringFromFile(path))
 end
 
 return crypto

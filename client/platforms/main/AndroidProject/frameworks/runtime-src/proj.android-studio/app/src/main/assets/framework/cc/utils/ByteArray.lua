@@ -171,12 +171,10 @@ function ByteArray:writeFloat(__float)
 end
 
 function ByteArray:readInt()
-	-- 直接读取4字节，不依赖string.unpack
-	local b1 = string.byte(self:readRawByte())
-	local b2 = string.byte(self:readRawByte())
-	local b3 = string.byte(self:readRawByte())
-	local b4 = string.byte(self:readRawByte())
-	return b1 * 16777216 + b2 * 65536 + b3 * 256 + b4
+    -- Java 协议的 INT 是大端补码，负积分和 -1 哨兵都要保留符号。
+    local value = self:readUInt()
+    if value >= 0x80000000 then return value - 0x100000000 end
+    return value
 end
 
 function ByteArray:writeInt(__int)

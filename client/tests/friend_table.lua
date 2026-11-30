@@ -22,14 +22,19 @@ function Node:getChildByName(name)
     for _,child in ipairs(self.children) do if child.name==name then return child end end
 end
 function Node:removeAllChildren() self.children={} end
+function Node:addTouchEventListener(fn) self.touch=fn end
+function Node:isHighlighted() return self.highlighted end
+function Node:setBackGroundColor(color) self.fill=color end
 function Node:addClickEventListener(fn) self.click=fn end
 function Node:onClick(fn) self.click=fn end
 function Node:registerScriptHandler(fn) self.listener=fn end
 function Node:setString(s) self.text=s end
 function Node:setText(s) self.text=s end
 function Node:getText() return self.text or "" end
+function Node:registerScriptEditBoxHandler(fn) self.edit=fn end
 function Node:setPlaceHolder(s) self.hint=s end
 function Node:pushBackCustomItem(item) self:addChild(item) end
+Node.ignoreContentAdaptWithSize=noop
 function Node:clone()
     local row=node()
     for i=1,4 do local slot=node();slot.name="btnGame"..i;row:addChild(slot) end
@@ -61,7 +66,7 @@ local director={getScheduler=function() return scheduler end,getOpenGLView=funct
     return {getDesignResolutionSize=function() return {width=960,height=540} end} end}
 cc={size=function(w,h) return {width=w,height=h} end,p=noop,c3b=function(...) return {...} end,
     Director={getInstance=function() return director end},UserDefault={getInstance=function() return defaults end}}
-ccui={Layout={create=function() return node() end},Text={create=function(_,text) return node(text) end},
+ccui={TouchEventType={began=0,moved=1,ended=2,canceled=3},Layout={create=function() return node() end},Text={create=function(_,text) return node(text) end},
     EditBox={create=function() return node() end},Scale9Sprite={create=function() return node() end}}
 HttpAddr="test";USER_INFO={uid=8}; token="session"; crypto={md5=function(s) return s end}
 json={decode=function(data) return data end}
@@ -73,15 +78,74 @@ end
 package.preload["hall.HundredTable"]=function() return dofile(arg[1]:gsub("FriendTable.lua$","HundredTable.lua")) end
 package.preload["hall.ChipPurchase"]=function() return dofile(arg[1]:gsub("FriendTable.lua$","ChipPurchase.lua")) end
 package.preload["hall.HallServices"]=function() return dofile(arg[1]:gsub("FriendTable.lua$","HallServices.lua")) end
+package.preload["hall.Theme"]=function() return dofile(arg[1]:gsub("FriendTable.lua$","Theme.lua")) end
+package.preload["hall.PopupSkin"]=function() return dofile(arg[1]:gsub("FriendTable.lua$","PopupSkin.lua")) end
+cc.rect=function(x,y,w,h) return {x=x,y=y,width=w,height=h} end
+function Node:loadTextures(normal,pressed,disabled) self.textures={normal,pressed,disabled} end
+function Node:setPosition(x,y) self.x,self.y=x,y end
 local ui=dofile(arg[1])
 g_hallMainLayer=node()
 local list=node()
 ui.addEntries(list,node())
+if ui.addClubEntries then
+    local kind=ccui.TouchEventType
+    local directory=node()
+    local targetLevel
+    -- 读取旧联盟入口实际显示的玩法和文字，覆盖四列和末行不足四项的情况。
+    local function loadHall(path) return dofile(arg[1]:gsub("FriendTable.lua$",path)) end
+    class=function() return {} end
+    package.preload["hall.familyCircle.GetGameName"]=function() return loadHall("familyCircle/GetGameName.lua") end
+    package.preload["hall.familyCircle.FamilyData"]=function() return {} end
+    package.preload["hall.familyCircle.FamilyMainLayer"]=function() return {} end
+    local legacy=loadHall("ItremGame.lua")
+    local catalog=setmetatable({initGame=noop},{__index=legacy})
+    catalog:ctor(directory,node())
+    ui.addClubEntries(directory,node(),catalog.showSortGameId,function(level) targetLevel=level end)
+    assert(#directory.children==math.ceil(#catalog.showSortGameId/4))
+    for i,level in ipairs(catalog.showSortGameId) do
+        local row=directory.children[math.ceil(i/4)]
+        local col=(i-1)%4+1
+        local item=row:getChildByName("btnGame"..col)
+        assert(row.h*4==477 and item.y>=10 and item.y+item.h<=row.h-10)
+        assert(item.x==10+(col-1)*(item.w+14) and item.x+item.w<=row.w-10)
+        assert(item.textures[1]~=item.textures[2] and item.textures[2]~=item.textures[3])
+        assert(find(item,function(n) return n.text==require("hall.familyCircle.GetGameName"):getName(level) end))
+        -- 即使玩家拖动后回到起点，引擎再次送出 click 也不能创建房间。
+        item.getTouchBeganPosition=function() return {x=100,y=100} end
+        item.getTouchMovePosition=function() return {x=101,y=125} end
+        item.touch(item,kind.began);item.touch(item,kind.moved)
+        item.getTouchMovePosition=item.getTouchBeganPosition
+        item.touch(item,kind.moved);item.click();assert(targetLevel==nil)
+        item.touch(item,kind.began);item.click();assert(targetLevel==level)
+        targetLevel=nil
+    end
+end
 for i,id in ipairs({324,325,308}) do
     list.children[1]:getChildByName("btnGame"..i).click()
     assert(request.url=="test/friendTable/current" and request.date.level==id)
     respond({})
     local root=g_hallMainLayer:getChildByName("friendTable")
+    local create=find(root,function(n) return n.text=="创建牌桌" end).parent
+    if create.touch then
+        -- Cocos 先发触摸事件，再在有效松手时单独派发 click。拖出和系统取消只还原按钮。
+        local previous=request
+        local fill=create.children[1]
+        local rest=fill.fill
+        create.touch(create,ccui.TouchEventType.began)
+        local pressed=fill.fill
+        assert(pressed~=rest and request==previous)
+        create.highlighted=false
+        create.touch(create,ccui.TouchEventType.moved)
+        assert(fill.fill==rest and request==previous)
+        create.highlighted=true
+        create.touch(create,ccui.TouchEventType.moved)
+        assert(fill.fill==pressed)
+        create.touch(create,ccui.TouchEventType.canceled)
+        assert(fill.fill==rest and request==previous)
+        create.touch(create,ccui.TouchEventType.began)
+        create.touch(create,ccui.TouchEventType.ended)
+        assert(fill.fill==rest and request==previous)
+    end
     tap(root,"创建牌桌")
     local requestId=request.date.requestId
     request.onFailure()

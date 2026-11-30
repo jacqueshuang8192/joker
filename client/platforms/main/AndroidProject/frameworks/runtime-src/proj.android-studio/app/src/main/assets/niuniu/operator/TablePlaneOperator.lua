@@ -250,6 +250,7 @@ end
 
 function TablePlaneOperator:loadRulePlane()
     local s = cc.CSLoader:createNode(TpackageName .. '/csb/rulePlane.csb'):addTo(NIUNIU_SCENE, 99999)
+    require("hall.GameTableSkin").rule(s)
     s:setScale(SCREEN_WIDTH / DESIGN_SCREEN_WIDTH)
 
     local rule_plane = s:getChildByName('rule_plane')
@@ -404,6 +405,7 @@ function TablePlaneOperator:loadRulePlane()
 
         if cardDatas then
             local cardType_item_clone = cardType_item:clone()
+            require("hall.GameTableSkin").ruleItem(cardType_item_clone)
             local bottom = cardType_item_clone:getChildByName('bottom')
             local cardType_times = cardType_item_clone:getChildByName('cardType_times')
 

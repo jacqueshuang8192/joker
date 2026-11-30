@@ -19,6 +19,27 @@ end
 
 function LoginLayer:ctor()
     LoginLayer.super.ctor(self, "hall/res/login/loginLayer.csb")
+    -- 登录页和启动页共用品牌图，避免场景里的旧动画再画一次标题。
+    local title = cc.Sprite:create("res/loading/image/logo.png")
+    title:setPosition(self.ArmatureNode_1:getPositionX(), self.ArmatureNode_1:getPositionY())
+    self.root:addChild(title)
+    self.loginBrand = title
+    self.ArmatureNode_1:removeFromParent()
+    self.ArmatureNode_1 = nil
+
+    -- 提示独立于背景绘制，在超宽和窄屏上都能显示完整。
+    local screen = cc.Director:getInstance():getOpenGLView():getDesignResolutionSize()
+    local footer = ccui.Layout:create()
+    footer:setContentSize(cc.size(screen.width, 43))
+    footer:setBackGroundColorType(1)
+    footer:setBackGroundColor(cc.c3b(29, 24, 40))
+    footer:setBackGroundColorOpacity(220)
+    self.root:addChild(footer)
+    local notice = ccui.Text:create("抵制不良游戏  拒绝盗版游戏  注意自我保护  谨防受骗上当  适度游戏益脑  沉迷游戏伤身  合理安排时间  享受健康生活",
+        "hall/res/font/wryh.ttf", 18)
+    notice:setScale(math.min(1, (screen.width - 48) / math.max(1, notice:getContentSize().width)))
+    notice:setPosition(screen.width / 2, 21)
+    footer:addChild(notice)
     require("hall.login.UsernameView").attach(self)
     self.isCanLogin = true
     -- 设置 name，方便后续查找和移除

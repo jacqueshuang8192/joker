@@ -111,15 +111,8 @@ function userInfoView:showView(url, userInfo)
 	    end
 
 
-        if cc.Director:getInstance():getOpenGLView():getDesignResolutionSize().width == 960 then
-            s:setScale(0.75)
-        end
-        
-        if not bm.isInGame then 
-            return 
-        else
-            return 
-        end
+        -- 玩家资料沿用个人设置窗口；布局由 SettingLayer 负责适配屏幕。
+        do return end
 
         if  bm.isInGame then
         else

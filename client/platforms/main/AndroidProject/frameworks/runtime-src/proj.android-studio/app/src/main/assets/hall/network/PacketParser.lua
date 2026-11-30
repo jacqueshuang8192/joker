@@ -187,7 +187,7 @@ function PacketParser:readData_(ctx, buf, dtype, thisFmt)
         local low = buf:readUInt()
         ret = high * 2^32 + low
     elseif dtype == TYPE.ULONG then
-        local high = buf:readInt()
+        local high = buf:readUInt()
         local low = buf:readUInt()
         ret = high * 2^32 + low
     elseif dtype == TYPE.STRING then
@@ -251,7 +251,7 @@ function PacketParser:readData_(ctx, buf, dtype, thisFmt)
                 elseif thisFmt.lengthType == TYPE.ULONG then
                     --self.logger_:debug("read ulong length")
                     print("read ulong length")
-                    local high = buf:readInt()
+                    local high = buf:readUInt()
                     local low = buf:readUInt()
                     len = high * 2^32 + low
                 end

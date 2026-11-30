@@ -17,6 +17,7 @@ local CELL_POS_Y_INTERVAL = 124
 
 function TotalResultLayer:ctor(data)
     TotalResultLayer.super.ctor(self, "pdk/res/TotalResultLayer.csb")
+    require("hall.GameTableSkin").roundResult(self.content)
     self._data = data
     self:__initUI()
     self:showResult(self._data)

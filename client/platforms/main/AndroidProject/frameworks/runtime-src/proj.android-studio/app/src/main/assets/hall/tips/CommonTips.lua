@@ -67,6 +67,7 @@ function CommonTips:ctor(data)
     self:setMask()
     self:initUI(size)
     self:showUIInfo(data)
+    require("hall.PopupSkin").apply(self, "hall/res/tips/commonTip.csb")
     self:setTag(99998)
     if data.sceneName then
         self:setName(data.sceneName)

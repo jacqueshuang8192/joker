@@ -53,6 +53,7 @@ function ViewBaseLayer:ctor(path, isDoLayout)
     end
     self.isDoLayout = isDoLayout
     self:_initUI()
+    require("hall.PopupSkin").apply(node, path)
 end
 
 function ViewBaseLayer:_initUI()
@@ -145,7 +146,7 @@ function ViewBaseLayer:_toBtnListen(obj, callBackStr)
     end  
     local btnCallBack = function ( sender, event )
         if event == TOUCH_EVENT_BEGAN then
-            sender:setScale(0.9)
+            if sender.setHallPressed then sender.setHallPressed(true) else sender:setScale(0.9) end
 
             local clickPos = sender:getTouchBeganPosition()
 			local widgetName = sender:getName() or ""
@@ -153,10 +154,12 @@ function ViewBaseLayer:_toBtnListen(obj, callBackStr)
 			widgetName, clickPos.x, clickPos.y, self.traceback or ""))
 
             require("hall.GameCommon"):playEffectSound(BTN_CLICK_VOICE)
-        elseif  event == TOUCH_EVENT_CANCELED then
-            sender:setScale(1)
+        elseif event == TOUCH_EVENT_MOVED and sender.setHallPressed then
+            sender.setHallPressed(sender:isHighlighted())
+        elseif event == TOUCH_EVENT_CANCELED then
+            if sender.setHallPressed then sender.setHallPressed(false) else sender:setScale(1) end
         elseif event == TOUCH_EVENT_ENDED then
-            sender:setScale(1)
+            if sender.setHallPressed then sender.setHallPressed(false) else sender:setScale(1) end
             if callBackStr and   type(self[callBackStr]) == "function" then
                 self[callBackStr](self, sender, event)
                 --print(string.format("button [%s]: not define corresponding function ...", sender:getName()))

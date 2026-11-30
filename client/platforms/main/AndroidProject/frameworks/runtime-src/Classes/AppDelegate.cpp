@@ -1,7 +1,11 @@
 #include "AppDelegate.h"
+#include "LuaMd5.h"
 #include "scripting/lua-bindings/manual/CCLuaEngine.h"
 #include "cocos2d.h"
 #include "scripting/lua-bindings/manual/lua_module_register.h"
+#if CC_TARGET_PLATFORM == CC_PLATFORM_ANDROID
+#include "PackedAssetFiles.h"
+#endif
 
 // #define USE_AUDIO_ENGINE 1
 // #define USE_SIMPLE_AUDIO_ENGINE 1
@@ -44,6 +48,9 @@ AppDelegate::~AppDelegate()
 // it will affect all platforms
 void AppDelegate::initGLContextAttrs()
 {
+#if CC_TARGET_PLATFORM == CC_PLATFORM_ANDROID
+    installPackedAssetFiles();
+#endif
     // set OpenGL context attributes: red,green,blue,alpha,depth,stencil
     GLContextAttrs glContextAttrs = {8, 8, 8, 8, 24, 8};
 
@@ -67,6 +74,7 @@ bool AppDelegate::applicationDidFinishLaunching()
     ScriptEngineManager::getInstance()->setScriptEngine(engine);
     lua_State* L = engine->getLuaStack()->getLuaState();
     lua_module_register(L);
+    registerLuaMd5(L);
 
     register_all_packages();
 

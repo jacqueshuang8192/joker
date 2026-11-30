@@ -1,5 +1,11 @@
 apply plugin: 'com.android.application'
 
+// 预编译的旧引擎仍使用完整资源。主版源码构建会将字节相同的媒体合并进安装包。
+def compileGameEngine = !project.hasProperty("PROP_NDK_MODE") || PROP_NDK_MODE != 'none'
+def gameSources = file("src/main/assets")
+def gameAssets = file("$buildDir/generated/qiangyunAssets")
+def assetTools = file("../../../../../../../tools")
+
 android {
     compileSdkVersion 28
     buildToolsVersion "28.0.3"
@@ -14,8 +20,8 @@ android {
         applicationId "com.shenshou.game"
         minSdkVersion 19
         targetSdkVersion 28
-        versionCode 1
-        versionName "1.0"
+        versionCode 9
+        versionName "1.2.4"
 
         externalNativeBuild {
             ndkBuild {
@@ -44,7 +50,7 @@ android {
         res.srcDir "res"
         jniLibs.srcDir "libs"
         manifest.srcFile "AndroidManifest.xml"
-        assets.srcDir "src/main/assets"
+        assets.srcDirs = [compileGameEngine ? gameAssets : gameSources]
     }
 
     externalNativeBuild {
@@ -75,6 +81,17 @@ android {
             }
         }
     }
+}
+
+if (compileGameEngine) {
+    task stageGameAssets(type: Exec) {
+        inputs.dir gameSources
+        inputs.files new File(assetTools, "stage_android_assets.py"), new File(assetTools, "android_media.py")
+        outputs.dir gameAssets
+        commandLine(project.findProperty("PYTHON") ?: "python3",
+            new File(assetTools, "stage_android_assets.py"), gameSources, gameAssets, "--replace")
+    }
+    preBuild.dependsOn stageGameAssets
 }
 
 dependencies {

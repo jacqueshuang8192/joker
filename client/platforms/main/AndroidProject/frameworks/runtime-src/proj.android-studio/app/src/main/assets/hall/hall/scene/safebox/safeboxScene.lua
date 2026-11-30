@@ -1,3 +1,4 @@
+local serviceSkin = require("hall.ServiceSkin")
 local safeboxScene = class("safeboxScene")
 
 local state
@@ -14,6 +15,7 @@ function safeboxScene:showScene()
         if PURE_JAVA_HALL then require(GameScene_filePath):queryRoomCardCount() end
 
 	    local s = cc.CSLoader:createNode(SafeBoxSceneCsb_filePath)
+        serviceSkin.apply(s,"safebox")
 	    s:setName("safeboxScene")
 	    SCENENOW["scene"]:addChild(s)
         action = cc.CSLoader:createTimeline(SafeBoxSceneCsb_filePath)
@@ -88,6 +90,8 @@ function safeboxScene:showScene()
         local out_ly = root_ly:getChildByName("out_ly")
         out_ly:setTouchEnabled(true)
         local out_iv = out_ly:getChildByName("Image_3")
+        serviceSkin.savingsTab(save_iv,true)
+        serviceSkin.savingsTab(out_iv,false)
 
         save_ly:addTouchEventListener(
 
@@ -106,8 +110,8 @@ function safeboxScene:showScene()
                 if event == TOUCH_EVENT_ENDED then
                 	sender:setScale(1.0)
 
-                	save_iv:loadTexture(SafeBox_Select_S_filePath)
-                	out_iv:loadTexture(SafeBox_Select_N_filePath)
+                    serviceSkin.savingsTab(save_iv,true)
+                    serviceSkin.savingsTab(out_iv,false)
 
                 	state = 0
 
@@ -134,8 +138,8 @@ function safeboxScene:showScene()
                 if event == TOUCH_EVENT_ENDED then
                 	sender:setScale(1.0)
 
-                	save_iv:loadTexture(SafeBox_Select_N_filePath)
-                	out_iv:loadTexture(SafeBox_Select_S_filePath)
+                    serviceSkin.savingsTab(save_iv,false)
+                    serviceSkin.savingsTab(out_iv,true)
 
                 	state = 1
 

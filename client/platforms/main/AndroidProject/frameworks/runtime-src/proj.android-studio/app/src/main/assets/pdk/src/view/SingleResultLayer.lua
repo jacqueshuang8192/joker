@@ -19,6 +19,7 @@ local CELL_POS_Y_INTERVAL = 124
 
 function SingleResultLayer:ctor(data)
     SingleResultLayer.super.ctor(self, "pdk/res/SingleResultLayer.csb")
+    require("hall.GameTableSkin").roundResult(self.content)
     self._data = data
     --dump(data, "SingleResultLayer == ")
     self:__initUI()

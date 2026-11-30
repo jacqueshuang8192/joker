@@ -13,6 +13,7 @@ local EVENTNAME = {
 
 function ReminderView:ctor(family_id)
     self.family_id = family_id
+    self.hall = g_hallMainLayer
     local csbPath = "hall/res/FriendScircle/ReminderView.csb"
     ReminderView.super.ctor(self, csbPath)
 
@@ -37,6 +38,7 @@ function ReminderView:initEvent()
 end
 
 function ReminderView:onExit()
+    self.closed = true
     ReqMgr:delHandle("ReminderView", EVENTNAME)
 end
 
@@ -85,6 +87,7 @@ function ReminderView:initCellInfo(item, data, index)
         str = str .. "邀请你加入联盟,是否同意?"
     end
     item.nameAndId:setString(str)
+    require("hall.PopupSkin").readable(item.nameAndId,require("hall.Theme").ink)
     item.btnAgree.msgId = data.id
     item.btnAgree.status = data.status
     item.btnAgree.playerId = data.playerId
@@ -139,27 +142,23 @@ end
 
 
 function ReminderView:UPDATE_APPLY_FOR_STATUS( event )
-    local netData = event.netData
-	local param = event.param
-	local returnCode = netData.returnCode
-	local data = netData.data
-    local error = netData.error
-    if not (returnCode == 0) then
-        viewMgr:showTip({text = error})
+    -- 请求管理器按场景广播同一个回调，处理成功的提示和刷新都只执行一次。
+    if event.reminderHandled then return end
+    event.reminderHandled=true
+    local hall=self.hall
+    if hall~=g_hallMainLayer or (hall and tolua.isnull(hall)) then return end
+    local reply=event.netData
+    local open=not self.closed and not tolua.isnull(self)
+    if tonumber(reply.returnCode)~=0 then
+        if open then viewMgr:showTip({text=reply.error}) end
         return
     end
-    viewMgr:showTip({text = data})
-    self:InitGame()
-    dump(data)
-
-    if g_hallMainLayer and g_hallMainLayer.btnMsgRed then
-        if #data > 0 then
-            g_hallMainLayer.btnMsgRed:setVisible(true)
-        else
-            g_hallMainLayer.btnMsgRed:setVisible(false)
-        end
+    if open then
+        viewMgr:showTip({text=reply.data})
+        self:InitGame()
+    elseif PURE_JAVA_HALL and hall then
+        hall:refreshPendingMessages()
     end
-    USER_INFO["msgCount"] = #data
 end
 
 --test
@@ -195,6 +194,13 @@ function ReminderView:numberOfCellsInTableView()
 end
 
 function ReminderView:InitGame(page, playerId)
+    if PURE_JAVA_HALL and self.hall then
+        self.hall:refreshPendingMessages(function(rows,message)
+            if self.closed or tolua.isnull(self) then return end
+            if rows then self:setMessages(rows) else viewMgr:showTip({text=message}) end
+        end)
+        return
+    end
 	page = page or 1
     -- local data = {groupId = self.family_id, playerId = USER_INFO.uid, pageSize = self.page_num, currentPage = page}
     local data = {
@@ -220,24 +226,18 @@ function ReminderView:GET_MSG_FOR_PLAYER_GROUP(event)
         return
     end
 
-    self.allData = data or {}
-    local number = #self.allData
-    self.tatolPage = math.ceil(number / self.page_num)
-    self.dataList = data or {}
-	if self.tatolPage == 0 then
-        self.tatolPage = 1
+    self:setMessages(data or {})
+    if self.hall and self.hall.btnMsgRed then
+        self.hall.btnMsgRed:setVisible(#self.allData>0)
     end
-    if g_hallMainLayer and g_hallMainLayer.btnMsgRed then
-        if #self.dataList > 0 then
-            g_hallMainLayer.btnMsgRed:setVisible(true)
-        else
-            g_hallMainLayer.btnMsgRed:setVisible(false)
-        end
-    end
-    USER_INFO["msgCount"] = #self.dataList
+    USER_INFO.msgCount=#self.allData
+end
 
-
-    self:handleData(1)
+function ReminderView:setMessages(rows)
+    self.allData=rows
+    self.tatolPage=math.max(1,math.ceil(#rows/self.page_num))
+    self.curPage=math.min(self.curPage,self.tatolPage)
+    self:handleData(self.curPage)
 end
 
 function ReminderView:reloadData(data)

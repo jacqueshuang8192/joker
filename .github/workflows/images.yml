@@ -25,6 +25,11 @@ jobs:
             /client/**/group_join.lua
             /client/**/HallServer.lua
             /client/**/ItremGame.lua
+            /client/**/Theme.lua
+            /client/**/TicketSkin.lua
+            /client/**/PopupSkin.lua
+            /client/**/ServiceSkin.lua
+            /client/**/res/qiangyun/popup/*.png
             /client/**/FriendTable.lua
             /client/**/ChipPurchase.lua
             /client/**/config.lua
@@ -56,6 +61,7 @@ jobs:
             /client/**/login/UsernameView.lua
             /client/**/login/ChannelSettings.lua
             /client/**/network/Request.lua
+            /client/**/familyCircle/GetGameName.lua
             /client/**/familyCircle/TheInvitationLayer.lua
             /client/**/assets/TTLuaHelps.lua
       - name: Check packaged Cocos hall, room, gift and invitation flows

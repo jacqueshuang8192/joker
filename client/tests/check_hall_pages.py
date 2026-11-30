@@ -39,6 +39,7 @@ def scene_tree(data):
                 return None
 
     def node(table):
+        kind = string(target(field(table, 0)))
         children = target(field(table, 1))
         options = target(field(target(field(table, 2)), 0))
         # Text、Button 等控件的 Cocos Option 逐层继承 WidgetOptions。
@@ -50,7 +51,7 @@ def scene_tree(data):
         else:
             raise ValueError("CSB 控件缺少名称")
         descendants = [node(target(children + 4 + 4 * i)) for i in range(number("I", children))]
-        return "{" + ",".join([json.dumps(name, ensure_ascii=False), *descendants]) + "}"
+        return "{" + ",".join([json.dumps(name, ensure_ascii=False), "kind=" + json.dumps(kind), *descendants]) + "}"
 
     return node(target(field(number("I", 0), 3)))
 
@@ -75,6 +76,8 @@ def check(hall):
     with tempfile.NamedTemporaryFile("w", suffix=".lua", encoding="utf-8") as fixture:
         base = str(hall.relative_to(repo)) + "/"
         textures = sorted("hall/" + path[len(base):] for path in manifest if path.startswith(base + "scene/res/") and path.endswith(".png"))
+        popup = hall / "res/qiangyun/popup"
+        textures.extend("hall/res/qiangyun/popup/" + path.name for path in popup.glob("*.png"))
         fixture.write("return {" + ",\n".join(fixtures) + "},{" +
                       ",".join("[" + json.dumps(t, ensure_ascii=False) + "]=true" for t in textures) + "}")
         fixture.flush()

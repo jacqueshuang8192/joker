@@ -1,3 +1,4 @@
+local serviceSkin = require("hall.ServiceSkin")
 
 local Gift = class("Gift")
 local isShow = false
@@ -8,6 +9,7 @@ function Gift:showGiftScene(typ)
 	isShow = true
    
 	GiftSceneCsb = cc.CSLoader:createNode(GiftCsb_filePath):setScale(1280/1920)
+    serviceSkin.apply(GiftSceneCsb,"gift")
     GiftSceneCsb:setPosition(cc.p(0,0))   --SCREEN_HEIGHT - 650)
     SCENENOW["scene"]:addChild(GiftSceneCsb,999)
 

@@ -1,79 +1,51 @@
 local M = {}
-local bodyFont = "hall/res/font/wryh.ttf"
-local titleFont = "hall/res/font/fzcy.ttf"
+local theme = require("hall.Theme")
+local bodyFont, titleFont = theme.font, theme.titleFont
+local paper, ink, muted = theme.paper, theme.ink, theme.muted
+local vermilion = theme.accent
+local ticket = require("hall.TicketSkin")
+local box,label,onTap = ticket.box,ticket.label,ticket.tap
 
-local function box(parent, width, height, x, y, color)
-    local node = ccui.Layout:create()
-    node:setBackGroundColorType(1)
-    node:setBackGroundColor(color)
-    node:setContentSize(cc.size(width, height))
-    node:setAnchorPoint(cc.p(0.5, 0.5))
-    node:setPosition(x, y)
-    parent:addChild(node)
-    return node
+local function sheetSurface(parent,width,height,x,y)
+    local sheet = ticket.paper(parent,width,height,x,y)
+    box(sheet,width-90,1,width/2,height-77,theme.paperEdge)
+    return sheet
 end
 
-local function label(parent, text, size, x, y, color)
-    local node = ccui.Text:create(text, size >= 25 and titleFont or bodyFont, size)
-    node:setColor(color or cc.c3b(255, 255, 255))
-    node:setPosition(x, y)
-    parent:addChild(node)
-    return node
+local function actionButton(parent,caption,w,h,x,y,primary,points,icon)
+    return ticket.button(parent,caption,w,h,x,y,primary and "red" or "cream",points,icon)
 end
 
-local ink = cc.c3b(31, 59, 95)
-local muted = cc.c3b(83, 109, 137)
-local linkColor = cc.c3b(20, 88, 163)
-local inputRim = cc.c3b(153, 180, 204)
-local focusedRim = cc.c3b(49, 145, 216)
-local common = "hall/res/commom/"
-
-local function texture(parent, path, width, height, x, y, insets)
-    local image = ccui.ImageView:create(path)
-    if insets then
-        image:setScale9Enabled(true)
-        image:setCapInsets(insets)
-    else
-        image:ignoreContentAdaptWithSize(false)
+local function textAction(parent, caption, width, x, y, action, primary)
+    if primary then
+        local button,title = actionButton(parent,caption,width,48,x,y,true,21)
+        onTap(button,action)
+        return button,title
     end
-    image:setContentSize(cc.size(width, height))
-    image:setPosition(x, y)
-    parent:addChild(image)
-    return image
-end
-
-local function onTap(node, action)
-    node:setTouchEnabled(true)
-    node:addTouchEventListener(function(_, event)
-        if event == ccui.TouchEventType.began then
-            node:setOpacity(185)
-        elseif event == ccui.TouchEventType.canceled or event == ccui.TouchEventType.ended then
-            node:setOpacity(255)
-            if event == ccui.TouchEventType.ended then action() end
-        end
+    local hit=box(parent,width,44,x,y,theme.paperAlt)
+    hit:setBackGroundColorOpacity(0)
+    hit:setTouchEnabled(true)
+    local title=label(hit,caption,20,width/2,22,ink)
+    hit:addTouchEventListener(function(sender,event)
+        local pressed=event==ccui.TouchEventType.began or (event==ccui.TouchEventType.moved and sender:isHighlighted())
+        hit:setBackGroundColorOpacity(pressed and 255 or 0)
+        title:setColor(pressed and vermilion or ink)
+        if event==ccui.TouchEventType.ended then action() end
     end)
+    return hit,title
 end
 
-local function textAction(parent, caption, width, x, y, action)
-    local hit = ccui.Layout:create()
-    hit:setContentSize(cc.size(width, 44))
-    hit:setAnchorPoint(cc.p(0.5, 0.5))
-    hit:setPosition(x, y)
-    hit:setCascadeOpacityEnabled(true)
-    parent:addChild(hit)
-    local text = label(hit, caption, 20, width / 2, 22, linkColor)
-    onTap(hit, action)
-    return hit, text
+local function closeButton(parent, x, y)
+    return actionButton(parent,"",48,48,x,y,false,20,"close")
 end
 
-local function input(parent, caption, y, secret, onEdit)
-    local width, height = 335, 55
-    label(parent, caption, 24, 119, y, ink)
-    local slot = common .. "bg_1.png"
-    local insets = cc.rect(16, 16, 8, 8)
-    local rim = texture(parent, slot, width, height, 350, y, insets)
-    rim:setColor(inputRim)
-    texture(rim, slot, width - 3, height - 3, width / 2, height / 2, insets)
+local function input(parent, caption, y, secret, onEdit, wide)
+    local width, height = wide and 380 or 362, 54
+    label(parent, caption, 21, wide and 32 or 60, y, ink):setAnchorPoint(cc.p(0, 0.5))
+    local rim = box(parent, width, height, wide and 288 or 350, y, theme.paperEdge)
+    box(rim, width - 2, height - 2, width / 2, height / 2, theme.field)
+    local focusLine = box(rim,width-2,3,width/2,2,vermilion)
+    focusLine:setVisible(false)
     local field = ccui.EditBox:create(cc.size(width - 28, height - 4), ccui.Scale9Sprite:create())
     field:setPosition(width / 2, height / 2)
     field:setInputMode(cc.EDITBOX_INPUT_MODE_SINGLELINE)
@@ -88,7 +60,8 @@ local function input(parent, caption, y, secret, onEdit)
         if onEdit then onEdit(field:getText()) end
         local editing = event == "began" or event == "changed"
         hint:setVisible(not editing and field:getText() == "")
-        rim:setColor(editing and focusedRim or inputRim)
+        focusLine:setVisible(editing)
+        rim:setBackGroundColor(editing and vermilion or theme.paperEdge)
     end)
     rim:addChild(field)
     return field, hint
@@ -165,28 +138,31 @@ local function open(loginLayer, entry, startWithRegistration)
     if loginLayer:getChildByName("usernameForm") then return end
     local size = cc.Director:getInstance():getOpenGLView():getDesignResolutionSize()
     local w, h = size.width, size.height
-    local overlay = box(loginLayer, w, h, w / 2, h / 2, cc.c3b(9, 25, 55))
+    local overlay = box(loginLayer, w, h, w / 2, h / 2, ink)
     overlay:setName("usernameForm")
     overlay:setLocalZOrder(10)
-    overlay:setBackGroundColorOpacity(129)
+    overlay:setBackGroundColorOpacity(145)
     overlay:setTouchEnabled(true)
 
-    local panelWidth, panelHeight = 590, 375
-    local scale = math.min(1, (w - 36) / panelWidth, h * 0.57 / panelHeight)
-    -- Leave the game logo above the form and the safety notice below it.
-    local panel = texture(overlay, "hall/res/login/account-panel.png", panelWidth, panelHeight,
-                          w / 2, h * 0.082 + panelHeight * scale / 2)
-    panel:setScale(scale)
-    local heading = label(panel, "", 37, panelWidth / 2, 330)
-    heading:enableOutline(cc.c4b(16, 69, 155, 255), 2)
+    local panelWidth, panelHeight, stubWidth = 522, 392, 150
+    local scale = math.min(1, (w-44)/(panelWidth+stubWidth), (h-86)/panelHeight)
+    local folio = ticket.paper(overlay,panelWidth+stubWidth,panelHeight,w/2,h*0.47)
+    folio:setScale(scale)
+    ticket.station(folio,stubWidth-4,panelHeight-4,stubWidth/2+1,panelHeight/2,"强 运")
+    local panel = box(folio,panelWidth-4,panelHeight-4,stubWidth+panelWidth/2,panelHeight/2,paper)
+    local heading = label(panel,"",35,32,343,ink)
+    box(panel,panelWidth-78,1,panelWidth/2-5,305,theme.paperEdge)
+    heading:setAnchorPoint(cc.p(0, 0.5))
     local wechat = loginLayer.btnLogin
     entry:setVisible(false)
+    if loginLayer.loginBrand then loginLayer.loginBrand:setVisible(false) end
     wechat:setVisible(false)
     local pending, registering = false, false
-    local close = texture(panel, "hall/res/login/image/close.png", 46, 45, 548, 331)
+    local close = closeButton(panel,459,344)
     onTap(close, function()
         if pending then return end
         entry:setVisible(true)
+        if loginLayer.loginBrand then loginLayer.loginBrand:setVisible(true) end
         wechat:setVisible(loginLayer.wechatOpen == true)
         overlay:removeFromParent()
     end)
@@ -199,9 +175,9 @@ local function open(loginLayer, entry, startWithRegistration)
         end
         if profileButton then profileButton:setVisible(registering and not pending and isPhone(account)) end
     end
-    local username, nameHint = input(panel, "账号", 246, false, updateProfileLink)
-    local password, passHint = input(panel, "密码", 179, true)
-    local status = label(panel, "", 18, panelWidth / 2, 133, cc.c3b(162, 54, 43))
+    local username, nameHint = input(panel, "账号", 249, false, updateProfileLink,true)
+    local password, passHint = input(panel, "密码", 181, true,nil,true)
+    local status = label(panel, "", 18, panelWidth / 2, 133, vermilion)
     local primary, primaryText, switchButton, switchText
 
     local function setMode(register)
@@ -222,16 +198,18 @@ local function open(loginLayer, entry, startWithRegistration)
         switchButton:setTouchEnabled(not busy)
         username:setTouchEnabled(not busy)
         password:setTouchEnabled(not busy)
-        primary:setOpacity(busy and 160 or 255)
+        primary:setBright(not busy)
+        close:setBright(not busy)
+        close:setTouchEnabled(not busy)
         primaryText:setString(message or (registering and "注册并登录" or "登录游戏"))
     end
 
     local function sheet(title,height)
-        panel:setVisible(false)
-        local view=texture(overlay,"hall/res/login/account-panel.png",panelWidth,height,w/2,h/2)
-        view:setScale(math.min(1,(w-36)/panelWidth,(h-36)/height))
-        local header=label(view,title,32,panelWidth/2,height-44)
-        header:enableOutline(cc.c4b(16,69,155,255),2)
+        folio:setVisible(false)
+        local view=sheetSurface(overlay,590,height,w/2,h/2)
+        view:setScale(math.min(1,(w-36)/590,(h-36)/height))
+        local header=label(view,title,30,48,height-41)
+        header:setAnchorPoint(cc.p(0,0.5))
         return view
     end
 
@@ -245,9 +223,9 @@ local function open(loginLayer, entry, startWithRegistration)
         label(view,"恢复码只显示一次，请按两行顺序保存，勿交给他人。",18,295,111,muted)
         textAction(view,"已保存，继续",215,295,55,function()
             view:removeFromParent()
-            panel:setVisible(true)
+            folio:setVisible(true)
             done()
-        end)
+        end,true)
     end
 
     local function manage(reset)
@@ -266,11 +244,11 @@ local function open(loginLayer, entry, startWithRegistration)
         confirmHint:setString("再次输入新密码")
         local note=label(view,"",18,295,127,muted)
         local sending=false
-        local back=texture(view,"hall/res/login/image/close.png",46,45,548,431)
+        local back=closeButton(view,548,431)
         onTap(back,function()
             if sending then return end
             view:removeFromParent()
-            panel:setVisible(true)
+            folio:setVisible(true)
         end)
         if phoneMode and reset then
             textAction(view,"获取验证码",180,173,66,function()
@@ -321,16 +299,16 @@ local function open(loginLayer, entry, startWithRegistration)
                     password:setText(""); passHint:setVisible(true)
                     local code = type(result.data) == "table" and result.data.recoveryCode
                     if phoneMode then
-                        panel:setVisible(true)
+                        folio:setVisible(true)
                         status:setString("密码已更新，请用新密码登录")
                     elseif validCode(code) then
                         saveCode(name,code,function() status:setString("密码已更新，请用新密码登录") end)
                     else
-                        panel:setVisible(true)
+                        folio:setVisible(true)
                         status:setString("未收到恢复码，请用新密码登录后再次改密领取")
                     end
                 end)
-        end)
+        end,true)
     end
 
     local function authenticate(base,name,pwd,register,justRegistered,profile)
@@ -394,15 +372,11 @@ local function open(loginLayer, entry, startWithRegistration)
         authenticate(base, name, pwd, registering, false, profile)
     end
 
-    primary = texture(panel, common .. "btn_7.png", 282, 63, panelWidth / 2, 88,
-                      cc.rect(38, 20, 123, 26))
-    primary:setCascadeOpacityEnabled(true)
-    primaryText = label(primary, "", 29, 141, 34)
-    primaryText:enableOutline(cc.c4b(153, 77, 8, 255), 2)
+    primary, primaryText = actionButton(panel,"",446,58,255,88,true,25)
     onTap(primary, submit)
-    switchButton, switchText = textAction(panel, "", 206, panelWidth / 2, 31,
+    switchButton, switchText = textAction(panel, "", 184, panelWidth / 2-4, 31,
                                          function() setMode(not registering) end)
-    profileButton = textAction(panel, "昵称 / 头像", 130, 475, 31, function()
+    profileButton = textAction(panel, "昵称 / 头像", 126, 421, 31, function()
         local details = require("hall.login.LoginRegView").new(true)
         details.Button_tab1:setVisible(false)
         details.Register_phone:setString(username:getText())
@@ -418,36 +392,22 @@ local function open(loginLayer, entry, startWithRegistration)
         end
         overlay:addChild(details, 20)
     end)
-    changeLink=textAction(panel,"修改密码",126,108,31,function() manage(false) end)
-    forgotLink=textAction(panel,"忘记密码",126,484,31,function() manage(true) end)
+    changeLink=textAction(panel,"修改密码",112,85,31,function() manage(false) end)
+    forgotLink=textAction(panel,"忘记密码",112,431,31,function() manage(true) end)
     setMode(startWithRegistration)
-end
-
-local function accountAction(sprite, caption, startX, width, textX, fontSize, activate)
-    local hit = ccui.Layout:create()
-    hit:setContentSize(cc.size(width, 85))
-    hit:setPosition(startX, 0)
-    hit:setTouchEnabled(true)
-    sprite:addChild(hit)
-    local title = label(hit, caption, fontSize, textX, 44)
-    title:enableOutline(cc.c4b(15, 65, 111, 255), 2)
-    hit:addTouchEventListener(function(_, event)
-        if event == ccui.TouchEventType.began then
-            sprite:setColor(cc.c3b(207, 225, 242))
-        elseif event == ccui.TouchEventType.canceled or event == ccui.TouchEventType.ended then
-            sprite:setColor(cc.c3b(255, 255, 255))
-            if event == ccui.TouchEventType.ended then activate() end
-        end
-    end)
 end
 
 function M.attach(layer)
     local phone, wechat = layer.btnPhone, layer.btnLogin
     local x = (phone:getPositionX() + wechat:getPositionX()) / 2
     local y = (phone:getPositionY() + wechat:getPositionY()) / 2
-    local entry = cc.Sprite:create("hall/res/login/image/account-entry.png")
+    -- 两个入口各有独立的按钮和按下态，中间留出不可点击的间隔。
+    local entry = ccui.Layout:create()
+    local primaryWidth,registerWidth,spacing,entryHeight=244,180,18,78
+    entry:setContentSize(cc.size(primaryWidth+spacing+registerWidth,entryHeight))
+    entry:setAnchorPoint(cc.p(0.5,0.5))
     phone:getParent():addChild(entry)
-    -- Use the same scale and baseline as the two buttons from the scene file.
+    -- 沿用场景中微信按钮的基线与缩放。
     entry:setScaleX(phone:getScaleX())
     entry:setScaleY(phone:getScaleY())
     entry:setPosition(x, y)
@@ -469,10 +429,10 @@ function M.attach(layer)
         end)
     end
 
-    local separator = box(entry, 2, 37, 232, 43, cc.c3b(230, 248, 255))
-    separator:setBackGroundColorOpacity(155)
-    accountAction(entry, "账号登录", 0, 232, 154, 27, function() open(layer, entry, false) end)
-    accountAction(entry, "注册", 232, 80, 39, 27, function() open(layer, entry, true) end)
+    local login=actionButton(entry,"账号登录",primaryWidth,entryHeight,primaryWidth/2,entryHeight/2,true,29,"enter")
+    local register=actionButton(entry,"注册账号",registerWidth,entryHeight,primaryWidth+spacing+registerWidth/2,entryHeight/2,false,26,"add")
+    onTap(login,function() open(layer,entry,false) end)
+    onTap(register,function() open(layer,entry,true) end)
 end
 
 function M.wechat(view)

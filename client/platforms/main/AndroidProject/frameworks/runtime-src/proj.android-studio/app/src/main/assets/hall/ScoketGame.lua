@@ -158,6 +158,29 @@ function SocketService:disconnect()
     socket_:disconnect()
     socket_ = nil
 end
+-- 玩家主动退出时先解绑断线重连，再释放底层 TCP 或 WebSocket。
+-- 普通掉线继续沿用 disconnect 的重连行为。
+function SocketService:closeSession()
+    self:unscheduleHeartBeat()
+    if check_networking_scheduler then
+        scheduler.unscheduleGlobal(check_networking_scheduler)
+        check_networking_scheduler = nil
+    end
+    local old = socket_
+    socket_, host_, port_ = nil, nil, nil
+    if old then
+        old:removeAllEventListeners()
+        old.isRetryConnect = false
+        if old.reconnectScheduler then
+            scheduler.unscheduleGlobal(old.reconnectScheduler)
+            old.reconnectScheduler = nil
+        end
+        old:close()
+    end
+    parser_, protocol_, game_protocol, _handle, game_handle = nil, nil, nil, nil, nil
+    reconnect_num, beginreConnect, showingReconnect = 0, false, false
+end
+
 --Socket断开
 --这里有可能是服务器发过来的断开
 function SocketService:onClose()

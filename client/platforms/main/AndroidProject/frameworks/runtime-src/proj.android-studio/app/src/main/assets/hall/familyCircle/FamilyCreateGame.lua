@@ -54,8 +54,19 @@ function FamilyCreateGame:ctor(parents,type,level,data,gameType,length,configId,
 
     self.gameListBtnArr = {}
     if self.type == 1 then
+        self.btnCreate:setEnabled(false)
         self:addCrateConfig(gameType)
-        --self:initListViewGame()
+        if #self.gameListBtnArr == 0 then
+            -- 运营目录里没有这个游戏时，说明原因并保留关闭按钮。
+            local size = self.listView:getContentSize()
+            local empty = ccui.Layout:create()
+            empty:setContentSize(size)
+            local tip = ccui.Text:create("当前联盟玩法暂无可用建房规则", "hall/res/font/wryh.ttf", 28)
+            tip:setColor(cc.c3b(80, 84, 98))
+            tip:setPosition(size.width / 2, size.height / 2)
+            empty:addChild(tip)
+            self.listView:pushBackCustomItem(empty)
+        end
     elseif self.type == 2 then
         --self:openRoomInfoTip(data)
         dump(data,"datainitChangeWaysListViewGame")
@@ -336,6 +347,7 @@ function FamilyCreateGame:openRoomInfoTip(roomInfo)
         self:initGameData(roomInfo)
         self:loadRoomInfo(roomInfo)
     end
+    if self.type == 1 then self.btnCreate:setEnabled(true) end
 
 end
 

@@ -27,7 +27,12 @@ for socket in sockets:
     subprocess.run([lua, tests / "hall_login.lua", socket.parent / "HallServer.lua"], check=True)
     subprocess.run([lua, tests / "hall_gold_list.lua", socket.parent, byte_array], check=True)
     friend = socket.parent / "FriendTable.lua"
-    assert 'require("hall.FriendTable").addEntries' in (socket.parent / "ItremGame.lua").read_text()
+    directory = (socket.parent / "ItremGame.lua").read_text()
+    if 'local directory=require("hall.FriendTable")' in directory:
+        assert "directory.addEntries(self.listView,self.item)" in directory
+        assert "directory.addClubEntries(self.listView,self.item," in directory
+    else:
+        assert 'require("hall.FriendTable").addEntries(self.listView,self.item)' in directory
     subprocess.run([lua, tests / "friend_table.lua", friend], check=True)
     subprocess.run([lua, tests / "username_password.lua", socket.parent / "login/UsernameView.lua"], check=True)
     subprocess.run([lua, tests / "channel_settings.lua", socket.parent / "login/ChannelSettings.lua"], check=True)

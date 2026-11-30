@@ -758,7 +758,7 @@ function GameCommon:getUserHead(url, uid, sex, sp, size, isCircle, nick, disable
             -- end
             local isOvertime = (times == 10) --是否超时
 
-            if sp.imgFullPath ~= filename then
+            if tolua.isnull(sp) or sp.imgFullPath ~= filename then
                 return
             end
 

@@ -377,6 +377,7 @@ function NiuNiuGameScene:ctor()
     NIUNIU_GAME_SCENE = self._scene:getChildByName("game_plane")
 
     self._scene:setScale(SCREEN_WIDTH/DESIGN_SCREEN_WIDTH,SCREEN_HEIGHT/DESIGN_SCREEN_HEIGHT)
+    require("hall.GameTableSkin").tabletop(self._scene:getChildByName("background"))
     -- self._scene:setScaleX(SCREEN_WIDTH/DESIGN_SCREEN_WIDTH)
 
     -- local allChildren = NIUNIU_GAME_SCENE:getChildren() 

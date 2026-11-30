@@ -1,3 +1,4 @@
+local serviceSkin = require("hall.ServiceSkin")
 local missionScene = class("missionScene")
 
 local area_arr = {}
@@ -25,6 +26,7 @@ function missionScene:showScene()
         self:removeScene()
 
 	    s = cc.CSLoader:createNode(MissionSceneCsb_filePath)
+        serviceSkin.apply(s,"mission")
 	    s:setName("missionScene")
 	    SCENENOW["scene"]:addChild(s,9999999)
         local action = cc.CSLoader:createTimeline(MissionSceneCsb_filePath)

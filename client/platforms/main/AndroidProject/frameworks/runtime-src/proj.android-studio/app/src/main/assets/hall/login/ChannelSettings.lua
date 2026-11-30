@@ -10,11 +10,11 @@ function M.base()
     end
 end
 
-function M.read(callback)
+function M.readPublic(path,callback)
     local base = M.base()
     if not base then callback({}); return end
     local xhr = cc.XMLHttpRequest:new()
-    xhr:open("GET", base .. "/public/channels")
+    xhr:open("GET", base .. "/public/" .. path)
     xhr.timeout = 8
     xhr:registerScriptHandler(function()
         if xhr.readyState ~= 4 and xhr.status ~= 0 then return end
@@ -23,6 +23,10 @@ function M.read(callback)
         callback(xhr.status == 200 and ok and type(flags) == "table" and flags or {})
     end)
     xhr:send()
+end
+
+function M.read(callback)
+    M.readPublic("channels",callback)
 end
 
 function M.recharge(view, proceed)

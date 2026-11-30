@@ -386,6 +386,7 @@ function NiuNiuGameScene:ctor()
     end
     GameUtils.setNodeNameBindObj(self._scene)
     self._scene:setScale(SCREEN_WIDTH / DESIGN_SCREEN_WIDTH, SCREEN_HEIGHT / DESIGN_SCREEN_HEIGHT)
+    require("hall.GameTableSkin").tabletop(self._scene:getChildByName("background"))
 
     NIUNIU_SCENE = self --
 

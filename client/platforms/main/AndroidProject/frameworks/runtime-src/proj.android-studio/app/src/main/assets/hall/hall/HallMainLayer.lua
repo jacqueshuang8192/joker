@@ -51,6 +51,7 @@ function HallMainLayer:ctor()
     --    cc.Director:getInstance():getOpenGLView():setDesignResolutionSize(CONFIG_WIN_WIDTH/scaleY, CONFIG_DESIGN_HEIGHT, cc.ResolutionPolicy.SHOW_ALL)--cc.ResolutionPolicy.SHOW_ALL
     --end
 
+    require("hall.HallSkin").apply(self)
     self:setUserInfo()
     self:loadSubGame()
     self:loadClub()
@@ -68,11 +69,8 @@ function HallMainLayer:ctor()
 
     print(0x16,"00888888")
 
-    if USER_INFO["msgCount"] and USER_INFO["msgCount"] >= 1 then
-        self.btnMsgRed:setVisible(true)
-    else
-        self.btnMsgRed:setVisible(false)
-    end
+    self.btnMsgRed:setVisible((tonumber(USER_INFO.msgCount) or 0)>0)
+    if PURE_JAVA_HALL then self:refreshPendingMessages() end
     self.club_more:setVisible(false)
 
     self.datas = {}
@@ -83,20 +81,56 @@ function HallMainLayer:ctor()
         self.txt_page:setString(getCurrentPageIndex.."/"..self.page)
     end)
     self.item:hide()
-    self.btn_mj.level = 308
-    self.btn_niu.level = 368
-    self.btn_sg.level = 360
-    self.btn_sss.level = 365
-    self.btn_pdk.level = 325
-    self.btn_mj:onClick(handler(self, self.onClickBtn), true)
-    self.btn_niu:onClick(handler(self, self.onClickBtn), true)
-    self.btn_sg:onClick(handler(self, self.onClickBtn), true)
-    self.btn_sss:onClick(handler(self, self.onClickBtn), true)
-    self.btn_pdk:onClick(handler(self, self.onClickBtn), true)
 end
 
-function HallMainLayer:onClickBtn(event)
-    local level = event.target.level
+-- 申请和邀请分别由服务端按状态查询，两类数据齐全后才更新角标与消息列表。
+function HallMainLayer:refreshPendingMessages(onList)
+    self.messageRevision = (self.messageRevision or 0) + 1
+    local revision, uid, session = self.messageRevision, USER_INFO.uid, token
+    local groups, finished = {}, false
+    local function current()
+        return not finished and g_hallMainLayer == self and not tolua.isnull(self)
+            and USER_INFO and USER_INFO.uid == uid and token == session and self.messageRevision == revision
+    end
+    local function failed(message)
+        if not current() then return end
+        finished = true
+        if onList then onList(nil,message or "消息加载失败，请重新打开重试") end
+    end
+    for _, status in ipairs({0,5}) do
+        cct.createHttRq({url=HttpAddr .. EVENTNAME.GET_MSG_FOR_PLAYER_GROUP, type_="POST",
+            date={playerId=uid,status=status}, isshowfailTip=false, onFailure=function() failed() end,
+            callBack=function(event)
+                if not current() then return end
+                local reply=event.netData
+                if type(reply)=="string" then
+                    local ok, decoded=pcall(json.decode,reply)
+                    reply=ok and decoded or nil
+                end
+                if type(reply)~="table" or tonumber(reply.returnCode)~=0 or type(reply.data)~="table" then
+                    failed(type(reply)=="table" and reply.error or nil)
+                    return
+                end
+                groups[status]=reply.data
+                if not groups[0] or not groups[5] then return end
+                finished=true
+                local pending={}
+                for _,kind in ipairs({0,5}) do
+                    for _,msg in ipairs(groups[kind]) do
+                        if type(msg)=="table" and tonumber(msg.status)==kind then
+                            msg.status=kind
+                            pending[#pending+1]=msg
+                        end
+                    end
+                end
+                USER_INFO.msgCount=#pending
+                self.btnMsgRed:setVisible(#pending>0)
+                if onList then onList(pending) end
+            end})
+    end
+end
+
+function HallMainLayer:openClubGame(level)
     local idx = self.PageView_1:getCurrentPageIndex() + 1
     if idx < 1 then
         idx = 1
@@ -106,6 +140,7 @@ function HallMainLayer:onClickBtn(event)
         viewMgr:showTip({text = "请先加入联盟！"})
         return
     end
+    if self.gameMenu then self.gameMenu:setVisible(false) end
     self.familyMainlayer = FamilyMainLayer.new(data , self, level):addTo(self)
     USER_INFO["family_data"] = data
     FamilyData:SetFamilyId(data.key)
@@ -145,6 +180,7 @@ function HallMainLayer:setItem(key, data, item)
     local playerCount = hallFamilyPlayerNum or data.playerCount
     item.txt_rs:setString("总人数："..playerCount)
     item.txt_qb:setString("钱包："..data.jifenCount / 100)
+    require("hall.HallSkin").clubItem(item)
     local userHead = item.img_club_one
     require("hall.GameCommon"):getUserHead(data.owerUrl, "", "", userHead, 85 , false, "", true)
     data.key = key
@@ -176,40 +212,23 @@ function HallMainLayer:setScaleByNode( _node )
     _node:setScaleX(precent)
 end
 function HallMainLayer:setUserInfo()
-    self.glod:setString(USER_INFO["cardCount"] or "0")
-    self.userID:setString("ID: "..(USER_INFO["uid"] or "0"))
-
-    local strNick = require("hall.GameCommon"):formatNick(USER_INFO["nick"], 3)
-    self.userName:setString(strNick or "")
-
-    require("hall.GameCommon"):getUserHead(USER_INFO.icon_url, USER_INFO["uid"], USER_INFO["sex"], self.headImg, 69, false, USER_INFO["nick"])
+    require("hall.HallHeader").updateProfile(self, USER_INFO)
+    self:updateGold()
 end
 
 function HallMainLayer:updateGold()
-    self.glod:setString(require(NumberUtil_filePath):toWan(USER_INFO["cardCount"], 99999))
+    local label = self.glod
+    label:setString(tostring(require(NumberUtil_filePath):toWan(tonumber(USER_INFO.cardCount) or 0, 99999)))
+    label:setScale(math.min(1, 76 / math.max(1, label:getVirtualRendererSize().width)))
 end
 
 function HallMainLayer:showAllAni()
-    --self:showFXBAni()
-    -- self:showShopAni()
-
-    --走马灯
-    package.loaded["hall.scene.hall.BraodComponent"] = nil
-    -- self.braodPlane:setPositionX(41)
-    require("hall.scene.hall.BraodComponent"):showBraod(self.braodPlane)
     self:showBroadcast()
 end
 
---显示走马灯广播
 function HallMainLayer:showBroadcast()
-    if not isiOSVerify then
-        if STATUS_GAME then
-            return
-        end
-        if braodComponentDefaulMessage_hall and braodComponentDefaulMessage_hall ~= "" then
-            require("hall.scene.hall.BraodComponent"):setDefaultBraodMessage(braodComponentDefaulMessage_hall)
-        end
-    end
+    local allowed = not isiOSVerify and not STATUS_GAME
+    require("hall.scene.hall.BraodComponent").show(self.braodPlane, allowed and braodComponentDefaulMessage_hall)
 end
 
 function HallMainLayer:showFXBAni()
@@ -233,6 +252,7 @@ function HallMainLayer:loadSubGame()
     self.GameListView:removeAllChildren()
     self.GameListView:setScrollBarEnabled(false)
     ItremGame.new(self.GameListView,self.gameItem)
+    if PURE_JAVA_HALL and not self.gameMenu then self:attachGameMenu() end
 
     --self.subGameLayer = require("hall.HallGameLayer").new(self)
     --if self.subGameLayer then
@@ -240,6 +260,59 @@ function HallMainLayer:loadSubGame()
     --    --local pY = self.subGameLayer:getPositionY()
     --    --self.subGameLayer:setPositionY(pY+30)
     --end
+end
+
+-- 主场景把旧游戏列表设为不可见。复用同一份列表，关闭再打开时保留滚动位置。
+function HallMainLayer:attachGameMenu()
+    local theme = require("hall.Theme")
+    local skin = require("hall.HallSkin")
+    local entry = skin.button("更多游戏", 168, 52, true)
+    local shortcuts = self.btn_niu:getParent()
+    entry:setPosition(shortcuts:getContentSize().width - entry:getContentSize().width/2, shortcuts:getContentSize().height + 39)
+    shortcuts:addChild(entry)
+
+    local menu = ccui.Layout:create()
+    menu:setBackGroundColorType(1)
+    menu:setBackGroundColor(theme.ink)
+    menu:setBackGroundColorOpacity(202)
+    menu:setTouchEnabled(true)
+    self:addChild(menu, 1000)
+    self.gameMenu = menu
+    menu:setVisible(false)
+
+    local panel = ccui.Layout:create()
+    panel:setContentSize(cc.size(880, 570))
+    panel:setAnchorPoint(cc.p(0.5, 0.5))
+    menu:addChild(panel)
+
+    skin.menuPanel(panel)
+    local title = ccui.Text:create("游戏列表", theme.titleFont, 32)
+    title:setAnchorPoint(cc.p(0, 0.5))
+    title:setPosition(35, 531)
+    title:setColor(theme.paper)
+    panel:addChild(title)
+    local close = skin.button("关闭", 100, 42)
+    close:setPosition(811, 531)
+    panel:addChild(close)
+    close:addClickEventListener(function() menu:setVisible(false) end)
+
+    local list = self.GameListView
+    list:retain()
+    list:removeFromParentAndCleanup(false)
+    panel:addChild(list)
+    list:release()
+    list:setAnchorPoint(cc.p(0.5, 0))
+    list:setPosition(440, 14)
+    list:setContentSize(cc.size(850, 477))
+    list:setVisible(true)
+    list:setScrollBarEnabled(true)
+    entry:addClickEventListener(function()
+        local size = cc.Director:getInstance():getOpenGLView():getDesignResolutionSize()
+        menu:setContentSize(size)
+        panel:setPosition(size.width / 2, size.height / 2)
+        panel:setScale(math.min(size.width / 920, size.height / 610))
+        menu:setVisible(true)
+    end)
 end
 
 function HallMainLayer:onClickBtnQingyouquan(sender, event)
@@ -290,17 +363,7 @@ function HallMainLayer:onClickBtnWanFa(sender, event)
 end
 
 function HallMainLayer:onClickBtnShare(sender, event)
-    local paras = {}
-    paras.showType = 1
-    paras.name = appName
-    paras.url = appDownLoadAddress
-    paras.imagePath = "url"
-    paras.desc = hallShareMessage
-
-    local shareLayer = require("hall.share.ShareLayer").new(paras)
-    if shareLayer then
-        shareLayer:addTo(self)
-    end
+    require("hall.share.ShareLayer").new({showType=1}):addTo(self)
 end
 
 function HallMainLayer:onClickBtnKeFu(sender, event)
@@ -591,7 +654,13 @@ function HallMainLayer:select_player_group(event)
     -- local data_netData = json.decode(data["netData"])
     if returnCode == 0 then
         self.configData = data
-        if table.nums(data) == 0 then
+        self.datas = {}
+        self.PageView_1:removeAllPages()
+        self.page = 0
+        self.txt_page:setString("0/0")
+        local count = table.nums(data)
+        require("hall.HallSkin").clubCount(self,count)
+        if count == 0 then
             if self.showLeftBtnClub1 then
                 self:showLeftBtnClub1()
             end
@@ -714,8 +783,6 @@ function HallMainLayer:initClubOne(sData)
 end
 function HallMainLayer:initClubMore(sData)
     local clubCode = cc.UserDefault:getInstance():getStringForKey("clubCode")
-    self.PageView_1:removeAllPages()
-    self.page = 0
     for key, value in pairs(sData) do
         local data = json.decode(value)
         self.page  = self.page + 1
@@ -824,11 +891,11 @@ end
 function HallMainLayer:bindCreateJoinBtn()
     self.bt_create_club:onClick(function (sender,event)
             self:createRoom()
-    end,true)
+    end,false)
 
     self.bt_join_club:onClick(function (sender,event)
             self:addNumber()
-    end,true)
+    end,false)
 end
 
 ---显示单个人的

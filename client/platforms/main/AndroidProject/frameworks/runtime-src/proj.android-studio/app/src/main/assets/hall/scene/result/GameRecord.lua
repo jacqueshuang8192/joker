@@ -69,6 +69,7 @@ function GameRecord:addView(view,GroupData,gameType,current_round)
 		    dump(GroupData,"游戏传来的组局总数据")
     
  		 	record_plane = s:getChildByName("record_plane")
+    require("hall.GameTableSkin").tabletop(record_plane:getChildByName("record_background"))
 
     	 	grouprecord_bt = record_plane:getChildByName("grouprecord_bt")
     		grouprecord_bt:addTouchEventListener(

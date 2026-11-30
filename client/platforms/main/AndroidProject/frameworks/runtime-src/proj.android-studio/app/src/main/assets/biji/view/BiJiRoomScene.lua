@@ -15,6 +15,7 @@ function BiJiRoomScene:ctor()
     BIJI_GAME_SCENE:setScale(SCREEN_WIDTH/DESIGN_SCREEN_WIDTH,SCREEN_HEIGHT/DESIGN_SCREEN_HEIGHT)
 
     local room_bg1 = BIJI_GAME_SCENE:getChildByName("room_bg1")
+    require("hall.GameTableSkin").tabletop(room_bg1)
     -- room_bg1:setContentSize(cc.size(SCREEN_WIDTH,SCREEN_HEIGHT))
     BiJiRoomScene = self
 

@@ -145,6 +145,7 @@ function DDZgameScene:ctor()
     bm.server:setHandle(ddzHandle.new())
 
     self._scene = cc.CSLoader:createNode("qs510k/res/GameScene.csb"):addTo(self)
+    require("hall.GameTableSkin").tabletop(self._scene:getChildByName("roomBackGround"))
     visibleSize = cc.Director:getInstance():getVisibleSize().width
     self.bg_select_index = 1
 

@@ -1,3 +1,4 @@
+local serviceSkin = require("hall.ServiceSkin")
 --
 -- Author: zhang hongpeng
 -- Date: 2017-05-06 15:28:11
@@ -22,6 +23,7 @@ function Recommend:showView()
         s = cc.CSLoader:createNode(path)
     end
     
+    serviceSkin.apply(s,"recommendation")
     s:setName("Recommend")
     SCENENOW["scene"]:addChild(s)
     

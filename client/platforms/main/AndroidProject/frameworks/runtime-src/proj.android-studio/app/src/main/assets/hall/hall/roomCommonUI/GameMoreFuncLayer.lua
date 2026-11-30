@@ -21,6 +21,7 @@ function GameMoreFuncLayer:ctor(bgData)
     self.bgData = bgData
     ReqMgr:addHandle("GameMoreFuncLayer", EVENTNAME)
     GameMoreFuncLayer.super.ctor(self, "hall/res/roomCommonUI/gameMoreFuncLayer.csb")
+    require("hall.GameTableSkin").moreMenu(self)
     self:showAni()
     local IsShowbtnDisbandRoom=false   --所有游戏显示解散按钮开关
     

@@ -16,6 +16,7 @@ local CELL_POS_Y = 50
 function CommonEndResult:ctor(data)
 
     CommonEndResult.super.ctor(self, "hall/res/gameEndResult/CommonEndResult.csb")
+    require("hall.GameTableSkin").tabletop(self.bg)
     self:setNodeEventEnabled(true)
     self.data = data or {}
     self.playerNum = self.data.user_mount or 0

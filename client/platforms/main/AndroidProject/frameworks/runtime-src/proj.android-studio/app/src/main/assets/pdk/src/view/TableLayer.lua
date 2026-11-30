@@ -19,6 +19,7 @@ local TABLE_CARD_HEIGHT      = 69
 
 function TableLayer:ctor()
     TableLayer.super.ctor(self, "pdk/res/PDKMianLayer.csb")
+    require("hall.GameTableSkin").tabletop(self.tableBg)
     -- GameUtils.setNodeNameBindObj(self._csbNode)
     -- self:initUI()
     self:ShowOnClickCard()

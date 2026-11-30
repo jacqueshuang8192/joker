@@ -35,9 +35,9 @@ dbquery() {
 }
 missing=$(dbquery < "$repo/tools/check-schema.sql")
 if [[ -n $missing ]]; then echo "Missing database objects: $missing" >&2; exit 1; fi
-[[ $(dbquery <<<"SELECT COUNT(*) FROM flyway_schema_history WHERE type='SQL' AND success=1") == 26 ]]
-[[ $(dbquery <<<"SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name <> 'flyway_schema_history'") == 199 ]]
-echo 'Verified 26 Flyway migrations and 199 application tables on a fresh database.'
+[[ $(dbquery <<<"SELECT COUNT(*) FROM flyway_schema_history WHERE type='SQL' AND success=1") == 27 ]]
+[[ $(dbquery <<<"SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name <> 'flyway_schema_history'") == 200 ]]
+echo 'Verified 27 Flyway migrations and 200 application tables on a fresh database.'
 panel_ip() { docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$1"; }
 api_ip=$(panel_ip "$("${dc[@]}" ps -q api)")
 gateway=$(docker run -d --platform linux/amd64 --network "$PANEL_NETWORK" --network-alias ci-gateway \

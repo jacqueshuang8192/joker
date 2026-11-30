@@ -391,16 +391,11 @@ function Request:userLogin(uid)
                 --是否已领取过首登奖励  0，未领取，1，已领取
                 USER_INFO["hasReceiveRegisterBonus"] = responseData["data"]["isFirstLogin"]
 
-                --这里记录走马灯的内容
-                if responseData["data"]["announcement"] then
-                    if responseData["data"]["announcement"][1] 
-                        and responseData["data"]["announcement"][1][1]
-                        and responseData["data"]["announcement"][1][1].content then
-                        if braodComponentDefaulMessage_hall then
-                            braodComponentDefaulMessage_hall = responseData["data"]["announcement"][1][1].content or ""
-                        end
-                    end
-                end
+                -- 本次登录的走马灯为空时清除上次内容，避免切换账号后仍显示旧公告。
+                local announcements = bootstrap.announcement
+                local group = type(announcements) == "table" and announcements[1]
+                local entry = type(group) == "table" and group[1]
+                braodComponentDefaulMessage_hall = type(entry) == "table" and entry.content or ""
 
                 --获取用户个人信息
                 local data = responseData["data"]["playerProfile"]
@@ -540,6 +535,7 @@ end
 
 --获取游戏列表
 function Request:getGameList()
+    local player = USER_INFO
 
     dump("", "-----获取游戏列表-----")
 
@@ -552,6 +548,7 @@ function Request:getGameList()
             type_="POST",
             interfaceName = "getGameTypeByRoomType",
             callBack = function(data)
+                if USER_INFO ~= player then return end
                 local responseData = data.netData
                 if responseData then
                     responseData = json.decode(responseData)

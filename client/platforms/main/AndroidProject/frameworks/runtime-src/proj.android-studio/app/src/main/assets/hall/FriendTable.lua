@@ -11,9 +11,10 @@ local setup = {
     [325]="三人各16张，黑桃三首发，必须跟牌。剩1张免牌分，关门付32分，有效炸弹每家付10分。",
     [308]="四人万条筒，可碰杠、七对及一炮多响。房主选择红中、抓鸟规则后开桌。"
 }
-local font = "hall/res/font/wryh.ttf"
-local paper, ink = cc.c3b(247,240,217), cc.c3b(42,50,50)
-local felt, rail, gold = cc.c3b(26,75,65), cc.c3b(22,55,49), cc.c3b(232,197,121)
+local theme = require("hall.Theme")
+local font, paper, ink = theme.font, theme.paper, theme.ink
+local felt, rail, gold = theme.surface, theme.ink, theme.brass
+local cinnabar, copper, mutedBorder = theme.accent, theme.line, theme.raised
 local independent={{317,360,365,368},{315,318,369,381},{397,383},{9324,9325,9425},{329,320,371,358},{366,389,391},
     {342,345,501,353},{359,374,375,379},{392,9342,388,384}}
 local mahjong={[308]=true,[329]=true,[320]=true,[371]=true,[358]=true,[366]=true,[389]=true,[391]=true}
@@ -39,17 +40,41 @@ local function box(parent,w,h,x,y,color)
 end
 
 local function label(parent,text,x,y,size,color)
-    local node = ccui.Text:create(text,font,size)
+    local node = ccui.Text:create(text,size>=25 and theme.titleFont or font,size)
     node:setPosition(x,y)
     node:setColor(color or paper)
     parent:addChild(node)
     return node
 end
 
-local function button(parent,title,w,h,x,y,action,light)
-    local node = box(parent,w,h,x-w/2,y-h/2,light and paper or rail)
-    label(node,title,w/2,h/2,20,light and ink or paper)
+-- 装饰层只负责显示；动作仍只由 Cocos 在有效点按结束时派发一次。
+local function button(parent,title,w,h,x,y,action,style,textColor)
+    local primary = style == "primary"
+    local selected = style == "selected"
+    local entry = style == "entry"
+    local light = style == true or selected or entry
+    local face = primary and theme.accent or (light and paper or theme.raised)
+    local edge = primary and theme.accentPressed or (light and theme.paperEdge or theme.darkEdge)
+    local node = box(parent,w,h,x-w/2,y-h/2,edge)
+    local fill = box(node,w-2,h-2,1,1,face)
+    local caption = label(node,title,entry and 18 or w/2,h/2,20,textColor or (light and ink or paper))
+    if entry then
+        caption:setAnchorPoint(cc.p(0,0.5))
+        for _,offset in ipairs({-3,3}) do
+            local stroke=box(node,8,2,w-23,h/2+offset,theme.muted)
+            stroke:setAnchorPoint(cc.p(0.5,0.5))
+            stroke:setRotation(offset<0 and -45 or 45)
+        end
+    elseif selected then
+        box(node,24,3,(w-24)/2,2,theme.accent)
+    end
     node:setTouchEnabled(true)
+    node:addTouchEventListener(function(sender,event)
+        local touch=ccui.TouchEventType
+        local down=event==touch.began or (event==touch.moved and sender:isHighlighted())
+        local pressed=primary and theme.accentPressed or (light and theme.paperAlt or theme.ink)
+        fill:setBackGroundColor(down and pressed or face)
+    end)
     node:addClickEventListener(action)
     return node
 end
@@ -83,7 +108,64 @@ local function faces(cards,level)
     return table.concat(list," ")
 end
 
-local ui={box=box,label=label,button=button,faces=faces,gold=gold,felt=felt,rail=rail}
+-- 每行和整张卡都位于列表的滚动范围内，首尾也保留内边距。
+local function menuRow(template)
+    local row = template:clone()
+    row:setContentSize(cc.size(850,119.25))
+    row:setTouchEnabled(false)
+    for i=1,4 do
+        local slot = row:getChildByName("btnGame"..i)
+        slot:removeAllChildren()
+        slot:ignoreContentAdaptWithSize(false)
+        slot:setAnchorPoint(cc.p(0,0))
+        slot:setPosition(10+(i-1)*211,10)
+        slot:setContentSize(cc.size(197,99))
+        slot:setVisible(false)
+    end
+    return row
+end
+
+local function menuTile(slot,title,subtitle,activate)
+    local skin=require("hall.PopupSkin")
+    skin.button(slot,"page","page-down","disabled")
+    local size=slot:getContentSize()
+    local function textLine(text,y,points,color)
+        local node=label(slot,text,16,y,points,color)
+        node:setAnchorPoint(cc.p(0,0.5))
+        local measured=node:getContentSize().width
+        if measured>size.width-32 then node:setScale((size.width-32)/measured) end
+    end
+    textLine(title,65,25,ink)
+    textLine(subtitle,29,17,theme.muted)
+    slot:setVisible(true)
+    slot:setTouchEnabled(true)
+    slot:setPropagateTouchEvents(true)
+    -- 引擎处理按下和松开贴图。拖动一旦越过阈值，回到原卡也不会误开房间。
+    local dragging=false
+    slot:addTouchEventListener(function(sender,event)
+        if event==ccui.TouchEventType.began then
+            dragging=false
+        elseif event==ccui.TouchEventType.moved then
+            local start,now=sender:getTouchBeganPosition(),sender:getTouchMovePosition()
+            local dx,dy=now.x-start.x,now.y-start.y
+            dragging=dragging or dx*dx+dy*dy>12*12
+            if dragging then sender:setHighlighted(false) end
+        elseif event==ccui.TouchEventType.canceled then
+            dragging=true
+        end
+    end)
+    slot:addClickEventListener(function() if not dragging then activate() end end)
+end
+
+local function stageHeader(stage,title)
+    box(stage,960,61,0,479,theme.ink)
+    box(stage,936,1,12,479,theme.line)
+    box(stage,4,26,21,496,theme.brass)
+    label(stage,title,36,509,27,theme.paper):setAnchorPoint(cc.p(0,0.5))
+end
+
+local ui={box=box,label=label,button=button,faces=faces,gold=gold,felt=felt,rail=rail,
+    theme=theme,menuRow=menuRow,menuTile=menuTile,stageHeader=stageHeader}
 
 function M.openAwards(parent)
     require("hall.HallServices").awards(parent,ui)
@@ -91,37 +173,35 @@ end
 
 -- 复用大厅游戏栏的卡槽和字号，好友入口与原有联盟入口分别保留。
 function M.addEntries(list,template)
-    local row = template:clone()
-    for _,child in ipairs(row:getChildren()) do child:setVisible(false) end
+    list:setItemsMargin(0)
+    local row = menuRow(template)
     for i,level in ipairs({324,325,308}) do
         local slot = row:getChildByName("btnGame"..i)
-        slot:removeAllChildren()
-        local size=slot:getContentSize()
-        label(slot,names[level],size.width/2,size.height*0.58,25,gold)
-        label(slot,"好友桌",size.width/2,size.height*0.30,18)
-        slot:setVisible(true)
-        slot:onClick(function() M.open(g_hallMainLayer,level) end)
+        menuTile(slot,names[level],"好友桌",function() M.open(g_hallMainLayer,level) end)
     end
     local wallet=row:getChildByName("btnGame4")
-    wallet:removeAllChildren()
-    local size=wallet:getContentSize()
-    label(wallet,"兑换筹码",size.width/2,size.height/2,25,gold)
-    wallet:setVisible(true)
-    wallet:onClick(function() require("hall.ChipPurchase").open(g_hallMainLayer,ui) end)
+    menuTile(wallet,"兑换筹码","游戏钱包",function() require("hall.ChipPurchase").open(g_hallMainLayer,ui) end)
     list:pushBackCustomItem(row)
     require("hall.HundredTable").addEntries(list,template,ui)
     for _,levels in ipairs(independent) do
-        local extra=template:clone()
-        for _,child in ipairs(extra:getChildren()) do child:setVisible(false) end
+        local extra=menuRow(template)
         for i,level in ipairs(levels) do
             local slot=extra:getChildByName("btnGame"..i)
-            slot:removeAllChildren(); slot:setVisible(true)
-            local size=slot:getContentSize()
-            label(slot,names[level],size.width/2,size.height*0.58,25,gold)
-            label(slot,"独立规则 · 好友桌",size.width/2,size.height*0.30,16)
-            slot:onClick(function() M.open(g_hallMainLayer,level) end)
+            menuTile(slot,names[level],"独立规则 · 好友桌",function() M.open(g_hallMainLayer,level) end)
         end
         list:pushBackCustomItem(extra)
+    end
+end
+
+-- 纯 Java 的联盟入口与旧动画卡使用相同玩法编号和进房回调。
+function M.addClubEntries(list,template,levels,enter)
+    local catalog=require("hall.familyCircle.GetGameName")
+    local row
+    for i,level in ipairs(levels) do
+        local col=(i-1)%4+1
+        if col==1 then row=menuRow(template);list:pushBackCustomItem(row) end
+        local slot=row:getChildByName("btnGame"..col)
+        menuTile(slot,catalog:getName(level),"联盟牌桌",function() enter(level) end)
     end
 end
 
@@ -135,7 +215,8 @@ function M.open(parent,level)
     local scale=math.min(visible.width/960,visible.height/540)
     local stage=box(root,960,540,(visible.width-960*scale)/2,(visible.height-540*scale)/2,felt)
     stage:setScale(scale)
-    label(stage,names[level].." · 好友桌",160,509,30,gold)
+    stageHeader(stage,names[level].." · 好友桌")
+    box(stage,936,1,12,45,copper)
     button(stage,"返回大厅",120,42,875,508,function() root:removeFromParent() end)
     local body=box(stage,936,425,12,45,felt)
     local message=label(stage,"",480,24,18,gold)
@@ -287,44 +368,92 @@ function M.open(parent,level)
         end)
     end
     button(stage,"我的战绩",128,42,719,508,function() openHistory() end)
+    local roomNumber=""
     home=function()
         body:removeAllChildren()
-        if setup[level] then
-            local info=label(body,setup[level],468,376,18)
-            info:setTextAreaSize(cc.size(878,73))
+        -- 先按实际字形测量规则：短规则收起，长规则可以在卡内上下滑动。
+        local rules=box(body,904,1,16,0,theme.paperAlt)
+        local info=label(rules,setup[level] or terms or "正在读取本桌的独立规则…",0,0,17,ink)
+        info:setAnchorPoint(cc.p(0,1))
+        info:setTextAreaSize(cc.size(740,0))
+        local textHeight=math.ceil(info:getContentSize().height)
+        local ruleHeight=math.max(74,math.min(148,textHeight+32))
+        local ruleY=416-ruleHeight
+        rules:setContentSize(cc.size(904,ruleHeight))
+        rules:setPositionY(ruleY)
+        label(rules,"本桌规则",20,ruleHeight/2,21,ink):setAnchorPoint(cc.p(0,0.5))
+        box(rules,1,ruleHeight-32,124,16,theme.paperEdge)
+        if textHeight>ruleHeight-32 then
+            local scroll=ccui.ScrollView:create()
+            scroll:setDirection(ccui.ScrollViewDir.vertical)
+            scroll:setContentSize(cc.size(746,ruleHeight-32))
+            scroll:setInnerContainerSize(cc.size(746,textHeight))
+            scroll:setPosition(144,16)
+            scroll:setTouchEnabled(true)
+            rules:addChild(scroll)
+            info:retain()
+            info:removeFromParent()
+            scroll:addChild(info)
+            info:release()
+            info:setPosition(0,textHeight)
+            scroll:jumpToTop()
         else
-            local rules=label(body,terms or "正在读取本桌的独立规则…",468,351,17)
-            rules:setTextAreaSize(cc.size(892,125))
+            info:setPosition(144,(ruleHeight+textHeight)/2)
         end
+
+        local code=cached:getIntegerForKey(cacheKey,0)
+        local cardY=code~=0 and 52 or 12
+        local cardHeight=ruleY-16-cardY
+        local function actionCard(x,title)
+            local card=box(body,444,cardHeight,x,cardY,theme.ink)
+            label(card,title,22,cardHeight-30,22,gold):setAnchorPoint(cc.p(0,0.5))
+            box(card,400,1,22,cardHeight-54,theme.darkEdge)
+            return card
+        end
+        local create=actionCard(16,"开桌局数")
+        local join=actionCard(476,"加入房号")
+        local rowY=level==308 and (cardHeight+68)/2 or cardHeight/2+8
         for i,count in ipairs({1,10,20}) do
-            button(body,tostring(count).." 局",78,38,468+(i-2)*92,setup[level] and 311 or 268,function()
+            button(create,tostring(count).." 局",126,44,85+(i-1)*137,rowY,function()
                 rounds=count; creationKey=nil; home()
-            end,count==rounds)
+            end,count==rounds and "selected")
         end
         if level==308 then
-            button(body,red and "红中癞子" or "无红中",114,38,408,252,function()
+            button(create,red and "红中癞子" or "无红中",194,44,119,rowY-52,function()
                 red=not red; creationKey=nil; home()
             end,true)
-            button(body,birdName(birdCounts[birdIndex]),114,38,535,252,function()
+            button(create,birdName(birdCounts[birdIndex]),194,44,325,rowY-52,function()
                 birdIndex=birdIndex%#birdCounts+1; creationKey=nil; home()
             end,true)
         end
-        local fieldBg=box(body,272,54,332,level==308 and 166 or 208,paper)
-        local field=ccui.EditBox:create(cc.size(255,50),ccui.Scale9Sprite:create())
+        local fieldBg=box(join,400,50,22,rowY-25,theme.paperEdge)
+        box(fieldBg,398,48,1,1,theme.field)
+        local field=ccui.EditBox:create(cc.size(372,48),ccui.Scale9Sprite:create())
         field:setInputMode(cc.EDITBOX_INPUT_MODE_NUMERIC)
         field:setPlaceHolder("输入八位房号")
         field:setMaxLength(8)
-        field:setFontSize(23)
+        field:setFontName(font)
+        field:setFontSize(22)
         field:setFontColor(ink)
-        field:setPosition(136,27)
+        field:setPlaceholderFontName(font)
+        field:setPlaceholderFontSize(18)
+        field:setPlaceholderFontColor(theme.muted)
+        field:setText(roomNumber)
+        field:setPosition(200,25)
+        local focus=box(fieldBg,398,3,1,1,theme.accent)
+        focus:setVisible(false)
+        field:registerScriptEditBoxHandler(function(event)
+            focus:setVisible(event=="began" or event=="changed")
+            roomNumber=field:getText()
+        end)
         fieldBg:addChild(field)
-        button(body,"凭房号加入",158,50,565,level==308 and 122 or 151,function()
-            local code=field:getText()
-            if #code~=8 or not code:match("^%d+$") then message:setString("请输入八位房号"); return end
+        button(join,"凭房号加入",400,48,222,44,function()
+            local number=field:getText()
+            if #number~=8 or not number:match("^%d+$") then message:setString("请输入八位房号"); return end
             if not setup[level] and not terms then send("current",{level=level}); return end
-            send("join",{level=level,code=code})
+            send("join",{level=level,code=number})
         end,true)
-        button(body,"创建牌桌",158,50,370,level==308 and 122 or 151,function()
+        button(create,"创建牌桌",400,48,222,44,function()
             if not setup[level] and not terms then send("current",{level=level}); return end
             if not creationKey then
                 local key="friendCreateSequence"
@@ -333,9 +462,8 @@ function M.open(parent,level)
                 creationKey=crypto.md5(table.concat({tostring(token),tostring(os.time()),tostring(n)},":"),false)
             end
             send("create",{level=level,requestId=creationKey,rounds=rounds,red=tostring(red),birds=birdCounts[birdIndex]},function(s) creationKey=nil; show(s) end)
-        end,true)
-        local code=cached:getIntegerForKey(cacheKey,0)
-        if code~=0 then button(body,"查看上桌",180,38,468,60,function() send("state",{code=code}) end) end
+        end,"primary")
+        if code~=0 then button(body,"查看上桌",180,42,468,24,function() send("state",{code=code}) end) end
     end
     render=function()
         body:removeAllChildren()
@@ -455,11 +583,16 @@ function M.open(parent,level)
             local x=468+((n-1)%cols-(cols-1)/2)*width
             local y=rows==1 and 130 or 156-46*math.floor((n-1)/cols)
             local height=rows==1 and 56 or 40
-            local card
-            card=button(body,cardName(item.code,level),width-2,height,x,y,function()
+            local face = cardName(item.code,level)
+            local redSuit = face:find("^♦") or face:find("^♥") or face:find("^红") or face == "大王"
+            local card, mark
+            card=button(body,face,width-2,height,x,y,function()
                 selected[item.i]=not selected[item.i]
+                mark:setVisible(selected[item.i])
                 card:setPositionY(y-height/2+(selected[item.i] and 8 or 0))
-            end,true)
+            end,true,redSuit and cinnabar or ink)
+            mark=box(card,width-4,4,1,height-5,copper)
+            mark:setVisible(false)
         end
         for i,name in ipairs(s.actions or {}) do
             local step=math.min(124,math.floor(910/#s.actions))

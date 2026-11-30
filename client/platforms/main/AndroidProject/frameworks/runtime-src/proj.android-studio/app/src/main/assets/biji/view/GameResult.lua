@@ -13,6 +13,7 @@ end)
 
 function GameResult:ctor()
 	self:setScale(SCREEN_WIDTH/1280,SCREEN_HEIGHT/720)
+	require("hall.GameTableSkin").tabletop(self:getChildByName("ditu_2"))
 	-- self:setScale(SCREEN_WIDTH/DESIGN_SCREEN_WIDTH)
 	self:addListenBtn()
 	self:initGetValidNode()

@@ -13,6 +13,11 @@ function Node:loadTextures(...)
     end
     return self
 end
+function Node:loadTexture(path)
+    assert(textures[path],"发行包缺少面板图片 "..path)
+    self.texture=path
+end
+function Node:disableEffect() end
 function Node:removeAllChildren() self.children={} end
 function Node:getName() return self.name end
 function Node:setName(name) self.name=name; return self end
@@ -20,7 +25,7 @@ function Node:getChildByName(name)
     for _,child in ipairs(self.children) do if child.name==name then return child end end
 end
 function Node:addChild(child) child.parent=self; self.children[#self.children+1]=child; return self end
-function Node:getParent() return self.parent end
+function Node:getParent() return rawget(self,"parent") end
 function Node:setVisible(v) self.visible=v; return self end
 function Node:addClickEventListener(fn) self.tap=fn end
 function Node:registerScriptHandler(fn) self.lifecycle=fn end
@@ -41,7 +46,7 @@ local nodeMethods = {__index=function(_,key)
     error("未识别的控件方法 "..key,2)
 end}
 local function node(tree)
-    local obj=setmetatable({name=tree[1],children={}},nodeMethods)
+    local obj=setmetatable({name=tree[1],kind=tree.kind,children={}},nodeMethods)
     for i=2,#tree do obj:addChild(node(tree[i])) end
     return obj
 end
@@ -50,7 +55,7 @@ ccui={Button={create=function(_,png,pressed)
     return node({"button"})
 end},Text={create=function() return node({"label"}) end}}
 local function pair(x,y) return {x=x,y=y,width=x,height=y} end
-cc={p=pair,size=pair,CSLoader={createNode=function(_,path)
+cc={p=pair,size=pair,rect=noop,c3b=function(r,g,b) return {r=r,g=g,b=b} end,c4b=noop,CSLoader={createNode=function(_,path)
     return node(assert(fixtures[path], "发行包缺少 "..tostring(path)))
 end,createTimeline=function() return node({"timeline"}) end}}
 local function loadPage(name)
@@ -63,7 +68,10 @@ package.loaded[GameScene_filePath]={queryRoomCardCount=noop}
 package.loaded[Share_filePath]={showShareLayerForBinding=function(_,_,_,_,_,wx,pyq) return wx,pyq end}
 package.loaded[NumberUtil_filePath]={toWan=function(_,n) return tostring(n) end}
 HttpAddr, PURE_JAVA_HALL, device, USER_INFO="test",true,{platform="windows"},{uid=42}
-tolua={isnull=function(p) return not p end}
+tolua={isnull=function(p) return not p end,type=function(n) return "ccui."..(rawget(n,"kind") or "Node") end}
+for _,name in ipairs({"hall.ServiceSkin","hall.PopupSkin","hall.Theme"}) do
+    package.preload[name]=function() return loadPage(name) end
+end
 local pending = {}
 cct={createHttRq=function(request) pending[request.url]=request end}
 json={decode=function(value) return value end}

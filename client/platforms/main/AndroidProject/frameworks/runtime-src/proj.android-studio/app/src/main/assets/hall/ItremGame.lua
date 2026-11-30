@@ -48,7 +48,13 @@ function ItremGame:initGame()
     for i, v in ipairs( child or {} ) do
         v:setVisible(false)
     end
-    if PURE_JAVA_HALL then require("hall.FriendTable").addEntries(self.listView,self.item) end
+    if PURE_JAVA_HALL then
+        local directory=require("hall.FriendTable")
+        directory.addEntries(self.listView,self.item)
+        directory.addClubEntries(self.listView,self.item,self.showSortGameId,function(level) self:enterRoom(level) end)
+        self.listView:forceDoLayout()
+        return
+    end
     for k, v in ipairs(  self.showSortGameId or {} ) do
         if ((k-1) % 4) == 0 then
             tempValue = 1
@@ -92,6 +98,11 @@ end
 function ItremGame:enterRoom(level)
     if g_hallMainLayer then
         local HallMainLayer = g_hallMainLayer
+        if PURE_JAVA_HALL then
+            -- 游戏列表与首页快捷入口始终使用当前分页选中的联盟。
+            HallMainLayer:openClubGame(level)
+            return
+        end
         local data = HallMainLayer:getCurData()
         if data then
             dump(data.roleType,"data.roleType--")

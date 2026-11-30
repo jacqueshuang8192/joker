@@ -137,8 +137,7 @@ function BusinessCard:onClickShare(event)
     paras["url"] = appDownLoadAddress
     local ShareLayer = require("hall.share.ShareLayer").new(paras)
     if ShareLayer then
-        ShareLayer:onClickBtnToFriend()
-        ShareLayer:removeSelf()
+        ShareLayer:addTo(SCENENOW.scene,9999999)
     end
 end
 

@@ -197,7 +197,6 @@ end
 function SettingLayer:initInfo(showBtn)
     self.btnQuitGame:setVisible(false)
     self.btnExchange:setVisible(showBtn)
-    self.btnExchange:onClick(handler(self, self.onClickBtnExchange), true)
 
     self.musicImg:addTouchEventListener(handler(self, self.onClickBtnVoice))
     self.effectImg:addTouchEventListener(handler(self, self.onClickBtnVoice))
@@ -231,6 +230,14 @@ function SettingLayer:setUserInfo()
     -- require("hall.GameCommon"):getUserHead(USER_INFO["icon_url"], USER_INFO["uid"], USER_INFO["sex"], self.headImg, 69, false, USER_INFO["nick"])
 end
 
+local function soundButton(button, enabled)
+    local base = "hall/res/qiangyun/popup/" .. (enabled and "sound" or "mute")
+    local size = button:getContentSize()
+    button:loadTextures(base .. ".png", base .. "-down.png", base .. ".png")
+    button:setContentSize(size)
+    button:setColor(cc.c3b(255,255,255))
+end
+
 function SettingLayer:initSliders()
     local musicPrecent = cc.UserDefault:getInstance():getFloatForKey("MusicVolume")*100
     local effectPrecent = cc.UserDefault:getInstance():getFloatForKey("EffectsVolume")*100
@@ -241,18 +248,18 @@ function SettingLayer:initSliders()
 
     if musicPrecent == 0 then
         MUSIC_ON = false
-        self.musicImg:setColor(cc.c3b(127,127,127))
+        soundButton(self.musicImg, MUSIC_ON)
     else
         MUSIC_ON = true
-        self.musicImg:setColor(cc.c3b(255,255,255))
+        soundButton(self.musicImg, MUSIC_ON)
     end
 
     if effectPrecent == 0 then
         SOUND_ON = false
-        self.sliderEffect:setColor(cc.c3b(127,127,127))
+        soundButton(self.effectImg, SOUND_ON)
     else
         SOUND_ON = true
-        self.sliderEffect:setColor(cc.c3b(255,255,255))
+        soundButton(self.effectImg, SOUND_ON)
     end
 end
 
@@ -265,10 +272,10 @@ function SettingLayer:callbackSlider(sender, eventType)
             cc.UserDefault:getInstance():setFloatForKey("MusicVolume", amount / 100)
             if amount == 0 then
                 MUSIC_ON = false
-                self.musicImg:setColor(cc.c3b(127,127,127))
+                soundButton(self.musicImg, MUSIC_ON)
             else
                 MUSIC_ON = true
-                self.musicImg:setColor(cc.c3b(255,255,255))
+                soundButton(self.musicImg, MUSIC_ON)
             end
 
         elseif sender == self.sliderEffect then
@@ -276,10 +283,10 @@ function SettingLayer:callbackSlider(sender, eventType)
             cc.UserDefault:getInstance():setFloatForKey("EffectsVolume", amount / 100)
             if amount == 0 then
                 SOUND_ON = false
-                self.sliderEffect:setColor(cc.c3b(127,127,127))
+                soundButton(self.effectImg, SOUND_ON)
             else
                 SOUND_ON = true
-                self.sliderEffect:setColor(cc.c3b(255,255,255))
+                soundButton(self.effectImg, SOUND_ON)
             end
         end
     end
@@ -393,8 +400,7 @@ function SettingLayer:onClickBtnQuitGame(sender, event)
 end
 
 function SettingLayer:onClickBtnExchange(sender, event)
-    require("hall.GameCommon"):gExitGame()
-    dump("onClickBtnExchange")
+    require("hall.login.PlayerSession").logout()
 end
 
 function SettingLayer:onClickBtnVoice(sender, event)
@@ -408,13 +414,13 @@ function SettingLayer:onClickBtnVoice(sender, event)
                 MUSIC_ON = false
                 audioEngine:setMusicVolume(0)
                 cc.UserDefault:getInstance():setFloatForKey("MusicVolume", 0)
-                sender:setColor(cc.c3b(127,127,127))
+                soundButton(sender, MUSIC_ON)
             else
                 MUSIC_ON = true
                 local amount = 50
                 audioEngine:setMusicVolume(amount / 100)
                 cc.UserDefault:getInstance():setFloatForKey("MusicVolume", amount / 100)
-                sender:setColor(cc.c3b(255,255,255))
+                soundButton(sender, MUSIC_ON)
             end
 
             local musicPrecent = cc.UserDefault:getInstance():getFloatForKey("MusicVolume")*100
@@ -425,13 +431,13 @@ function SettingLayer:onClickBtnVoice(sender, event)
                 SOUND_ON = false
                 audioEngine:setEffectsVolume(0)
                 cc.UserDefault:getInstance():setFloatForKey("EffectsVolume", 0)
-                sender:setColor(cc.c3b(127,127,127))
+                soundButton(sender, SOUND_ON)
             else
                 SOUND_ON = true
                 local amount = 50
                 audioEngine:setEffectsVolume(amount / 100)
                 cc.UserDefault:getInstance():setFloatForKey("EffectsVolume", amount / 100)
-                sender:setColor(cc.c3b(255,255,255))
+                soundButton(sender, SOUND_ON)
             end
             local effectPrecent = cc.UserDefault:getInstance():getFloatForKey("EffectsVolume")*100
             self.sliderEffect:setPercent(effectPrecent)

@@ -20,6 +20,7 @@ local CELL_POS_Y_INTERVAL = 124
 
 function SingleResultLayer:ctor(data)
     SingleResultLayer.super.ctor(self, "qs510k/res/SingleResultLayer.csb")
+    require("hall.GameTableSkin").roundResult(self.content)
     self._data = data
     --dump(data, "SingleResultLayer == ")
     dump(data, " ================ 【 小结算数据 】 =================== ")

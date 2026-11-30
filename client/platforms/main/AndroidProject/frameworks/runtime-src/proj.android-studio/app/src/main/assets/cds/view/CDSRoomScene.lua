@@ -21,6 +21,7 @@ function CDSRoomScene:ctor()
     self:initUI()
 
     CDSPanel:setScale(SCREEN_WIDTH/DESIGN_SCREEN_WIDTH,SCREEN_HEIGHT/DESIGN_SCREEN_HEIGHT)
+    require("hall.GameTableSkin").tabletop(CDSPanel:getChildByName("background"))
 
     GamePlaneOperator = require(TpackageName .. ".operator.GamePlaneOperator")
     GamePlaneOperator:init()
