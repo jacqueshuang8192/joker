@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.mapper.PlayerIdentityMapper">
+    <insert id="issueCode">
+        INSERT INTO joker_phone_challenge(uid, code_hash, issued_at)
+        VALUES(#{uid}, #{digest}, NOW())
+        ON DUPLICATE KEY UPDATE code_hash=VALUES(code_hash), issued_at=VALUES(issued_at), failures=0
+    </insert>
+
+    <insert id="reserveWechat">
+        INSERT INTO joker_wechat_account(app_id, open_id) VALUES(#{app}, #{openId})
+        ON DUPLICATE KEY UPDATE open_id=VALUES(open_id)
+    </insert>
+
+    <!-- 遗留玩家表的默认排序规则可能忽略大小写，OpenID 必须逐字节相同才可以认领。 -->
+    <select id="legacyWechatPlayers" resultType="long">
+        SELECT userid FROM t_user WHERE BINARY wechat=#{openId} AND deprecated=0
+    </select>
+</mapper>

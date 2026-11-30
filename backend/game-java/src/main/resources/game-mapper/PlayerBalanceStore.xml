@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.game.PlayerBalanceStore">
+    <!-- 同一服务和玩家只需一条缓存同步任务，账本与任务一起提交。 -->
+    <insert id="markPending">
+        INSERT INTO joker_player_cache_sync(game_id,uid) VALUES (#{game},#{uid})
+        ON DUPLICATE KEY UPDATE uid=VALUES(uid)
+    </insert>
+</mapper>

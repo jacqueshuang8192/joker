@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.game.HundredLedger">
+    <!-- 筹码占用表与牛牛外围共用，只有能关联到百人桌牌局的占用才算数。 -->
+    <select id="findHold" resultType="int">
+        SELECT 1 FROM joker_douniu_side_hold h
+        JOIN joker_hundred_round r ON r.id=h.round_id WHERE h.uid=#{uid}
+    </select>
+    <select id="findOrder" resultType="map">
+        SELECT r.tid,o.area,o.chips FROM joker_hundred_order o JOIN joker_hundred_round r ON o.round_id=r.id
+        WHERE o.round_id=#{round} AND o.uid=#{uid} AND o.request_id=#{request}
+    </select>
+    <update id="advanceBanker">
+        UPDATE joker_hundred_banker SET served=served+1 WHERE tid=#{tid} AND uid=#{uid}
+    </update>
+</mapper>

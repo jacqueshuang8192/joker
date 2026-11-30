@@ -1,5 +1,7 @@
 package com.j.joker.operations;
 
+import com.j.joker.datasource.FlexStore;
+
 import static org.springframework.http.HttpStatus.*;
 import com.j.joker.cache.CacheManager;
 import jakarta.servlet.http.HttpServletRequest;
@@ -9,9 +11,13 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.*;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.jdbc.core.JdbcTemplate;
+import com.mybatisflex.core.query.QueryWrapper;
+import com.mybatisflex.core.row.Row;
+import static com.j.joker.datasource.FlexStore.field;
+import static com.j.joker.datasource.FlexStore.select;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -19,14 +25,14 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/ops")
 public class OperationsRecords {
     private final OperationsController access;
-    private final JdbcTemplate db;
+    private final FlexStore db;
     private final TransactionTemplate tx;
     private final RegistrationAssets assets;
 
-    OperationsRecords(OperationsController access, Channels channels, RegistrationAssets assets, @Qualifier("transactionManager") PlatformTransactionManager manager) {
+    OperationsRecords(OperationsController access, FlexStore db, RegistrationAssets assets, @Qualifier("transactionManager") PlatformTransactionManager manager) {
         this.assets = assets;
         this.access = access;
-        this.db = channels.db;
+        this.db = db;
         this.tx = new TransactionTemplate(manager);
     }
 
@@ -39,6 +45,7 @@ public class OperationsRecords {
         Catalog(String table, String id, String columns) { this(table,id,List.of(columns.split(","))); }
     }
     private static final Map<String,Catalog> CATALOG = Map.of(
+        "articles",new Catalog("joker_ops_article","id","title,content,published"),
         "news",new Catalog("t_announcement","id","name,type,content,start_date,end_date,status"),
         "versions",new Catalog("t_version","id","type,version,change_content,update_url,mani_url,is_manual,status"),
         "products",new Catalog("ims_tpgoods","goodsid","goodsname,cardnum,goodsprice,category_type,goodsstatus,photo"),
@@ -56,11 +63,16 @@ public class OperationsRecords {
     @GetMapping("/content/{kind}")
     public List<Map<String,Object>> list(HttpServletRequest req,@PathVariable String kind,
                                          @RequestParam(defaultValue="0") long before) {
-        access.operator(req);
+        access.permit(req,"content");
         Catalog c = catalog(kind);
-        String scope = switch(kind) { case "versions" -> "type=2 AND "; case "exchanges" -> "category_type=1 AND "; default -> ""; };
-        return db.queryForList("SELECT "+c.id+" AS record_id,"+String.join(",",c.fields)+" FROM "+c.table+
-                 " WHERE "+scope+"(?=0 OR "+c.id+"<?) ORDER BY "+c.id+" DESC LIMIT 100",before,before);
+        var columns=new ArrayList<com.mybatisflex.core.query.QueryColumn>();
+        columns.add(field(c.id).as("record_id"));
+        c.fields.forEach(name->columns.add(field(name)));
+        var query=QueryWrapper.create().select(columns).from(c.table).orderBy(field(c.id).desc()).limit(100);
+        if(kind.equals("versions")) query.and(field("type").eq(2));
+        if(kind.equals("exchanges")) query.and(field("category_type").eq(1));
+        if(before!=0) query.and(field(c.id).lt(before));
+        return db.list(query);
     }
 
     public record Edit(Long id, Map<String,String> values) {}
@@ -74,7 +86,7 @@ public class OperationsRecords {
                     case "goodsprice" -> require(value.matches("[0-9]{1,8}(\\.[0-9]{1,2})?") && new BigDecimal(value).signum()>0);
                     case "cardnum","price","game_id","task_id" -> require(Integer.parseInt(value)>0);
                     case "task_term","squence","parent_id" -> require(Integer.parseInt(value)>=0);
-                    case "enabled","goodsstatus","is_manual" -> require(Set.of("0","1").contains(value));
+                    case "published","enabled","goodsstatus","is_manual" -> require(Set.of("0","1").contains(value));
                     case "status" -> require(Set.of("0","1","2").contains(value));
                     case "update_url","mani_url","photo" -> require(value.isEmpty() || java.net.URI.create(value).getScheme().equalsIgnoreCase("https"));
                     case "type","title","name","goodsname","task_name","category_type","content" -> require(!value.isBlank());
@@ -101,25 +113,25 @@ public class OperationsRecords {
 
     @PostMapping(value="/content/{kind}",headers="X-Joker-Ops=1",consumes="application/json")
     public void save(HttpServletRequest req,@PathVariable String kind,@RequestBody Edit edit) {
-        String who=access.operator(req);
+        String who=access.permit(req,"content");
         Catalog c=catalog(kind);
         var v=edit.values();
         require(v!=null && v.keySet().equals(Set.copyOf(c.fields)));
         validate(kind,v);
         Set<String> invalidate=new HashSet<>();
         tx.executeWithoutResult(s -> {
-            List<Object> args=new ArrayList<>(c.fields.stream().map(v::get).toList());
+            Row record=new Row();
+            c.fields.forEach(name -> record.set(name,v.get(name)));
             if (edit.id()==null) {
-                db.update("INSERT INTO "+c.table+"("+String.join(",",c.fields)+") VALUES("+String.join(",",Collections.nCopies(args.size(),"?"))+")",args.toArray());
+                db.insert(c.table,record);
             } else {
-                var prev=db.queryForList("SELECT "+String.join(",",c.fields)+" FROM "+c.table+" WHERE "+c.id+"=? FOR UPDATE",edit.id());
+                var prev=db.list(select(c.table,c.fields.toArray(String[]::new)).where(field(c.id).eq(edit.id())).forUpdate());
                 if (prev.isEmpty()) throw new ResponseStatusException(NOT_FOUND);
                 if(kind.equals("versions")) require("2".equals(String.valueOf(prev.getFirst().get("type"))));
                 if(kind.equals("exchanges")) require("1".equals(String.valueOf(prev.getFirst().get("category_type"))));
                 if(kind.equals("news")) invalidate.add("ANNOUNCEMENT_"+prev.getFirst().get("type"));
                 if(kind.equals("products")) invalidate.add("ITEM_GOODS"+prev.getFirst().get("category_type"));
-                args.add(edit.id());
-                db.update("UPDATE "+c.table+" SET "+String.join("=?,",c.fields)+"=? WHERE "+c.id+"=?",args.toArray());
+                db.update(c.table,record,field(c.id).eq(edit.id()));
             }
             access.audit(who,edit.id()==null?"新增内容":"编辑内容",kind,Objects.toString(edit.id(),"新增")+" "+v.getOrDefault("name",v.getOrDefault("title","")));
         });
@@ -136,9 +148,38 @@ public class OperationsRecords {
         }
     }
 
+    public record DeleteContent(long id) {}
+
+    @Transactional
+    @PostMapping(value="/content/{kind}/delete",headers="X-Joker-Ops=1",consumes="application/json")
+    public void deleteContent(HttpServletRequest req,@PathVariable String kind,@RequestBody DeleteContent input){
+        String who=access.permit(req,"content");
+        if(!Set.of("articles","news","products").contains(kind)) throw new ResponseStatusException(BAD_REQUEST);
+        var c=catalog(kind);
+        var previous=db.list(select(c.table,c.fields.toArray(String[]::new)).where(field(c.id).eq(input.id)).forUpdate());
+        if(previous.isEmpty())throw new ResponseStatusException(NOT_FOUND);
+        if(kind.equals("products") && !db.list(select("ims_tporders","orderid").where(field("goodsid").eq(input.id)).limit(1)).isEmpty())
+            throw new ResponseStatusException(CONFLICT,"已有订单引用此商品，请编辑为下架以保留订单关联");
+        db.delete(c.table,field(c.id).eq(input.id));
+        access.audit(who,"删除内容",kind,String.valueOf(input.id));
+        if(!kind.equals("articles")) {
+            var keys=kind.equals("news") ? List.of("ANNOUNCEMENT_"+previous.getFirst().get("type")) : List.of("ITEM_GOODS"+previous.getFirst().get("category_type"),"ITEM_GOODSnull","ITEM_GOODS");
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(new org.springframework.transaction.support.TransactionSynchronization(){
+                @Override public void afterCommit(){var cache=CacheManager.getCache();try{keys.forEach(cache::del);}finally{CacheManager.releaseCache(cache);}}
+            });
+        }
+    }
+
+    @GetMapping("/article/{id}")
+    public Map<String,Object> published(@PathVariable long id) {
+        var rows=db.list(select("joker_ops_article","title","content","updated_at").where(field("id").eq(id)).and(field("published").eq(true)));
+        if(rows.isEmpty())throw new ResponseStatusException(NOT_FOUND);
+        return rows.getFirst();
+    }
+
     @GetMapping("/registration-assets")
     public RegistrationAssets.Values registrationAssets(HttpServletRequest req) {
-        access.operator(req);
+        access.permit(req,"settings");
         return assets.current();
     }
 
@@ -151,7 +192,7 @@ public class OperationsRecords {
     @PostMapping(value="/registration-assets", headers="X-Joker-Ops=1", consumes="application/json")
     public RegistrationAssets.Values changeAssets(HttpServletRequest req, @RequestBody JsonNode input) {
         // 只有管理员能调整新账号初值，写配置和审计共用事务，已有玩家的资产不会被更新。
-        String who = access.operator(req);
+        String who = access.permit(req,"settings");
         require(input.isObject() && input.size() == 6);
         var values = new RegistrationAssets.Values(initialValue(input,"roomCards"), initialValue(input,"coins"),
                 initialValue(input,"accountPoints"), initialValue(input,"claimableIncome"),
@@ -165,18 +206,18 @@ public class OperationsRecords {
 
     @GetMapping("/room-owner-rebate")
     public Map<String,Integer> ownerRebate(HttpServletRequest request) {
-        access.operator(request);
-        return Map.of("ratePercent",db.queryForObject(
-                "SELECT rate_percent FROM joker_room_owner_rebate_policy WHERE id=1",Integer.class));
+        access.permit(request,"settings");
+        var rows=db.list(select("joker_room_owner_rebate_policy","rate_percent").where(field("id").eq(1)));
+        return Map.of("ratePercent",((Number)rows.getFirst().get("rate_percent")).intValue());
     }
 
     @PostMapping(value="/room-owner-rebate",headers="X-Joker-Ops=1",consumes="application/json")
     public void setOwnerRebate(HttpServletRequest request,@RequestBody JsonNode body) {
-        String who=access.operator(request);
+        String who=access.permit(request,"settings");
         var rate=body.path("ratePercent");
         require(rate.isIntegralNumber() && rate.canConvertToInt() && rate.intValue()>=0 && rate.intValue()<=100);
         tx.executeWithoutResult(s -> {
-            db.update("UPDATE joker_room_owner_rebate_policy SET rate_percent=? WHERE id=1",rate.intValue());
+            db.update("joker_room_owner_rebate_policy",Row.of("rate_percent",rate.intValue()),field("id").eq(1));
             access.audit(who,"设置房主返利","筹码兑换手续费",rate.intValue()+"%");
         });
     }
@@ -185,29 +226,30 @@ public class OperationsRecords {
     public record Resolution(String resolution) {}
     @PostMapping(value="/cases",headers="X-Joker-Ops=1",consumes="application/json")
     public void open(HttpServletRequest req,@RequestBody Ticket ticket) {
-        String who=access.operator(req,"support");
+        String who=access.permit(req,"tickets");
         require(ticket.uid()!=null && ticket.uid()>0 && ticket.category()!=null && Set.of("账号申诉","结算争议","充值问题").contains(ticket.category()));
         require(ticket.description()!=null && !ticket.description().isBlank() && ticket.description().length()<=500);
         String kind = ticket.roomKind() == null ? "friend" : ticket.roomKind();
         require(ticket.room() == null || OperationsRooms.validReference(kind, ticket.room()));
         tx.executeWithoutResult(s -> {
-            db.update("INSERT INTO joker_ops_case(uid,room_code,room_kind,category,description,opened_by) VALUES(?,?,?,?,?,?)",
-                    ticket.uid(),ticket.room(),ticket.room() == null ? "friend" : kind,ticket.category(),ticket.description(),who);
+            db.insert("joker_ops_case",Row.of("uid",ticket.uid()).set("room_code",ticket.room())
+                    .set("room_kind",ticket.room()==null?"friend":kind).set("category",ticket.category())
+                    .set("description",ticket.description()).set("opened_by",who));
             access.audit(who,"登记工单",ticket.uid().toString(),ticket.category());
         });
     }
     @GetMapping("/cases")
     public List<Map<String,Object>> cases(HttpServletRequest req,@RequestParam(defaultValue="open") String state) {
-        access.operator(req,"support");
+        access.permit(req,"tickets");
         require(Set.of("open","resolved").contains(state));
-        return db.queryForList("SELECT * FROM joker_ops_case WHERE state=? ORDER BY id DESC LIMIT 100",state);
+        return db.list(select("joker_ops_case","id","uid","room_code","room_kind","category","description","state","opened_by","created_at","resolved_at","resolved_by","resolution").where(field("state").eq(state)).orderBy(field("id").desc()).limit(100));
     }
     @PostMapping(value="/cases/{id}/resolve",headers="X-Joker-Ops=1",consumes="application/json")
     public void resolve(HttpServletRequest req,@PathVariable long id,@RequestBody Resolution value) {
-        String who=access.operator(req,"support");
+        String who=access.permit(req,"tickets");
         require(value.resolution()!=null && !value.resolution().isBlank() && value.resolution().length()<=500);
         tx.executeWithoutResult(s -> {
-            if(db.update("UPDATE joker_ops_case SET state='resolved',resolved_at=NOW(),resolved_by=?,resolution=? WHERE id=? AND state='open'",who,value.resolution(),id)!=1)
+            if(db.update("joker_ops_case",Row.of("state","resolved").set("resolved_at",LocalDateTime.now()).set("resolved_by",who).set("resolution",value.resolution()),field("id").eq(id).and(field("state").eq("open")))!=1)
                 throw new ResponseStatusException(CONFLICT,"工单已处理或不存在");
             access.audit(who,"处理工单",String.valueOf(id),value.resolution());
         });

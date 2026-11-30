@@ -1,20 +1,23 @@
 package com.j.joker.club;
 
 import static com.j.joker.club.ClubRoster.require;
+import static com.j.joker.datasource.FlexStore.field;
+import static com.j.joker.datasource.FlexStore.select;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-
-import org.springframework.jdbc.core.JdbcTemplate;
-
+import com.j.joker.datasource.FlexStore;
+import com.j.joker.mapper.ClubManagementMapper;
 import java.math.BigDecimal;
 import java.util.*;
 
 final class ClubDistributions {
     private static final ObjectMapper JSON = new ObjectMapper();
-    private final JdbcTemplate db;
+    private final FlexStore db;
+    private final ClubManagementMapper queries;
 
-    ClubDistributions(JdbcTemplate db) {
+    ClubDistributions(FlexStore db, ClubManagementMapper queries) {
+        this.queries = queries;
         this.db = db;
     }
 
@@ -64,22 +67,16 @@ final class ClubDistributions {
     Map<Integer, Option> options(ClubRoster roster, int target) {
         roster.partner(target);
         var limits = new LinkedHashMap<Integer, Amount>();
-        db.query(
-                "SELECT id,config FROM t_group_gameconfig WHERE group_id=? AND status=1 ORDER BY"
-                        + " id",
-                rs -> {
-                    limits.put(rs.getInt(1), limits(rs.getString(2)));
-                },
-                roster.club());
+        for (var row : db.rows(select("t_group_gameconfig", "id", "config")
+                .where(field("group_id").eq(roster.club())).and(field("status").eq(1)).orderBy(field("id").asc()))) {
+            limits.put(row.getInt("id"), limits(row.getString("config")));
+        }
         var shares = new HashMap<Integer, Map<Integer, Amount>>();
-        db.query(
-                "SELECT config_id,uid,fixed_share,extra_share FROM joker_club_distribution WHERE"
-                        + " club_id=?",
-                rs -> {
-                    shares.computeIfAbsent(rs.getInt(1), k -> new HashMap<>())
-                            .put(rs.getInt(2), new Amount(rs.getInt(3), rs.getInt(4)));
-                },
-                roster.club());
+        for (var row : db.rows(select("joker_club_distribution", "config_id", "uid", "fixed_share", "extra_share")
+                .where(field("club_id").eq(roster.club())))) {
+            shares.computeIfAbsent(row.getInt("config_id"), k -> new HashMap<>())
+                    .put(row.getInt("uid"), new Amount(row.getInt("fixed_share"), row.getInt("extra_share")));
+        }
         var result = new LinkedHashMap<Integer, Option>();
         for (var e : limits.entrySet()) {
             var configShares = shares.getOrDefault(e.getKey(), Map.of());
@@ -142,24 +139,12 @@ final class ClubDistributions {
                                 && extra >= 0
                                 && extra <= o.superFixedMaxProfit(),
                         "固定分成超过可分余额");
-                if (inherit == 1)
-                    db.update(
-                            "DELETE FROM joker_club_distribution WHERE club_id=? AND config_id=?"
-                                    + " AND uid=?",
-                            roster.club(),
-                            id,
-                            target);
-                else
-                    db.update(
-                            """
-INSERT INTO joker_club_distribution(club_id,config_id,uid,fixed_share,extra_share) VALUES(?,?,?,?,?)
-ON DUPLICATE KEY UPDATE fixed_share=VALUES(fixed_share),extra_share=VALUES(extra_share)
-""",
-                            roster.club(),
-                            id,
-                            target,
-                            base,
-                            extra);
+                if (inherit == 1) {
+                    db.delete("joker_club_distribution", field("club_id").eq(roster.club())
+                            .and(field("config_id").eq(id)).and(field("uid").eq(target)));
+                } else {
+                    queries.setShare(roster.club(), id, target, base, extra);
+                }
             }
         } catch (NumberFormatException invalid) {
             throw new com.j.joker.utils.InfServerException("1", "固定分成须为整数");

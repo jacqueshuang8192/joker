@@ -1,16 +1,20 @@
 package com.j.joker.tables.application;
 
+import static com.j.joker.datasource.FlexStore.field;
+import static com.j.joker.datasource.FlexStore.select;
+
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.j.joker.game.tables.domain.FriendRound;
+import com.j.joker.datasource.FlexStore;
 import com.j.joker.game.mahjong.domain.HongzhongOptions;
+import com.j.joker.game.tables.domain.FriendRound;
 import com.j.joker.game.tables.domain.FriendRules;
+import com.j.joker.mapper.FriendTableMapper;
+import com.mybatisflex.core.row.Row;
 import java.security.SecureRandom;
 import java.util.*;
-import javax.sql.DataSource;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -19,24 +23,20 @@ import org.springframework.transaction.support.TransactionTemplate;
 @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name="JOKER_PURE_JAVA",havingValue="true")
 public class FriendTables {
     private static final int WAITING_MINUTES = 30;
-    // V13 建房时由数据库以本地时间填写 changed_at；第一次座位变动起 save() 使用 UTC。
-    private static final String WAITING_DUE = """
-            (t.phase='WAITING' AND (
-                (t.revision=0 AND t.changed_at<=CURRENT_TIMESTAMP(3)-INTERVAL %1$d MINUTE)
-                OR (t.revision>0 AND t.changed_at<=UTC_TIMESTAMP(3)-INTERVAL %1$d MINUTE)))""".formatted(WAITING_MINUTES);
-    private static final String PHASE_DUE = WAITING_DUE + """
-             OR (t.phase='ACTIVE' AND t.changed_at<=UTC_TIMESTAMP(3)-INTERVAL 45 SECOND)
-             OR (t.phase='INTERMISSION' AND t.changed_at<=UTC_TIMESTAMP(3)-INTERVAL 15 MINUTE)""";
-    private final JdbcTemplate db;
+    private static final String ROOM = "joker_friend_table";
+    static final String SEAT = "joker_friend_seat";
+    private final FlexStore db;
+    private final FriendTableMapper queries;
     private final TransactionTemplate tx;
     private final FriendTableHistory history;
     private final ObjectMapper json;
     private final SecureRandom random = new SecureRandom();
 
-    public FriendTables(@Qualifier("flexDataSource") DataSource source,
+    public FriendTables(FlexStore db, FriendTableMapper queries,
                         @Qualifier("transactionManager") PlatformTransactionManager manager, ObjectMapper json, FriendTableHistory history) {
         this.history = history;
-        db = new JdbcTemplate(source);
+        this.db = db;
+        this.queries = queries;
         tx = new TransactionTemplate(manager);
         this.json = json;
     }
@@ -82,10 +82,10 @@ public class FriendTables {
         for (int retry=0; retry<4; retry++) {
             try {
                 return tx.execute(status -> {
-                    var prior = db.queryForList("SELECT code FROM joker_friend_table WHERE owner_uid=? AND create_key=?",
-                            Integer.class,uid,key);
+                    var prior = db.rows(select(ROOM, "code")
+                            .where(field("owner_uid").eq(uid)).and(field("create_key").eq(key)));
                     if (!prior.isEmpty()) {
-                        var table = load(prior.getFirst());
+                        var table = load(prior.getFirst().getInt("code"));
                         if (table.room.rules != rules || table.room.limit != limit || !table.room.journal.mahjong.equals(options)) throw new IllegalArgumentException("此请求编号已用于其他开桌配置");
                         return view(expireWaiting(table),uid);
                     }
@@ -96,8 +96,9 @@ public class FriendTables {
                             return view(table,uid);
                     }
                     int code = random.nextInt(10_000_000,100_000_000);
-                    db.update("INSERT INTO joker_friend_table(code,level,owner_uid,create_key,journal,round_limit) VALUES(?,?,?,?,?,?)",
-                            code,level,uid,key,encode(new Journal(List.of(),List.of(),-1,options)),limit);
+                    db.insert(ROOM, Row.of("code", code).set("level", level).set("owner_uid", uid)
+                            .set("create_key", key).set("journal", encode(new Journal(List.of(), List.of(), -1, options)))
+                            .set("round_limit", limit));
                     addSeat(code,uid,rules,0);
                     return view(load(code),uid);
                 });
@@ -108,8 +109,8 @@ public class FriendTables {
         throw new IllegalStateException();
     }
     private List<Integer> active(int uid, FriendRules rules) {
-        return db.queryForList("SELECT code FROM joker_friend_seat WHERE active_uid=? AND level=?",
-                Integer.class,uid,rules.level);
+        return db.rows(select(SEAT, "code").where(field("active_uid").eq(uid)).and(field("level").eq(rules.level)))
+                .stream().map(row -> row.getInt("code")).toList();
     }
     public Map<String,Object> current(int uid, int level) {
         var rules=FriendRules.forLevel(level);
@@ -126,29 +127,22 @@ public class FriendTables {
         });
     }
     private Table load(int code) {
-        var rooms = db.query("""
-                SELECT t.*, (%s) AS expired, t.vote_until<=UTC_TIMESTAMP(3) AS vote_expired
-                FROM joker_friend_table t WHERE t.code=? FOR UPDATE
-                """.formatted(PHASE_DUE),(rs,n) -> new Room(code,FriendRules.forLevel(rs.getInt("level")),rs.getInt("owner_uid"),
-                rs.getInt("revision"),rs.getString("phase"),decode(rs.getString("journal")),rs.getBoolean("expired"),
-                rs.getInt("round_no"),rs.getInt("round_limit"),rs.getInt("next_seat"),rs.getTimestamp("vote_until")!=null,
-                rs.getBoolean("vote_expired")),code);
-        if (rooms.isEmpty()) throw new IllegalArgumentException("找不到此房号");
-        var room = rooms.getFirst();
-        var seats = db.query("SELECT uid,points,ready_next,dissolve_yes FROM joker_friend_seat WHERE code=? ORDER BY position FOR UPDATE",
-                (rs,n) -> new Seat(rs.getInt(1),rs.getObject(2,Integer.class),rs.getBoolean(3),rs.getBoolean(4)),code);
+        var locked = queries.lockRoom(code, WAITING_MINUTES);
+        if (locked == null) throw new IllegalArgumentException("找不到此房号");
+        var room = new Room(code, FriendRules.forLevel(locked.level()), locked.owner(), locked.version(),
+                locked.phase(), decode(locked.journal()), locked.expired(), locked.round(), locked.roundLimit(),
+                locked.next(), locked.voting(), locked.voteExpired());
+        var seats = queries.lockSeats(code).stream()
+                .map(s -> new Seat(s.uid(), s.points(), s.ready(), s.voted())).toList();
         return new Table(room,seats,room.journal.restore(room.rules));
     }
     private void addSeat(int code, int uid, FriendRules rules, int position) {
-        db.update("INSERT INTO joker_friend_seat(code,uid,level,position,active_uid) VALUES(?,?,?,?,?)",
-                code,uid,rules.level,position,uid);
+        db.insert(SEAT, Row.of("code", code).set("uid", uid).set("level", rules.level)
+                .set("position", position).set("active_uid", uid));
     }
     public Map<String,Object> join(int uid, int level, int code) {
         // 允许玩家直接加入新房。先释放其过期旧座位，避免同时持有两张房间的锁。
-        var expired = db.queryForList("""
-                SELECT t.code FROM joker_friend_seat s JOIN joker_friend_table t ON t.code=s.code
-                WHERE s.active_uid=? AND s.level=? AND s.code<>? AND %s""".formatted(WAITING_DUE),
-                Integer.class,uid,level,code);
+        var expired = queries.expiredWaitingSeats(uid, level, code, WAITING_MINUTES);
         for (int oldCode : expired) tx.executeWithoutResult(status -> expireWaiting(load(oldCode)));
 
         var result = tx.execute(status -> {
@@ -157,7 +151,7 @@ public class FriendTables {
             if (room.rules.level != level) throw new IllegalArgumentException("房号属于其他玩法");
             if (table.seatOf(uid) >= 0) return view(table,uid);
             if (!room.phase.equals("WAITING")) return null;
-            int position = db.queryForObject("SELECT COALESCE(MAX(position),-1)+1 FROM joker_friend_seat WHERE code=?",Integer.class,code);
+            int position = queries.nextPosition(code);
             try { addSeat(code,uid,room.rules,position); }
             catch (DuplicateKeyException occupied) { throw new IllegalArgumentException("请先返回本场次已有的牌桌"); }
             if (table.seats.size()+1 == room.rules.seats) save(room,deal(room),"ACTIVE");
@@ -173,10 +167,7 @@ public class FriendTables {
         return new Journal(room.rules.deck(random,options),new ArrayList<>(),room.next,options);
     }
     private void save(Room room, Journal journal, String phase) {
-        db.update("""
-                UPDATE joker_friend_table SET journal=?,phase=?,revision=revision+1,changed_at=UTC_TIMESTAMP(3)
-                WHERE code=?
-                """,encode(journal),phase,room.code);
+        queries.save(room.code, encode(journal), phase);
     }
     private int member(Table table,int uid) {
         int seat = table.seatOf(uid);
@@ -186,12 +177,8 @@ public class FriendTables {
 
     public Map<String,Object> state(int uid, int code,int knownVersion) {
         // 多数轮询只读版本号；只有新局面或到期操作才需锁桌并重建牌局。
-        if (knownVersion >= 0 && !db.queryForList("""
-                SELECT 1 FROM joker_friend_table t JOIN joker_friend_seat s ON s.code=t.code
-                WHERE t.code=? AND s.uid=? AND t.revision=?
-                AND (t.vote_until IS NULL OR t.vote_until>UTC_TIMESTAMP(3))
-                AND NOT (%s)
-                """.formatted(PHASE_DUE),Integer.class,code,uid,knownVersion).isEmpty()) return Map.of("unchanged",true);
+        if (knownVersion >= 0 && queries.unchanged(code, uid, knownVersion, WAITING_MINUTES) != null)
+            return Map.of("unchanged",true);
         return tx.execute(status -> {
             var table = load(code);
             member(table,uid);
@@ -225,9 +212,7 @@ public class FriendTables {
 
     @org.springframework.scheduling.annotation.Scheduled(fixedDelay=2000)
     public void advanceIdleTables() {
-        var due = db.queryForList("""
-                SELECT t.code FROM joker_friend_table t WHERE (%s) OR t.vote_until<=UTC_TIMESTAMP(3)
-                ORDER BY t.changed_at,t.code LIMIT 128""".formatted(PHASE_DUE),Integer.class);
+        var due = queries.idleRooms(WAITING_MINUTES);
         for (int code : due) {
             try {
                 // 锁内重查时限。玩家请求、多台 API 以及重启后的扫描可以安全交错。
@@ -239,12 +224,16 @@ public class FriendTables {
     }
 
     private void clearVote(int code) {
-        db.update("UPDATE joker_friend_seat SET dissolve_yes=FALSE WHERE code=?",code);
-        db.update("UPDATE joker_friend_table SET vote_until=NULL,revision=revision+1 WHERE code=?",code);
+        db.update(SEAT, Row.of("dissolve_yes", false), field("code").eq(code));
+        queries.clearVote(code);
+    }
+
+    private void releaseSeats(int code) {
+        db.update(SEAT, Row.of("active_uid", null), field("code").eq(code));
     }
 
     private void closeTable(Table table, String phase) {
-        db.update("UPDATE joker_friend_seat SET active_uid=NULL WHERE code=?",table.room.code);
+        releaseSeats(table.room.code);
         save(table.room,table.room.journal,phase);
     }
 
@@ -256,11 +245,9 @@ public class FriendTables {
             return;
         }
         if (table.seats.get(table.seatOf(uid)).voted) return;
-        db.update("UPDATE joker_friend_seat SET dissolve_yes=TRUE WHERE code=? AND uid=?",room.code,uid);
+        db.update(SEAT, Row.of("dissolve_yes", true), field("code").eq(room.code).and(field("uid").eq(uid)));
         // 投票不改变出牌时钟；普通出牌也不延长两分钟的投票有效期。
-        db.update("""
-                UPDATE joker_friend_table SET vote_until=COALESCE(vote_until,UTC_TIMESTAMP(3)+INTERVAL 2 MINUTE),
-                revision=revision+1 WHERE code=?""",room.code);
+        queries.startVote(room.code);
         if (table.seats.stream().filter(Seat::voted).count()+1 == table.seats.size()) {
             history.archive(room.code,room.number,encode(room.journal),"DISSOLVED");
             clearVote(room.code);
@@ -285,11 +272,11 @@ public class FriendTables {
                     closeTable(table,"FINISHED");
                 } else if (action.equals("next")) {
                     if (table.seats.get(seat).ready) return view(table,uid);
-                    db.update("UPDATE joker_friend_seat SET ready_next=1 WHERE code=? AND uid=?",code,uid);
+                    db.update(SEAT, Row.of("ready_next", true), field("code").eq(code).and(field("uid").eq(uid)));
                     long othersReady = table.seats.stream().filter(Seat::ready).count();
                     if (othersReady+1 == room.rules.seats) {
-                        db.update("UPDATE joker_friend_seat SET ready_next=0 WHERE code=?",code);
-                        db.update("UPDATE joker_friend_table SET round_no=round_no+1 WHERE code=?",code);
+                        db.update(SEAT, Row.of("ready_next", false), field("code").eq(code));
+                        db.update(ROOM, Row.of("round_no", room.number + 1), field("code").eq(code));
                         save(room,deal(room),"ACTIVE");
                     } else save(room,room.journal,"INTERMISSION");
                 } else throw new IllegalArgumentException("请确认下一局或结束此桌");
@@ -297,10 +284,10 @@ public class FriendTables {
             }
             if (action.equals("leave") && room.phase.equals("WAITING")) {
                 if (uid == room.owner) {
-                    db.update("UPDATE joker_friend_seat SET active_uid=NULL WHERE code=?",code);
+                    releaseSeats(code);
                     save(room,room.journal,"CLOSED");
                 } else {
-                    db.update("DELETE FROM joker_friend_seat WHERE code=? AND uid=?",code,uid);
+                    db.delete(SEAT, field("code").eq(code).and(field("uid").eq(uid)));
                     save(room,room.journal,"WAITING");
                 }
                 return Map.of();
@@ -335,13 +322,12 @@ public class FriendTables {
             var points = round.points();
             for (int i=0; i<table.seats.size(); i++) {
                 int uid = table.seats.get(i).uid;
-                db.update("INSERT INTO joker_friend_round_score(code,round_no,uid,points) VALUES(?,?,?,?)",
-                        room.code,room.number,uid,points.get(i));
-                db.update("UPDATE joker_friend_seat SET points=COALESCE(points,0)+?,ready_next=0 WHERE code=? AND uid=?",
-                        points.get(i),room.code,uid);
+                db.insert("joker_friend_round_score", Row.of("code", room.code).set("round_no", room.number)
+                        .set("uid", uid).set("points", points.get(i)));
+                queries.addScore(room.code, uid, points.get(i));
             }
-            if (phase.equals("FINISHED")) db.update("UPDATE joker_friend_seat SET active_uid=NULL WHERE code=?",room.code);
-            db.update("UPDATE joker_friend_table SET next_seat=? WHERE code=?",round.nextStarter(random),room.code);
+            if (phase.equals("FINISHED")) releaseSeats(room.code);
+            db.update(ROOM, Row.of("next_seat", round.nextStarter(random)), field("code").eq(room.code));
         }
         save(room,journal,phase);
     }

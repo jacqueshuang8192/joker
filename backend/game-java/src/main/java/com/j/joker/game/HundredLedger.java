@@ -13,11 +13,22 @@ import java.io.IOException;
 import java.security.SecureRandom;
 import java.sql.*;
 import java.util.*;
-import static com.j.joker.game.ClubLedger.update;
+import com.mybatisflex.core.query.QueryWrapper;
+import com.mybatisflex.core.row.Row;
+import static com.j.joker.game.GameSql.field;
+import static com.j.joker.game.GameSql.prepare;
+import static com.j.joker.game.GameSql.select;
+import static com.mybatisflex.core.query.QueryMethods.sum;
 import static com.j.joker.game.hundred.domain.HundredSettlement.*;
 
 /** data 的单写入线程持有钱包。锁桌后修改申请队列、订单、余额和回执。 */
 final class HundredLedger {
+    private static final String ROOM = "joker_hundred_room";
+    private static final String ROUND = "joker_hundred_round";
+    private static final String BANKER = "joker_hundred_banker";
+    private static final String ORDER = "joker_hundred_order";
+    private static final String HOLD = "joker_douniu_side_hold";
+    private static final String MAPPER = "com.j.joker.game.HundredLedger.";
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final SecureRandom RANDOM = new SecureRandom();
     private final GameSettings.Database database;
@@ -45,16 +56,9 @@ final class HundredLedger {
         catch (IOException e) { throw new SQLException("百人场记录无法编码",e); }
     }
 
-    private static PreparedStatement query(Connection db,String sql,Object... args) throws SQLException {
-        var q=db.prepareStatement(sql);
-        try {
-            for (int i=0;i<args.length;i++) q.setObject(i+1,args[i]);
-            return q;
-        } catch (SQLException failure) { q.close(); throw failure; }
-    }
-
     private static Room lockRoom(Connection db,int tid) throws SQLException {
-        try (var q=query(db,"SELECT level_id,banker_seats,min_capital,max_rounds,area_limit,bet_seconds,round_id FROM joker_hundred_room WHERE tid=? FOR UPDATE",tid);
+        try (var q=prepare(db, select(ROOM, "level_id", "banker_seats", "min_capital", "max_rounds",
+                "area_limit", "bet_seconds", "round_id").where(field("tid").eq(tid)).forUpdate());
              var r=q.executeQuery()) {
             if (!r.next()) throw new IllegalArgumentException("百人桌不存在");
             var room=new Room(tid,r.getInt(1),r.getInt(2),r.getInt(3),r.getInt(4),r.getInt(5),r.getInt(6),r.getString(7));
@@ -67,7 +71,8 @@ final class HundredLedger {
 
     private static Round round(Connection db,String id) throws SQLException {
         if (id==null) return null;
-        try (var q=query(db,"SELECT tid,deadline,area_limit,bankers,cards,receipt,closed_at FROM joker_hundred_round WHERE id=?",id);
+        try (var q=prepare(db, select(ROUND, "tid", "deadline", "area_limit", "bankers", "cards", "receipt", "closed_at")
+                .where(field("id").eq(id)));
              var r=q.executeQuery()) {
             if (!r.next()) throw new IllegalArgumentException("找不到该局");
             return new Round(id,r.getInt(1),r.getLong(2),r.getInt(3),json(r.getString(4),new TypeReference<>(){}),
@@ -76,7 +81,8 @@ final class HundredLedger {
     }
 
     private static List<QueueEntry> queue(Connection db,int tid) throws SQLException {
-        try (var q=query(db,"SELECT uid,served,retiring FROM joker_hundred_banker WHERE tid=? ORDER BY seq",tid);
+        try (var q=prepare(db, select(BANKER, "uid", "served", "retiring").where(field("tid").eq(tid))
+                .orderBy(field("seq").asc()));
              var r=q.executeQuery()) {
             var entries=new ArrayList<QueueEntry>();
             while(r.next()) entries.add(new QueueEntry(r.getInt(1),r.getInt(2),r.getBoolean(3)));
@@ -85,13 +91,13 @@ final class HundredLedger {
     }
 
     private static Hold hold(Connection db,int uid) throws SQLException {
-        try (var q=query(db,"SELECT round_id,before_chips FROM joker_douniu_side_hold WHERE uid=?",uid);var r=q.executeQuery()) {
+        try (var q=prepare(db, select(HOLD, "round_id", "before_chips").where(field("uid").eq(uid)));var r=q.executeQuery()) {
             return r.next()?new Hold(r.getString(1),r.getInt(2)):null;
         }
     }
 
     boolean holds(int uid) throws SQLException {
-        try (var db=database.connect();var q=query(db,"SELECT 1 FROM joker_douniu_side_hold h JOIN joker_hundred_round r ON r.id=h.round_id WHERE h.uid=?",uid);
+        try (var db=database.connect();var q=GameSql.mapped(db, MAPPER + "findHold", Map.of("uid", uid));
              var r=q.executeQuery()) { return r.next(); }
     }
 
@@ -106,7 +112,7 @@ final class HundredLedger {
 
     private static void reserve(Connection db,int uid,String round,int balance) throws SQLException {
         var held=hold(db,uid);
-        if (held==null) update(db,"INSERT INTO joker_douniu_side_hold(uid,round_id,before_chips) VALUES(?,?,?)",uid,round,balance);
+        if (held==null) GameSql.insert(db, HOLD, Row.of("uid", uid).set("round_id", round).set("before_chips", balance));
         else if (!held.round.equals(round) || held.before!=balance) throw new IllegalArgumentException("筹码已由其他牌局占用");
     }
 
@@ -116,7 +122,7 @@ final class HundredLedger {
         for (var entry:queue(db,room.tid)) {
             int chips=available(db,redis,entry.uid,id);
             if (chips<room.minimum || entry.served>=room.maxRounds || entry.retiring) {
-                update(db,"DELETE FROM joker_hundred_banker WHERE tid=? AND uid=?",room.tid,entry.uid);
+                GameSql.delete(db, BANKER, field("tid").eq(room.tid).and(field("uid").eq(entry.uid)));
                 continue;
             }
             reserve(db,entry.uid,id,chips);
@@ -129,14 +135,15 @@ final class HundredLedger {
         Collections.shuffle(deck,RANDOM);
         var result=new Round(id,room.tid,now+1000L*room.seconds,room.limit,bankers,
                 List.copyOf(deck.subList(0,HundredSettlement.drawCount(room.level))),null,0);
-        update(db,"INSERT INTO joker_hundred_round(id,tid,deadline,area_limit,bankers,cards) VALUES(?,?,?,?,?,?)",
-                id,room.tid,result.deadline,result.limit,encode(bankers),encode(result.cards));
-        update(db,"UPDATE joker_hundred_room SET round_id=? WHERE tid=?",id,room.tid);
+        GameSql.insert(db, ROUND, Row.of("id", id).set("tid", room.tid).set("deadline", result.deadline)
+                .set("area_limit", result.limit).set("bankers", encode(bankers)).set("cards", encode(result.cards)));
+        GameSql.update(db, ROOM, Row.of("round_id", id), field("tid").eq(room.tid));
         return result;
     }
 
     private static List<Bet> bets(Connection db,String round) throws SQLException {
-        try (var q=query(db,"SELECT uid,area,SUM(chips) FROM joker_hundred_order WHERE round_id=? GROUP BY uid,area",round);
+        try (var q=prepare(db, QueryWrapper.create().select(field("uid"), field("area"), sum(field("chips"))).from(ORDER)
+                .where(field("round_id").eq(round)).groupBy(field("uid"), field("area")));
              var r=q.executeQuery()) {
             var result=new ArrayList<Bet>();
             while(r.next()) result.add(new Bet(r.getInt(1),r.getInt(2),r.getInt(3)));
@@ -158,16 +165,19 @@ final class HundredLedger {
             wallets.settleChips(db,uid,h.before,after);
             receipts.add(new Receipt(uid,after,entry.getValue()));
         }
-        update(db,"UPDATE joker_hundred_round SET receipt=?,closed_at=? WHERE id=?",encode(receipts),now,r.id);
-        update(db,"DELETE FROM joker_douniu_side_hold WHERE round_id=?",r.id);
+        GameSql.update(db, ROUND, Row.of("receipt", encode(receipts)).set("closed_at", now), field("id").eq(r.id));
+        GameSql.delete(db, HOLD, field("round_id").eq(r.id));
         for (var b:r.bankers) {
-            update(db,"UPDATE joker_hundred_banker SET served=served+1 WHERE tid=? AND uid=?",room.tid,b.uid());
+            try (var advance = GameSql.mapped(db, MAPPER + "advanceBanker", Map.of("tid", room.tid, "uid", b.uid()))) {
+                advance.executeUpdate();
+            }
         }
-        update(db,"DELETE FROM joker_hundred_banker WHERE tid=? AND (retiring OR served>=?)",room.tid,room.maxRounds);
+        GameSql.delete(db, BANKER, field("tid").eq(room.tid)
+                .and(field("retiring").ne(0).or(field("served").ge(room.maxRounds))));
     }
 
     void tick(Jedis redis) throws SQLException {
-        try (var db=database.connect();var list=query(db,"SELECT tid FROM joker_hundred_room ORDER BY tid");var rows=list.executeQuery()) {
+        try (var db=database.connect();var list=prepare(db, select(ROOM, "tid").orderBy(field("tid").asc()));var rows=list.executeQuery()) {
             var ids=new ArrayList<Integer>();
             while (rows.next()) ids.add(rows.getInt(1));
             db.setAutoCommit(false);
@@ -210,11 +220,13 @@ final class HundredLedger {
         if (totals[i]>r.limit) throw new IllegalArgumentException("超过本区限额");
         HundredExposure.check(room.level,r.bankers,balance,own,totals);
         reserve(db,uid,r.id,balance);
-        update(db,"INSERT INTO joker_hundred_order(round_id,uid,request_id,area,chips) VALUES(?,?,?,?,?)",r.id,uid,order.request,i+1,order.chips);
+        GameSql.insert(db, ORDER, Row.of("round_id", r.id).set("uid", uid).set("request_id", order.request)
+                .set("area", i + 1).set("chips", order.chips));
     }
 
     private static boolean duplicate(Connection db,int uid,int tid,Order order) throws SQLException {
-        try (var q=query(db,"SELECT r.tid,o.area,o.chips FROM joker_hundred_order o JOIN joker_hundred_round r ON o.round_id=r.id WHERE o.round_id=? AND uid=? AND request_id=?",order.round,uid,order.request);
+        try (var q=GameSql.mapped(db, MAPPER + "findOrder",
+                Map.of("round", order.round, "uid", uid, "request", order.request));
              var row=q.executeQuery()) {
             if (!row.next()) return false;
             if(row.getInt(1)!=tid || row.getInt(2)!=order.area || row.getInt(3)!=order.chips)
@@ -223,12 +235,17 @@ final class HundredLedger {
         }
     }
 
+    private static QueryWrapper closedRounds(int tid, String... columns) {
+        return select(ROUND, columns).where(field("tid").eq(tid)).and(field("closed_at").isNotNull(true))
+                .orderBy(field("closed_at").desc()).limit(20);
+    }
+
     /** 最近二十局的公开结果和本人的结算。榜单按每人实际下单额和赢局数汇总。 */
     private Map<String,Object> records(Connection db,Room room,int viewer) throws SQLException {
         var rounds=new ArrayList<Map<String,Object>>();
         var totals=new TreeMap<Integer,Long>();
         var wins=new HashMap<Integer,Integer>();
-        try(var q=query(db,"SELECT id,cards,receipt,closed_at FROM joker_hundred_round WHERE tid=? AND closed_at IS NOT NULL ORDER BY closed_at DESC LIMIT 20",room.tid);
+        try(var q=prepare(db, closedRounds(room.tid, "id", "cards", "receipt", "closed_at"));
             var rows=q.executeQuery()) {
             while(rows.next()) {
                 String id=rows.getString(1);
@@ -274,7 +291,7 @@ final class HundredLedger {
         view.put("phase",r==null?"WAITING":r.receipt==null?"OPEN":"SETTLED");
         if(display) {
             var history=new ArrayList<List<Integer>>();
-            try(var q=query(db,"SELECT cards FROM joker_hundred_round WHERE tid=? AND closed_at IS NOT NULL ORDER BY closed_at DESC LIMIT 20",room.tid);
+            try(var q=prepare(db, closedRounds(room.tid, "cards"));
                 var rows=q.executeQuery()) {
                 while(rows.next()) history.add(json(rows.getString(1),new TypeReference<>(){}));
             }
@@ -331,13 +348,14 @@ final class HundredLedger {
                         var entries=queue(db,tid);
                         if(entries.stream().noneMatch(e->e.uid==uid)) {
                             if(entries.size()>=100) throw new IllegalArgumentException("上庄队列已满");
-                            update(db,"INSERT INTO joker_hundred_banker(tid,uid) VALUES(?,?)",tid,uid);
+                            GameSql.insert(db, BANKER, Row.of("tid", tid).set("uid", uid));
                         }
                     }
                     case 2 -> {
                         if (r!=null && r.receipt==null && r.bankers.stream().anyMatch(b->b.uid()==uid))
-                            update(db,"UPDATE joker_hundred_banker SET retiring=1 WHERE tid=? AND uid=?",tid,uid);
-                        else update(db,"DELETE FROM joker_hundred_banker WHERE tid=? AND uid=?",tid,uid);
+                            GameSql.update(db, BANKER, Row.of("retiring", true),
+                                    field("tid").eq(tid).and(field("uid").eq(uid)));
+                        else GameSql.delete(db, BANKER, field("tid").eq(tid).and(field("uid").eq(uid)));
                     }
                     case 3 -> {
                         var order=new Order(roundId,key,area,chips);

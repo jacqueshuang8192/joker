@@ -1,0 +1,440 @@
+import React, { useState } from "react";
+import {
+  Action,
+  Button,
+  Load,
+  Message,
+  Panel,
+  Table,
+  useLoad,
+  useTask,
+} from "./ui";
+import { request } from "./api";
+import {
+  allowed,
+  checkedRequest,
+  Dialog,
+  FixedQuery,
+  Form,
+  noteField,
+  numberField,
+  Report,
+  SelectView,
+  Tabs,
+  uidField,
+} from "./controls";
+import { articleUrl } from "./Content";
+
+const priceField = {
+  name: "price",
+  label: "更正后金额（元）",
+  type: "number",
+  min: 0,
+  step: 0.0001,
+};
+export function Orders({ identity }) {
+  const [edit, setEdit] = useState(null),
+    [refresh, setRefresh] = useState(0),
+    [notice, setNotice] = useState("");
+  const canWrite = allowed(identity, "orderWrite");
+  function finish() {
+    setEdit(null);
+    setRefresh((v) => v + 1);
+    setNotice("订单操作已登记。");
+  }
+  return (
+    <>
+      <Report
+        title="充值订单列表"
+        kind="orders"
+        placeholder="订单号、订单编号或玩家 UID"
+        refresh={refresh}
+        columns={[
+          "orderid",
+          "order_no",
+          "player_id",
+          "price",
+          "display_price",
+          "ordersstatus",
+          "note",
+          "create_at",
+        ]}
+        extra={
+          canWrite && (
+            <Button theme="solid" onClick={() => setEdit({ action: "create" })}>
+              添加订单
+            </Button>
+          )
+        }
+        action={
+          canWrite
+            ? (r) => (
+                <div className="op-inline">
+                  <Action onClick={() => setEdit({ action: "edit", row: r })}>
+                    更正
+                  </Action>
+                  <Action onClick={() => setEdit({ action: "delete", row: r })}>
+                    删除
+                  </Action>
+                </div>
+              )
+            : undefined
+        }
+      />
+      <Message value={notice && { text: notice }} />
+      {edit && (
+        <Dialog
+          title={
+            {
+              create: "添加待付订单",
+              edit: "更正订单金额",
+              delete: "删除订单记录",
+            }[edit.action]
+          }
+          note={
+            edit.row
+              ? "订单 " +
+                edit.row.order_no +
+                "。变更会留痕，已到账房卡与佣金保留原账。"
+              : "按当前在售商品价格创建待付订单。"
+          }
+          onClose={() => setEdit(null)}
+        >
+          <Form
+            close={() => setEdit(null)}
+            fields={
+              edit.action === "create"
+                ? [
+                    uidField,
+                    numberField("goodsId", "在售商品编号"),
+                    numberField("quantity", "购买数量", 1, 1000),
+                    noteField("note"),
+                  ]
+                : edit.action === "edit"
+                  ? [priceField, noteField("note")]
+                  : [noteField("note", "删除原因")]
+            }
+            initial={{
+              quantity: 1,
+              price: edit.row?.display_price ?? edit.row?.price,
+            }}
+            submit={
+              edit.action === "delete"
+                ? "确认删除"
+                : edit.action === "create"
+                  ? "创建待付订单"
+                  : "保存更正"
+            }
+            onSave={(d) =>
+              edit.action === "create"
+                ? checkedRequest(
+                    identity.username,
+                    "workbench/orders/create",
+                    d,
+                  )
+                : request("workbench/orders/" + edit.action, {
+                    id: edit.row.orderid,
+                    ...d,
+                  })
+            }
+            onDone={finish}
+          />
+        </Dialog>
+      )}
+    </>
+  );
+}
+
+const issueKinds = {
+  direct: "直接派给玩家",
+  agent: "从代理库存派给玩家",
+  stock: "充值代理库存",
+};
+function IssueForm({ kind, identity, onDone }) {
+  const fields = [
+    {
+      ...uidField,
+      label: kind === "stock" ? "接收库存的代理编号" : "接收玩家 UID",
+    },
+    ...(kind === "agent"
+      ? [{ ...uidField, name: "agentId", label: "扣减库存的代理编号" }]
+      : []),
+    numberField("cards", "房卡数量"),
+    noteField(),
+  ];
+  return (
+    <Form
+      fields={fields}
+      submit={kind === "stock" ? "确认库存充值" : "确认派发"}
+      confirmText={(d) =>
+        "向" +
+        (kind === "stock" ? "代理 " : "玩家 ") +
+        d.uid +
+        " 发放 " +
+        d.cards +
+        " 张房卡？"
+      }
+      onSave={async (d, form) => {
+        const receipt = await checkedRequest(
+          identity.username,
+          "workbench/cards",
+          { ...d, kind, agentId: d.agentId || 0 },
+        );
+        onDone();
+        form.reset();
+        return "已登记，操作后余额 " + receipt.balance + " 张。";
+      }}
+    />
+  );
+}
+export function Issue({ identity }) {
+  const [kind, setKind] = useState("direct"),
+    [tick, setTick] = useState(0);
+  return (
+    <div className="op-stack">
+      <Panel title="房卡操作">
+        <Tabs items={issueKinds} value={kind} onChange={setKind} />
+        <IssueForm
+          key={kind}
+          kind={kind}
+          identity={identity}
+          onDone={() => setTick((v) => v + 1)}
+        />
+      </Panel>
+      <Report
+        kind="issued"
+        title="派发记录"
+        placeholder="UID、代理编号或请求编号"
+        refresh={tick}
+      />
+    </div>
+  );
+}
+export function Agents() {
+  const [tab, setTab] = useState("agents"),
+    [edit, setEdit] = useState(null),
+    [tick, setTick] = useState(0),
+    [notice, setNotice] = useState("");
+  const rates = useLoad(tab === "rates" ? "workbench/commissions" : null),
+    sync = useTask();
+  function finish(message) {
+    setEdit(null);
+    setNotice(message);
+    setTick((n) => n + 1);
+  }
+  return (
+    <>
+      <Tabs
+        items={{
+          agents: "代理列表",
+          applications: "待审申请",
+          rates: "三级分佣",
+        }}
+        value={tab}
+        onChange={setTab}
+      />
+      {tab === "rates" ? (
+        <Panel
+          title="房卡分佣比例"
+          hint="按房卡订单金额计算。三级比例之和最高为 100%。"
+        >
+          <Load state={rates}>
+            {(v) => (
+              <Form
+                fields={[
+                  numberField("first", "直属代理（%）", 0, 100),
+                  numberField("second", "二级代理（%）", 0, 100),
+                  numberField("third", "三级代理（%）", 0, 100),
+                ]}
+                initial={v}
+                onSave={async (d) => {
+                  if (+d.first + +d.second + +d.third > 100)
+                    throw Error("三级比例之和不能超过 100%。");
+                  await request("workbench/commissions", d);
+                  return "三级分佣已保存。";
+                }}
+              />
+            )}
+          </Load>
+        </Panel>
+      ) : (
+        <Report
+          kind={tab}
+          key={tab}
+          title={tab === "agents" ? "代理列表" : "待审代理申请"}
+          refresh={tick}
+          placeholder={
+            tab === "agents"
+              ? "代理编号、账号、上级编号或玩家 UID"
+              : "代理编号或玩家 UID"
+          }
+          extra={
+            tab === "agents" && (
+              <div className="op-inline">
+                <Action
+                  disabled={sync.busy}
+                  onClick={() => {
+                    if (
+                      window.confirm("同步尚未绑定且归属明确的玩家与代理账号？")
+                    )
+                      sync.run(async () => {
+                        const v = await request("workbench/agents/sync", {});
+                        setTick((n) => n + 1);
+                        return "已关联 " + v.count + " 个账号。";
+                      });
+                  }}
+                >
+                  同步玩家关联
+                </Action>
+                <Button
+                  theme="solid"
+                  onClick={() => setEdit({ newAgent: true })}
+                >
+                  登记代理
+                </Button>
+              </div>
+            )
+          }
+          action={
+            tab === "applications"
+              ? (r) => <Action onClick={() => setEdit({ row: r })}>审核</Action>
+              : undefined
+          }
+        />
+      )}
+      <Message value={sync.message || (notice && { text: notice })} />
+      {edit && (
+        <Dialog
+          title={edit.newAgent ? "登记代理" : "审核代理 " + edit.row.username}
+          onClose={() => setEdit(null)}
+        >
+          {edit.newAgent ? (
+            <Form
+              fields={[
+                uidField,
+                {
+                  name: "login",
+                  label: "代理登录名",
+                  pattern: "[a-zA-Z0-9_]{3,32}",
+                },
+                {
+                  name: "password",
+                  label: "代理密码（6 至 64 位）",
+                  type: "password",
+                  autocomplete: "new-password",
+                  pattern: ".{6,64}",
+                },
+                {
+                  name: "phone",
+                  label: "绑定手机号",
+                  type: "tel",
+                  pattern: "1[0-9]{10}",
+                },
+              ]}
+              close={() => setEdit(null)}
+              submit="登记代理"
+              onSave={(v) => request("workbench/agents/add", v)}
+              onDone={() => finish("代理登记已完成。")}
+            />
+          ) : (
+            <Form
+              fields={[
+                {
+                  name: "approve",
+                  label: "审核决定",
+                  options: { true: "通过申请", false: "驳回申请" },
+                },
+                noteField("reason", "审核理由"),
+              ]}
+              close={() => setEdit(null)}
+              submit="确认审核"
+              onSave={(d) =>
+                request("workbench/agents/review", {
+                  id: edit.row.id,
+                  approve: d.approve === "true",
+                  reason: d.reason,
+                })
+              }
+              onDone={() => finish("审核决定已保存。")}
+            />
+          )}
+        </Dialog>
+      )}
+    </>
+  );
+}
+export function Promotion() {
+  return (
+    <SelectView
+      items={{ promoters: "推广绑定", publishedArticles: "推广文章" }}
+    >
+      {(kind) => (
+        <Report
+          kind={kind}
+          title={kind === "promoters" ? "推广员与会员" : "已发布文章"}
+          placeholder={
+            kind === "promoters" ? "玩家或推广员 UID" : "文章编号或标题"
+          }
+          action={
+            kind === "publishedArticles"
+              ? (r) => (
+                  <a
+                    className="op-link"
+                    target="_blank"
+                    rel="noreferrer"
+                    href={articleUrl(r.id)}
+                  >
+                    打开分享页
+                  </a>
+                )
+              : undefined
+          }
+        />
+      )}
+    </SelectView>
+  );
+}
+export function Ledger() {
+  return (
+    <SelectView
+      items={{
+        ledger: "按单查询",
+        rebates: "房卡返利",
+        agentReports: "代理经营日报",
+      }}
+    >
+      {(kind) =>
+        kind === "ledger" ? (
+          <FixedQuery
+            title="查询账务流水"
+            path="ledger"
+            fields={[
+              {
+                name: "kind",
+                label: "账务类型",
+                options: {
+                  payments: "充值订单",
+                  chips: "筹码兑换",
+                  roomOwnerRebates: "房主返利",
+                  gifts: "赠送流水",
+                  club: "俱乐部收费",
+                },
+              },
+              {
+                name: "key",
+                label: "订单号、UID、俱乐部或活动编号",
+                maxLength: 100,
+              },
+            ]}
+          />
+        ) : (
+          <Report
+            kind={kind}
+            title={kind === "rebates" ? "房卡分销返利" : "经营日报"}
+            placeholder="输入代理编号查询"
+          />
+        )
+      }
+    </SelectView>
+  );
+}

@@ -1,7 +1,11 @@
 package com.j.joker.game;
 
 import com.j.joker.game.rooms.infrastructure.GiftLock;
+import com.mybatisflex.core.row.Row;
 import io.netty.buffer.ByteBuf;
+import static com.j.joker.game.GameSql.field;
+import static com.j.joker.game.GameSql.select;
+import static com.mybatisflex.core.query.QueryMethods.now;
 import redis.clients.jedis.Jedis;
 import java.sql.*;
 import java.util.UUID;
@@ -17,8 +21,8 @@ final class GiftLedger {
         if (sender <= 0 || recipient <= 0 || sender == recipient || count <= 0 || remark.length()>255
                 || !request.matches("[a-zA-Z0-9_-]{8,64}")) return 1;
         try (var db = database.connect()) {
-            try (var q = db.prepareStatement("SELECT to_user_id,roomcard_num,remark FROM t_gift_room_card WHERE user_id=? AND request_id=?")) {
-                q.setInt(1,sender); q.setString(2,request);
+            try (var q = GameSql.prepare(db, select("t_gift_room_card", "to_user_id", "roomcard_num", "remark")
+                    .where(field("user_id").eq(sender)).and(field("request_id").eq(request)))) {
                 try (var rs=q.executeQuery()) {
                     if (rs.next()) return rs.getInt(1)==recipient && rs.getInt(2)==count && remark.equals(rs.getString(3)) ? 5 : 1;
                 }
@@ -30,8 +34,7 @@ final class GiftLedger {
                 long from=0, to=0, maxFrom=0, maxTo=0;
                 for (int uid : new int[]{Math.min(sender,recipient),Math.max(sender,recipient)}) {
                     String table = "bullfight_gameinfo"+Math.floorMod(uid,database.shards);
-                    try (var q=db.prepareStatement("SELECT money FROM "+table+" WHERE mid=? FOR UPDATE")) {
-                        q.setInt(1,uid);
+                    try (var q = GameSql.prepare(db, select(table, "money").where(field("mid").eq(uid)).forUpdate())) {
                         try (var rs=q.executeQuery()) {
                             if (!rs.next()) return 3;
                             var player = game.find(redis,uid);
@@ -48,12 +51,12 @@ final class GiftLedger {
                 if (from<count || from-count>maxFrom || to<0 || to>maxTo-count) return 4;
                 for (int uid : new int[]{sender,recipient}) {
                     String table="bullfight_gameinfo"+Math.floorMod(uid,database.shards);
-                    ClubLedger.update(db,"UPDATE "+table+" SET money=? WHERE mid=?",uid==sender ? from-count : to+count,uid);
+                    GameSql.update(db, table, Row.of("money", uid == sender ? from - count : to + count), field("mid").eq(uid));
                 }
-                ClubLedger.update(db,"""
-                        INSERT INTO t_gift_room_card(user_id,to_user_id,roomcard_num,type,remark,create_time,
-                            request_id,money_after,recipient_after,projected)
-                        VALUES(?,?,?,1,?,NOW(),?,?,?,0)""",sender,recipient,count,remark,request,from-count,to+count);
+                GameSql.insert(db, "t_gift_room_card", Row.of("user_id", sender).set("to_user_id", recipient)
+                        .set("roomcard_num", count).set("type", 1).set("remark", remark).set("create_time", now())
+                        .set("request_id", request).set("money_after", from - count)
+                        .set("recipient_after", to + count).set("projected", 0));
                 if (!owner.equals(redis.get(GiftLock.key(sender)))) return 2;
                 db.commit();
                 return 0;
@@ -63,7 +66,8 @@ final class GiftLedger {
     }
 
     static void project(DataGame game, Jedis redis, Connection db) throws SQLException {
-        try (var q=db.prepareStatement("SELECT id,user_id,to_user_id,money_after,recipient_after FROM t_gift_room_card WHERE projected=0 ORDER BY id");
+        try (var q=GameSql.prepare(db, select("t_gift_room_card", "id", "user_id", "to_user_id", "money_after", "recipient_after")
+                .where(field("projected").eq(0)).orderBy(field("id").asc()));
              var rs=q.executeQuery()) {
             while (rs.next()) {
                 int sender=rs.getInt(2), recipient=rs.getInt(3);
@@ -74,7 +78,7 @@ final class GiftLedger {
                             java.util.List.of(rs.getString(4),rs.getString(5)));
                 game.players.remove(sender);
                 game.players.remove(recipient);
-                ClubLedger.update(db,"UPDATE t_gift_room_card SET projected=1 WHERE id=?",rs.getLong(1));
+                GameSql.update(db, "t_gift_room_card", Row.of("projected", 1), field("id").eq(rs.getLong(1)));
             }
         }
     }

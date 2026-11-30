@@ -2,6 +2,16 @@ package com.j.joker.game;
 
 import com.j.joker.game.niuniu.application.RoundAccounts.Member;
 import org.w3c.dom.Element;
+import com.mybatisflex.core.query.QueryWrapper;
+import static com.j.joker.game.GameSql.field;
+import static com.j.joker.game.GameSql.select;
+import static com.mybatisflex.core.query.QueryMethods.cast;
+import static com.mybatisflex.core.query.QueryMethods.coalesce;
+import static com.mybatisflex.core.query.QueryMethods.distinct;
+import static com.mybatisflex.core.query.QueryMethods.exists;
+import static com.mybatisflex.core.query.QueryMethods.left;
+import static com.mybatisflex.core.query.QueryMethods.max;
+import static com.mybatisflex.core.query.QueryMethods.number;
 import redis.clients.jedis.Jedis;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -11,7 +21,7 @@ import java.util.HashMap;
 import java.util.Map;
 import org.slf4j.LoggerFactory;
 
-/** One instance per configured game. All commands run serially on the data service executor. */
+/** 每种配置玩法使用独立实例，数据服务按接收顺序串行处理钱包命令。 */
 final class DataGame implements AutoCloseable {
     record Player(long money, int exp, int score, int wins, int losses, int chips) {
         Player delta(int moneyDiff, int expDiff, int scoreDiff, int winsDiff, int lossesDiff, int chipDiff) {
@@ -29,7 +39,7 @@ final class DataGame implements AutoCloseable {
     final PlayerBalanceStore balances;
     private final Forwarder log;
     private final Forwarder update;
-    // The original forwards the last round's money and score deltas, including on a later exchange.
+    // 沿用旧协议：后续兑换转发余额时，仍携带上一局的金币和积分变化量。
     private record Delta(long money, int score) {}
     private final Map<Integer, Delta> deltas = new HashMap<>();
 
@@ -46,18 +56,17 @@ final class DataGame implements AutoCloseable {
 
     boolean isClubOwner(int club, int uid) throws SQLException {
         try (var db = database.connect();
-             var read = db.prepareStatement("SELECT 1 FROM t_group_player WHERE group_id=? AND ower_id=?")) {
-            read.setInt(1, club);
-            read.setInt(2, uid);
+             var read = GameSql.prepare(db, select("t_group_player", "group_id")
+                     .where(field("group_id").eq(club)).and(field("ower_id").eq(uid)))) {
             try (var result = read.executeQuery()) { return result.next(); }
         }
     }
 
     java.util.List<Integer> clubMembersAfter(int club, int after) throws SQLException {
-        try (var db = database.connect(); var read = db.prepareStatement(
-                "SELECT DISTINCT player_id FROM t_player_group WHERE group_id=? AND player_id>? ORDER BY player_id LIMIT 256")) {
-            read.setInt(1,club);
-            read.setInt(2,after);
+        var page = QueryWrapper.create().select(distinct(field("player_id"))).from("t_player_group")
+                .where(field("group_id").eq(club)).and(field("player_id").gt(after))
+                .orderBy(field("player_id").asc()).limit(256);
+        try (var db = database.connect(); var read = GameSql.prepare(db, page)) {
             var members = new java.util.ArrayList<Integer>();
             try (var rows = read.executeQuery()) { while (rows.next()) members.add(rows.getInt(1)); }
             return members;
@@ -66,14 +75,14 @@ final class DataGame implements AutoCloseable {
 
     java.util.List<Member> membersAfter(int club, int after, int limit) throws SQLException {
         if (limit < 1 || limit > 64) throw new IllegalArgumentException("成员分页大小无效");
-        try (var db = database.connect(); var query = db.prepareStatement("""
-                SELECT u.userid, LEFT(u.nick_name,64), LEFT(u.small_icon,255), CAST(u.gender AS SIGNED)
-                FROM t_user u WHERE u.userid>? AND COALESCE(u.is_robot,0)=0
-                AND EXISTS (SELECT 1 FROM t_player_group m WHERE m.group_id=? AND m.player_id=u.userid)
-                ORDER BY u.userid LIMIT ?""")) {
-            query.setInt(1,after);
-            query.setInt(2,club);
-            query.setInt(3,limit);
+        var membership = select("t_player_group", "player_id").where(field("group_id").eq(club))
+                .and(field("player_id").eq(field("t_user.userid")));
+        var page = QueryWrapper.create().select(field("t_user.userid"), left(field("t_user.nick_name"), 64),
+                        left(field("t_user.small_icon"), 255), cast(field("t_user.gender"), "SIGNED"))
+                .from("t_user").where(field("t_user.userid").gt(after))
+                .and(coalesce(field("t_user.is_robot"), number(0)).eq(0)).and(exists(membership))
+                .orderBy(field("t_user.userid").asc()).limit(limit);
+        try (var db = database.connect(); var query = GameSql.prepare(db, page)) {
             var members = new java.util.ArrayList<Member>();
             try (var rows = query.executeQuery()) {
                 while (rows.next()) members.add(new Member(rows.getInt(1),
@@ -85,11 +94,19 @@ final class DataGame implements AutoCloseable {
     }
 
     java.util.List<Member> robotsAfter(Jedis redis,int club, int level,int after) throws SQLException {
-        try (var db=database.connect(); var q=db.prepareStatement("""
-                SELECT m.player_id,LEFT(u.nick_name,32),LEFT(u.small_icon,255),CAST(u.gender AS SIGNED),MAX(m.robot_status) FROM t_player_group m JOIN t_user u ON u.userid=m.player_id
-                WHERE m.group_id=? AND m.player_id>? AND m.is_robot=1 AND u.is_robot=1
-                AND COALESCE(m.robot_status,0)<>3 GROUP BY m.player_id,u.nick_name,u.small_icon,u.gender ORDER BY m.player_id LIMIT 64""")) {
-            q.setInt(1,club); q.setInt(2,after);
+        var player = field("t_player_group.player_id");
+        var nickname = field("t_user.nick_name");
+        var avatar = field("t_user.small_icon");
+        var gender = field("t_user.gender");
+        var status = field("t_player_group.robot_status");
+        var page = QueryWrapper.create().select(player, left(nickname, 32), left(avatar, 255),
+                        cast(gender, "SIGNED"), max(status))
+                .from("t_player_group").innerJoin("t_user").on(field("t_user.userid").eq(player))
+                .where(field("t_player_group.group_id").eq(club)).and(player.gt(after))
+                .and(field("t_player_group.is_robot").eq(1)).and(field("t_user.is_robot").eq(1))
+                .and(coalesce(status, number(0)).ne(3)).groupBy(player, nickname, avatar, gender)
+                .orderBy(player.asc()).limit(64);
+        try (var db = database.connect(); var q = GameSql.prepare(db, page)) {
             var ids = new java.util.ArrayList<Member>();
             try (var rs=q.executeQuery()) {
                 while (rs.next()) {
@@ -108,9 +125,8 @@ final class DataGame implements AutoCloseable {
 
     boolean isClubMember(int club, int uid) throws SQLException {
         try (var db = database.connect();
-             var read = db.prepareStatement("SELECT 1 FROM t_player_group WHERE group_id=? AND player_id=? LIMIT 1")) {
-            read.setInt(1, club);
-            read.setInt(2, uid);
+             var read = GameSql.prepare(db, select("t_player_group", "player_id")
+                     .where(field("group_id").eq(club)).and(field("player_id").eq(uid)).limit(1))) {
             try (var result = read.executeQuery()) { return result.next(); }
         }
     }
@@ -123,10 +139,9 @@ final class DataGame implements AutoCloseable {
             p = new Player(Long.parseLong(fields.get(0)), Integer.parseInt(fields.get(1)), Integer.parseInt(fields.get(2)),
                     Integer.parseInt(fields.get(3)), Integer.parseInt(fields.get(4)), Integer.parseInt(fields.get(5)));
         } else {
-            String sql = "SELECT money, exp, score, wintimes, losetimes, chip FROM bullfight_gameinfo"
-                    + Math.floorMod(uid, database.shards) + " WHERE mid=?";
-            try (var db = database.connect(); var stmt = db.prepareStatement(sql)) {
-                stmt.setInt(1, uid);
+            String table = "bullfight_gameinfo" + Math.floorMod(uid, database.shards);
+            var account = select(table, "money", "exp", "score", "wintimes", "losetimes", "chip").where(field("mid").eq(uid));
+            try (var db = database.connect(); var stmt = GameSql.prepare(db, account)) {
                 try (var rows = stmt.executeQuery()) {
                     if (!rows.next()) return null;
                     p = new Player(rows.getLong(1), rows.getInt(2), rows.getInt(3),

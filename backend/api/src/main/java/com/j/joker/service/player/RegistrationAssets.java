@@ -1,9 +1,10 @@
 package com.j.joker.service.player;
 
 import com.j.joker.model.TUser;
-import javax.sql.DataSource;
-import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.jdbc.core.JdbcTemplate;
+import com.j.joker.datasource.FlexStore;
+import com.mybatisflex.core.row.Row;
+import static com.j.joker.datasource.FlexStore.field;
+import static com.j.joker.datasource.FlexStore.select;
 import org.springframework.stereotype.Service;
 
 /** 注册时从一条数据库记录读取所有初始值，避免一次注册混用两版配置。 */
@@ -20,24 +21,24 @@ public class RegistrationAssets {
         }
     }
 
-    private final JdbcTemplate db;
+    private static final String TABLE = "joker_registration_assets";
+    private final FlexStore store;
 
-    public RegistrationAssets(@Qualifier("flexDataSource") DataSource source) {
-        db = new JdbcTemplate(source);
+    public RegistrationAssets(FlexStore store) {
+        this.store = store;
     }
 
     public Values current() {
-        return db.queryForObject("""
-                SELECT room_cards,coins,account_points,claimable_income,total_income,referral_cards
-                FROM joker_registration_assets WHERE id=1""",
-                (row, index) -> new Values(row.getInt(1), row.getInt(2), row.getInt(3), row.getInt(4),
-                        row.getInt(5), row.getInt(6)));
+        var row = store.one(select(TABLE, "room_cards", "coins", "account_points", "claimable_income",
+                "total_income", "referral_cards").where(field("id").eq(1)));
+        return new Values(row.getInt("room_cards", 0), row.getInt("coins", 0), row.getInt("account_points", 0),
+                row.getInt("claimable_income", 0), row.getInt("total_income", 0), row.getInt("referral_cards", 0));
     }
 
     public void save(Values values) {
-        db.update("""
-                UPDATE joker_registration_assets SET room_cards=?,coins=?,account_points=?,claimable_income=?,
-                total_income=?,referral_cards=? WHERE id=1""", values.roomCards(), values.coins(),
-                values.accountPoints(), values.claimableIncome(), values.totalIncome(), values.referralCards());
+        var row = Row.of("room_cards", values.roomCards()).set("coins", values.coins())
+                .set("account_points", values.accountPoints()).set("claimable_income", values.claimableIncome())
+                .set("total_income", values.totalIncome()).set("referral_cards", values.referralCards());
+        store.update(TABLE, row, field("id").eq(1));
     }
 }

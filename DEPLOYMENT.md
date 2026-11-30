@@ -38,9 +38,31 @@
 
 纯 Java 第一次读写玩家房卡时，会把旧 Redis 中已有的房卡导入 MySQL。**从纯 Java 切回原生**时，应停止两端所有写入并备份，再查询 `SELECT userid,card_count FROM t_user WHERE joker_card_sql=1`。将每行余额写回原生业务 Redis 的 `HSET PLAYER_ROOM_CARD 玩家编号 余额`，逐行核对后把这些玩家的 `joker_card_sql` 重置为 0，再启动原生编排。下次切换到纯 Java 会重新导入原生期间的最新余额。
 
+
+### 运营后台的 MySQL 备份与还原
+
+纯 Java 编排把 API 的 `ops_backups` 私有卷挂在 `/srv/ops-backups`，备份目录和 `JOKER_OPS_BACKUP_DIR` 一同更新。镜像内含 MySQL 客户端。API 与离线工具使用当前业务库账号，备份包含表结构、行数据、视图、触发器、事件和存储过程。保存的是业务库逻辑快照，Redis、MongoDB、上传文件和配置卷仍需在 1Panel 各自备份。
+
+1. 有系统维护权限的人员从「系统维护 → 创建备份」提交任务。MySQL 在导出期间获取业务表读锁，以覆盖旧 MyISAM 与 InnoDB 表。状态变为完成后，私有卷内才会出现可选的快照及 SHA-256 校验清单。同步该卷到你的备份存储可防宿主机损坏。
+
+   需要将来整体回滚游戏时，在创建这份备份**之前**先结束活动桌、暂停玩家入口和支付回调，排空 data/gold 待写队列并停止游戏写入。保留运营后台的维护入口，在同一个停写窗口保存 MySQL、游戏专用 Redis、MongoDB 和相关卷，记录每份快照编号及镜像 SHA，再恢复服务。日常在线创建的单库备份可独立用于 MySQL 核查。
+2. 在后台选择目标备份，输入业务库名，提交还原单。后台仅接受本卷生成的快照。业务库名、MySQL 实例、迁移校验和与对象清单需要匹配。涉及 Redis 或 MongoDB 中的游戏状态时，另准备与该快照一致的恢复点。
+3. 在维护窗口结束活动桌并暂停所有外部写入。在 1Panel 打开编排对应的宿主机目录，沿用同一项目名。本次线上示例编排目录为 `/opt/joker-deploy/joker`，名称为 `joker`。若目录名和 1Panel 编排名不同，先设置 `COMPOSE_PROJECT_NAME` 为实际编排名。执行下列命令停止写入进程，再运行同一镜像的离线入口。
+
+```sh
+docker compose --profile gold stop gold rooms data api
+docker compose run --rm --no-deps --entrypoint java api \
+  -Dloader.main=com.j.joker.operations.MaintenanceRestore \
+  -cp /srv/joker/joker-api.jar org.springframework.boot.loader.launch.PropertiesLauncher --execute-pending
+```
+
+4. 离线工具先校验密码、快照校验和和数据库身份，创建一份「还原前备份」，再导入已登记的快照并复核结构。导入失败会尝试从还原前备份回滚。正常 API 持有在线锁，离线还原期间无法同时启动。强制中断会留下恢复标记，此时以同一命令把 `--execute-pending` 换成 `--recover`，按还原前快照恢复并复核。备份清单、当前任务结果和恢复标记均保存在私有卷。
+5. 使用 1Panel 还原目标 MySQL 快照配套的 Redis、MongoDB 及业务卷。若 MySQL 工具回滚到了维护前备份，各存储也应选本次操作前的恢复点。建议先在独立副本核对各快照编号，抽查活跃玩家 Redis `MEMDATA_<uid>` 的 `MONEY`、`CHIPS` 与 `bullfight_gameinfo<分片号>` 的 `money`、`chip`，已投影牛牛局的 `joker_douniu_settlement` 与 Redis 房间快照中的局号，再按快照核对 MongoDB `douyoudb` 的玩家记录。发现不同恢复点时，保持对外停写，重新选择对应的快照。
+6. 核对各存储的恢复结果后，按原先启用的服务和 profiles 运行 `docker compose up -d --wait --wait-timeout 300`，随后在「系统维护」查看结果。跨服务器迁移或跨架构版本恢复可使用 1Panel 在独立实例演练导入，再执行当前版本的 Flyway。
+
 ### 部署好友积分桌
 
-同一套编排提供 35 个好友桌场次和龙虎、神兽、百家乐三个百人场。部署同一次构建的 API 和 game-java 镜像，确认 API 日志已完成 Flyway V25。按同一提交发布对应发行目录的整套大厅 Lua 和界面资源，其中包括交易回执模块 `WalletRequests.lua` 和玩家服务模块 `HallServices.lua`。只覆盖单个网络脚本会导致大厅加载失败。玩家可在“大厅服务”进入保险柜、领取收益、房卡转赠、积分商城、任务奖励、好友推荐和代理服务，在“奖池报名”选择运营后台开放的具体活动。保留现有 `/hbiInterface/` 反向代理。重新登录后，在游戏栏选择“好友桌”或“独立规则 · 好友桌”，房主创建后分享八位房号。百人场直接选择经典桌或拼庄桌，至少一名达到门槛的玩家上庄后开放下注。V15、V16 会建立六张默认百人桌的配置记录。好友桌复用 V13、V14 的存储，每次开桌自动生成房号。将下面的示例房号替换为实际房号，即可在业务库查询每局净分。
+同一套编排提供 35 个好友桌场次和龙虎、神兽、百家乐三个百人场。部署同一次构建的 API 和 game-java 镜像，确认 API 日志已完成 Flyway V26。按同一提交发布对应发行目录的整套大厅 Lua 和界面资源，其中包括交易回执模块 `WalletRequests.lua` 和玩家服务模块 `HallServices.lua`。只覆盖单个网络脚本会导致大厅加载失败。玩家可在“大厅服务”进入保险柜、领取收益、房卡转赠、积分商城、任务奖励、好友推荐和代理服务，在“奖池报名”选择运营后台开放的具体活动。保留现有 `/hbiInterface/` 反向代理。重新登录后，在游戏栏选择“好友桌”或“独立规则 · 好友桌”，房主创建后分享八位房号。百人场直接选择经典桌或拼庄桌，至少一名达到门槛的玩家上庄后开放下注。V15、V16 会建立六张默认百人桌的配置记录。好友桌复用 V13、V14 的存储，每次开桌自动生成房号。将下面的示例房号替换为实际房号，即可在业务库查询每局净分。
 
 ```sql
 SELECT round_no, uid, points FROM joker_friend_round_score
@@ -88,6 +110,8 @@ V17 增加筹码购买回执、解散投票和牌谱。升级后登录大厅，�
 | Memcached | 记下内网地址和端口，允许游戏服务从其 Docker 网络访问。当前配置使用直接 TCP 连接。 |
 
 已联调的组合为 MySQL 5.7.44、MongoDB 4.4、Redis 7、Memcached 1.6。Flyway 会提示 MySQL 5.7 已超出社区支持范围。其他数据库版本需在匹配的业务库副本上验收。
+
+MySQL 8.4 默认严格模式下首次部署到空库时，请先取 [V1 初始结构](backend/api/src/main/resources/db/migration/V1__initial_schema.sql) 中完整的 `t_user` 建表语句，在 1Panel 的业务库中将该语句末尾的 `ROW_FORMAT=COMPACT` 改成 `ROW_FORMAT=DYNAMIC` 后单独执行，再启动 API 让 Flyway 继续建表，否则旧行格式会触发 MySQL 错误 1118。已有 V25 迁移记录的业务库直接执行 V26。
 
 在 **1Panel → 容器 → 网络** 查实际网络名。四项服务若位于同一 Docker 网络，配置中使用其真实容器名或网络别名，以及**容器内端口**。独立服务器上的服务填写游戏容器可达的内网地址。可用下面两条命令核对网络和容器名。
 
@@ -142,7 +166,7 @@ docker compose -p shenshou pull
 docker compose -p shenshou up -d
 ```
 
-Flyway 先执行待应用的迁移。空库依次执行 V1 至 V25，得到 **194 张业务表**及 `flyway_schema_history`，并写入 302 牛牛目录和开房选项。已有 V3 的库继续执行 V4 至 V25。其他玩法、商品、版本记录和第三方渠道参数请从匹配的业务备份恢复或由运营方配置。原始历史 SQL 含删表语句，恢复时先在独立库核验。
+Flyway 先执行待应用的迁移。空库依次执行 V1 至 V26，得到 **199 张业务表**及 `flyway_schema_history`，并写入 302 牛牛目录和开房选项。已有 V3 的库继续执行 V4 至 V26。其他玩法、商品、版本记录和第三方渠道参数请从匹配的业务备份恢复或由运营方配置。原始历史 SQL 含删表语句，恢复时先在独立库核验。
 
 可选的 `gold` 服务默认关闭。需要金币更新功能时，根据实际游戏编号和更新间隔核对 `runtime/gold-example.xml`，将确认好的配置保存为 `runtime/gold.xml`，再运行 `docker compose -p shenshou --profile gold up -d`。启用后在后续更新中沿用该 profile。
 
@@ -158,7 +182,7 @@ curl -fsS 'http://127.0.0.1:8080/hbiInterface/version/queryVersion?type=2&interf
 
 - 在 `api` 日志中检查 Flyway 成功应用迁移或确认数据库已是最新版本。`api`、`user`、`data`、`alloc`、`douniu` 和 `hall-4700` 应进入健康状态。
 - 首页预期 HTTP `200`。如果改过 `API_BIND` 或 `API_PORT`，替换上面两个 URL 的地址和端口。版本接口应有业务响应；要核对版本号，库中须有有效的大厅版本记录。
-- 在 1Panel 的 MySQL 管理工具中选中游戏库，执行下列 SQL。使用本版 API 新建空库时应看到版本 `1` 至 `25`，且 `success` 均为 `1`。还可在同一库执行部署包的 `tools/check-schema.sql`，两个结果集都为空表示清单中的表、筹码、分销和返利字段齐全。
+- 在 1Panel 的 MySQL 管理工具中选中游戏库，执行下列 SQL。使用本版 API 新建空库时应看到版本 `1` 至 `26`，且 `success` 均为 `1`。还可在同一库执行部署包的 `tools/check-schema.sql`，两个结果集都为空表示清单中的表、筹码、分销和返利字段齐全。
 
 ```sql
 SELECT version, description, success
@@ -203,7 +227,7 @@ docker compose -p shenshou up -d --force-recreate
 
 ### 启用千玺账号登录
 
-在 1Panel 更新 API 镜像，确认 Flyway 已成功执行 V25，再发布配套的大厅资源。用户名管理使用 `hall/login/UsernameView.lua`，好友桌战绩返回使用 `hall/FriendTable.lua`。主版桌面的接口地址在 `client/desktop/main/src/config.lua` 的 `HttpAddr`，Android 默认读取打包资源 `config.lua` 中的 `HttpAddr`，可用 Android 字符串资源 `joker_api_url` 覆盖。iOS 继续使用原生桥返回的地址。设置为自己的 `https://域名/hbiInterface`。仅本机测试支持通过 HTTP 访问 localhost 或 127.0.0.1。
+在 1Panel 更新 API 镜像，确认 Flyway 已成功执行 V26，再发布配套的大厅资源。用户名管理使用 `hall/login/UsernameView.lua`，好友桌战绩返回使用 `hall/FriendTable.lua`。主版桌面的接口地址在 `client/desktop/main/src/config.lua` 的 `HttpAddr`，Android 默认读取打包资源 `config.lua` 中的 `HttpAddr`，可用 Android 字符串资源 `joker_api_url` 覆盖。iOS 继续使用原生桥返回的地址。设置为自己的 `https://域名/hbiInterface`。仅本机测试支持通过 HTTP 访问 localhost 或 127.0.0.1。
 
 登录页默认显示账号入口。移动端读取到运营后台已开启微信登录后才显示微信入口。“账号登录”同时接受已有手机号或用户名，右侧“注册”支持使用其中任一种账号注册。用户名为 3 至 20 位，以英文字母开头，支持英文字母、数字及下划线，大小写视为同名。用户名密码区分大小写，长度为 8 至 64 个 UTF-8 字节。手机号使用 11 位大陆手机号，注册密码至少 6 位，可选填昵称、头像等资料。
 
@@ -216,7 +240,7 @@ docker compose -p shenshou up -d --force-recreate
 
 ### 新装时的牛牛目录与升级
 
-API 会执行尚未应用的 Flyway 迁移，当前版本为 V25。V19 建立渠道开关、运营审计、手机验证码和微信账号绑定。V20 补齐大厅业务回执、工单、仓库流水、奖池报名及旧库兼容字段。V21 补齐旧代理等级，并保存下单时的渠道和到账数量。V22 保存联盟分成配置和保险柜扣分回执。V23 保存注册初始资产和工单关联的玩法。V24 记录代理注册及对应的已付款代理商品订单。V25 保存房主收益费率和兑换时的实付返利。V5 新建 `joker_douniu_settlement` 用于 Java 牛牛整局核账。V6 仅在 `t_game`、`t_game_config`、`t_game_type` 和 `t_group_game` 均为空时导入原档 302 牛牛的目录和开房选项。开房端点使用当前编排共享网络内的 `127.0.0.1:11603`。已有玩法数据的库跳过这次目录初始化。V7 扩充牛牛战绩字段并按唯一局号防重。V8 按玩家编号补齐缺行的十个游戏分表，已有分表余额优先。V9 创建 Java 牛牛的房间密码校验表。V10 创建外围庄家流水、玩家筹码占用、俱乐部账单及扣款明细四张表，并扩充整局余额回执。V11 创建台费和上下庄费流水表，为既有赠钻记录增加幂等编号、双方钱包余额及缓存补记状态。
+API 会执行尚未应用的 Flyway 迁移，当前版本为 V26。V19 建立渠道开关、运营审计、手机验证码和微信账号绑定。V20 补齐大厅业务回执、工单、仓库流水、奖池报名及旧库兼容字段。V21 补齐旧代理等级，并保存下单时的渠道和到账数量。V22 保存联盟分成配置和保险柜扣分回执。V23 保存注册初始资产和工单关联的玩法。V24 记录代理注册及对应的已付款代理商品订单。V25 保存房主收益费率和兑换时的实付返利。V26 新增运营岗位、账号、文章、房卡派发和订单更正记录，并用唯一请求号防止运营订单重复创建。V5 新建 `joker_douniu_settlement` 用于 Java 牛牛整局核账。V6 仅在 `t_game`、`t_game_config`、`t_game_type` 和 `t_group_game` 均为空时导入原档 302 牛牛的目录和开房选项。开房端点使用当前编排共享网络内的 `127.0.0.1:11603`。已有玩法数据的库跳过这次目录初始化。V7 扩充牛牛战绩字段并按唯一局号防重。V8 按玩家编号补齐缺行的十个游戏分表，已有分表余额优先。V9 创建 Java 牛牛的房间密码校验表。V10 创建外围庄家流水、玩家筹码占用、俱乐部账单及扣款明细四张表，并扩充整局余额回执。V11 创建台费和上下庄费流水表，为既有赠钻记录增加幂等编号、双方钱包余额及缓存补记状态。
 
 纯 Java 赠钻须同步发布包含新版 `hall/network/Request.lua` 的客户端资源，否则服务端会提示更新。启用联盟积分桌机器人前，核对机器人账号归属、授权状态、桌模板和实际筹码。台费及上下庄费可按活动号在 `joker_table_charge` 对账。[规则和参数](backend/game-java/README.md#可验收的玩法)
 

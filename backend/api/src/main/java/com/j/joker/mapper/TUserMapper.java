@@ -8,16 +8,22 @@ import com.j.joker.vo.request.common.CommissionVo;
 import com.j.joker.vo.request.common.MapVo;
 import org.apache.ibatis.annotations.Param;
 import com.j.joker.core.mapper.EntityMapper;
+import com.mybatisflex.core.query.QueryWrapper;
 
 import java.util.List;
 import java.util.Map;
 
 public interface TUserMapper extends EntityMapper<TUser> {
-    @org.apache.ibatis.annotations.Select("SELECT userid FROM t_user WHERE account=#{account} AND deprecated=0 FOR UPDATE")
-    Long lockAccount(@Param("account") String account);
+    default Long lockAccount(String account) {
+        if (account == null) return null;
+        return selectObjectByQueryAs(QueryWrapper.create().select(TUser::getUserid)
+                .where(TUser::getAccount).eq(account).and(TUser::getDeprecated).eq(0).forUpdate(), Long.class);
+    }
 
-    @org.apache.ibatis.annotations.Select("SELECT userid FROM t_user WHERE userid=#{uid} FOR UPDATE")
-    Long lockUser(@Param("uid") long uid);
+    default Long lockUser(long uid) {
+        return selectObjectByQueryAs(QueryWrapper.create().select(TUser::getUserid)
+                .where(TUser::getUserid).eq(uid).forUpdate(), Long.class);
+    }
 
     int updateDatingActivityInfo(@Param("userId") Long userId, @Param("onTimeGrade") Float onTimeGrade,
             @Param("satisfaction") Float satisfaction);

@@ -13,6 +13,7 @@ import org.springframework.context.annotation.ImportResource;
 @OpenAPIDefinition(info = @Info(title = "富湘系统API接口管理", version = "1.0"))
 public class JokerApiApplication {
     public static void main(String[] args) {
+        com.j.joker.operations.MaintenanceStartup.protectOnlineDatabase();
         SpringApplication.run(JokerApiApplication.class, args);
     }
 }

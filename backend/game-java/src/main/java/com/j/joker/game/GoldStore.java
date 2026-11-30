@@ -1,14 +1,18 @@
 package com.j.joker.game;
 
+import static com.j.joker.game.GameSql.*;
+
+import com.mybatisflex.core.row.Row;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.env.Environment;
 import org.w3c.dom.Element;
+
 import redis.clients.jedis.Jedis;
 import redis.clients.jedis.JedisPool;
 
 import java.sql.Connection;
-import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.util.HashMap;
 import java.util.List;
@@ -22,7 +26,9 @@ final class GoldStore implements AutoCloseable {
     private final JedisPool redis;
 
     sealed interface Update permits Player, Chips {}
+
     record Player(int uid) implements Update {}
+
     record Chips(int uid, int activity, int present, int bring) implements Update {}
 
     GoldStore(Environment env) throws Exception {
@@ -32,12 +38,17 @@ final class GoldStore implements AutoCloseable {
             for (int i = 0; i < sections.getLength(); i++) {
                 Element section = (Element) sections.item(i);
                 short id = Short.parseShort(section.getAttribute("GameID"));
-                if (!"0".equals(section.getAttribute("ServerType"))) throw new IllegalArgumentException("Unsupported ServerType");
+                if (!"0".equals(section.getAttribute("ServerType")))
+                    throw new IllegalArgumentException("Unsupported ServerType");
                 var game = new Game((Element) section.getElementsByTagName("DB").item(0));
-                if (games.putIfAbsent(id, game) != null) throw new IllegalArgumentException("Duplicate GameID: " + id);
-                try (var db = game.connect()) { if (!db.isValid(3)) throw new SQLException("MySQL check failed"); }
+                if (games.putIfAbsent(id, game) != null)
+                    throw new IllegalArgumentException("Duplicate GameID: " + id);
+                try (var db = game.connect()) {
+                    if (!db.isValid(3)) throw new SQLException("MySQL check failed");
+                }
                 int seconds = Integer.parseInt(section.getAttribute("UpdateInteval"));
-                // One timer processes writes in arrival order per game. JDBC work stays off the Netty event loop.
+                // One timer processes writes in arrival order per game. JDBC work stays off the
+                // Netty event loop.
                 timer.scheduleWithFixedDelay(() -> flush(game), seconds, seconds, TimeUnit.SECONDS);
             }
         } catch (Exception error) {
@@ -47,14 +58,20 @@ final class GoldStore implements AutoCloseable {
         }
     }
 
-    boolean supports(short game) { return games.containsKey(game); }
+    boolean supports(short game) {
+        return games.containsKey(game);
+    }
+
     boolean enqueue(short game, Update update) {
         return games.get(game).pending.offer(update);
     }
 
     private static final class Game extends GameSettings.Database {
         final BlockingQueue<Update> pending = new ArrayBlockingQueue<>(32768);
-        Game(Element db) { super(db); }
+
+        Game(Element db) {
+            super(db);
+        }
     }
 
     private void flush(Game game) {
@@ -79,8 +96,7 @@ final class GoldStore implements AutoCloseable {
         // 先锁玩家行再读缓存，避免延迟的旧快照覆盖 data 新提交的整局余额。
         String table = "bullfight_gameinfo" + Math.floorMod(uid, shards);
         db.setAutoCommit(false);
-        try (var lock = db.prepareStatement("SELECT mid FROM " + table + " WHERE mid=? FOR UPDATE")) {
-            lock.setInt(1, uid);
+        try (var lock = prepare(db, select(table, "mid").where(field("mid").eq(uid)).forUpdate())) {
             try (var rows = lock.executeQuery()) {
                 if (rows.next()) writeCachedPlayer(db, table, uid);
             }
@@ -94,54 +110,42 @@ final class GoldStore implements AutoCloseable {
     }
 
     private void writeCachedPlayer(Connection db, String table, int uid) throws SQLException {
-        try (var check = db.prepareStatement("""
-                SELECT 1 FROM joker_douniu_settlement WHERE projected=0
-                UNION ALL SELECT 1 FROM joker_douniu_club_debit WHERE projected=0
-                UNION ALL SELECT 1 FROM joker_table_charge WHERE projected=0
-                UNION ALL SELECT 1 FROM joker_player_cache_sync WHERE uid=?
-                UNION ALL SELECT 1 FROM t_gift_room_card WHERE projected=0 LIMIT 1""")) {
-            check.setInt(1, uid);
-            try (var pending = check.executeQuery()) {
-                if (pending.next()) throw new SQLException("等待玩家余额缓存补记");
-            }
+        try (var check = mapped(db, "com.j.joker.game.GoldStore.pending", Map.of("uid", uid));
+                var pending = check.executeQuery()) {
+            if (pending.next()) throw new SQLException("等待玩家余额缓存补记");
         }
         List<String> values;
         try (Jedis client = redis.getResource()) {
-            values = client.hmget("MEMDATA_" + uid, "MONEY", "EXP", "WIN", "LOST", "SCORE", "CHIPS");
+            values =
+                    client.hmget("MEMDATA_" + uid, "MONEY", "EXP", "WIN", "LOST", "SCORE", "CHIPS");
         }
         if (values.contains(null)) return;
-        String sql = "UPDATE " + table
-                + " SET money=?,exp=?,wintimes=?,losetimes=?,score=?,chip=? WHERE mid=?";
-        try (PreparedStatement stmt = db.prepareStatement(sql)) {
-            for (int i = 0; i < values.size(); i++) {
-                String value = values.get(i);
-                try {
-                    stmt.setLong(i + 1, Long.parseLong(value));
-                } catch (NumberFormatException invalid) {
-                    LOG.warn("Skipping malformed MEMDATA field {} for uid {}", i, uid);
-                    return;
-                }
+        var columns = List.of("money", "exp", "wintimes", "losetimes", "score", "chip");
+        var changes = new Row();
+        for (int i = 0; i < columns.size(); i++) {
+            try {
+                changes.set(columns.get(i), Long.parseLong(values.get(i)));
+            } catch (NumberFormatException invalid) {
+                LOG.warn("Skipping malformed MEMDATA field {} for uid {}", i, uid);
+                return;
             }
-            stmt.setInt(7, uid);
-            stmt.executeUpdate();
         }
+        update(db, table, changes, field("mid").eq(uid));
     }
 
     static void updateChips(Connection db, Chips chips) throws SQLException {
-        String sql = chips.bring() == 0
-                ? "UPDATE t_activity_user SET present_chip=? WHERE userid=? AND activity_id=?"
-                : "UPDATE t_activity_user SET present_chip=?,bring_chip=? WHERE userid=? AND activity_id=?";
-        try (PreparedStatement stmt = db.prepareStatement(sql)) {
-            int i = 1;
-            stmt.setInt(i++, chips.present());
-            if (chips.bring() != 0) stmt.setInt(i++, chips.bring());
-            stmt.setInt(i++, chips.uid());
-            stmt.setInt(i, chips.activity());
-            stmt.executeUpdate();
-        }
+        // 零表示旧协议未携带带入筹码，保留原值。
+        var values = Row.of("present_chip", chips.present());
+        if (chips.bring() != 0) values.set("bring_chip", chips.bring());
+        update(
+                db,
+                "t_activity_user",
+                values,
+                field("userid").eq(chips.uid()).and(field("activity_id").eq(chips.activity())));
     }
 
-    @Override public void close() {
+    @Override
+    public void close() {
         timer.shutdown();
         try {
             if (!timer.awaitTermination(30, TimeUnit.SECONDS)) {

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.mapper.OperationsWriteMapper">
+    <insert id="saveCommissions">
+        INSERT INTO ims_tpcommissions (id, commissions1, commissions2, commissions3)
+        VALUES (0, #{first}, #{second}, #{third})
+        ON DUPLICATE KEY UPDATE commissions1=#{first}, commissions2=#{second}, commissions3=#{third}
+    </insert>
+    <update id="syncAgentLinks">
+        UPDATE ims_tpuser a JOIN t_user u ON u.userid=a.id
+        LEFT JOIN ims_tpuser other ON other.userid=u.userid AND other.id&lt;&gt;a.id
+        SET a.userid=u.userid WHERE COALESCE(a.userid,0)=0 AND other.id IS NULL
+    </update>
+    <insert id="reserveIssue">
+        INSERT INTO joker_ops_card_issue (request_id,operator_name,kind,uid,agent_id,cards,reason)
+        VALUES (#{requestId},#{operator},#{kind},#{uid},#{agent},#{cards},#{reason})
+        ON DUPLICATE KEY UPDATE request_id=request_id
+    </insert>
+    <update id="creditStock">
+        UPDATE ims_tpuser SET cardcount=COALESCE(cardcount,0)+#{cards}
+        WHERE status=1 AND id=#{id} AND COALESCE(cardcount,0)&lt;=2147483647-#{cards}
+    </update>
+    <update id="debitStock">
+        UPDATE ims_tpuser SET cardcount=cardcount-#{cards}
+        WHERE status=1 AND id=#{id} AND cardcount&gt;=#{cards}
+    </update>
+    <insert id="editOrder">
+        INSERT INTO joker_ops_order_edit (order_id,note,hidden,display_price)
+        VALUES (#{id},#{note},#{hidden},#{price,jdbcType=DECIMAL})
+        ON DUPLICATE KEY UPDATE note=#{note},hidden=#{hidden},
+             display_price=COALESCE(#{price,jdbcType=DECIMAL},display_price)
+    </insert>
+</mapper>

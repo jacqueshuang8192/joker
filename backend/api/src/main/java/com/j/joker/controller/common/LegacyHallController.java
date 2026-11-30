@@ -1,20 +1,24 @@
 package com.j.joker.controller.common;
 
+import static com.j.joker.datasource.FlexStore.field;
+import static com.j.joker.datasource.FlexStore.select;
+
+import com.j.joker.datasource.FlexStore;
 import com.j.joker.interceptor.PlayerSessionRequired;
+import com.j.joker.mapper.LegacyHallMapper;
 import com.j.joker.mapper.TUserMapper;
 import com.j.joker.service.Gold.GoldService;
 import com.j.joker.service.common.GameService;
 import com.j.joker.service.common.GoodsService;
 import com.j.joker.service.game.FreeGameService;
-import com.j.joker.service.player.PlayerService;
 import com.j.joker.service.player.AgentRegistration;
+import com.j.joker.service.player.PlayerService;
 import com.j.joker.service.wheeloffortune.WheelOfFortuneService;
 import com.j.joker.utils.InfServerException;
 import com.j.joker.vo.response.Response;
+import com.mybatisflex.core.query.QueryWrapper;
+import com.mybatisflex.core.row.Row;
 import java.util.*;
-import javax.sql.DataSource;
-import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
@@ -30,12 +34,13 @@ public class LegacyHallController {
     private final GoldService gold;
     private final WheelOfFortuneService adverts;
     private final TUserMapper users;
-    private final JdbcTemplate db;
+    private final FlexStore db;
+    private final LegacyHallMapper queries;
 
     public LegacyHallController(GameService games, FreeGameService rooms, PlayerService players, GoodsService goods,
-            GoldService gold, WheelOfFortuneService adverts, TUserMapper users, AgentRegistration agentRegistration, @Qualifier("flexDataSource") DataSource source) {
+            GoldService gold, WheelOfFortuneService adverts, TUserMapper users, AgentRegistration agentRegistration, FlexStore db, LegacyHallMapper queries) {
         this.games=games;this.rooms=rooms;this.players=players;this.goods=goods;this.gold=gold;
-        this.agentRegistration=agentRegistration;this.adverts=adverts;this.users=users;this.db=new JdbcTemplate(source);
+        this.agentRegistration=agentRegistration;this.adverts=adverts;this.users=users;this.db=db;this.queries=queries;
     }
     static Response ok(Object value){var r=new Response();r.setData(value);return r;}
     static void require(boolean valid,String message){if(!valid)throw new InfServerException("1",message);}
@@ -55,16 +60,17 @@ public class LegacyHallController {
     public Response history(@RequestParam("XYUid") long uid)throws Exception{return ok(rooms.queryActivitiesByOwner(uid));}
     @PostMapping({"/closeFreeGame","/freeGame/closeGroupGameByOwner"})
     public Response close(@RequestParam("XYUid") long uid,@RequestParam String inviteCode,@RequestParam long activityId)throws Exception{
-        var rows=db.queryForList("SELECT status FROM t_activity WHERE activity_id=? AND owner_id=? AND invite_code=? FOR UPDATE",Integer.class,activityId,uid,inviteCode);
-        require(!rows.isEmpty(),"房号与房主不匹配");
-        if(!Integer.valueOf(2).equals(rows.getFirst())) rooms.closeGroupGameByOwner(inviteCode,activityId);
+        var room = queries.lockOwnedRoom(activityId, uid, inviteCode);
+        require(room != null,"房号与房主不匹配");
+        if(!Integer.valueOf(2).equals(room.status())) rooms.closeGroupGameByOwner(inviteCode,activityId);
         return ok("房间已解散");
     }
     @PostMapping("/exitFreeGame")
     public Response exit(@RequestParam("XYUid") long uid,@RequestParam String invitationCode){
-        var ids=db.queryForList("SELECT activity_id FROM t_activity WHERE invite_code=? AND COALESCE(status,0)<>2 ORDER BY activity_id DESC LIMIT 1 FOR UPDATE",Long.class,invitationCode);
-        require(!ids.isEmpty(),"房间不存在");
-        require(db.update("UPDATE t_activity_user SET status=0 WHERE activity_id=? AND userid=?",ids.getFirst(),uid)>0,"没有该房间的席位");
+        var activityId = queries.lockActiveRoom(invitationCode);
+        require(activityId != null,"房间不存在");
+        require(db.update("t_activity_user", Row.of("status", 0),
+                field("activity_id").eq(activityId).and(field("userid").eq(uid))) > 0,"没有该房间的席位");
         return ok("已退出");
     }
     @RequestMapping(value="/game/queryGameConfig",method={RequestMethod.GET,RequestMethod.POST})
@@ -81,13 +87,15 @@ public class LegacyHallController {
     public Response exchange(@RequestParam("XYUid") long uid,@RequestParam long goodsId,@RequestParam String requestId)throws Exception{
         require(requestId.matches("[a-zA-Z0-9_-]{8,64}"),"缺少有效的兑换编号");
         users.lockUser(uid);
-        var old=db.queryForList("SELECT arguments,result FROM joker_hall_receipt WHERE uid=? AND action='exchange' AND request_id=?",uid,requestId);
+        var old = db.list(select("joker_hall_receipt", "arguments", "result")
+                .where(field("uid").eq(uid)).and(field("action").eq("exchange")).and(field("request_id").eq(requestId)));
         if(!old.isEmpty()){
             require(Long.toString(goodsId).equals(old.getFirst().get("arguments")),"编号已用于另一件商品");
             return ok(old.getFirst().get("result"));
         }
         String code=goods.exchange(uid,goodsId);
-        db.update("INSERT INTO joker_hall_receipt(uid,action,request_id,arguments,result) VALUES(?,'exchange',?,?,?)",uid,requestId,Long.toString(goodsId),code);
+        db.insert("joker_hall_receipt", Row.of("uid", uid).set("action", "exchange").set("request_id", requestId)
+                .set("arguments", Long.toString(goodsId)).set("result", code));
         return ok(code);
     }
     @PostMapping("/playerAgentStatus")
@@ -103,7 +111,10 @@ public class LegacyHallController {
     }
     @PostMapping("/queryPromoterList")
     public Response promoters(@RequestParam("XYUid") long uid){
-        return ok(db.queryForList("SELECT user_id AS userId,user_name AS userName,is_getRoomcard AS isGetRoomcards,date FROM t_yaoqing_bangding WHERE promoter_id=? ORDER BY id DESC",uid));
+        return ok(db.list(QueryWrapper.create()
+                .select(field("user_id").as("userId"), field("user_name").as("userName"),
+                        field("is_getRoomcard").as("isGetRoomcards"), field("date"))
+                .from("t_yaoqing_bangding").where(field("promoter_id").eq(uid)).orderBy(field("id").desc())));
     }
     @PostMapping("/queryPlayerWaiWeiHistory")
     public Response outside(@RequestParam("XYUid") int uid,@RequestParam(defaultValue="1") int currentPage,@RequestParam(defaultValue="30") int pageSize){
@@ -118,15 +129,7 @@ public class LegacyHallController {
     @PostMapping("/game/awardPools")
     public Response awardPools(@RequestParam("XYUid") long uid, @RequestParam(defaultValue="0") long before) {
         require(before >= 0, "活动页码无效");
-        var rows = db.queryForList("""
-                SELECT CAST(p.id AS CHAR) AS poolId, CAST(p.game_id AS CHAR) AS gameId, p.title,
-                       DATE_FORMAT(p.ends_at,'%Y-%m-%d %H:%i') AS endsAt,
-                       IF(e.uid IS NULL,0,1) AS enrolled
-                FROM joker_award_pool p
-                LEFT JOIN joker_award_pool_entry e ON e.pool_id=p.id AND e.uid=?
-                WHERE p.enabled=1 AND NOW() BETWEEN p.starts_at AND p.ends_at AND (?=0 OR p.id<?)
-                ORDER BY p.id DESC LIMIT 5
-                """, uid, before, before);
+        var rows = queries.openPools(uid, before);
         int pageSize = 4;
         boolean more = rows.size() > pageSize;
         return ok(Map.of("pools", more ? rows.subList(0, pageSize) : rows, "hasMore", more));
@@ -136,14 +139,9 @@ public class LegacyHallController {
     public Response apply(@RequestParam("XYUid") long uid, @RequestParam long gameId,
                           @RequestParam(required=false) Long poolId) {
         // 旧客户端只提供游戏编号。新版始终锁定玩家点选的活动。
-        var pools = db.queryForList("""
-                SELECT id FROM joker_award_pool WHERE game_id=? AND (? IS NULL OR id=?)
-                AND enabled=1 AND NOW() BETWEEN starts_at AND ends_at
-                ORDER BY starts_at DESC,id DESC LIMIT 1 FOR UPDATE
-                """, Long.class, gameId, poolId, poolId);
-        require(!pools.isEmpty(), "这场活动当前未开放报名");
-        db.update("INSERT INTO joker_award_pool_entry(pool_id,uid) VALUES(?,?) ON DUPLICATE KEY UPDATE uid=VALUES(uid)",
-                pools.getFirst(), uid);
+        var active = queries.lockOpenPool(gameId, poolId);
+        require(active != null, "这场活动当前未开放报名");
+        queries.enroll(active, uid);
         return ok("报名成功");
     }
 }

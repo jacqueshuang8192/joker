@@ -137,9 +137,15 @@ public class HallOperationsCheck {
             denied(a,"/getRoomcard",Map.of("userId",b.uid()));
             sql(db,"INSERT INTO t_task(task_id,squence,parent_id,status,gift,task_term) VALUES(5,7,2,1,'12',10)");
             denied(a,"/task/playerApplyTask",Map.of("taskId",5,"squence",7));
+            // 旧版可能已经保存进行中的任务，达标后应更新原行且只发一次奖励。
+            String progressTable = "t_player_task" + Math.floorMod(uid,10);
+            sql(db,"INSERT INTO "+progressTable+"(player_id,task_id,squence,status) VALUES(?,5,7,0)",uid);
             sql(db,"UPDATE t_user SET recharge_gold=10 WHERE userid=?",uid);
             a.request("/task/playerApplyTask",Map.of("taskId",5,"squence",7));
             a.request("/task/playerApplyTask",Map.of("taskId",5,"squence",7));
+            if (value(db,"SELECT COUNT(*) FROM "+progressTable+" WHERE task_id=5 AND squence=7 AND player_id="+uid)!=1 ||
+                    value(db,"SELECT status FROM "+progressTable+" WHERE task_id=5 AND squence=7 AND player_id="+uid)!=1)
+                throw new AssertionError("未沿用已有任务进度行");
             if(LegacyFlowsCheck.money(uid)!=initial-8)throw new AssertionError("repeated reward");
             sql(db,"INSERT INTO t_goods(name,price,category_type,status) VALUES('local',9,'1','1')");
             long goods=value(db,"SELECT MAX(goods_id) FROM t_goods");

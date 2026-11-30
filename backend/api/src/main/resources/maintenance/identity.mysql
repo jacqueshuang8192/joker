@@ -1,0 +1,7 @@
+-- 只允许恢复同一 MySQL 实例、同一业务库及同一套 Flyway 版本的快照。
+SELECT @@server_uuid, DATABASE();
+SELECT installed_rank, version, checksum, success FROM flyway_schema_history ORDER BY installed_rank;
+SELECT table_name, table_type FROM information_schema.tables WHERE table_schema=DATABASE() ORDER BY BINARY table_name;
+SELECT routine_name, routine_type FROM information_schema.routines WHERE routine_schema=DATABASE() ORDER BY BINARY routine_name, routine_type;
+SELECT event_name FROM information_schema.events WHERE event_schema=DATABASE() ORDER BY BINARY event_name;
+SELECT trigger_name FROM information_schema.triggers WHERE trigger_schema=DATABASE() ORDER BY BINARY trigger_name;

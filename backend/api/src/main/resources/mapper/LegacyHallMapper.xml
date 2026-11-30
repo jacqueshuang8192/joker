@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.mapper.LegacyHallMapper">
+    <select id="lockOwnedRoom" resultType="com.j.joker.mapper.LegacyHallMapper$OwnedRoom">
+        SELECT activity_id,status FROM t_activity WHERE activity_id=#{activity} AND owner_id=#{owner}
+          AND invite_code=#{code} FOR UPDATE
+    </select>
+    <select id="lockActiveRoom" resultType="long">
+        SELECT activity_id FROM t_activity WHERE invite_code=#{code} AND COALESCE(status,0)&lt;&gt;2
+        ORDER BY activity_id DESC LIMIT 1 FOR UPDATE
+    </select>
+    <select id="openPools" resultType="com.j.joker.mapper.LegacyHallMapper$AwardPool">
+        SELECT CAST(p.id AS CHAR) AS poolId,CAST(p.game_id AS CHAR) AS gameId,p.title,
+               DATE_FORMAT(p.ends_at,'%Y-%m-%d %H:%i') AS endsAt,IF(e.uid IS NULL,0,1) AS enrolled
+        FROM joker_award_pool p LEFT JOIN joker_award_pool_entry e ON e.pool_id=p.id AND e.uid=#{uid}
+        WHERE p.enabled=1 AND NOW() BETWEEN p.starts_at AND p.ends_at
+        <if test="before != 0">AND p.id&lt;#{before}</if>
+        ORDER BY p.id DESC LIMIT 5
+    </select>
+    <select id="lockOpenPool" resultType="long">
+        SELECT id FROM joker_award_pool WHERE game_id=#{game} AND enabled=1 AND NOW() BETWEEN starts_at AND ends_at
+        <if test="pool != null">AND id=#{pool}</if>
+        ORDER BY starts_at DESC,id DESC LIMIT 1 FOR UPDATE
+    </select>
+    <insert id="enroll">
+        INSERT INTO joker_award_pool_entry(pool_id,uid) VALUES(#{pool},#{uid})
+        ON DUPLICATE KEY UPDATE uid=VALUES(uid)
+    </insert>
+</mapper>

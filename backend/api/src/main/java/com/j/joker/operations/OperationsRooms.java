@@ -1,5 +1,7 @@
 package com.j.joker.operations;
 
+import com.j.joker.datasource.FlexStore;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
@@ -8,7 +10,10 @@ import java.util.Map;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import org.springframework.jdbc.core.JdbcTemplate;
+import com.mybatisflex.core.query.QueryWrapper;
+import static com.mybatisflex.core.query.QueryMethods.fromUnixTime;
+import static com.j.joker.datasource.FlexStore.field;
+import static com.j.joker.datasource.FlexStore.select;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import static org.springframework.http.HttpStatus.*;
@@ -19,12 +24,12 @@ public class OperationsRooms {
     private static final int PAGE = 50;
     private static final Set<String> KINDS = Set.of("friend", "douniu", "activity", "hundred");
     private final OperationsController access;
-    private final JdbcTemplate db;
+    private final FlexStore db;
     private final ObjectMapper json;
 
-    OperationsRooms(OperationsController access, Channels channels, ObjectMapper json) {
+    OperationsRooms(OperationsController access, FlexStore db, ObjectMapper json) {
         this.access = access;
-        this.db = channels.db;
+        this.db = db;
         this.json = json;
     }
 
@@ -42,37 +47,50 @@ public class OperationsRooms {
     @GetMapping
     public Map<String,?> search(HttpServletRequest req, @RequestParam(defaultValue="friend") String kind,
                                 @RequestParam String code, @RequestParam(defaultValue="0") int offset) {
-        access.operator(req, "support");
+        access.permit(req,"rooms");
         if (!validReference(kind, code) || offset < 0) throw new ResponseStatusException(BAD_REQUEST);
         // 旧客户端只传 code，继续按好友桌查询。邀请码可重用，先列出活动再选定唯一活动号。
+        long number=Long.parseLong(code);
         return switch (kind) {
-            case "friend" -> Map.of("rooms", db.queryForList("""
-                    SELECT code,level,owner_uid,phase,round_no,changed_at FROM joker_friend_table WHERE code=?""", code),
-                    "scores", db.queryForList("""
-                    SELECT round_no,uid,points FROM joker_friend_round_score WHERE code=? ORDER BY round_no,uid""", code));
-            case "douniu" -> Map.of("activities", db.queryForList("""
-                    SELECT activity_id,invite_code,owner_id,status,group_id FROM t_activity
-                    WHERE level=302 AND invite_code=? ORDER BY activity_id DESC LIMIT ? OFFSET ?""", code, PAGE, offset));
-            case "activity" -> Map.of("rooms", db.queryForList("""
-                    SELECT activity_id,invite_code,owner_id,status,group_id FROM t_activity WHERE level=302 AND activity_id=?""", code),
-                    "rounds", db.queryForList("""
-                    SELECT r.douniu_round_id AS round_id,r.round_index,r.end_time FROM t_free_game_round r
-                    JOIN joker_douniu_settlement s ON s.round_id=r.douniu_round_id
-                    WHERE r.level=302 AND r.activity_id=? ORDER BY r.round_index DESC,r.id DESC LIMIT ? OFFSET ?""",
-                    code, PAGE, offset));
-            default -> Map.of("rooms", db.queryForList("""
-                    SELECT tid,level_id,banker_seats FROM joker_hundred_room WHERE tid=?""", code),
-                    "rounds", db.queryForList("""
-                    SELECT id AS round_id,FROM_UNIXTIME(closed_at/1000) AS end_time FROM joker_hundred_round
-                    WHERE tid=? AND closed_at IS NOT NULL AND receipt IS NOT NULL ORDER BY closed_at DESC,id DESC LIMIT ? OFFSET ?""",
-                    code, PAGE, offset));
+            case "friend" -> Map.of(
+                    "rooms",db.list(select("joker_friend_table","code","level","owner_uid","phase","round_no","changed_at")
+                            .where(field("code").eq(code))),
+                    "scores",db.list(select("joker_friend_round_score","round_no","uid","points")
+                            .where(field("code").eq(code)).orderBy(field("round_no").asc(),field("uid").asc())));
+            case "douniu" -> Map.of("activities",db.list(activities().and(field("invite_code").eq(code))
+                    .orderBy(field("activity_id").desc()).limit(offset,PAGE)));
+            case "activity" -> Map.of(
+                    "rooms",db.list(activities().and(field("activity_id").eq(number))),
+                    "rounds",db.list(settledDouniu(number).select(field("douniu_round_id").as("round_id"),
+                            field("round_index"),field("end_time"))
+                            .orderBy(field("round_index").desc(),field("t_free_game_round.id").desc()).limit(offset,PAGE)));
+            default -> Map.of(
+                    "rooms",db.list(select("joker_hundred_room","tid","level_id","banker_seats").where(field("tid").eq(number))),
+                    "rounds",db.list(closedHundred(number).select(field("id").as("round_id"),
+                            fromUnixTime(field("closed_at").divide(1000)).as("end_time"))
+                            .orderBy(field("closed_at").desc(),field("id").desc()).limit(offset,PAGE)));
         };
+    }
+
+    private static QueryWrapper activities() {
+        return select("t_activity","activity_id","invite_code","owner_id","status","group_id").where(field("level").eq(302));
+    }
+
+    private static QueryWrapper settledDouniu(long activity) {
+        return QueryWrapper.create().from("t_free_game_round").innerJoin("joker_douniu_settlement")
+                .on(field("joker_douniu_settlement.round_id").eq(field("t_free_game_round.douniu_round_id")))
+                .where(field("t_free_game_round.level").eq(302)).and(field("t_free_game_round.activity_id").eq(activity));
+    }
+
+    private static QueryWrapper closedHundred(long tid) {
+        return QueryWrapper.create().from("joker_hundred_round").where(field("tid").eq(tid))
+                .and(field("closed_at").isNotNull()).and(field("receipt").isNotNull());
     }
 
     @GetMapping("/round")
     public Map<String,?> detail(HttpServletRequest req, @RequestParam String kind, @RequestParam long code,
                                 @RequestParam UUID id, @RequestParam(defaultValue="0") int offset) throws Exception {
-        access.operator(req, "support");
+        access.permit(req,"rooms");
         if (code <= 0 || offset < 0) throw new ResponseStatusException(BAD_REQUEST);
         return switch (kind) {
             case "activity" -> douniu(code, id.toString());
@@ -83,13 +101,11 @@ public class OperationsRooms {
 
     private Map<String,?> douniu(long activity, String id) throws Exception {
         // 战绩与资金回执在同一事务内提交。对局中的快照不在客服可见范围内。
-        var rows = db.query("""
-                SELECT r.content,s.balances FROM t_free_game_round r JOIN joker_douniu_settlement s
-                ON s.round_id=r.douniu_round_id WHERE r.level=302 AND r.activity_id=? AND r.douniu_round_id=?""",
-                (rs, i) -> Map.of("content",rs.getString(1),"balances",rs.getString(2)), activity, id);
+        var rows = db.list(settledDouniu(activity).select(field("t_free_game_round.content"),field("joker_douniu_settlement.balances"))
+                .and(field("douniu_round_id").eq(id)));
         if (rows.isEmpty()) throw new ResponseStatusException(NOT_FOUND);
         var row = rows.getFirst();
-        JsonNode history = json.readTree(row.get("content"));
+        JsonNode history = json.readTree((String)row.get("content"));
         var details = new LinkedHashMap<String,Object>();
         var seats = json.createArrayNode();
         for (JsonNode seat : history.path("userinfos")) {
@@ -101,12 +117,12 @@ public class OperationsRooms {
         details.put("seats", seats);
         var side = history.path("side");
         if (side.isObject()) {
-            details.put("sideDealer", db.queryForList("""
-                    SELECT dealer_uid,dealer_delta FROM joker_douniu_side_ledger WHERE round_id=? AND activity_id=?""", id, activity));
+            details.put("sideDealer", db.list(select("joker_douniu_side_ledger","dealer_uid","dealer_delta")
+                    .where(field("round_id").eq(id)).and(field("activity_id").eq(activity))));
             details.put("sideOrders", side.path("positions"));
         }
         var balances = new java.util.ArrayList<Map<String,String>>();
-        for (String entry : row.get("balances").split(",")) {
+        for (String entry : row.get("balances").toString().split(",")) {
             String[] fields = entry.split(":");
             if (fields.length == 3) balances.add(Map.of("uid",fields[0],"before_chips",fields[1],"after_chips",fields[2]));
         }
@@ -116,16 +132,12 @@ public class OperationsRooms {
 
     private Map<String,?> hundred(long tid, String id, int offset) throws Exception {
         // 牌序在开盘时已入库。先用桌号和局号确认封盘回执，成功后才能读取该局订单与牌面。
-        var rounds = db.query("""
-                SELECT cards,bankers,receipt FROM joker_hundred_round WHERE tid=? AND id=?
-                AND closed_at IS NOT NULL AND receipt IS NOT NULL""",
-                (rs, i) -> List.of(rs.getString(1),rs.getString(2),rs.getString(3)), tid, id);
+        var rounds = db.list(closedHundred(tid).select(field("cards"),field("bankers"),field("receipt")).and(field("id").eq(id)));
         if (rounds.isEmpty()) throw new ResponseStatusException(NOT_FOUND);
         var round = rounds.getFirst();
-        return Map.of("deal", List.of(Map.of("cards", json.readTree(round.get(0)))),
-                "bankers", json.readTree(round.get(1)), "receipts", json.readTree(round.get(2)),
-                "orders", db.queryForList("""
-                        SELECT uid,request_id,area,chips FROM joker_hundred_order WHERE round_id=?
-                        ORDER BY uid,request_id LIMIT ? OFFSET ?""", id, PAGE, offset));
+        return Map.of("deal", List.of(Map.of("cards", json.readTree((String)round.get("cards")))),
+                "bankers", json.readTree((String)round.get("bankers")), "receipts", json.readTree((String)round.get("receipt")),
+                "orders", db.list(select("joker_hundred_order","uid","request_id","area","chips").where(field("round_id").eq(id))
+                        .orderBy(field("uid").asc(),field("request_id").asc()).limit(offset,PAGE)));
     }
 }

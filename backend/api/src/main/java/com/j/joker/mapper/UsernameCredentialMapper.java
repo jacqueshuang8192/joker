@@ -1,23 +1,54 @@
 package com.j.joker.mapper;
 
-import org.apache.ibatis.annotations.*;
+import com.j.joker.model.UsernameCredential;
+import com.mybatisflex.core.BaseMapper;
+import com.mybatisflex.core.query.QueryWrapper;
+import com.mybatisflex.core.update.UpdateWrapper;
 
-public interface UsernameCredentialMapper {
+public interface UsernameCredentialMapper extends BaseMapper<UsernameCredential> {
     record Credential(long userId, String passwordHash, byte[] recoveryHash) {}
 
-    @Select("SELECT user_id, password_hash, recovery_hash FROM t_username_credential WHERE username=#{username} FOR UPDATE")
-    Credential lock(String username);
+    default Credential lock(String username) {
+        if (username == null) return null;
+        // 同一账号的登录、改密与恢复码轮换共用此行锁，直至调用方的事务结束。
+        var row =
+                selectOneByQuery(
+                        QueryWrapper.create()
+                                .where(UsernameCredential::getUsername)
+                                .eq(username)
+                                .forUpdate());
+        return row == null
+                ? null
+                : new Credential(row.getUserId(), row.getPasswordHash(), row.getRecoveryHash());
+    }
 
-    @Insert("INSERT INTO t_username_credential(username,user_id,password_hash,recovery_hash) VALUES(#{name},#{id},#{hash},#{recovery})")
-    void insert(@Param("name") String username, @Param("id") long userId, @Param("hash") String hash,
-                @Param("recovery") byte[] recovery);
+    default void insert(String username, long userId, String hash, byte[] recovery) {
+        insertWithPk(new UsernameCredential(username, userId, hash, recovery));
+    }
 
-    @Update("UPDATE t_username_credential SET recovery_hash=#{recovery} WHERE user_id=#{id}")
-    void enroll(@Param("id") long userId, @Param("recovery") byte[] recovery);
+    default void enroll(long userId, byte[] recovery) {
+        var change =
+                UpdateWrapper.of(UsernameCredential.class)
+                        .set(UsernameCredential::getRecoveryHash, recovery);
+        updateByQuery(
+                change.toEntity(),
+                QueryWrapper.create().where(UsernameCredential::getUserId).eq(userId));
+    }
 
-    @Update("UPDATE t_username_credential SET password_hash=#{hash},recovery_hash=#{recovery} WHERE user_id=#{id}")
-    void replace(@Param("id") long userId, @Param("hash") String hash, @Param("recovery") byte[] recovery);
+    default void replace(long userId, String hash, byte[] recovery) {
+        var change =
+                UpdateWrapper.of(UsernameCredential.class)
+                        .set(UsernameCredential::getPasswordHash, hash)
+                        .set(UsernameCredential::getRecoveryHash, recovery);
+        updateByQuery(
+                change.toEntity(),
+                QueryWrapper.create().where(UsernameCredential::getUserId).eq(userId));
+    }
 
-    @Select("SELECT COUNT(*) FROM t_username_credential WHERE username=#{username}")
-    int countByName(String username);
+    default int countByName(String username) {
+        if (username == null) return 0;
+        return Math.toIntExact(
+                selectCountByQuery(
+                        QueryWrapper.create().where(UsernameCredential::getUsername).eq(username)));
+    }
 }

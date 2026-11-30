@@ -78,6 +78,7 @@ jobs:
           sparse-checkout: |
             .github/actions/build-java-images
             backend/api
+            client/ops
             backend/game-java
             backend/table-rules
             client/desktop/main/hall/familyCircle
@@ -90,6 +91,8 @@ jobs:
         run: |
           java -cp backend/game-java/target/classes backend/game-java/tests/DouniuCheck.java backend/game-java/target/joker-game-java.jar
           java backend/game-java/tests/GatewayCheck.java backend/game-java/target/joker-game-java.jar
+      - name: Verify MySQL backup, offline restore and rollback
+        run: bash backend/tests/maintenance.sh
       - name: Verify the pure Java 1Panel stack and room recovery
         run: |
           bash backend/game-java/tests/domain.sh
@@ -143,6 +146,7 @@ jobs:
           sparse-checkout: |
             .github/actions/build-java-images
             backend/api
+            client/ops
             backend/native
             backend/game-java
             backend/table-rules

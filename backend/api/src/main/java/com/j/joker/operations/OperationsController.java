@@ -1,5 +1,7 @@
 package com.j.joker.operations;
 
+import com.j.joker.datasource.FlexStore;
+
 import static org.springframework.http.HttpStatus.*;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -9,7 +11,10 @@ import java.security.MessageDigest;
 import java.util.*;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.env.Environment;
-import org.springframework.jdbc.core.JdbcTemplate;
+import com.mybatisflex.core.query.QueryWrapper;
+import com.mybatisflex.core.row.Row;
+import static com.j.joker.datasource.FlexStore.field;
+import static com.j.joker.datasource.FlexStore.select;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.bind.annotation.*;
@@ -19,14 +24,14 @@ import com.j.joker.cache.CacheManager;
 @RestController
 public class OperationsController {
     private final Channels channels;
-    private final JdbcTemplate db;
+    private final FlexStore db;
     private final Environment env;
     private final TransactionTemplate tx;
 
-    public OperationsController(Channels channels, Environment env,
+    public OperationsController(Channels channels, FlexStore db, Environment env,
                                 @Qualifier("transactionManager") PlatformTransactionManager manager) {
         this.channels = channels;
-        this.db = channels.db;
+        this.db = db;
         this.env = env;
         tx = new TransactionTemplate(manager);
     }
@@ -40,39 +45,67 @@ public class OperationsController {
     public record Login(String username, String password) {}
     public record Switch(Boolean enabled) {}
     public record State(Boolean banned, String reason) {}
-    private static final Set<String> ROLES = Set.of("admin","support","finance");
+    private static final Set<String> ROLES = OperatorAccounts.BUILT_INS;
     private final Map<String,ArrayDeque<Long>> failures = new HashMap<>();
 
     @PostMapping(value="/ops/login", consumes="application/json", headers="X-Joker-Ops=1")
-    public synchronized Map<String,String> login(@RequestBody Login input, HttpServletRequest request) {
+    public synchronized Identity login(@RequestBody Login input, HttpServletRequest request) {
         String name = input.username();
-        if (name == null || !ROLES.contains(name)) throw new ResponseStatusException(UNAUTHORIZED);
+        if (name == null || !name.matches("[a-z][a-z0-9_]{2,39}")) throw new ResponseStatusException(UNAUTHORIZED);
+        var accounts = ROLES.contains(name) ? List.<Map<String,Object>>of() : db.list(
+                select("joker_ops_account","id","password_hash","revision").where(field("login").eq(name)).and(field("enabled").eq(true)));
+        if (!ROLES.contains(name) && accounts.isEmpty()) throw new ResponseStatusException(UNAUTHORIZED);
         var attempts = failures.computeIfAbsent(name, unused -> new ArrayDeque<>());
         long now = System.currentTimeMillis();
         while (!attempts.isEmpty() && attempts.getFirst() < now - 60000) attempts.removeFirst();
         if (attempts.size() >= 8) throw new ResponseStatusException(TOO_MANY_REQUESTS);
         var expected = env.getProperty("JOKER_OPS_"+name.toUpperCase(Locale.ROOT)+"_PASSWORD","");
-        if (expected.length()<12 || input.password()==null || !MessageDigest.isEqual(
-                expected.getBytes(StandardCharsets.UTF_8),input.password().getBytes(StandardCharsets.UTF_8))) {
+        boolean valid = ROLES.contains(name)
+                ? expected.length()>=12 && input.password()!=null && MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8),input.password().getBytes(StandardCharsets.UTF_8))
+                : OperatorAccounts.matches(input.password(),String.valueOf(accounts.getFirst().get("password_hash")));
+        if (!valid) {
             attempts.add(now);
             throw new ResponseStatusException(UNAUTHORIZED);
         }
-        attempts.clear();
+        failures.remove(name);
         var old = request.getSession(false);
         if (old!=null) old.invalidate();
         audit(name,"登录","后台","");
         var session=request.getSession();
         session.setMaxInactiveInterval(1800);
         session.setAttribute("joker.operator",name);
-        return Map.of("role",name);
+        if(!accounts.isEmpty()){
+            session.setAttribute("joker.operatorId",accounts.getFirst().get("id"));
+            session.setAttribute("joker.revision",accounts.getFirst().get("revision"));
+        }
+        return identity(request);
     }
 
-    String operator(HttpServletRequest request, String... allowed) {
-        HttpSession session=request.getSession(false);
-        String role=session==null ? null : (String)session.getAttribute("joker.operator");
-        if (role==null) throw new ResponseStatusException(UNAUTHORIZED);
-        if (!role.equals("admin") && !Arrays.asList(allowed).contains(role)) throw new ResponseStatusException(FORBIDDEN);
-        return role;
+    record Identity(String role, String username, String title, Set<String> permissions) {}
+    private Identity identity(HttpServletRequest req) {
+        HttpSession session=req.getSession(false);
+        String name=session==null ? null : (String)session.getAttribute("joker.operator");
+        if(name==null) throw new ResponseStatusException(UNAUTHORIZED);
+        if(ROLES.contains(name)) return switch(name) {
+            case "admin" -> new Identity(name,name,"管理员",OperatorAccounts.MODULES);
+            case "support" -> new Identity(name,name,"客服",Set.of("players","rooms","tickets","clubs","promotion"));
+            default -> new Identity(name,name,"财务",Set.of("ledger","orders"));
+        };
+        var query=select("joker_ops_account","joker_ops_role.title","joker_ops_role.permissions")
+                .innerJoin("joker_ops_role").on(field("joker_ops_role.id").eq(field("joker_ops_account.role_id")))
+                .where(field("joker_ops_account.id").eq(session.getAttribute("joker.operatorId")))
+                .and(field("login").eq(name)).and(field("revision").eq(session.getAttribute("joker.revision")))
+                .and(field("enabled").eq(true));
+        var accounts=db.list(query);
+        if(accounts.isEmpty()) throw new ResponseStatusException(UNAUTHORIZED);
+        var account=accounts.getFirst();
+        return new Identity("custom",name,(String)account.get("title"),Set.of(account.get("permissions").toString().split(",")));
+    }
+
+    String permit(HttpServletRequest req,String module) {
+        var user=identity(req);
+        if(!user.permissions().contains(module)) throw new ResponseStatusException(FORBIDDEN);
+        return user.username();
     }
 
     @PostMapping(value="/ops/logout",headers="X-Joker-Ops=1")
@@ -82,19 +115,20 @@ public class OperationsController {
     }
 
     @GetMapping("/ops/session")
-    public Map<String,String> session(HttpServletRequest req) { return Map.of("role",operator(req,"finance","support")); }
+    public Identity session(HttpServletRequest req) { return identity(req); }
 
     void audit(String who,String action,String subject,String detail) {
-        db.update("INSERT INTO joker_ops_audit(operator_name,action,subject,detail) VALUES(?,?,?,?)",who,action,subject,detail);
+        db.insert("joker_ops_audit",Row.of("operator_name",who).set("action",action).set("subject",subject).set("detail",detail));
     }
 
     @PostMapping(value="/ops/channels/{name}",consumes="application/json",headers="X-Joker-Ops=1")
     public Map<String,Boolean> change(HttpServletRequest req,@PathVariable String name,@RequestBody Switch value) {
-        String who=operator(req);
+        String who=permit(req,"settings");
         if (!Set.of("wechatLogin","recharge").contains(name) || value.enabled()==null) throw new ResponseStatusException(BAD_REQUEST);
         tx.executeWithoutResult(s -> {
-            db.queryForObject("SELECT enabled FROM joker_channel WHERE name=? FOR UPDATE",Boolean.class,name);
-            db.update("UPDATE joker_channel SET enabled=? WHERE name=?",value.enabled(),name);
+            if(db.list(select("joker_channel","enabled").where(field("name").eq(name)).forUpdate()).isEmpty())
+                throw new ResponseStatusException(NOT_FOUND);
+            db.update("joker_channel",Row.of("enabled",value.enabled()),field("name").eq(name));
             audit(who,"渠道设置",name,value.enabled()?"开启":"关闭");
         });
         return channels.current();
@@ -102,19 +136,22 @@ public class OperationsController {
 
     @GetMapping("/ops/players")
     public List<Map<String,Object>> players(HttpServletRequest req,@RequestParam String key) {
-        operator(req,"support");
+        permit(req,"players");
         if (key.isBlank() || key.length()>64) throw new ResponseStatusException(BAD_REQUEST);
-        return db.queryForList("SELECT u.userid,u.nick_name,u.state,u.last_login,c.username FROM t_user u LEFT JOIN t_username_credential c ON c.user_id=u.userid WHERE u.userid=CAST(? AS UNSIGNED) OR c.username=? OR u.account=? ORDER BY u.userid LIMIT 50",
-                key.matches("[0-9]{1,18}")?key:"0",key,key);
+        var matches=field("t_username_credential.username").eq(key).or(field("t_user.account").eq(key));
+        if(key.matches("[0-9]{1,18}")) matches=matches.or(field("t_user.userid").eq(Long.parseLong(key)));
+        return db.list(select("t_user","t_user.userid","nick_name","state","last_login","t_username_credential.username")
+                .leftJoin("t_username_credential").on(field("t_username_credential.user_id").eq(field("t_user.userid")))
+                .where(matches).orderBy(field("t_user.userid").asc()).limit(50));
     }
 
     @PostMapping(value="/ops/players/{uid}/state",headers="X-Joker-Ops=1",consumes="application/json")
     public void state(HttpServletRequest req,@PathVariable long uid,@RequestBody State input) {
-        String who=operator(req);
+        String who=permit(req,"settings");
         if (input.banned()==null || input.reason()==null || input.reason().isBlank() || input.reason().length()>200) throw new ResponseStatusException(BAD_REQUEST);
         tx.executeWithoutResult(s -> {
-            if (db.queryForList("SELECT userid FROM t_user WHERE userid=? FOR UPDATE",Long.class,uid).isEmpty()) throw new ResponseStatusException(NOT_FOUND);
-            db.update("UPDATE t_user SET state=? WHERE userid=?",input.banned()?"0":"1",uid);
+            if (db.list(select("t_user","userid").where(field("userid").eq(uid)).forUpdate()).isEmpty()) throw new ResponseStatusException(NOT_FOUND);
+            db.update("t_user",Row.of("state",input.banned()?"0":"1"),field("userid").eq(uid));
             if (input.banned()) {
                 var cache=CacheManager.getCache();
                 try { cache.del("TOKEN_"+uid); } finally { CacheManager.releaseCache(cache); }
@@ -125,25 +162,30 @@ public class OperationsController {
 
     @GetMapping("/ops/ledger")
     public List<Map<String,Object>> ledger(HttpServletRequest req,@RequestParam String kind,@RequestParam String key) {
-        operator(req,"finance");
+        permit(req,"ledger");
         if (key.isBlank() || key.length()>100) throw new ResponseStatusException(BAD_REQUEST);
-        String id=key.matches("[0-9]{1,18}")?key:"0";
-        return switch(kind) {
-            case "payments" -> db.queryForList("SELECT order_no,player_id,price,ordersstatus,create_at FROM ims_tporders WHERE order_no=? OR player_id=? ORDER BY orderid DESC LIMIT 100",key,id);
-            case "chips" -> db.queryForList("SELECT request_id,uid,wanted,accepted,money_after,chips_after FROM joker_chip_purchase WHERE request_id=? OR uid=? ORDER BY activity DESC LIMIT 100",key,id);
-            case "roomOwnerRebates" -> db.queryForList("""
-                    SELECT request_id,uid,rebate_activity,rebate_owner,fee_gold,rebate_rate,rebate_gold,rebate_time
-                    FROM joker_chip_purchase WHERE accepted=1 AND rebate_gold>0 AND (request_id=? OR rebate_owner=? OR uid=?)
-                    ORDER BY rebate_time DESC,uid,request_id LIMIT 100""",key,id,id);
-            case "gifts" -> db.queryForList("SELECT id,user_id,to_user_id,roomcard_num,create_time FROM t_gift_room_card WHERE user_id=? OR to_user_id=? ORDER BY id DESC LIMIT 100",id,id);
-            case "club" -> db.queryForList("SELECT activity_id,round_index,club_id,fee_total,created_at FROM joker_douniu_club_bill WHERE activity_id=? OR club_id=? ORDER BY created_at DESC LIMIT 100",id,id);
+        long id=key.matches("[0-9]{1,18}") ? Long.parseLong(key) : 0;
+        var query=switch(kind) {
+            case "payments" -> select("ims_tporders","order_no","player_id","price","ordersstatus","create_at")
+                    .where(field("order_no").eq(key).or(field("player_id").eq(id))).orderBy(field("orderid").desc());
+            case "chips" -> select("joker_chip_purchase","request_id","uid","wanted","accepted","money_after","chips_after")
+                    .where(field("request_id").eq(key).or(field("uid").eq(id))).orderBy(field("activity").desc());
+            case "roomOwnerRebates" -> select("joker_chip_purchase","request_id","uid","rebate_activity","rebate_owner","fee_gold","rebate_rate","rebate_gold","rebate_time")
+                    .where(field("accepted").eq(1)).and(field("rebate_gold").gt(0))
+                    .and(field("request_id").eq(key).or(field("rebate_owner").eq(id)).or(field("uid").eq(id)))
+                    .orderBy(field("rebate_time").desc(),field("uid").asc(),field("request_id").asc());
+            case "gifts" -> select("t_gift_room_card","id","user_id","to_user_id","roomcard_num","create_time")
+                    .where(field("user_id").eq(id).or(field("to_user_id").eq(id))).orderBy(field("id").desc());
+            case "club" -> select("joker_douniu_club_bill","activity_id","round_index","club_id","fee_total","created_at")
+                    .where(field("activity_id").eq(id).or(field("club_id").eq(id))).orderBy(field("created_at").desc());
             default -> throw new ResponseStatusException(BAD_REQUEST);
         };
+        return db.list(query.limit(100));
     }
 
     @GetMapping("/ops/audit")
     public List<Map<String,Object>> audit(HttpServletRequest req) {
-        operator(req);
-        return db.queryForList("SELECT operator_name,action,subject,detail,created_at FROM joker_ops_audit ORDER BY id DESC LIMIT 100");
+        permit(req,"audit");
+        return db.list(select("joker_ops_audit","operator_name","action","subject","detail","created_at").orderBy(field("id").desc()).limit(100));
     }
 }

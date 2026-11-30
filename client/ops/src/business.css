@@ -1,0 +1,211 @@
+.op-view,
+.op-stack {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+}
+.op-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 4px 16px;
+  border-bottom: 1px solid var(--ops-line, #d4dbd6);
+  margin: 0 0 18px;
+}
+.op-tabs > button {
+  appearance: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: #516057;
+  padding: 10px 4px;
+  min-height: 44px;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 550;
+}
+.op-tabs > button[aria-current] {
+  border-bottom-color: #245d47;
+  color: #153e32;
+  font-weight: 700;
+}
+.op-tabs > button:focus-visible,
+.op-close:focus-visible {
+  outline: 2px solid #39755c;
+  outline-offset: 2px;
+}
+.op-filter,
+.op-actions,
+.op-tools,
+.op-inline,
+.op-row {
+  display: flex;
+  gap: 12px;
+  align-items: end;
+  flex-wrap: wrap;
+}
+.op-tools {
+  align-items: center;
+  justify-content: space-between;
+}
+.op-edit {
+  display: grid;
+  gap: 10px;
+}
+.op-edit > fieldset {
+  border: 0;
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+}
+.op-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 16px;
+}
+.op-edit .field:has(textarea) {
+  grid-column: 1/-1;
+}
+.field > textarea {
+  resize: vertical;
+  width: 100%;
+  min-height: 90px;
+}
+.op-inline {
+  align-items: center;
+  gap: 8px;
+}
+.op-note,
+.op-summary {
+  color: #526259;
+  font-size: 14px;
+  line-height: 1.65;
+  max-width: 65ch;
+  margin: 0;
+}
+.op-summary {
+  padding: 12px 0;
+}
+.op-row {
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 0;
+  border-top: 1px solid #e1e6e2;
+}
+.op-row strong,
+.op-row small {
+  display: block;
+}
+.op-row small {
+  margin-top: 4px;
+  color: #516057;
+}
+.op-dialog {
+  padding: clamp(19px, 4vw, 32px);
+  background: #fff;
+  color: #19211e;
+  border: 1px solid #cdd6d0;
+  border-radius: 16px;
+  width: min(660px, calc(100% - 32px));
+  max-height: 86dvh;
+  box-shadow: 0 12px 52px #18282026;
+}
+.op-dialog::backdrop {
+  background: #17231c71;
+}
+.op-dialog > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  margin: 0 0 18px;
+}
+.op-dialog h2 {
+  font-size: 22px;
+  line-height: 1.35;
+  margin: 0;
+}
+.op-dialog .op-note {
+  margin: 0 0 15px;
+}
+.op-close {
+  border: 0;
+  background: #f1f4f1;
+  color: #314438;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 9px;
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+}
+.op-checks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 12px;
+}
+.op-checks label {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  min-height: 44px;
+}
+.op-checks input {
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  accent-color: #20543e;
+}
+.op-article {
+  max-width: 65ch;
+  line-height: 1.85;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.op-public {
+  max-width: 760px;
+  margin: clamp(16px, 8vw, 96px) auto;
+  padding: 24px;
+}
+.op-public time {
+  color: #596a60;
+}
+.op-public .brand {
+  border-bottom: 1px solid #d4dbd6;
+  padding-bottom: 20px;
+  margin-bottom: 28px;
+}
+.op-subhead {
+  font-size: 15px;
+  font-weight: 650;
+  margin: 18px 0 7px;
+}
+.op-link {
+  color: #205940;
+  text-underline-offset: 4px;
+}
+.op-code {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 767px) {
+  .op-fields,
+  .op-checks {
+    grid-template-columns: 1fr;
+  }
+  .op-tools,
+  .op-filter {
+    width: 100%;
+  }
+  .op-filter > .field {
+    width: 100%;
+  }
+  .op-dialog {
+    max-height: 90dvh;
+  }
+  .op-tabs {
+    gap: 0 11px;
+  }
+}

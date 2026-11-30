@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.game.HallWallet">
+    <!-- 在双方玩家行锁内取到账后的余额及昵称，沿用历史流水格式。 -->
+    <insert id="recordCardGift">
+        INSERT INTO t_gift_room_card(user_id,to_user_id,roomcard_num,user_roomcard_num,to_user_roomcard_num,create_time,type,remark)
+        SELECT #{uid}, #{recipient}, #{cards}, x.card_count, y.card_count, NOW(), 0, '赠送房卡'
+        FROM t_user x JOIN t_user y ON y.userid=#{recipient} WHERE x.userid=#{uid}
+    </insert>
+    <insert id="bindPromoter">
+        INSERT INTO t_yaoqing_bangding(user_id,promoter_id,user_name,promoter_name,date,is_getRoomcard)
+        SELECT x.userid, y.userid, x.nick_name, y.nick_name, NOW(), 0
+        FROM t_user x JOIN t_user y ON y.userid=#{promoter} WHERE x.userid=#{uid}
+    </insert>
+</mapper>

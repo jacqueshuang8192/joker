@@ -12,7 +12,6 @@ import java.security.SecureRandom;
 import java.util.*;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.env.Environment;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.Pbkdf2PasswordEncoder;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -25,16 +24,16 @@ public class PlayerIdentityController {
     private static final Pbkdf2PasswordEncoder HASH = Pbkdf2PasswordEncoder.defaultsForSpringSecurity_v5_8();
     private final IdentityProvider provider;
     private final Environment env;
-    private final JdbcTemplate db;
+    private final PlayerIdentityStore identities;
     private final TransactionTemplate tx;
     private final Channels channels;
     private final PlayerService players;
     private final UserService sessions;
     private final TUserMapper users;
 
-    public PlayerIdentityController(Channels channels, Environment env,IdentityProvider provider,PlayerService players,
+    public PlayerIdentityController(Channels channels, PlayerIdentityStore identities, Environment env,IdentityProvider provider,PlayerService players,
             UserService sessions,TUserMapper users,@Qualifier("transactionManager") PlatformTransactionManager manager) {
-        this.channels=channels; this.db=channels.db; this.env=env; this.provider=provider;
+        this.channels=channels; this.identities=identities; this.env=env; this.provider=provider;
         this.players=players; this.sessions=sessions; this.users=users; this.tx=new TransactionTemplate(manager);
     }
 
@@ -47,11 +46,6 @@ public class PlayerIdentityController {
     static Response ok(Object data){var r=new Response();r.setData(data);return r;}
     static Response fail(String msg){var r=new Response();r.setReturnCode("1");r.setError(msg);return r;}
 
-    private Long lockPhone(String phone){
-        var ids=db.queryForList("SELECT userid FROM t_user WHERE account=? AND phone=? AND deprecated=0 FOR UPDATE",Long.class,phone,phone);
-        return ids.size()==1?ids.getFirst():null;
-    }
-
     private static boolean validPhone(String phone){return phone!=null && phone.matches("1[3-9][0-9]{9}");}
 
     @PostMapping(value="/phone/requestCode",consumes="application/json")
@@ -62,11 +56,11 @@ public class PlayerIdentityController {
         String code=String.format(Locale.ROOT,"%06d",RANDOM.nextInt(1000000));
         record Delivery(long uid, String digest) {}
         Delivery delivery=tx.execute(s -> {
-            Long id=lockPhone(input.phone());
+            Long id=identities.lockPhone(input.phone());
             if(id==null) return null;
-            if(db.queryForObject("SELECT COUNT(*) FROM joker_phone_challenge WHERE uid=? AND issued_at>DATE_SUB(NOW(),INTERVAL 60 SECOND)",Integer.class,id)>0) return null;
+            if(identities.recentlyIssued(id)) return null;
             String digest=HASH.encode(code);
-            db.update("INSERT INTO joker_phone_challenge(uid,code_hash,issued_at) VALUES(?,?,NOW()) ON DUPLICATE KEY UPDATE code_hash=VALUES(code_hash),issued_at=VALUES(issued_at),failures=0",id,digest);
+            identities.issueCode(id, digest);
             return new Delivery(id,digest);
         });
         if(delivery!=null){
@@ -74,7 +68,7 @@ public class PlayerIdentityController {
                 provider.sendSms(input.phone(),template,key,code);
             } catch(Exception e){
                 if(e instanceof InterruptedException) Thread.currentThread().interrupt();
-                db.update("UPDATE joker_phone_challenge SET failures=5 WHERE uid=? AND code_hash=?",delivery.uid(),delivery.digest());
+                identities.invalidateDelivery(delivery.uid(), delivery.digest());
                 return fail("短信发送失败，请稍后重试");
             }
         }
@@ -91,18 +85,17 @@ public class PlayerIdentityController {
         if(!validPhone(input.phone()) || password==null || password.isBlank() || password.getBytes(StandardCharsets.UTF_8).length<8 || password.getBytes(StandardCharsets.UTF_8).length>64)
             return fail("请核对手机号，新密码须为 8 至 64 字节");
         return tx.execute(s -> {
-            Long uid=lockPhone(input.phone());
+            Long uid=identities.lockPhone(input.phone());
             if(uid==null) return fail("手机号或验证信息无效");
             if(reset){
-                var codes=db.queryForList("SELECT code_hash FROM joker_phone_challenge WHERE uid=? AND failures<5 AND issued_at>DATE_SUB(NOW(),INTERVAL 5 MINUTE) FOR UPDATE",String.class,uid);
-                if(codes.isEmpty() || input.code()==null || !input.code().matches("[0-9]{6}")) return fail("验证码无效或已过期");
-                if(!HASH.matches(input.code(),codes.getFirst())){
-                    db.update("UPDATE joker_phone_challenge SET failures=failures+1 WHERE uid=?",uid);
+                String digest = identities.lockActiveCode(uid);
+                if(digest == null || input.code()==null || !input.code().matches("[0-9]{6}")) return fail("验证码无效或已过期");
+                if(!HASH.matches(input.code(),digest)){
+                    identities.failedAttempt(uid);
                     return fail("验证码无效或已过期");
                 }
-            } else if(!PhonePasswords.matches(input.oldPassword(),db.queryForObject("SELECT password FROM t_user WHERE userid=?",String.class,uid))) return fail("手机号或验证信息无效");
-            db.update("UPDATE t_user SET password=? WHERE userid=?",PhonePasswords.encode(password),uid);
-            db.update("DELETE FROM joker_phone_challenge WHERE uid=?",uid);
+            } else if(!PhonePasswords.matches(input.oldPassword(),identities.password(uid))) return fail("手机号或验证信息无效");
+            identities.changePassword(uid, PhonePasswords.encode(password));
             var cache=CacheManager.getCache();
             try{cache.del("TOKEN_"+uid);}finally{CacheManager.releaseCache(cache);}
             return ok("密码已更新");
@@ -122,13 +115,12 @@ public class PlayerIdentityController {
         }catch(Exception e){if(e instanceof InterruptedException)Thread.currentThread().interrupt();return fail("微信服务暂不可用");}
         return tx.execute(s->{
             channels.requireOpen("wechatLogin");
-            db.update("INSERT INTO joker_wechat_account(app_id,open_id) VALUES(?,?) ON DUPLICATE KEY UPDATE open_id=VALUES(open_id)",app,open);
-            Long uid=db.queryForObject("SELECT uid FROM joker_wechat_account WHERE app_id=? AND open_id=? FOR UPDATE",Long.class,app,open);
+            Long uid = identities.lockWechatAccount(app, open);
             if(uid==null){
-                var existing=db.queryForList("SELECT userid FROM t_user WHERE BINARY wechat=? AND deprecated=0",Long.class,open);
+                var existing=identities.legacyWechatPlayers(open);
                 if(existing.size()>1) return fail("此微信账号需要人工核对");
                 uid=existing.isEmpty()?players.createWechatPlayer():existing.getFirst();
-                db.update("UPDATE joker_wechat_account SET uid=? WHERE app_id=? AND open_id=?",uid,app,open);
+                identities.bindWechat(app, open, uid);
             }
             try{
                 users.lockUser(uid);

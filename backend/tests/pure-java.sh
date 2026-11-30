@@ -25,7 +25,7 @@ cleanup() {
 }
 "${dc[@]}" config --quiet
 mkdir "$stage/tests"
-javac --release 23 -cp "$repo/backend/game-java/target/classes" -d "$stage/tests" "$repo/backend/game-java/tests/"{PureRoomsCheck,HallRoomCheck,DouniuCheck,VariantsWireCheck,LegacyFlowsCheck,FriendTableCheck,HundredTableCheck,GatewayCheck,OperationsCheck,ClubManagementCheck,HallOperationsCheck,UsernameRecoveryCheck}.java
+javac --release 23 -cp "$repo/backend/game-java/target/classes" -d "$stage/tests" "$repo/backend/game-java/tests/"{PureRoomsCheck,HallRoomCheck,DouniuCheck,VariantsWireCheck,LegacyFlowsCheck,FriendTableCheck,HundredTableCheck,GatewayCheck,OperationsCheck,WorkbenchCheck,ClubManagementCheck,HallOperationsCheck,UsernameRecoveryCheck}.java
 docker network create --internal "$PANEL_NETWORK" >/dev/null
 trap cleanup EXIT
 "${infra[@]}" up -d --wait --wait-timeout 180
@@ -35,9 +35,9 @@ dbquery() {
 }
 missing=$(dbquery < "$repo/tools/check-schema.sql")
 if [[ -n $missing ]]; then echo "Missing database objects: $missing" >&2; exit 1; fi
-[[ $(dbquery <<<"SELECT COUNT(*) FROM flyway_schema_history WHERE type='SQL' AND success=1") == 25 ]]
-[[ $(dbquery <<<"SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name <> 'flyway_schema_history'") == 194 ]]
-echo 'Verified 25 Flyway migrations and 194 application tables on a fresh database.'
+[[ $(dbquery <<<"SELECT COUNT(*) FROM flyway_schema_history WHERE type='SQL' AND success=1") == 26 ]]
+[[ $(dbquery <<<"SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name <> 'flyway_schema_history'") == 199 ]]
+echo 'Verified 26 Flyway migrations and 199 application tables on a fresh database.'
 panel_ip() { docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$1"; }
 api_ip=$(panel_ip "$("${dc[@]}" ps -q api)")
 gateway=$(docker run -d --platform linux/amd64 --network "$PANEL_NETWORK" --network-alias ci-gateway \
@@ -54,6 +54,7 @@ testjava() {
 }
 "${dc[@]}" cp "$repo/backend/tests/local-channel-flows.sh" api:/tmp/run-channel-flows.sh
 testjava OperationsCheck
+testjava WorkbenchCheck
 "${dc[@]}" cp "$repo/backend/api/target/test-classes/." api:/tmp/room-classes/
 "${dc[@]}" exec -T api sh /tmp/run-channel-flows.sh
 testjava UsernameRecoveryCheck

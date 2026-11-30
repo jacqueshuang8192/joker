@@ -15,3 +15,5 @@ runtime/
 
 /panel.ini
 /build/
+
+/client/ops/node_modules/

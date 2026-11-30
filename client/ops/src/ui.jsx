@@ -1,0 +1,438 @@
+import React, { useEffect, useRef, useState } from "react";
+import Button from "@douyinfe/semi-ui/lib/es/button/index.js";
+import {
+  IconArrowRight,
+  IconSearch,
+  IconMenu,
+  IconChevronRight,
+  IconGridStroked,
+  IconUserStroked,
+  IconUserGroup,
+  IconLayers,
+  IconTicketCodeStroked,
+  IconCreditCardStroked,
+  IconFile,
+  IconSettingStroked,
+  IconHistory,
+  IconShieldStroked,
+  IconServerStroked,
+  IconFlagStroked,
+  IconExit,
+  IconRefresh,
+  IconLockStroked,
+  IconIdCardStroked,
+  IconPlus,
+} from "@douyinfe/semi-icons";
+import { request } from "./api";
+export { Button };
+export const icons = {
+  overview: IconGridStroked,
+  players: IconUserStroked,
+  rooms: IconLayers,
+  tickets: IconTicketCodeStroked,
+  clubs: IconUserGroup,
+  agents: IconIdCardStroked,
+  promotion: IconFlagStroked,
+  ledger: IconCreditCardStroked,
+  orders: IconFile,
+  issue: IconCreditCardStroked,
+  content: IconFile,
+  settings: IconSettingStroked,
+  audit: IconHistory,
+  access: IconShieldStroked,
+  system: IconServerStroked,
+  menu: IconMenu,
+  arrow: IconArrowRight,
+  chevron: IconChevronRight,
+  exit: IconExit,
+  refresh: IconRefresh,
+  lock: IconLockStroked,
+  search: IconSearch,
+  plus: IconPlus,
+};
+export function Glyph({ name, ...props }) {
+  const I = icons[name];
+  return I ? <I aria-hidden="true" {...props} /> : null;
+}
+export const nav = [
+  ["工作台", [["overview", "运营总览"]]],
+  [
+    "游戏运营",
+    [
+      ["players", "玩家中心"],
+      ["rooms", "牌桌与结算"],
+      ["clubs", "俱乐部与联盟"],
+      ["tickets", "客服工单"],
+    ],
+  ],
+  [
+    "代理与账务",
+    [
+      ["agents", "代理管理"],
+      ["promotion", "推广中心"],
+      ["orders", "充值订单"],
+      ["ledger", "账务流水"],
+      ["issue", "房卡派发"],
+    ],
+  ],
+  [
+    "运营管理",
+    [
+      ["content", "内容与商城"],
+      ["settings", "运营设置"],
+      ["access", "账号与权限"],
+      ["audit", "操作记录"],
+      ["system", "系统维护"],
+    ],
+  ],
+];
+export const names = Object.fromEntries(nav.flatMap(([, items]) => items));
+export const descriptions = {
+  overview: "当前岗位的业务概况与常用操作。",
+  players: "查询玩家资料、会员归属与账号状态。",
+  rooms: "按房号、活动号或桌号核对牌局与结算。",
+  tickets: "跟进账号申诉、结算争议和历史反馈。",
+  clubs: "核对俱乐部、联盟和成员归属。",
+  agents: "管理代理登记、审核和房卡分佣。",
+  promotion: "查询推广关系，分享已发布的运营文章。",
+  orders: "查阅充值单并管理运营更正记录。",
+  ledger: "按玩家、订单或活动编号核对资金记录。",
+  issue: "管理房卡充值、派发与库存记录。",
+  content: "维护玩家可见的公告、商品、文章与活动。",
+  settings: "管理登录渠道、新账号初值和房主收益。",
+  access: "管理运营账号、岗位与功能授权。",
+  audit: "追溯运营变更的操作人、对象和时间。",
+  system: "查看测试名单，管理业务数据库备份。",
+};
+export const labels = {
+  id: "编号",
+  uid: "玩家 UID",
+  userid: "玩家 UID",
+  user_id: "玩家 UID",
+  player_id: "玩家 UID",
+  nick_name: "昵称",
+  username: "账号",
+  login: "运营账号",
+  state: "账号状态",
+  last_login: "最近登录",
+  title: "名称",
+  permissions: "权限",
+  role_id: "岗位编号",
+  enabled: "启用",
+  created_at: "创建时间",
+  create_at: "下单时间",
+  create_date: "注册时间",
+  create_time: "创建时间",
+  updated_at: "更新时间",
+  record_id: "编号",
+  operator_name: "操作人",
+  action: "操作",
+  subject: "对象",
+  detail: "详情",
+  description: "情况说明",
+  category: "类别",
+  room_code: "牌桌编号",
+  room_kind: "牌桌类型",
+  opened_by: "登记人",
+  resolved_by: "结单人",
+  resolved_at: "结单时间",
+  resolution: "处理结论",
+  status: "状态",
+  group_id: "俱乐部编号",
+  group_name: "俱乐部",
+  union_name: "联盟",
+  owner_id: "房主 UID",
+  ower_id: "创建者 UID",
+  show_group_id: "展示编号",
+  player_type: "成员类型",
+  up_player_id: "上级 UID",
+  cost_pattern: "收费模式",
+  commission: "佣金",
+  orderid: "订单编号",
+  order_no: "订单号",
+  ordersstatus: "支付状态",
+  goodsid: "商品编号",
+  count: "数量",
+  price: "原始金额",
+  display_price: "更正金额",
+  note: "备注",
+  agent_id: "代理编号",
+  parentid: "上级代理",
+  parentincome: "二级分成（分）",
+  agentid: "直属代理",
+  agentincome: "一级分成（分）",
+  grandparentid: "三级代理",
+  grandparentincome: "三级分成（分）",
+  surplus: "平台留存（分）",
+  discount: "折扣",
+  cardcount: "房卡库存",
+  date: "日期",
+  player_count: "玩家数",
+  play_count: "对局数",
+  order_count: "订单数",
+  use_money: "消费",
+  money: "金额（分）",
+  addtime: "登记时间",
+  advice: "反馈内容",
+  type: "类型",
+  content: "内容",
+  published: "发布状态",
+  promoter_id: "推广员 UID",
+  promoter_name: "推广员",
+  yaoqing_roomcards: "推荐房卡",
+  request_id: "请求编号",
+  agentId: "代理编号",
+  cards: "房卡数量",
+  balance_after: "操作后余额",
+  reason: "原因",
+  operator: "操作人",
+  isTest: "测试标记",
+  level: "场次",
+  game_Id: "游戏编号",
+  name: "名称",
+  is_show: "展示状态",
+  to_user_id: "接收方 UID",
+  roomcard_num: "房卡",
+  club_id: "俱乐部",
+  round_index: "局次",
+  fee_total: "收费合计",
+  activity_id: "活动号",
+  wanted: "申请数量",
+  accepted: "已受理",
+  money_after: "金币余额",
+  chips_after: "筹码余额",
+  rebate_activity: "返利活动号",
+  rebate_owner: "房主 UID",
+  fee_gold: "手续费",
+  rebate_rate: "返利比例",
+  rebate_gold: "返利金币",
+  rebate_time: "返利时间",
+  code: "房号",
+  owner_uid: "房主 UID",
+  phase: "阶段",
+  round_no: "局数",
+  changed_at: "更新时间",
+  points: "积分",
+  invite_code: "邀请码",
+  round_id: "结算局号",
+  level_id: "场次",
+  end_time: "结束时间",
+  tid: "桌号",
+  banker_seats: "庄家席数",
+  dealer_uid: "庄家 UID",
+  dealer_delta: "庄家盈亏",
+  seat: "座位",
+  amount: "下注额",
+  delta: "盈亏",
+  chips: "筹码",
+  turnBlc: "盈亏",
+  before_chips: "期初筹码",
+  after_chips: "期末筹码",
+  nickName: "昵称",
+  isZhuang: "坐庄",
+  cardType: "牌型",
+  grab: "抢庄倍数",
+  xiazhu: "下注倍数",
+  score: "积分",
+  area: "下注区",
+  kind: "类型",
+  size: "文件字节",
+  time: "时间",
+};
+export function Mark() {
+  return (
+    <span className="mark" aria-hidden="true">
+      <i />
+      <i />
+      <i />
+    </span>
+  );
+}
+export function Brand() {
+  return (
+    <div className="brand">
+      <Mark />
+      <div>
+        <strong>千玺游戏</strong>
+        <small>JOKER GAMES</small>
+      </div>
+    </div>
+  );
+}
+export function Field({ label, children }) {
+  return (
+    <label className="field">
+      <span>{label}</span>
+      {children}
+    </label>
+  );
+}
+export function Panel({ title, children, hint }) {
+  return (
+    <section className="panel">
+      <header>
+        <h2>{title}</h2>
+        {hint && <p>{hint}</p>}
+      </header>
+      {children}
+    </section>
+  );
+}
+export function Primary({ children, disabled = false }) {
+  return (
+    <Button htmlType="submit" theme="solid" disabled={disabled}>
+      {children}
+    </Button>
+  );
+}
+export function Action({ children, onClick, disabled = false }) {
+  return (
+    <Button theme="borderless" onClick={onClick} disabled={disabled}>
+      {children}
+    </Button>
+  );
+}
+export function Message({ value }) {
+  return value ? (
+    <p className="feedback" role={value.error ? "alert" : "status"}>
+      {value.text}
+    </p>
+  ) : null;
+}
+export function useTask() {
+  const [busy, setBusy] = useState(false),
+    [message, setMessage] = useState(null),
+    lock = useRef(false),
+    live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
+  async function run(fn) {
+    if (lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const text = await fn();
+      if (text && live.current) setMessage({ text });
+    } catch (e) {
+      if (e.name !== "AbortError" && live.current)
+        setMessage({ error: true, text: e.message });
+    } finally {
+      lock.current = false;
+      if (live.current) setBusy(false);
+    }
+  }
+  return { busy, message, run };
+}
+export function useLoad(path) {
+  const [state, setState] = useState({ loading: true }),
+    [tick, setTick] = useState(0);
+  useEffect(() => {
+    const c = new AbortController();
+    if (!path) {
+      setState({});
+      return;
+    }
+    setState({ loading: true });
+    request(path, undefined, c.signal)
+      .then((data) => {
+        if (!c.signal.aborted) setState({ data });
+      })
+      .catch((e) => {
+        if (!c.signal.aborted && e.name !== "AbortError")
+          setState({ error: e.message });
+      });
+    return () => c.abort();
+  }, [path, tick]);
+  return { ...state, reload: () => setTick((v) => v + 1) };
+}
+export function Loading() {
+  return (
+    <div className="skeleton" role="status" aria-label="加载中">
+      <i />
+      <i />
+      <i />
+    </div>
+  );
+}
+export function Load({ state, children }) {
+  if (state.loading) return <Loading />;
+  if (state.error)
+    return (
+      <p role="alert">
+        {state.error} <Action onClick={state.reload}>重试</Action>
+      </p>
+    );
+  return state.data != null ? children(state.data) : null;
+}
+export function Table({
+  rows,
+  columns,
+  action,
+  empty = "没有匹配的记录。",
+  labels: extra = {},
+}) {
+  if (!rows?.length)
+    return (
+      <div className="empty">
+        <Glyph name="search" />
+        <span>{empty}</span>
+      </div>
+    );
+  const keys = columns ?? Object.keys(rows[0]);
+  return (
+    <div className="table-scroll" tabIndex={0}>
+      <table>
+        <thead>
+          <tr>
+            {keys.map((k) => (
+              <th key={k}>{extra[k] || labels[k] || k}</th>
+            ))}
+            {action && <th>操作</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r, i) => (
+            <tr key={i}>
+              {keys.map((k) => (
+                <td key={k}>{display(k, r[k])}</td>
+              ))}
+              {action && <td>{action(r)}</td>}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+function display(key, value) {
+  if (value == null || value === "") return "—";
+  if (typeof value === "boolean") return value ? "是" : "否";
+  if (key === "ordersstatus")
+    return { 0: "待支付", 1: "已支付" }[value] ?? String(value);
+  if (key === "create_at" && /^\d{10,13}$/.test(String(value))) {
+    return new Date(
+      Number(value) * (String(value).length === 10 ? 1000 : 1),
+    ).toLocaleString("zh-CN", { hour12: false });
+  }
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+export function Pager({ page, more, change }) {
+  return (
+    <nav className="pager" aria-label="分页">
+      <Action disabled={page === 0} onClick={() => change(page - 1)}>
+        上一页
+      </Action>
+      <span>第 {page + 1} 页</span>
+      <Action disabled={!more} onClick={() => change(page + 1)}>
+        下一页
+      </Action>
+    </nav>
+  );
+}
+export const values = (form) => Object.fromEntries(new FormData(form));

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="shared.wallet.RoomOwnerRebate">
+    <!-- API 查询报价与 data 结算使用同一份座位资格。须是同场已结算的真人玩家。 -->
+    <sql id="eligibleSeats">
+        FROM t_free_game_round r
+        JOIN joker_douniu_settlement s ON s.round_id = r.douniu_round_id
+        JOIN t_activity a ON a.activity_id = r.activity_id AND a.level = 302
+        JOIN t_user o ON o.userid = a.owner_id
+        JOIN t_user p ON p.userid = #{uid}
+        WHERE r.level = 302 AND o.userid != p.userid
+          AND COALESCE(o.is_robot, 0) = 0 AND COALESCE(p.is_robot, 0) = 0
+          AND JSON_CONTAINS(IF(JSON_VALID(r.content), r.content, '{}'), JSON_OBJECT('uid', CAST(p.userid AS UNSIGNED)), '$.userinfos')
+          AND JSON_CONTAINS(IF(JSON_VALID(r.content), r.content, '{}'), JSON_OBJECT('uid', CAST(o.userid AS UNSIGNED)), '$.userinfos')
+    </sql>
+    <select id="recentRooms" resultType="map">
+        SELECT a.activity_id, a.owner_id, COALESCE(o.nick_name, '')
+        <include refid="eligibleSeats"/>
+        AND r.end_time >= NOW() - INTERVAL 7 DAY
+        GROUP BY a.activity_id, a.owner_id, o.nick_name
+        ORDER BY MAX(r.end_time) DESC, a.activity_id DESC LIMIT 3
+    </select>
+    <select id="rate" resultType="int">
+        SELECT rate_percent FROM joker_room_owner_rebate_policy WHERE id = 1
+        <if test="settle">LOCK IN SHARE MODE</if>
+    </select>
+    <select id="eligibleOwner" resultType="map">
+        SELECT a.owner_id, COALESCE(o.nick_name, '')
+        <include refid="eligibleSeats"/>
+        AND r.activity_id = #{activity} LIMIT 1
+    </select>
+    <update id="credit">
+        UPDATE t_user SET gift_gold = COALESCE(gift_gold, 0) + #{gold},
+                          gift_gold_count = COALESCE(gift_gold_count, 0) + #{gold}
+        WHERE userid = #{owner} AND COALESCE(gift_gold, 0) BETWEEN 0 AND #{cap}
+          AND COALESCE(gift_gold_count, 0) BETWEEN 0 AND #{cap}
+    </update>
+</mapper>

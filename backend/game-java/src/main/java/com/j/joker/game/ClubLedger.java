@@ -2,23 +2,23 @@ package com.j.joker.game;
 
 import com.j.joker.game.niuniu.domain.rules.ClubFee;
 
+import com.mybatisflex.core.query.QueryColumn;
+import com.mybatisflex.core.row.Row;
 import java.sql.*;
+import static com.j.joker.game.GameSql.field;
+import static com.j.joker.game.GameSql.select;
+import static com.mybatisflex.core.query.QueryMethods.addDate;
+import static com.mybatisflex.core.query.QueryMethods.coalesce;
+import static com.mybatisflex.core.query.QueryMethods.currentDate;
+import static com.mybatisflex.core.query.QueryMethods.now;
+import static com.mybatisflex.core.query.QueryMethods.number;
 import java.util.*;
 
 /** 在调用方的 SQL 事务内完成扣费回执、合伙人分成以及盟主收入。 */
 final class ClubLedger {
     private ClubLedger() {}
-    static int update(Connection db, String sql, Object... args) throws SQLException {
-        try (var stmt = db.prepareStatement(sql)) {
-            for (int i = 0; i < args.length; i++) stmt.setObject(i+1,args[i]);
-            return stmt.executeUpdate();
-        }
-    }
     static int owner(Connection db, int club) throws SQLException {
-        try (var q =
-                db.prepareStatement(
-                        "SELECT ower_id FROM t_group_player WHERE group_id=? FOR UPDATE")) {
-            q.setInt(1,club);
+        try (var q = GameSql.prepare(db, select("t_group_player", "ower_id").where(field("group_id").eq(club)).forUpdate())) {
             try (var rs = q.executeQuery()) {
                 if (!rs.next() || rs.getInt(1) <= 0) throw new SQLException("缺少俱乐部收款账户");
                 return rs.getInt(1);
@@ -27,75 +27,45 @@ final class ClubLedger {
     }
     private record Member(int parent, int role, int percent) {}
     private static Member member(Connection db, int club, int uid) throws SQLException {
-        try (var q =
-                db.prepareStatement(
-                        "SELECT up_player_id,player_type,bonus FROM t_player_group WHERE group_id=?"
-                            + " AND player_id=?")) {
-            q.setInt(1,club);
-            q.setInt(2,uid);
+        try (var q = GameSql.prepare(db, select("t_player_group", "up_player_id", "player_type", "bonus")
+                .where(field("group_id").eq(club)).and(field("player_id").eq(uid)))) {
             try (var rs = q.executeQuery()) {
                 if (!rs.next()) return new Member(0,0,0);
                 return new Member(rs.getInt(1),rs.getInt(2),Math.clamp(rs.getInt(3),0,100));
             }
         }
     }
+    private static QueryColumn increment(String column, long delta) {
+        return coalesce(field(column), number(0)).add(delta);
+    }
+
     private static void credit(Connection db, int club, int activity, int level, int uid, int recipient,
                                int contribution, int income) throws SQLException {
         if (income <= 0) return;
-        if (update(
-                        db,
-                        """
-UPDATE t_player_group SET repository_point=COALESCE(repository_point,0)+?,
-xiaohao_count=COALESCE(xiaohao_count,0)+?,xiaohao_today=COALESCE(xiaohao_today,0)+?
-WHERE group_id=? AND player_id=?""",
-                        income,
-                        income,
-                        income,
-                        club,
-                        recipient)
-                != 1) throw new SQLException("俱乐部收款成员不唯一");
-        update(
-                db,
-                """
-INSERT INTO t_group_xiaohao_history(group_id,hehuoren_id,player_id,profit,profit_time,profit_count,game_level,activity_id)
-VALUES(?,?,?,?,NOW(),?,?,?)""",
-                club,
-                recipient,
-                uid,
-                income,
-                contribution,
-                level,
-                activity);
-        if (update(
-                        db,
-                        """
-UPDATE t_group_xiaohao_day_history SET profit=COALESCE(profit,0)+?,dayingjia_count=COALESCE(dayingjia_count,0)+1
-WHERE group_id=? AND hehuoren_id=? AND day_time>=CURRENT_DATE AND day_time<CURRENT_DATE+INTERVAL 1 DAY""",
-                        income,
-                        club,
-                        recipient)
-                == 0)
-            update(
-                    db,
-                    "INSERT INTO"
-                        + " t_group_xiaohao_day_history(group_id,hehuoren_id,profit,day_time,dayingjia_count,player_count)"
-                        + " VALUES(?,?,?,NOW(),1,0)",
-                    club,
-                    recipient,
-                    income);
+        var credit = Row.of("repository_point", increment("repository_point", income))
+                .set("xiaohao_count", increment("xiaohao_count", income))
+                .set("xiaohao_today", increment("xiaohao_today", income));
+        if (GameSql.update(db, "t_player_group", credit,
+                field("group_id").eq(club).and(field("player_id").eq(recipient))) != 1)
+            throw new SQLException("俱乐部收款成员不唯一");
+        GameSql.insert(db, "t_group_xiaohao_history", Row.of("group_id", club).set("hehuoren_id", recipient)
+                .set("player_id", uid).set("profit", income).set("profit_time", now())
+                .set("profit_count", contribution).set("game_level", level).set("activity_id", activity));
+        // 以数据库当天的零点划分收益日，与写入明细的数据库时钟一致。
+        var today = field("group_id").eq(club).and(field("hehuoren_id").eq(recipient))
+                .and(field("day_time").ge(currentDate())).and(field("day_time").lt(addDate(currentDate(), number(1))));
+        var totals = Row.of("profit", increment("profit", income)).set("dayingjia_count", increment("dayingjia_count", 1));
+        if (GameSql.update(db, "t_group_xiaohao_day_history", totals, today) == 0) {
+            GameSql.insert(db, "t_group_xiaohao_day_history", Row.of("group_id", club).set("hehuoren_id", recipient)
+                    .set("profit", income).set("day_time", now()).set("dayingjia_count", 1).set("player_count", 0));
+        }
     }
     static void post(Connection db, int club, int activity, int round, int level, ClubFee.Plan plan,
                      Map<Integer,Long> balancesAfter) throws SQLException {
         int owner = owner(db,club);
         long total = plan.total();
-        update(
-                db,
-                "INSERT INTO joker_douniu_club_bill(activity_id,round_index,club_id,fee_total)"
-                    + " VALUES(?,?,?,?)",
-                activity,
-                round,
-                club,
-                total);
+        GameSql.insert(db, "joker_douniu_club_bill", Row.of("activity_id", activity).set("round_index", round)
+                .set("club_id", club).set("fee_total", total));
         long attributed = plan.attribution().values().stream().mapToLong(Integer::longValue).sum();
         if (attributed != plan.charges().values().stream().mapToLong(ClubFee.Charge::base).sum())
             throw new SQLException("俱乐部分成总额不符");
@@ -104,16 +74,9 @@ WHERE group_id=? AND hehuoren_id=? AND day_time>=CURRENT_DATE AND day_time<CURRE
             var c = e.getValue();
             if (c.base() < 0 || c.additional() < 0 || !balancesAfter.containsKey(uid))
                 throw new SQLException("费用明细无效");
-            update(
-                    db,
-                    "INSERT INTO joker_douniu_club_debit VALUES(?,?,?,?,?,?,?)",
-                    activity,
-                    round,
-                    uid,
-                    c.base(),
-                    c.additional(),
-                    balancesAfter.get(uid),
-                    round == 0 ? 0 : 1);
+            GameSql.insert(db, "joker_douniu_club_debit", Row.of("activity_id", activity).set("round_index", round)
+                    .set("uid", uid).set("base_fee", c.base()).set("additional_fee", c.additional())
+                    .set("after_chips", balancesAfter.get(uid)).set("projected", round == 0 ? 0 : 1));
         }
         distribute(db, club, activity, level, owner, plan, true);
     }
@@ -132,15 +95,8 @@ WHERE group_id=? AND hehuoren_id=? AND day_time>=CURRENT_DATE AND day_time<CURRE
     private static Map<Integer, Share> overrides(Connection db, int club, int activity)
             throws SQLException {
         var result = new HashMap<Integer, Share>();
-        try (var q =
-                db.prepareStatement(
-                        """
-SELECT s.uid,s.fixed_share,s.extra_share FROM t_activity a
-JOIN joker_club_distribution s ON s.club_id=a.group_id
-  AND s.config_id=CAST(JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(a.game_json),a.game_json,'{}'),'$.configId')) AS UNSIGNED)
-WHERE a.activity_id=? AND a.group_id=?""")) {
-            q.setInt(1, activity);
-            q.setInt(2, club);
+        try (var q = GameSql.mapped(db, "com.j.joker.game.ClubLedger.templateShares",
+                Map.of("activity", activity, "club", club))) {
             try (var rows = q.executeQuery()) {
                 while (rows.next())
                     result.put(rows.getInt(1), new Share(rows.getInt(2), rows.getInt(3)));
@@ -258,15 +214,10 @@ WHERE a.activity_id=? AND a.group_id=?""")) {
                             plan.attribution().getOrDefault(uid, 0),
                             false);
         }
-        update(
-                db,
-                """
-UPDATE t_group_player SET choushui_count=COALESCE(choushui_count,0)+?,profit_count=COALESCE(profit_count,0)+?,
-profit_club_count=COALESCE(profit_club_count,0)+?,point_pool=COALESCE(point_pool,0)-? WHERE group_id=?""",
-                total,
-                total,
-                ownerIncome,
-                total,
-                club);
+        var settlement = Row.of("choushui_count", increment("choushui_count", total))
+                .set("profit_count", increment("profit_count", total))
+                .set("profit_club_count", increment("profit_club_count", ownerIncome))
+                .set("point_pool", coalesce(field("point_pool"), number(0)).subtract(total));
+        GameSql.update(db, "t_group_player", settlement, field("group_id").eq(club));
     }
 }

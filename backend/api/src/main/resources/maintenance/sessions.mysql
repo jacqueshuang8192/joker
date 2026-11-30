@@ -1,0 +1,2 @@
+-- 业务账号可查看自己的其他连接，无需授予全局 PROCESS。维护窗口还需暂停使用其他数据库账号的写入者。
+SELECT COUNT(*) FROM information_schema.processlist WHERE db=DATABASE() AND id<>CONNECTION_ID();

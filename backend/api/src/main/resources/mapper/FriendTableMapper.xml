@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.mapper.FriendTableMapper">
+    <!-- 建房时数据库默认写本地时间；第一次座位变动后，服务端按 UTC 保存。 -->
+    <sql id="waitingDue">
+        (t.phase='WAITING' AND (
+            (t.revision=0 AND t.changed_at &lt;= CURRENT_TIMESTAMP(3)-INTERVAL #{waitingMinutes} MINUTE)
+            OR (t.revision&gt;0 AND t.changed_at &lt;= UTC_TIMESTAMP(3)-INTERVAL #{waitingMinutes} MINUTE)))
+    </sql>
+    <sql id="phaseDue">
+        (<include refid="waitingDue"/>
+         OR (t.phase='ACTIVE' AND t.changed_at &lt;= UTC_TIMESTAMP(3)-INTERVAL 45 SECOND)
+         OR (t.phase='INTERMISSION' AND t.changed_at &lt;= UTC_TIMESTAMP(3)-INTERVAL 15 MINUTE))
+    </sql>
+    <select id="lockRoom" resultType="com.j.joker.mapper.FriendTableMapper$LockedRoom">
+        SELECT t.level, t.owner_uid, t.revision, t.phase, t.journal, <include refid="phaseDue"/> AS expired,
+               t.round_no, t.round_limit, t.next_seat, t.vote_until IS NOT NULL AS voting,
+               COALESCE(t.vote_until &lt;= UTC_TIMESTAMP(3), FALSE) AS vote_expired
+        FROM joker_friend_table t WHERE t.code=#{code} FOR UPDATE
+    </select>
+    <select id="lockSeats" resultType="com.j.joker.mapper.FriendTableMapper$LockedSeat">
+        SELECT uid,points,ready_next,dissolve_yes FROM joker_friend_seat
+        WHERE code=#{code} ORDER BY position FOR UPDATE
+    </select>
+    <select id="expiredWaitingSeats" resultType="int">
+        SELECT t.code FROM joker_friend_seat s JOIN joker_friend_table t ON t.code=s.code
+        WHERE s.active_uid=#{uid} AND s.level=#{level} AND s.code&lt;&gt;#{code} AND <include refid="waitingDue"/>
+    </select>
+    <select id="nextPosition" resultType="int">
+        SELECT COALESCE(MAX(position),-1)+1 FROM joker_friend_seat WHERE code=#{code}
+    </select>
+    <update id="save">
+        UPDATE joker_friend_table SET journal=#{journal},phase=#{phase},revision=revision+1,changed_at=UTC_TIMESTAMP(3)
+        WHERE code=#{code}
+    </update>
+    <select id="unchanged" resultType="int">
+        SELECT 1 FROM joker_friend_table t JOIN joker_friend_seat s ON s.code=t.code
+        WHERE t.code=#{code} AND s.uid=#{uid} AND t.revision=#{version}
+          AND (t.vote_until IS NULL OR t.vote_until&gt;UTC_TIMESTAMP(3))
+          AND NOT <include refid="phaseDue"/>
+    </select>
+    <select id="idleRooms" resultType="int">
+        SELECT t.code FROM joker_friend_table t WHERE <include refid="phaseDue"/> OR t.vote_until &lt;= UTC_TIMESTAMP(3)
+        ORDER BY t.changed_at,t.code LIMIT 128
+    </select>
+    <update id="clearVote">
+        UPDATE joker_friend_table SET vote_until=NULL, revision=revision+1 WHERE code=#{code}
+    </update>
+    <update id="startVote">
+        UPDATE joker_friend_table SET vote_until=COALESCE(vote_until,UTC_TIMESTAMP(3)+INTERVAL 2 MINUTE),
+            revision=revision+1 WHERE code=#{code}
+    </update>
+    <update id="addScore">
+        UPDATE joker_friend_seat SET points=COALESCE(points,0)+#{points},ready_next=0 WHERE code=#{code} AND uid=#{uid}
+    </update>
+    <select id="nextDeal" resultType="int">
+        SELECT COALESCE(MAX(deal_no),0)+1 FROM joker_friend_replay WHERE code=#{code} AND round_no=#{round}
+    </select>
+    <select id="history" resultType="com.j.joker.mapper.FriendTableMapper$HistoryRoom">
+        SELECT t.code,t.round_no,t.phase,TIMESTAMPDIFF(SECOND,'1970-01-01',t.changed_at),COALESCE(s.points,0)
+        FROM joker_friend_seat s JOIN joker_friend_table t ON t.code=s.code
+        WHERE s.uid=#{uid} AND s.level=#{level} AND t.phase IN ('FINISHED','CLOSED')
+        <if test="before != 0">
+            AND (t.changed_at,t.code)&lt;(SELECT changed_at,code FROM joker_friend_table WHERE code=#{before})
+        </if>
+        ORDER BY t.changed_at DESC,t.code DESC LIMIT 7
+    </select>
+    <select id="rounds" resultType="com.j.joker.mapper.FriendTableMapper$HistoryRound">
+        SELECT r.round_no,r.points,COALESCE(p.deals,0),COALESCE(p.outcome,'SETTLED')
+        FROM (
+            SELECT round_no,points FROM joker_friend_round_score WHERE code=#{code} AND uid=#{uid}
+            UNION ALL SELECT round_no,0 FROM joker_friend_replay WHERE code=#{code} AND outcome='DISSOLVED'
+        ) r LEFT JOIN (
+            SELECT round_no,COUNT(*) deals,MAX(CASE WHEN outcome&lt;&gt;'REDEAL' THEN outcome END) outcome
+            FROM joker_friend_replay WHERE code=#{code} GROUP BY round_no
+        ) p ON r.round_no=p.round_no ORDER BY r.round_no
+    </select>
+    <select id="finishedReplay" resultType="com.j.joker.mapper.FriendTableMapper$Replay">
+        SELECT p.journal,p.outcome,s.level FROM joker_friend_replay p
+        JOIN joker_friend_seat s ON s.code=p.code AND s.uid=#{uid}
+        WHERE p.code=#{code} AND p.round_no=#{round} AND p.deal_no=#{deal}
+          AND EXISTS (SELECT 1 FROM joker_friend_replay e WHERE e.code=p.code AND e.round_no=p.round_no
+                      AND e.outcome IN ('SETTLED','DISSOLVED'))
+    </select>
+</mapper>

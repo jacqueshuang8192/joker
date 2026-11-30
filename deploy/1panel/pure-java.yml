@@ -46,6 +46,8 @@ services:
     networks: [panel]
     environment:
       JOKER_REDIS_CONFIG: /srv/redis.json
+      # 独立持久目录保存数据库备份、还原单和在线互斥锁。
+      JOKER_OPS_BACKUP_DIR: /srv/ops-backups
       # 设置对应岗位的独立密码（至少 12 位）；留空即停用该岗位。
       JOKER_OPS_ADMIN_PASSWORD: ${JOKER_OPS_ADMIN_PASSWORD:-}
       JOKER_OPS_SUPPORT_PASSWORD: ${JOKER_OPS_SUPPORT_PASSWORD:-}
@@ -68,6 +70,7 @@ services:
       - *redis-settings
       - {<<: *settings-file, target: /srv/config/api.properties, volume: {nocopy: true, subpath: runtime-java/api.properties}}
       - uploads:/srv/uploads
+      - ops_backups:/srv/ops-backups
     # 首页能正常响应后，Compose 才启动依赖 API 健康状态的游戏服务。
     healthcheck:
       test: [CMD, wget, -qO, /dev/null, http://127.0.0.1:8080/hbiInterface/index.html]
@@ -115,3 +118,4 @@ networks:
 volumes:
   settings:
   uploads:
+  ops_backups:

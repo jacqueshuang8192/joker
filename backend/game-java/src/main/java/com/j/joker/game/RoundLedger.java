@@ -1,5 +1,14 @@
 package com.j.joker.game;
 
+import static com.j.joker.game.GameSql.field;
+import static com.j.joker.game.GameSql.prepare;
+import static com.j.joker.game.GameSql.select;
+import static com.mybatisflex.core.query.QueryMethods.coalesce;
+import static com.mybatisflex.core.query.QueryMethods.number;
+import static com.mybatisflex.core.query.QueryMethods.sum;
+
+import com.mybatisflex.core.query.QueryWrapper;
+import com.mybatisflex.core.row.Row;
 import lombok.RequiredArgsConstructor;
 import com.j.joker.game.niuniu.domain.table.NiuNiuTable;
 import com.j.joker.game.niuniu.application.history.RoundRecord;
@@ -11,12 +20,20 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
 /** data 的单线程派发器串行处理整局结算与缓存补记。SQL 事务是整局入账边界。 */
 @RequiredArgsConstructor
 final class RoundLedger {
+    private static final String SETTLEMENT = "joker_douniu_settlement";
+    private static final String HOLD = "joker_douniu_side_hold";
+    private static final String CHARGE = "joker_table_charge";
+    private static final String DEBIT = "joker_douniu_club_debit";
+    private static final String HISTORY = "t_free_game_round";
+    private static final String MAPPER = "com.j.joker.game.RoundLedger.";
+
     record Balance(int uid, int before, int after) {
         String encode() { return uid + ":" + before + ":" + after; }
     }
@@ -27,8 +44,7 @@ final class RoundLedger {
 
     private record Hold(String round, int chips) {}
     private Hold hold(java.sql.Connection db, int uid) throws SQLException {
-        try (var q = db.prepareStatement("SELECT round_id,before_chips FROM joker_douniu_side_hold WHERE uid=?")) {
-            q.setInt(1, uid);
+        try (var q = prepare(db, select(HOLD, "round_id", "before_chips").where(field("uid").eq(uid)))) {
             try (var rs = q.executeQuery()) { return rs.next() ? new Hold(rs.getString(1), rs.getInt(2)) : null; }
         }
     }
@@ -52,16 +68,15 @@ final class RoundLedger {
                 String live = redis.hget("MEMDATA_" + uid, "CHIPS");
                 if (live != null && Integer.parseInt(live) != before) return 1;
                 String table = "bullfight_gameinfo" + Math.floorMod(uid, database.shards);
-                try (var q = db.prepareStatement("SELECT chip FROM " + table + " WHERE mid=? FOR UPDATE")) {
-                    q.setInt(1, uid);
+                try (var q = prepare(db, select(table, "chip").where(field("mid").eq(uid)).forUpdate())) {
                     try (var rs = q.executeQuery()) { if (!rs.next() || rs.getInt(1) != before) return 1; }
                 }
-                int inserted = ClubLedger.update(db, """
-                        INSERT INTO joker_douniu_side_hold(uid,round_id,before_chips)
-                        SELECT ?,?,? WHERE NOT EXISTS(SELECT 1 FROM joker_douniu_settlement WHERE round_id=?)""",
-                        uid, id, before, id);
-                db.commit();
-                return inserted == 1 ? 0 : 1;
+                try (var reserve = GameSql.mapped(db, MAPPER + "reserve",
+                        Map.of("uid", uid, "round", id, "before", before))) {
+                    int inserted = reserve.executeUpdate();
+                    db.commit();
+                    return inserted == 1 ? 0 : 1;
+                }
             } catch (Exception failure) { db.rollback(); throw failure; }
         }
     }
@@ -126,15 +141,13 @@ final class RoundLedger {
         try (var db = database.connect()) {
             db.setAutoCommit(false);
             try {
-                try (var lookup = db.prepareStatement("SELECT game_id, balances FROM joker_douniu_settlement WHERE round_id=?")) {
-                    lookup.setString(1, id);
+                try (var lookup = prepare(db, select(SETTLEMENT, "game_id", "balances").where(field("round_id").eq(id)))) {
                     try (var rows = lookup.executeQuery()) {
                         if (rows.next()) {
                             if (rows.getInt(1) != gameId || !rows.getString(2).equals(payload)) return 1;
                             if (record == null) return 0;
                             // 升级前已经入账的局可以补录原快照中的战绩，余额只写一次。
-                            try (var read = db.prepareStatement("SELECT content FROM t_free_game_round WHERE douniu_round_id=?")) {
-                                read.setString(1, id);
+                            try (var read = prepare(db, select(HISTORY, "content").where(field("douniu_round_id").eq(id)))) {
                                 try (var history = read.executeQuery()) {
                                     if (history.next()) return record.equals(RoundRecord.parse(history.getString(1))) ? 0 : 1;
                                 }
@@ -156,42 +169,26 @@ final class RoundLedger {
                         return 2;
                     }
                     String table = "bullfight_gameinfo" + Math.floorMod(b.uid, database.shards);
-                    try (var write = db.prepareStatement("UPDATE " + table + " SET chip=? WHERE mid=? AND COALESCE(chip,0)=?")) {
-                        write.setInt(1, b.after);
-                        write.setInt(2, b.uid);
-                        write.setInt(3, b.before);
-                        if (write.executeUpdate() != 1) {
-                            db.rollback();
-                            return 2;
-                        }
+                    if (GameSql.update(db, table, Row.of("chip", b.after), field("mid").eq(b.uid)
+                            .and(coalesce(field("chip"), number(0)).eq(b.before))) != 1) {
+                        db.rollback();
+                        return 2;
                     }
                 }
-                try (var insert = db.prepareStatement("INSERT INTO joker_douniu_settlement(round_id,game_id,balances) VALUES(?,?,?)")) {
-                    insert.setString(1, id);
-                    insert.setInt(2, gameId);
-                    insert.setString(3, payload);
-                    insert.executeUpdate();
-                }
+                GameSql.insert(db, SETTLEMENT, Row.of("round_id", id).set("game_id", gameId).set("balances", payload));
                 if (fees != null) {
                     var after = new java.util.HashMap<Integer,Long>();
                     balances.forEach(b -> after.put(b.uid,(long)b.after));
                     ClubLedger.post(db, record.club(), record.activity(), record.index(), record.level(), fees, after);
                 }
                 if (side != null) {
-                    try (var insert = db.prepareStatement("""
-                            INSERT INTO joker_douniu_side_ledger(round_id,activity_id,dealer_uid,dealer_delta,orders)
-                            VALUES(?,?,?,?,?)""")) {
-                        insert.setString(1, id);
-                        insert.setInt(2, record.activity());
-                        insert.setLong(3, side.dealer());
-                        insert.setLong(4, side.dealerDelta());
-                        insert.setString(5, record.json());
-                        insert.executeUpdate();
-                    }
+                    GameSql.insert(db, "joker_douniu_side_ledger", Row.of("round_id", id)
+                            .set("activity_id", record.activity()).set("dealer_uid", side.dealer())
+                            .set("dealer_delta", side.dealerDelta()).set("orders", record.json()));
                 }
                 if (record != null) saveRecord(db, id, record);
                 // 包括已占用但抢庄确认丢失、以及无人下注的局。
-                ClubLedger.update(db, "DELETE FROM joker_douniu_side_hold WHERE round_id=?", id);
+                GameSql.delete(db, HOLD, field("round_id").eq(id));
                 needsRecovery = true;
                 db.commit();
             } catch (Exception failure) {
@@ -204,31 +201,13 @@ final class RoundLedger {
     }
 
     private static void saveRecord(java.sql.Connection db, String id, RoundRecord record) throws SQLException {
-        try (var write = db.prepareStatement("""
-                INSERT INTO t_free_game_round(activity_id,level,group_id,round_index,content,end_time,douniu_round_id)
-                VALUES(?,?,?,?,?,NOW(),?)""")) {
-            write.setInt(1, record.activity());
-            write.setInt(2, record.level());
-            write.setInt(3, record.club());
-            write.setInt(4, record.index());
-            write.setString(5, record.json());
-            write.setString(6, id);
+        try (var write = GameSql.mapped(db, MAPPER + "recordRound", Map.of("round", id, "activity", record.activity(),
+                "level", record.level(), "club", record.club(), "index", record.index(), "json", record.json()))) {
             write.executeUpdate();
         }
-        try (var write = db.prepareStatement("""
-                INSERT INTO t_free_game_singleresult(game_id,user_id,date,score,win,lose,draw,total,level)
-                VALUES ((SELECT game_id FROM t_activity WHERE activity_id=?),?,CURRENT_DATE,?,?,?,?,1,?)""")) {
-            for (var seat : record.userinfos()) {
-                write.setInt(1, record.activity());
-                write.setInt(2, seat.uid());
-                write.setInt(3, seat.score());
-                write.setInt(4, seat.score() > 0 ? 1 : 0);
-                write.setInt(5, seat.score() < 0 ? 1 : 0);
-                write.setInt(6, seat.score() == 0 ? 1 : 0);
-                write.setInt(7, record.level());
-                write.addBatch();
-            }
-            write.executeBatch();
+        try (var write = GameSql.mapped(db, MAPPER + "recordSeats", Map.of("activity", record.activity(),
+                "level", record.level(), "seats", record.userinfos()))) {
+            write.executeUpdate();
         }
     }
 
@@ -249,26 +228,21 @@ final class RoundLedger {
         try (var db = database.connect()) {
             db.setAutoCommit(false);
             try {
-                try (var q = db.prepareStatement("""
-                        SELECT activity_id=?,club_id=?,level_id=?,round_index=?,kind=?,uid=?,before_chips=?,amount=?
-                        FROM joker_table_charge WHERE event_id=?""")) {
-                    Object[] fields = {activity, club, level, round, kind, uid, before, amount, id};
-                    for (int i=0; i<fields.length; i++) q.setObject(i+1, fields[i]);
-                    try (var rs = q.executeQuery()) {
-                        if (rs.next()) {
-                            for (int i=1; i<=8; i++) if (!rs.getBoolean(i)) return 1;
-                            return 0;
-                        }
-                    }
+                try (var receipt = GameSql.mapped(db, MAPPER + "matchesCharge",
+                        Map.of("activity", activity, "club", club, "level", level, "round", round, "kind", kind,
+                                "uid", uid, "before", before, "amount", amount, "id", id));
+                     var row = receipt.executeQuery()) {
+                    if (row.next()) return row.getBoolean(1) ? 0 : 1;
                 }
                 int owner = ClubLedger.owner(db, club);
                 var player = game.find(redis, uid);
                 if (player == null || player.chips() != before || hold(db,uid) != null) return 2;
                 String table = "bullfight_gameinfo" + Math.floorMod(uid,database.shards);
-                if (ClubLedger.update(db, "UPDATE "+table+" SET chip=? WHERE mid=? AND chip=?", before-amount,uid,before)!=1) return 2;
-                ClubLedger.update(db,"""
-                        INSERT INTO joker_table_charge(event_id,activity_id,club_id,level_id,round_index,kind,uid,before_chips,amount)
-                        VALUES(?,?,?,?,?,?,?,?,?)""",id,activity,club,level,round,kind,uid,before,amount);
+                if (GameSql.update(db, table, Row.of("chip", before - amount),
+                        field("mid").eq(uid).and(field("chip").eq(before)))!=1) return 2;
+                GameSql.insert(db, CHARGE, Row.of("event_id", id).set("activity_id", activity).set("club_id", club)
+                        .set("level_id", level).set("round_index", round).set("kind", kind).set("uid", uid)
+                        .set("before_chips", before).set("amount", amount));
                 var plan = new com.j.joker.game.niuniu.domain.rules.ClubFee.Plan(
                         java.util.Map.of(uid,new com.j.joker.game.niuniu.domain.rules.ClubFee.Charge(amount,0)), java.util.Map.of(uid,amount));
                 ClubLedger.distribute(db,club,activity,level,owner,plan);
@@ -298,14 +272,11 @@ final class RoundLedger {
             db.setAutoCommit(false);
             try {
                 ClubLedger.owner(db,club);
-                try (var q=db.prepareStatement("SELECT close_key=SHA2(?,256) FROM joker_douniu_club_bill WHERE activity_id=? AND round_index=0")) {
-                    q.setString(1,terms);
-                    q.setInt(2,activity);
+                try (var q = GameSql.mapped(db, MAPPER + "matchesClose", Map.of("terms", terms, "activity", activity))) {
                     try(var rs=q.executeQuery()) { if(rs.next()) return rs.getBoolean(1) ? 0 : 1; }
                 }
                 var scores=new java.util.TreeMap<Integer,Long>();
-                try(var q=db.prepareStatement("SELECT content FROM t_free_game_round WHERE activity_id=? AND level=? AND douniu_round_id IS NOT NULL ORDER BY round_index")) {
-                    q.setInt(1,activity); q.setInt(2,level);
+                try(var q = prepare(db, roundHistory(activity, level))) {
                     try(var rs=q.executeQuery()) {
                         int index=0;
                         while(rs.next()) {
@@ -329,11 +300,14 @@ final class RoundLedger {
                     if (activeElsewhere.contains(uid) || hold(db, uid) != null) return 2;
                     long before=balances.get(uid), after=before-e.getValue().total();
                     String table="bullfight_gameinfo"+Math.floorMod(uid,database.shards);
-                    if (ClubLedger.update(db,"UPDATE "+table+" SET chip=? WHERE mid=? AND chip=?",after,uid,before)!=1) return 2;
+                    if (GameSql.update(db, table, Row.of("chip", after),
+                            field("mid").eq(uid).and(field("chip").eq(before)))!=1) return 2;
                     balances.put(uid,after);
                 }
                 ClubLedger.post(db,club,activity,0,level,plan,balances);
-                ClubLedger.update(db, "UPDATE joker_douniu_club_bill SET close_key=SHA2(?,256) WHERE activity_id=? AND round_index=0", terms, activity);
+                try (var save = GameSql.mapped(db, MAPPER + "recordClose", Map.of("terms", terms, "activity", activity))) {
+                    save.executeUpdate();
+                }
                 needsRecovery=true;
                 db.commit();
             } catch(Exception failure) { db.rollback(); throw failure; }
@@ -342,27 +316,27 @@ final class RoundLedger {
         return 0;
     }
 
+    private static QueryWrapper roundHistory(int activity, int level) {
+        return select(HISTORY, "content").where(field("activity_id").eq(activity)).and(field("level").eq(level))
+                .and(field("douniu_round_id").isNotNull(true)).orderBy(field("round_index").asc());
+    }
+
     DataPacket billboard(ByteBuf in) throws SQLException {
         if (in.readableBytes() != 12) throw new IllegalArgumentException("总战绩请求长度无效");
         int activity = in.readInt(), level = in.readInt(), expected = in.readInt();
         var board = new com.j.joker.game.niuniu.application.history.RoomBillboard();
-        try (var db = database.connect(); var read = db.prepareStatement("""
-                SELECT content FROM t_free_game_round
-                WHERE activity_id=? AND level=? AND douniu_round_id IS NOT NULL ORDER BY round_index""")) {
-            read.setInt(1, activity);
-            read.setInt(2, level);
+        try (var db = database.connect(); var read = prepare(db, roundHistory(activity, level))) {
             try (var rows = read.executeQuery()) {
                 while (rows.next()) board.add(RoundRecord.parse(rows.getString(1)));
             }
         }
-        try (var db = database.connect(); var read = db.prepareStatement(
-                "SELECT uid,base_fee,additional_fee FROM joker_douniu_club_debit WHERE activity_id=? AND round_index=0")) {
-            read.setInt(1,activity);
+        try (var db = database.connect(); var read = prepare(db, select(DEBIT, "uid", "base_fee", "additional_fee")
+                .where(field("activity_id").eq(activity)).and(field("round_index").eq(0)))) {
             try (var rows=read.executeQuery()) { while(rows.next()) board.deduct(rows.getInt(1),rows.getLong(2)+rows.getLong(3)); }
         }
-        try (var db = database.connect(); var q = db.prepareStatement(
-                "SELECT uid,SUM(amount) FROM joker_table_charge WHERE activity_id=? GROUP BY uid")) {
-            q.setInt(1,activity);
+        try (var db = database.connect(); var q = prepare(db, QueryWrapper.create()
+                .select(field("uid"), sum(field("amount"))).from(CHARGE)
+                .where(field("activity_id").eq(activity)).groupBy(field("uid")))) {
             try (var rs=q.executeQuery()) { while (rs.next()) board.deduct(rs.getInt(1),rs.getLong(2)); }
         }
         var reply = new DataPacket(0x2013);
@@ -373,18 +347,8 @@ final class RoundLedger {
     DataPacket history(ByteBuf in) throws SQLException {
         if (in.readableBytes() != 12) throw new IllegalArgumentException("战绩请求长度无效");
         int activity = in.readInt(), level = in.readInt(), wanted = in.readInt();
-        try (var db = database.connect(); var read = db.prepareStatement("""
-                SELECT latest.last_index,r.content FROM
-                (SELECT COALESCE(MAX(round_index),0) AS last_index FROM t_free_game_round
-                 WHERE activity_id=? AND level=? AND douniu_round_id IS NOT NULL) latest
-                LEFT JOIN t_free_game_round r ON r.activity_id=? AND r.level=? AND r.douniu_round_id IS NOT NULL
-                AND r.round_index=IF(? BETWEEN 1 AND latest.last_index,?,latest.last_index)""")) {
-            read.setInt(1, activity);
-            read.setInt(2, level);
-            read.setInt(3, activity);
-            read.setInt(4, level);
-            read.setInt(5, wanted);
-            read.setInt(6, wanted);
+        try (var db = database.connect(); var read = GameSql.mapped(db, MAPPER + "history",
+                Map.of("activity", activity, "level", level, "wanted", wanted))) {
             try (var rows = read.executeQuery()) {
                 rows.next();
                 var reply = new DataPacket(0x2012).ints(rows.getInt(1));
@@ -398,8 +362,8 @@ final class RoundLedger {
     void recover(DataGame game, Jedis redis) throws SQLException {
         if (!needsRecovery) return;
         try (var db = database.connect();
-             var pending = db.prepareStatement("SELECT round_id, balances FROM joker_douniu_settlement WHERE game_id=? AND projected=0")) {
-            pending.setInt(1, gameId);
+             var pending = prepare(db, select(SETTLEMENT, "round_id", "balances")
+                     .where(field("game_id").eq(gameId)).and(field("projected").eq(0)))) {
             try (var rows = pending.executeQuery()) {
                 while (rows.next()) {
                     List<String> keys = new ArrayList<>(), values = new ArrayList<>();
@@ -417,28 +381,28 @@ final class RoundLedger {
                             for i,k in ipairs(KEYS) do redis.call('HSET',k,'CHIPS',ARGV[i]) end
                             return 1
                             """, keys, values);
-                    try (var finish = db.prepareStatement("UPDATE joker_douniu_settlement SET projected=1 WHERE round_id=?")) {
-                        finish.setString(1, rows.getString(1));
-                        finish.executeUpdate();
-                    }
+                    GameSql.update(db, SETTLEMENT, Row.of("projected", 1), field("round_id").eq(rows.getString(1)));
                 }
             }
-            try (var q=db.prepareStatement("SELECT activity_id,uid,after_chips FROM joker_douniu_club_debit WHERE projected=0 ORDER BY activity_id,uid");
+            try (var q=prepare(db, select(DEBIT, "activity_id", "uid", "after_chips").where(field("projected").eq(0))
+                    .orderBy(field("activity_id").asc(), field("uid").asc()));
                  var rs=q.executeQuery()) {
                 while(rs.next()) {
                     int uid=rs.getInt(2);
                     redis.hset("MEMDATA_"+uid,"CHIPS",rs.getString(3));
                     game.players.remove(uid);
-                    ClubLedger.update(db,"UPDATE joker_douniu_club_debit SET projected=1 WHERE activity_id=? AND round_index=0 AND uid=?",rs.getInt(1),uid);
+                    GameSql.update(db, DEBIT, Row.of("projected", 1), field("activity_id").eq(rs.getInt(1))
+                            .and(field("round_index").eq(0)).and(field("uid").eq(uid)));
                 }
             }
-            try (var q = db.prepareStatement("SELECT event_id,uid,before_chips-amount FROM joker_table_charge WHERE projected=0");
+            try (var q = prepare(db, QueryWrapper.create().select(field("event_id"), field("uid"),
+                    field("before_chips").subtract(field("amount"))).from(CHARGE).where(field("projected").eq(0)));
                  var rs = q.executeQuery()) {
                 while (rs.next()) {
                     int uid = rs.getInt(2);
                     redis.hset("MEMDATA_"+uid, "CHIPS", rs.getString(3));
                     game.players.remove(uid);
-                    ClubLedger.update(db,"UPDATE joker_table_charge SET projected=1 WHERE event_id=?",rs.getString(1));
+                    GameSql.update(db, CHARGE, Row.of("projected", 1), field("event_id").eq(rs.getString(1)));
                 }
             }
             GiftLedger.project(game, redis, db);

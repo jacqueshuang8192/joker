@@ -1,13 +1,18 @@
 package com.j.joker.mapper;
 
-import org.apache.ibatis.annotations.Insert;
-import org.apache.ibatis.annotations.Param;
-import org.apache.ibatis.annotations.Select;
+import com.j.joker.model.DouniuRoomPassword;
+import com.j.joker.rooms.application.RoomPasswords;
+import com.mybatisflex.core.BaseMapper;
 
-public interface DouniuRoomPasswordMapper extends com.j.joker.rooms.application.RoomPasswords {
-    @Select("SELECT password_hash FROM joker_douniu_room_password WHERE activity_id = #{activity}")
-    String find(long activity);
+public interface DouniuRoomPasswordMapper extends BaseMapper<DouniuRoomPassword>, RoomPasswords {
+    @Override
+    default String find(long activity) {
+        var row = selectOneById(activity);
+        return row == null ? null : row.getPasswordHash();
+    }
 
-    @Insert("INSERT INTO joker_douniu_room_password(activity_id,password_hash) VALUES (#{activity},#{hash})")
-    void insert(@Param("activity") long activity, @Param("hash") String hash);
+    @Override
+    default void insert(long activity, String hash) {
+        insertWithPk(new DouniuRoomPassword(activity, hash));
+    }
 }

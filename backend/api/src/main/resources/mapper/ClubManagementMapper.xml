@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.mapper.ClubManagementMapper">
+    <select id="owners" resultType="int">
+        SELECT ower_id FROM t_group_player WHERE group_id=#{club}
+        <if test="writing">FOR UPDATE</if>
+    </select>
+    <select id="members" resultType="com.j.joker.mapper.ClubManagementMapper$Member">
+        SELECT COALESCE(m.player_id,0),COALESCE(m.up_player_id,0),m.player_type,
+               COALESCE(u.nick_name,''),COALESCE(u.small_icon,''),COALESCE(m.bonus,0)
+        FROM t_player_group m LEFT JOIN t_user u ON u.userid=m.player_id
+        WHERE m.group_id=#{club} ORDER BY m.player_id
+    </select>
+    <insert id="setShare">
+        INSERT INTO joker_club_distribution(club_id,config_id,uid,fixed_share,extra_share)
+        VALUES(#{club},#{config},#{uid},#{base},#{extra})
+        ON DUPLICATE KEY UPDATE fixed_share=VALUES(fixed_share),extra_share=VALUES(extra_share)
+    </insert>
+    <update id="debitOwner">
+        UPDATE t_group_player SET profit_club_count=profit_club_count-#{amount}
+        WHERE group_id=#{club} AND profit_club_count&gt;=#{amount}
+    </update>
+    <update id="reduceOwnerCopy">
+        UPDATE t_player_group SET repository_point=GREATEST(COALESCE(repository_point,0)-#{amount},0)
+        WHERE group_id=#{club} AND player_id=#{uid}
+    </update>
+    <update id="debitMember">
+        UPDATE t_player_group SET repository_point=repository_point-#{amount}
+        WHERE group_id=#{club} AND player_id=#{uid} AND repository_point&gt;=#{amount}
+    </update>
+    <update id="reduceTotal">
+        UPDATE t_group_player SET profit_count=GREATEST(COALESCE(profit_count,0)-#{amount},0)
+        WHERE group_id=#{club}
+    </update>
+    <insert id="logVault">
+        INSERT INTO t_clu_repository_handle_history(player_id,group_id,type,point,create_time)
+        VALUES(#{uid},#{club},3,#{amount},NOW())
+    </insert>
+    <select id="today" resultType="java.time.LocalDate">
+        SELECT CURRENT_DATE()
+    </select>
+    <!-- “完成所有局”只计算达到约定局数的牌桌。每个报表都以 r.activity_id 关联同一桌。 -->
+    <sql id="completed">
+        <if test="completeOnly">
+            AND EXISTS (
+                SELECT 1 FROM t_activity a WHERE a.activity_id=r.activity_id
+                AND CAST(JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(a.game_json),a.game_json,'{}'),'$.round')) AS UNSIGNED)
+                    BETWEEN 1 AND GREATEST(
+                        COALESCE((SELECT MAX(rr.round_index) FROM t_free_game_round rr WHERE rr.activity_id=a.activity_id),0),
+                        COALESCE((SELECT MAX(fr.round_index) FROM t_free_game_result fr WHERE fr.activity_id=a.activity_id),0)))
+        </if>
+    </sql>
+    <select id="history" resultType="com.j.joker.mapper.ClubManagementMapper$History">
+        SELECT r.activity_id,COALESCE(r.player_id,0),COALESCE(r.play_point_count,0),COALESCE(r.is_dayingjia,0),DATE(r.create_time)
+        FROM t_group_zhanji r WHERE r.group_id=#{club} AND r.create_time&gt;=#{start} AND r.create_time&lt;#{end}
+          AND r.activity_id&gt;0 AND (r.round&gt;0 OR r.play_point_count&lt;&gt;0 OR r.is_dayingjia&gt;0 OR EXISTS(
+              SELECT 1 FROM t_free_game_result f WHERE f.activity_id=r.activity_id AND f.group_id=r.group_id AND f.round_index&gt;0))
+          AND NOT EXISTS(SELECT 1 FROM t_group_zhanji newer WHERE newer.group_id=r.group_id AND newer.activity_id=r.activity_id
+              AND newer.player_id=r.player_id AND newer.id&gt;r.id)
+          AND NOT EXISTS(SELECT 1 FROM t_free_game_round j WHERE j.activity_id=r.activity_id AND j.group_id=r.group_id AND j.douniu_round_id IS NOT NULL)
+        <include refid="completed"/>
+    </select>
+    <select id="bullRounds" resultType="com.j.joker.mapper.ClubManagementMapper$BullRound">
+        SELECT douniu_round_id,content,DATE(end_time) FROM t_free_game_round r
+        WHERE group_id=#{club} AND douniu_round_id IS NOT NULL AND end_time&gt;=#{start} AND end_time&lt;#{end}
+        <include refid="completed"/>
+    </select>
+    <select id="profits" resultType="com.j.joker.mapper.ClubManagementMapper$Profit">
+        SELECT COALESCE(player_id,0),COALESCE(hehuoren_id,0),COALESCE(SUM(profit),0) FROM t_group_xiaohao_history r
+        WHERE group_id=#{club} AND profit_time&gt;=#{start} AND profit_time&lt;#{end}
+        <include refid="completed"/>
+        GROUP BY player_id,hehuoren_id
+    </select>
+    <select id="debits" resultType="com.j.joker.mapper.ClubManagementMapper$Debit">
+        SELECT d.uid,COUNT(*) FROM joker_douniu_club_debit d JOIN joker_douniu_club_bill r
+            ON r.activity_id=d.activity_id AND r.round_index=d.round_index
+        WHERE r.club_id=#{club} AND r.created_at&gt;=#{start} AND r.created_at&lt;#{end}
+        <include refid="completed"/>
+        GROUP BY d.uid
+    </select>
+    <select id="cards" resultType="com.j.joker.mapper.ClubManagementMapper$Cards">
+        SELECT COALESCE(h.user_id,0),DATE(h.start_date),COALESCE(SUM(h.card_count),0) FROM t_activity_history h
+        JOIN t_activity a ON a.activity_id=h.activity_id
+        WHERE a.group_id=#{club} AND h.start_date&gt;=#{start} AND h.start_date&lt;#{end}
+        GROUP BY h.user_id,DATE(h.start_date)
+    </select>
+</mapper>

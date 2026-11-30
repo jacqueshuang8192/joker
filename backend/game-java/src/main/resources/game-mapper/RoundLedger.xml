@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.game.RoundLedger">
+    <!-- 检查已结算回执与新建筹码占用必须在同一个写操作中完成。 -->
+    <insert id="reserve">
+        INSERT INTO joker_douniu_side_hold(uid,round_id,before_chips)
+        SELECT #{uid},#{round},#{before} WHERE NOT EXISTS(
+            SELECT 1 FROM joker_douniu_settlement WHERE round_id=#{round})
+    </insert>
+    <insert id="recordRound">
+        INSERT INTO t_free_game_round(activity_id,level,group_id,round_index,content,end_time,douniu_round_id)
+        VALUES(#{activity},#{level},#{club},#{index},#{json},NOW(),#{round})
+    </insert>
+    <insert id="recordSeats">
+        INSERT INTO t_free_game_singleresult(game_id,user_id,date,score,win,lose,draw,total,level) VALUES
+        <foreach collection="seats" item="seat" separator=",">
+            ((SELECT game_id FROM t_activity WHERE activity_id=#{activity}),#{seat.uid},CURRENT_DATE,#{seat.score},
+             #{seat.score}&gt;0,#{seat.score}&lt;0,#{seat.score}=0,1,#{level})
+        </foreach>
+    </insert>
+    <select id="matchesCharge" resultType="boolean">
+        SELECT activity_id=#{activity} AND club_id=#{club} AND level_id=#{level} AND round_index=#{round}
+            AND kind=#{kind} AND uid=#{uid} AND before_chips=#{before} AND amount=#{amount}
+        FROM joker_table_charge WHERE event_id=#{id}
+    </select>
+    <select id="matchesClose" resultType="boolean">
+        SELECT close_key=SHA2(#{terms},256) FROM joker_douniu_club_bill WHERE activity_id=#{activity} AND round_index=0
+    </select>
+    <update id="recordClose">
+        UPDATE joker_douniu_club_bill SET close_key=SHA2(#{terms},256) WHERE activity_id=#{activity} AND round_index=0
+    </update>
+    <select id="history" resultType="map">
+        SELECT latest.last_index,r.content FROM (
+            SELECT COALESCE(MAX(round_index),0) AS last_index FROM t_free_game_round
+            WHERE activity_id=#{activity} AND level=#{level} AND douniu_round_id IS NOT NULL
+        ) latest LEFT JOIN t_free_game_round r ON r.activity_id=#{activity} AND r.level=#{level}
+        AND r.douniu_round_id IS NOT NULL
+        AND r.round_index=IF(#{wanted} BETWEEN 1 AND latest.last_index,#{wanted},latest.last_index)
+    </select>
+</mapper>

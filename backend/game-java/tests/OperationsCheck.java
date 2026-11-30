@@ -5,10 +5,10 @@ import java.sql.Connection;
 import java.util.*;
 
 public class OperationsCheck {
-    private static HttpClient client() {
+    static HttpClient client() {
         return HttpClient.newBuilder().cookieHandler(new CookieManager(null,CookiePolicy.ACCEPT_ALL)).build();
     }
-    private static String call(HttpClient client, String path, Object body, int status) throws Exception {
+    static String call(HttpClient client, String path, Object body, int status) throws Exception {
         var req=HttpRequest.newBuilder(URI.create("http://127.0.0.1:8080/hbiInterface/"+path));
         if(body!=null)req.header("X-Joker-Ops","1").header("Content-Type","application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(Json.write(body)));
@@ -16,7 +16,7 @@ public class OperationsCheck {
         if(result.statusCode()!=status)throw new AssertionError(path+" HTTP "+result.statusCode()+" expected "+status);
         return result.body();
     }
-    private static HttpClient login(String role) throws Exception {
+    static HttpClient login(String role) throws Exception {
         var c=client();
         String result=call(c,"ops/login",Map.of("username",role,"password",System.getenv("JOKER_OPS_"+role.toUpperCase(Locale.ROOT)+"_PASSWORD")),200);
         if(!role.equals(Json.parseObject(result).get("role")))throw new AssertionError("role");

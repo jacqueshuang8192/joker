@@ -6,14 +6,22 @@ import org.apache.ibatis.annotations.Param;
 import com.j.joker.core.mapper.EntityMapper;
 
 import java.util.List;
+import com.mybatisflex.core.query.QueryWrapper;
+import com.mybatisflex.core.query.QueryColumn;
+import static com.mybatisflex.core.query.QueryMethods.currentDate;
 
 /**
  * Created by muzi on 23/11/2017.
  */
 public interface TPlayerTaskMapper extends EntityMapper<TPlayerTask> {
 
-    @org.apache.ibatis.annotations.Select("SELECT EXISTS(SELECT 1 FROM t_player_sharegift_record WHERE player_id=#{uid} AND type=8 AND create_time>=CURRENT_DATE())")
-    boolean claimedDailyRewardToday(@Param("uid") long uid);
+    default boolean claimedDailyRewardToday(long uid) {
+        // 沿用数据库当天零点，避免 JVM 与 MySQL 时区不同时重复领取。
+        var claims = QueryWrapper.create().select(new QueryColumn("id")).from("t_player_sharegift_record")
+                .where(new QueryColumn("player_id").eq(uid)).and(new QueryColumn("type").eq(8))
+                .and(new QueryColumn("create_time").ge(currentDate())).limit(1);
+        return selectObjectByQuery(claims) != null;
+    }
 
     public Integer selectTermIsOk(@Param("l") Long l,
                                   @Param("playerId") Long playerId);
