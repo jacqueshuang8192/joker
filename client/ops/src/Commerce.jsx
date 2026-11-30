@@ -1,11 +1,14 @@
-import React, { useState } from "react";
+import React, { useState, useSyncExternalStore } from "react";
 import {
   Action,
   Button,
+  Glyph,
   Load,
   Message,
   Panel,
   Table,
+  labels as columnNames,
+  recordValue,
   useLoad,
   useTask,
 } from "./ui";
@@ -32,6 +35,78 @@ const priceField = {
   min: 0,
   step: 0.0001,
 };
+const compactOrderQuery = "(max-width: 767px)";
+function subscribeOrderWidth(listener) {
+  const media = window.matchMedia(compactOrderQuery);
+  media.addEventListener("change", listener);
+  return () => media.removeEventListener("change", listener);
+}
+function isCompactOrderWidth() {
+  return window.matchMedia(compactOrderQuery).matches;
+}
+
+function OrderRecords(props) {
+  const compact = useSyncExternalStore(
+    subscribeOrderWidth,
+    isCompactOrderWidth,
+    () => false,
+  );
+  const { rows, columns, labels, title, empty, action } = props;
+  if (!compact) return <Table {...props} />;
+  if (!rows.length) return <Table rows={rows} title={title} empty={empty} />;
+  return (
+    <ul className="order-summaries" aria-label={title}>
+      {rows.map((row) => {
+        const amount = row.display_price != null ? "display_price" : "price";
+        const otherFields = columns.filter(
+          (key) => !["order_no", "ordersstatus", amount].includes(key),
+        );
+        return (
+          <li key={row.orderid}>
+            <details>
+              <summary>
+                <span className="order-summary-main">
+                  <span className="order-summary-number">
+                    {recordValue("order_no", row.order_no)}
+                  </span>
+                  {recordValue("ordersstatus", row.ordersstatus)}
+                </span>
+                <span className="order-summary-main">
+                  <span className="order-summary-amount">
+                    <span>
+                      {amount === "display_price" ? "更正金额" : "原始金额"}
+                    </span>
+                    <strong>
+                      {row[amount] != null && "¥ "}
+                      {recordValue(amount, row[amount])}
+                    </strong>
+                  </span>
+                  <span className="order-disclosure">
+                    详情 <Glyph name="chevron" />
+                  </span>
+                </span>
+              </summary>
+              <div className="order-summary-body">
+                <dl>
+                  {otherFields.map((key) => (
+                    <React.Fragment key={key}>
+                      <dt>{labels?.[key] ?? columnNames[key] ?? key}</dt>
+                      <dd>{recordValue(key, row[key])}</dd>
+                    </React.Fragment>
+                  ))}
+                </dl>
+                {action && (
+                  <div className="order-summary-actions">{action(row)}</div>
+                )}
+              </div>
+            </details>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 export function Orders({ identity }) {
   const [edit, setEdit] = useState(null),
     [refresh, setRefresh] = useState(0),
@@ -45,19 +120,27 @@ export function Orders({ identity }) {
   return (
     <>
       <Report
+        List={OrderRecords}
         title="充值订单列表"
+        labels={{
+          count: "购买份数",
+          price: "原始金额（元）",
+          display_price: "更正金额（元）",
+        }}
         kind="orders"
         placeholder="订单号、订单编号或玩家 UID"
         refresh={refresh}
         columns={[
-          "orderid",
           "order_no",
-          "player_id",
-          "price",
-          "display_price",
           "ordersstatus",
-          "note",
+          "price",
+          "player_id",
+          "display_price",
+          "goodsid",
+          "count",
           "create_at",
+          "note",
+          "orderid",
         ]}
         extra={
           canWrite && (

@@ -1,8 +1,12 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import Button from "@douyinfe/semi-ui/lib/es/button/index.js";
+import Input from "@douyinfe/semi-ui/lib/es/input/index.js";
 import {
   IconArrowRight,
   IconSearch,
+  IconChevronDown,
+  IconEyeClosedSolid,
+  IconEyeOpened,
   IconMenu,
   IconChevronRight,
   IconGridStroked,
@@ -252,19 +256,52 @@ export function Brand() {
   return (
     <div className="brand">
       <Mark />
-      <div>
-        <strong>千玺游戏</strong>
-        <small>JOKER GAMES</small>
-      </div>
+      <strong>千玺游戏</strong>
     </div>
   );
 }
-export function Field({ label, children }) {
+export function Field({ label, children, optional = false }) {
+  const generatedId = useId();
+  const id = children.props.id ?? generatedId;
+  const control = React.cloneElement(children, { id });
   return (
-    <label className="field">
-      <span>{label}</span>
-      {children}
-    </label>
+    <div className="field">
+      <label htmlFor={id}>
+        {label}
+        {optional && <span className="field-optional">选填</span>}
+      </label>
+      {children.type === "select" ? (
+        <div className="field-select">
+          {control}
+          <IconChevronDown aria-hidden="true" />
+        </div>
+      ) : (
+        control
+      )}
+    </div>
+  );
+}
+export function PasswordInput(props) {
+  const [visible, setVisible] = useState(false);
+  const Eye = visible ? IconEyeOpened : IconEyeClosedSolid;
+  const action = visible ? "隐藏密码" : "显示密码";
+  return (
+    <Input
+      {...props}
+      type={visible ? "text" : "password"}
+      suffix={
+        <button
+          className="field-toggle"
+          type="button"
+          aria-label={action}
+          title={action}
+          disabled={props.disabled}
+          onClick={() => setVisible((current) => !current)}
+        >
+          <Eye aria-hidden="true" />
+        </button>
+      }
+    />
   );
 }
 export function Panel({ title, children, hint }) {
@@ -369,69 +406,291 @@ export function Load({ state, children }) {
     );
   return state.data != null ? children(state.data) : null;
 }
-export function Table({
-  rows,
-  columns,
-  action,
-  empty = "没有匹配的记录。",
-  labels: extra = {},
-}) {
-  if (!rows?.length)
+const quantityFields = new Set([
+  "price",
+  "display_price",
+  "goodsprice",
+  "amount",
+  "money",
+  "money_after",
+  "chips",
+  "chips_after",
+  "before_chips",
+  "after_chips",
+  "cards",
+  "cardnum",
+  "cardcount",
+  "roomcard_num",
+  "yaoqing_roomcards",
+  "balance_after",
+  "agentincome",
+  "parentincome",
+  "grandparentincome",
+  "surplus",
+  "income",
+  "use_money",
+  "count",
+  "player_count",
+  "play_count",
+  "order_count",
+  "points",
+  "score",
+  "delta",
+  "turnBlc",
+  "dealer_delta",
+  "fee_gold",
+  "rebate_gold",
+  "fee_total",
+  "commission",
+  "discount",
+  "size",
+]);
+const narrativeFields = new Set([
+  "advice",
+  "note",
+  "description",
+  "detail",
+  "content",
+  "reason",
+  "change_content",
+  "resolution",
+  "permissionTitles",
+  "permissions",
+]);
+function columnType(key) {
+  if (quantityFields.has(key)) return "quantity";
+  if (narrativeFields.has(key)) return "narrative";
+  if (
+    /(?:_at|_date|_time|_login)$/.test(key) ||
+    ["date", "addtime", "created", "time"].includes(key)
+  )
+    return "date";
+  if (/(?:id|_no|code)$/i.test(key)) return "identity";
+  return "text";
+}
+
+const localDate = new Intl.DateTimeFormat("zh-CN", {
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hourCycle: "h23",
+});
+function timeValue(value) {
+  const raw = String(value);
+  // 仅转换明确带时区的时间或 Unix 时间戳。数据库本地时间按原字符展示。
+  const unix = /^(?:[1-9]\d{9}|[1-9]\d{12})$/.test(raw);
+  const zoned = /^\d{4}-\d{2}-\d{2}T.+(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw);
+  const date =
+    unix || zoned
+      ? new Date(unix ? Number(raw) * (raw.length === 10 ? 1000 : 1) : raw)
+      : null;
+  if (date && Number.isFinite(date.getTime())) {
+    const [day, time] = localDate.format(date).split(" ");
     return (
-      <div className="empty">
-        <Glyph name="search" />
-        <span>{empty}</span>
-      </div>
+      <time className="record-time" dateTime={date.toISOString()} title={raw}>
+        {day}
+        <span>{time}</span>
+      </time>
     );
-  const keys = columns ?? Object.keys(rows[0]);
-  return (
-    <div className="table-scroll" tabIndex={0}>
-      <table>
-        <thead>
-          <tr>
-            {keys.map((k) => (
-              <th key={k}>{extra[k] || labels[k] || k}</th>
-            ))}
-            {action && <th>操作</th>}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r, i) => (
-            <tr key={i}>
-              {keys.map((k) => (
-                <td key={k}>{display(k, r[k])}</td>
-              ))}
-              {action && <td>{action(r)}</td>}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+  }
+  const local = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2}(?:\.\d+)?)$/.exec(
+    raw,
+  );
+  return local ? (
+    <time className="record-time" dateTime={raw.replace(" ", "T")}>
+      {local[1]}
+      <span>{local[2]}</span>
+    </time>
+  ) : (
+    raw
   );
 }
-function display(key, value) {
-  if (value == null || value === "") return "—";
-  if (typeof value === "boolean") return value ? "是" : "否";
-  if (key === "ordersstatus")
-    return { 0: "待支付", 1: "已支付" }[value] ?? String(value);
-  if (key === "create_at" && /^\d{10,13}$/.test(String(value))) {
-    return new Date(
-      Number(value) * (String(value).length === 10 ? 1000 : 1),
-    ).toLocaleString("zh-CN", { hour12: false });
+
+export function recordValue(key, value, type = columnType(key)) {
+  if (value == null || value === "")
+    return <span className="record-null">—</span>;
+  if (
+    key === "ordersstatus" &&
+    (String(value) === "0" || String(value) === "1")
+  ) {
+    const paid = String(value) === "1";
+    return (
+      <span className={paid ? "record-state is-paid" : "record-state"}>
+        {paid ? "已支付" : "待支付"}
+      </span>
+    );
   }
+  if (typeof value === "boolean") return value ? "是" : "否";
   if (typeof value === "object") return JSON.stringify(value);
+  if (type === "date") return timeValue(value);
+  if (type === "quantity") {
+    // 直接对十进制字符串分组，保留账务原始小数位和精度。
+    const parts = /^(-?)(\d+)(\.\d+)?$/.exec(String(value));
+    if (parts)
+      return (
+        parts[1] +
+        parts[2].replace(/\B(?=(\d{3})+(?!\d))/g, ",") +
+        (parts[3] || "")
+      );
+  }
   return String(value);
+}
+
+export function Table({
+  rows = [],
+  columns,
+  emptyColumns,
+  title = "记录列表",
+  action,
+  empty = "暂无记录。",
+  labels: extra = {},
+}) {
+  const region = useRef(null);
+  const regionId = React.useId();
+  const [edges, setEdges] = useState({
+    left: false,
+    right: false,
+    vertical: false,
+  });
+  const keys =
+    columns ??
+    (rows?.length
+      ? [...new Set(rows.flatMap(Object.keys))]
+      : (emptyColumns ?? []));
+  const headers = keys.map((key) => ({
+    key,
+    label: extra[key] ?? labels[key] ?? key,
+    type: columnType(key),
+  }));
+  const hasRows = Boolean(rows?.length);
+  const hasTable = headers.length > 0 || hasRows;
+  useEffect(() => {
+    const scroller = region.current;
+    if (!scroller) return;
+    function measure() {
+      const left = scroller.scrollLeft > 1;
+      const right =
+        scroller.scrollWidth - scroller.clientWidth - scroller.scrollLeft > 1;
+      const vertical = scroller.scrollHeight - scroller.clientHeight > 1;
+      setEdges((prev) =>
+        prev.left === left && prev.right === right && prev.vertical === vertical
+          ? prev
+          : { left, right, vertical },
+      );
+    }
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(scroller);
+    if (scroller.firstElementChild)
+      observer.observe(scroller.firstElementChild);
+    scroller.addEventListener("scroll", measure, { passive: true });
+    return () => {
+      observer.disconnect();
+      scroller.removeEventListener("scroll", measure);
+    };
+  }, [hasTable]);
+  function shift(direction) {
+    const scroller = region.current;
+    scroller.scrollBy({ left: direction * scroller.clientWidth * 0.75 });
+  }
+  return (
+    <div className="record-list">
+      {(edges.left || edges.right) && (
+        <div className="record-tools">
+          <span>横向查看更多列</span>
+          <div className="record-nudges">
+            <button
+              type="button"
+              aria-label="向左查看列"
+              aria-controls={regionId}
+              disabled={!edges.left}
+              onClick={() => shift(-1)}
+            >
+              <Glyph name="chevron" />
+            </button>
+            <button
+              type="button"
+              aria-label="向右查看列"
+              aria-controls={regionId}
+              disabled={!edges.right}
+              onClick={() => shift(1)}
+            >
+              <Glyph name="chevron" />
+            </button>
+          </div>
+        </div>
+      )}
+      <div
+        className="table-scroll"
+        id={regionId}
+        ref={region}
+        role="region"
+        aria-label={title}
+        tabIndex={edges.left || edges.right || edges.vertical ? 0 : undefined}
+      >
+        {hasTable && (
+          <table aria-label={title}>
+            <thead>
+              <tr>
+                {headers.map(({ key, label, type }) => (
+                  <th scope="col" key={key} data-type={type}>
+                    {label}
+                  </th>
+                ))}
+                {action && (
+                  <th className="record-actions" scope="col">
+                    操作
+                  </th>
+                )}
+              </tr>
+            </thead>
+            <tbody>
+              {rows?.map((row, i) => (
+                <tr key={i}>
+                  {headers.map(({ key, type }) => (
+                    <td key={key} data-type={type} data-field={key}>
+                      <span className="record-value">
+                        {recordValue(key, row[key], type)}
+                      </span>
+                    </td>
+                  ))}
+                  {action && <td className="record-actions">{action(row)}</td>}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+      {!hasRows && (
+        <div className="record-empty" role="status">
+          <Glyph name="orders" />
+          <span>{empty}</span>
+        </div>
+      )}
+    </div>
+  );
 }
 export function Pager({ page, more, change }) {
   return (
     <nav className="pager" aria-label="分页">
-      <Action disabled={page === 0} onClick={() => change(page - 1)}>
-        上一页
-      </Action>
-      <span>第 {page + 1} 页</span>
-      <Action disabled={!more} onClick={() => change(page + 1)}>
-        下一页
-      </Action>
+      <span className="pager-index" aria-current="page">
+        第 <strong>{page + 1}</strong> 页
+      </span>
+      <div className="pager-controls">
+        <button
+          type="button"
+          disabled={page === 0}
+          onClick={() => change(page - 1)}
+        >
+          <Glyph name="chevron" /> 上一页
+        </button>
+        <button type="button" disabled={!more} onClick={() => change(page + 1)}>
+          下一页 <Glyph name="chevron" />
+        </button>
+      </div>
     </nav>
   );
 }

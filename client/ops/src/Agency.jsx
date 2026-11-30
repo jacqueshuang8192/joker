@@ -7,6 +7,7 @@ import {
   Message,
   Pager,
   Panel,
+  PasswordInput,
   Primary,
   Table,
   useLoad,
@@ -24,6 +25,12 @@ const views = {
   issued: "派发记录",
   recharge: "在线充值",
 };
+const recordHeaders = {
+  members: ["userid", "nick_name", "create_date", "last_login"],
+  agents: ["id", "username", "userid", "status", "addtime"],
+  rebates: ["id", "create_time", "income"],
+  issued: ["uid", "cards", "reason", "created_at"],
+};
 function Records({ kind, refresh }) {
   const [page, setPage] = useState(0);
   const records = useLoad(
@@ -35,6 +42,8 @@ function Records({ kind, refresh }) {
         <>
           <Table
             rows={rows.slice(0, 50)}
+            emptyColumns={recordHeaders[kind]}
+            title={views[kind]}
             labels={{ income: "本人返利（分）" }}
           />
           <Pager page={page} change={setPage} more={rows.length > 50} />
@@ -107,7 +116,6 @@ export default function Agency({ identity, logout }) {
       </header>
       <div className="work-content">
         <div className="page-heading">
-          <span className="eyebrow">AGENT DESK</span>
           <h1>代理工作台</h1>
           <p>
             {identity.username} · 代理编号 {identity.id} · 房卡库存{" "}
@@ -200,8 +208,7 @@ function Enroll({ updated }) {
         <input name="login" pattern="[A-Za-z0-9_]{3,32}" required />
       </Field>
       <Field label="初始密码">
-        <input
-          type="password"
+        <PasswordInput
           name="password"
           minLength="6"
           maxLength="64"

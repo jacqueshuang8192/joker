@@ -1,0 +1,354 @@
+.record-list {
+  min-width: 0;
+  max-width: 100%;
+  margin-block: 16px 0;
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.record-tools,
+.record-nudges,
+.pager,
+.pager-controls,
+.record-state {
+  display: flex;
+  align-items: center;
+}
+
+.record-tools {
+  justify-content: flex-end;
+  gap: 10px;
+  margin-block-end: 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.record-nudges,
+.pager-controls {
+  gap: 4px;
+}
+
+.record-nudges button,
+.pager-controls button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 4px;
+  color: var(--ink);
+  background: var(--soft);
+  font-weight: 550;
+}
+
+.record-nudges button {
+  width: 32px;
+  min-height: 32px;
+  padding: 0;
+}
+.record-nudges button:first-child .semi-icon,
+.pager-controls button:first-child .semi-icon {
+  transform: rotate(180deg);
+}
+.record-nudges button:not(:disabled):hover,
+.pager-controls button:not(:disabled):hover {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.record-nudges button:disabled,
+.pager-controls button:disabled {
+  color: var(--muted);
+  background: var(--canvas);
+  opacity: 0.65;
+}
+.record-nudges button:focus-visible,
+.pager-controls button:focus-visible,
+.table-scroll:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.table-scroll {
+  max-width: 100%;
+  max-height: min(70vh, 52rem);
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--muted) var(--soft);
+  border-radius: 4px;
+}
+.table-scroll table {
+  width: 100%;
+  border-spacing: 0;
+  border-collapse: separate;
+  text-align: left;
+  font-size: inherit;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.table-scroll th,
+.table-scroll td {
+  text-align: start;
+  padding: 11px 14px;
+  max-width: none;
+  min-width: 0;
+  vertical-align: middle;
+  border: 0;
+}
+.table-scroll th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  white-space: nowrap;
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--muted);
+  background: var(--soft);
+}
+.table-scroll td {
+  color: var(--ink);
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.table-scroll tr:focus-within td {
+  background: var(--accent-soft);
+}
+@media (hover: hover) {
+  .table-scroll tbody tr:hover td {
+    background: var(--canvas);
+  }
+}
+.table-scroll td:first-child {
+  font-weight: 600;
+}
+.table-scroll [data-type="quantity"] {
+  text-align: end;
+}
+.record-value {
+  display: inline-block;
+  /* 报表较宽时让整张表横向滚动，长编号可换行，避免一行被挤成十几行。 */
+  inline-size: max-content;
+  max-inline-size: 32ch;
+  overflow-wrap: anywhere;
+}
+td[data-type="narrative"] .record-value {
+  min-inline-size: 13ch;
+  white-space: pre-line;
+}
+td[data-type="identity"] .record-value {
+  max-inline-size: 22ch;
+}
+td[data-type="quantity"] .record-value {
+  min-inline-size: 4ch;
+}
+.record-time {
+  display: inline-grid;
+  white-space: nowrap;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.record-time span {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+.record-null {
+  color: var(--muted);
+  font-weight: 400;
+}
+.record-state {
+  display: inline-flex;
+  gap: 6px;
+  white-space: nowrap;
+  color: var(--muted);
+  font-weight: 550;
+}
+.record-state::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+}
+.record-state.is-paid {
+  color: var(--accent);
+}
+.record-state.is-paid::before {
+  background: currentColor;
+}
+
+.table-scroll .record-actions {
+  width: 1%;
+  white-space: nowrap;
+  border-inline-start: 1px solid var(--line);
+}
+.table-scroll .record-actions .op-inline {
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+.table-scroll .record-actions .semi-button {
+  color: var(--accent);
+  min-height: 34px;
+  padding-inline: 6px;
+}
+.table-scroll .record-actions .semi-button-disabled {
+  color: var(--muted);
+}
+@media (min-width: 960px) {
+  .table-scroll .record-actions {
+    position: sticky;
+    right: 0;
+    z-index: 1;
+  }
+  .table-scroll th.record-actions {
+    z-index: 3;
+  }
+}
+
+.record-empty {
+  padding: 32px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: var(--canvas);
+  color: var(--muted);
+  text-align: center;
+}
+.record-empty .semi-icon {
+  color: var(--muted);
+  font-size: 20px;
+}
+.pager {
+  justify-content: space-between;
+  gap: 12px;
+  margin-block-start: 12px;
+  font-size: 14px;
+}
+.pager-index {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.pager-index strong {
+  color: var(--ink);
+}
+@media (max-width: 767px) {
+  .table-scroll th,
+  .table-scroll td {
+    padding: 10px 12px;
+  }
+  .record-nudges,
+  .pager-controls {
+    gap: 6px;
+  }
+  .record-nudges button,
+  .pager-controls button,
+  .table-scroll .record-actions .semi-button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+td[data-field="order_no"] .record-value {
+  max-inline-size: 36ch;
+}
+
+.order-summaries {
+  list-style: none;
+  margin: 16px 0 0;
+  padding: 0;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.order-summaries li {
+  padding-inline: 10px;
+}
+.order-summaries li:nth-child(odd) {
+  background: var(--canvas);
+}
+.order-summaries details[open] {
+  padding-block-end: 2px;
+}
+.order-summaries details > summary {
+  display: grid;
+  gap: 8px;
+  padding: 15px 2px;
+  color: var(--ink);
+  cursor: pointer;
+  list-style: none;
+}
+.order-summaries summary::-webkit-details-marker {
+  display: none;
+}
+.order-summaries summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.order-summary-main,
+.order-summary-amount,
+.order-disclosure {
+  display: flex;
+  align-items: baseline;
+}
+.order-summary-main {
+  justify-content: space-between;
+  gap: 14px;
+}
+.order-summary-number {
+  font-size: 15px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.order-summaries .record-state {
+  flex: none;
+}
+.order-summary-amount {
+  gap: 8px;
+  color: var(--muted);
+}
+.order-summary-amount strong {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.order-disclosure {
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  color: var(--accent);
+  font-weight: 550;
+}
+.order-disclosure .semi-icon {
+  transform: rotate(90deg);
+}
+.order-summaries details[open] .order-disclosure .semi-icon {
+  transform: rotate(-90deg);
+}
+.order-summary-body {
+  padding: 12px;
+  margin-block-end: 12px;
+  background: var(--soft);
+}
+.order-summary-body dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 7px 14px;
+  margin: 0;
+}
+.order-summary-body dt {
+  color: var(--muted);
+}
+.order-summary-body dd {
+  margin: 0;
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+.order-summary-actions {
+  margin-block-start: 10px;
+}
+.order-summary-actions .op-inline {
+  justify-content: flex-end;
+}
+.order-summary-actions .semi-button {
+  min-height: 44px;
+}

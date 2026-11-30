@@ -11,6 +11,7 @@ import {
   Load,
   Loading,
   Message,
+  PasswordInput,
   Table,
   descriptions,
   names,
@@ -23,6 +24,8 @@ import Business, { PublicArticle } from "./Business";
 import Agency from "./Agency";
 import artwork from "../art/table.webp";
 import "./style.css";
+import "./forms.css";
+import "./tables.css";
 
 function Login({ enter, agent, onMode }) {
   const [name, setName] = useState(""),
@@ -44,25 +47,15 @@ function Login({ enter, agent, onMode }) {
     <main className="login-shell">
       <div className="login-art">
         <Brand />
-        <div className="art-heading">
-          <span className="eyebrow">JOKER OPERATIONS</span>
-          <h1>
-            游戏运营中心<span className="headline-dot">.</span>
-          </h1>
-        </div>
         <div className="photo-wrap">
-          <img
-            src={artwork}
-            alt="墨绿色牌桌上的黑桃纸牌与筹码"
-            fetchPriority="high"
-          />
+          <img src={artwork} alt="黑桃纸牌与牌桌筹码" fetchPriority="high" />
+        </div>
+        <div className="art-heading">
+          <h1>游戏运营中心</h1>
         </div>
       </div>
       <section className="login-side">
         <div className="login-form">
-          <div className="login-symbol">
-            <Glyph name={agent ? "agents" : "lock"} />
-          </div>
           <h2>{agent ? "代理登录" : "登录工作台"}</h2>
           <p className="login-lead">
             {agent
@@ -82,8 +75,7 @@ function Login({ enter, agent, onMode }) {
               />
             </Field>
             <Field label="密码">
-              <Input
-                mode="password"
+              <PasswordInput
                 name="password"
                 autoComplete="current-password"
                 placeholder="请输入密码"
@@ -201,6 +193,7 @@ function Overview({ identity, navigate }) {
           <Load state={audit}>
             {(rows) => (
               <Table
+                title="近期操作"
                 rows={rows.slice(0, 5)}
                 columns={["action", "operator_name", "subject", "created_at"]}
                 empty="暂无运营操作记录。"
@@ -302,9 +295,6 @@ function Shell({ identity, logout }) {
         </header>
         <div className="work-content" key={page}>
           <div className="page-heading">
-            <span className="eyebrow">
-              {page === "overview" ? "OPERATIONS OVERVIEW" : page.toUpperCase()}
-            </span>
             <h1>{names[page]}</h1>
             <p>{descriptions[page]}</p>
           </div>

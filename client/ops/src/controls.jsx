@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from "react";
+import { IconClose } from "@douyinfe/semi-icons";
 import {
   Action,
   Button,
@@ -8,6 +9,7 @@ import {
   Message,
   Pager,
   Panel,
+  PasswordInput,
   Primary,
   Table,
   useLoad,
@@ -87,7 +89,7 @@ export function Form({
       <fieldset disabled={task.busy}>
         <div className="op-fields">
           {fields.map((f) => (
-            <Field key={f.name} label={f.label}>
+            <Field key={f.name} label={f.label} optional={f.optional}>
               {f.options ? (
                 <select
                   name={f.name}
@@ -113,6 +115,18 @@ export function Form({
                   required={!f.optional}
                   rows="3"
                 />
+              ) : f.type === "password" ? (
+                <PasswordInput
+                  name={f.name}
+                  defaultValue={initial[f.name] ?? f.defaultValue ?? ""}
+                  autoComplete={f.autocomplete ?? "new-password"}
+                  readOnly={f.readOnly}
+                  minLength={f.minLength}
+                  maxLength={f.maxLength}
+                  pattern={f.pattern}
+                  required={!f.optional}
+                  placeholder={f.placeholder}
+                />
               ) : (
                 <input
                   name={f.name}
@@ -120,6 +134,7 @@ export function Form({
                   defaultValue={initial[f.name] ?? f.defaultValue ?? ""}
                   autoComplete={f.autocomplete}
                   readOnly={f.readOnly}
+                  minLength={f.minLength}
                   maxLength={f.maxLength}
                   min={f.min}
                   max={f.max}
@@ -192,7 +207,31 @@ export function Dialog({ title, onClose, children, note }) {
   );
 }
 
+// 空结果只有 []。预留该报表的列标题；有记录时使用接口实际返回的字段。
+const reportHeaders = {
+  members: "userid nick_name state agent_id create_date last_login",
+  agents: "id username userid parentid status cardcount discount addtime",
+  applications: "id username userid status parentid addtime",
+  rebates:
+    "id userid money agentid agentincome parentid parentincome grandparentid grandparentincome surplus create_time",
+  agentReports:
+    "id agent_id date player_count play_count order_count use_money surplus",
+  clubs: "group_id group_name ower_id show_group_id create_time",
+  unions: "id union_name cost_pattern commission create_time",
+  clubMembers: "id group_id player_id up_player_id player_type create_time",
+  promoters: "id user_id promoter_id promoter_name date yaoqing_roomcards",
+  issued:
+    "request_id uid agent_id cards balance_after reason operator_name created_at",
+  complaints: "id user_id type advice addtime",
+  feedback: "id user_id content date",
+  publishedArticles: "id title updated_at",
+  articles: "id title content published updated_at",
+  tests: "userid level isTest status create_time",
+  games: "game_Id name level type is_show status",
+};
+
 export function Report({
+  List = Table,
   kind,
   title,
   placeholder,
@@ -208,6 +247,7 @@ export function Report({
     [key, setKey] = useState(""),
     [entry, setEntry] = useState("");
   const resource = useLoad(query("workbench/reports/" + kind, { key, page }));
+  const searchInput = useRef(null);
   const initialRefresh = useRef(refresh);
   useEffect(() => {
     if (initialRefresh.current !== refresh) {
@@ -221,43 +261,60 @@ export function Report({
     setKey(entry.trim());
     setPage(0);
   }
+  function resetSearch() {
+    setEntry("");
+    setKey("");
+    setPage(0);
+    searchInput.current?.focus();
+  }
   return (
     <Panel title={title}>
       <div className="op-tools">
-        <form onSubmit={search} className="op-filter">
-          <Field label="筛选条件">
+        <form
+          role="search"
+          aria-label={title}
+          onSubmit={search}
+          className="op-filter"
+        >
+          <div className="filter-input">
+            <Glyph name="search" />
             <input
+              ref={searchInput}
+              aria-label={placeholder || "输入编号或名称"}
               type="search"
+              enterKeyHint="search"
               maxLength="100"
               value={entry}
               onChange={(e) => setEntry(e.target.value)}
               placeholder={placeholder || "输入编号或名称"}
             />
-          </Field>
+            {(entry || key) && (
+              <button
+                className="filter-clear"
+                type="button"
+                aria-label="清除筛选"
+                title="清除筛选"
+                onClick={resetSearch}
+              >
+                <IconClose aria-hidden="true" />
+              </button>
+            )}
+          </div>
           <Primary>查询</Primary>
-          {(entry || key) && (
-            <Action
-              onClick={() => {
-                setEntry("");
-                setKey("");
-                setPage(0);
-              }}
-            >
-              重置
-            </Action>
-          )}
         </form>
         {extra}
       </div>
       <Load state={resource}>
         {(rows) => (
           <>
-            <Table
+            <List
               rows={format ? rows.slice(0, 50).map(format) : rows.slice(0, 50)}
               columns={columns}
               labels={labels}
               action={action}
-              empty={empty}
+              title={title}
+              emptyColumns={reportHeaders[kind]?.split(" ")}
+              empty={empty ?? (key ? "没有符合筛选条件的记录。" : "暂无记录。")}
             />
             <Pager page={page} more={rows.length > 50} change={setPage} />
           </>
@@ -313,6 +370,7 @@ export function FixedQuery({
           {(rows) => (
             <Table
               rows={rows}
+              title={title}
               action={action}
               labels={labels}
               columns={columns}
