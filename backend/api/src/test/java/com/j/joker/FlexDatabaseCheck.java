@@ -5,6 +5,8 @@ import com.j.joker.core.util.RedisUtil;
 import com.j.joker.core.util.RedisUtil1;
 import com.j.joker.core.util.RedisUtil3;
 import com.j.joker.cache.CacheManager;
+import com.j.joker.datasource.FlexStore;
+import com.j.joker.wallet.RoomCardAccounts;
 import com.j.joker.cache.cacheWritter.BaseCacheLoader;
 import com.j.joker.cache.controller.BaseCacheController;
 import com.j.joker.mapper.LandlordScoreSectionMapper;
@@ -102,7 +104,9 @@ public class FlexDatabaseCheck {
     private static void checkScoreCache(ClassPathXmlApplicationContext context) {
         var beans = context.getBeanFactory();
         beans.registerSingleton("baseCacheLoader", beans.createBean(BaseCacheLoader.class));
-        beans.registerSingleton("roomCardAccounts",beans.createBean(com.j.joker.wallet.RoomCardAccounts.class));
+        // 此检查单独加载 MyBatis XML，需要显式注册平时由 Spring Boot 扫描的房卡账本依赖。
+        beans.registerSingleton("flexStore", beans.createBean(FlexStore.class));
+        beans.registerSingleton("roomCardAccounts", beans.createBean(RoomCardAccounts.class));
         var controller = beans.createBean(BaseCacheController.class);
         var cache = CacheManager.getCache();
         try {
