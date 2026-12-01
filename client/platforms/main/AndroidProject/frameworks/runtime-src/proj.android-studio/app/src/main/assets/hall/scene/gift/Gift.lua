@@ -39,7 +39,7 @@ function Gift:showGiftScene(typ)
         local okPos, bx, by = pcall(function() return config_bg:getPositionX(), config_bg:getPositionY() end)
         if okPos and bx and by then
             local bgSize = config_bg:getContentSize()
-            btn_close:setPosition(bx + bgSize.width / 2 - 58, by + bgSize.height / 2 - 58)
+            btn_close:setPosition(bx + bgSize.width / 2 - 54, by + bgSize.height / 2 - 53)
         end
     end
     --按钮

@@ -256,12 +256,37 @@ local function navigation(hall)
 end
 
 function M.menuPanel(panel)
-    local w, h = 880, 570
+    local size = panel:getContentSize()
+    local w, h = size.width > 0 and size.width or 960, size.height > 0 and size.height or 624
+    local skin = require("hall.PopupSkin")
+    if ccui and ccui.ImageView and ccui.ImageView.create then
+        local bg = ccui.ImageView:create("hall/res/qiangyun/popup/panel.png")
+        bg:ignoreContentAdaptWithSize(false)
+        bg:setScale9Enabled(true)
+        bg:setCapInsets(cc.rect(24, 24, 48, 48))
+        bg:setAnchorPoint(cc.p(0, 0))
+        bg:setContentSize(cc.size(w, h))
+        bg:setPosition(0, 0)
+        bg:setTouchEnabled(false)
+        panel:addChild(bg, -3)
+        if skin.attachHeader then skin.attachHeader(bg, 64) end
+
+        local well = ccui.ImageView:create("hall/res/qiangyun/popup/inset.png")
+        well:ignoreContentAdaptWithSize(false)
+        well:setScale9Enabled(true)
+        well:setCapInsets(cc.rect(24, 24, 48, 48))
+        well:setAnchorPoint(cc.p(0.5, 0))
+        well:setContentSize(cc.size(874, 488))
+        well:setPosition(w / 2, 16)
+        well:setTouchEnabled(false)
+        panel:addChild(well, -2)
+        return
+    end
     block(panel,0,0,w,h,copper,-3)
     block(panel,2,2,w-4,h-4,slate,-2)
-    block(panel,2,h-74,w-4,72,ink,-1)
-    block(panel,12,h-75,w-24,1,copper)
-    block(panel,18,h-53,4,30,theme.brass)
+    block(panel,2,h-70,w-4,68,ink,-1)
+    block(panel,12,h-71,w-24,1,copper)
+    block(panel,18,h-50,4,28,theme.brass)
     block(panel,18,h-5,w-36,1,theme.brass)
 end
 

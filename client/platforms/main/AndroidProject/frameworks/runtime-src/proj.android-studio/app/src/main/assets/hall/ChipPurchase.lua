@@ -10,10 +10,28 @@ function M.open(parent,ui)
     if not parent or parent:getChildByName("chipPurchase") then return end
     local size=cc.Director:getInstance():getOpenGLView():getDesignResolutionSize()
     local root=ui.box(parent,size.width,size.height,0,0,ui.rail)
-    root:setName("chipPurchase"); root:setLocalZOrder(1200); root:setTouchEnabled(true)
-    local scale=math.min(size.width/960,size.height/540)
-    local panel=ui.box(root,960,540,(size.width-960*scale)/2,(size.height-540*scale)/2,ui.felt)
-    panel:setScale(scale)
+    root:setName("chipPurchase"); root:setLocalZOrder(1200); root:setBackGroundColorOpacity(198); root:setTouchEnabled(true)
+    root:addTouchEventListener(function(_,event)
+        if event==ccui.TouchEventType.ended and not (tolua and tolua.isnull and tolua.isnull(root)) then root:removeFromParent() end
+    end)
+    local scale=math.min((size.width-36)/960,(size.height-28)/540)
+    local panel
+    if ccui and ccui.ImageView and ccui.ImageView.create then
+        panel=ccui.ImageView:create("hall/res/qiangyun/popup/panel.png")
+        panel:ignoreContentAdaptWithSize(false)
+        panel:setScale9Enabled(true)
+        panel:setCapInsets(cc.rect(24,24,48,48))
+        panel:setAnchorPoint(cc.p(0.5,0.5))
+        panel:setContentSize(cc.size(960,540))
+        panel:setPosition(size.width/2,size.height/2)
+        panel:setScale(scale)
+        panel:setTouchEnabled(true)
+        root:addChild(panel,2)
+    else
+        panel=ui.box(root,960,540,(size.width-960*scale)/2,(size.height-540*scale)/2,ui.felt)
+        panel:setScale(scale)
+        panel:setTouchEnabled(true)
+    end
     local uid,loginToken=USER_INFO.uid,token
     local store=cc.UserDefault:getInstance()
     local key="chipPurchase."..tostring(uid)
@@ -137,8 +155,28 @@ function M.open(parent,ui)
     end
     render=function()
         panel:removeAllChildren()
-        ui.stageHeader(panel,"兑换筹码")
-        ui.button(panel,"返回大厅",120,42,870,508,function() root:removeFromParent() end)
+        local skin=require("hall.PopupSkin")
+        if ccui and ccui.ImageView and ccui.ImageView.create and skin.attachHeader then
+            skin.attachHeader(panel, 64)
+            local titleLbl=ui.label(panel,"兑换筹码",480,540-5-32,30,ui.gold)
+            if titleLbl.setFontName then titleLbl:setFontName(ui.theme.titleFont) end
+            local well=ccui.ImageView:create("hall/res/qiangyun/popup/inset.png")
+            well:ignoreContentAdaptWithSize(false); well:setScale9Enabled(true)
+            well:setCapInsets(cc.rect(24,24,48,48)); well:setAnchorPoint(cc.p(0.5,0))
+            well:setContentSize(cc.size(900,378)); well:setPosition(480,84); well:setTouchEnabled(false)
+            panel:addChild(well,-1)
+        else
+            ui.stageHeader(panel,"兑换筹码")
+        end
+        if ccui and ccui.Button and ccui.Button.create and skin.closeButton then
+            local closeBtn=ccui.Button:create()
+            skin.closeButton(closeBtn,44)
+            closeBtn:setPosition(960-38,540-5-32)
+            closeBtn:addClickEventListener(function() root:removeFromParent() end)
+            panel:addChild(closeBtn,30)
+        else
+            ui.button(panel,"返回大厅",120,42,870,508,function() root:removeFromParent() end)
+        end
         if choosing then
             ui.label(panel,"选择最近的 302 活动，或输入你与房主共同结算过的活动号",480,392,22)
             for i=1,math.min(#recent,3) do

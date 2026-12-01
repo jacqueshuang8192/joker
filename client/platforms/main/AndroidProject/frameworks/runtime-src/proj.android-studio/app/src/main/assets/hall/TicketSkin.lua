@@ -56,6 +56,19 @@ function M.station(parent,w,h,x,y,caption)
 end
 
 function M.paper(parent,w,h,x,y)
+    if ccui and ccui.ImageView and ccui.ImageView.create then
+        local sheet = ccui.ImageView:create("hall/res/qiangyun/popup/page.png")
+        sheet:ignoreContentAdaptWithSize(false)
+        sheet:setScale9Enabled(true)
+        sheet:setCapInsets(cc.rect(24,24,48,48))
+        sheet:setContentSize(cc.size(w,h))
+        sheet:setAnchorPoint(cc.p(0.5,0.5))
+        sheet:setPosition(x,y)
+        parent:addChild(sheet)
+        M.box(sheet,w-36,2,w/2,h-10,theme.brass)
+        M.box(sheet,w-36,1,w/2,10,theme.paperEdge)
+        return sheet
+    end
     local sheet = M.box(parent,w,h,x,y,theme.line)
     M.box(sheet,w-2,h-2,w/2,h/2,theme.paperEdge)
     M.box(sheet,w-4,h-4,w/2,h/2,theme.paper)

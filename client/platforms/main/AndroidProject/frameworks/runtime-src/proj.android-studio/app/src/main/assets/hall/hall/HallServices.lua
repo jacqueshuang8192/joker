@@ -1,91 +1,219 @@
--- 纯 Java 大厅的玩家服务入口，复用已有功能页面和好友桌控件。
+-- 纯 Java 大厅的玩家服务与奖池活动界面：统一圆角漆面弹窗、双分组质感卡片与精致徽章图标。
 local M = {}
 
-local function panel(parent, name, title, ui)
-    if not parent or parent:getChildByName(name) then return end
-    local size = cc.Director:getInstance():getOpenGLView():getDesignResolutionSize()
-    local root = ui.box(parent,size.width,size.height,0,0,ui.rail)
-    root:setName(name)
-    root:setLocalZOrder(1200)
-    root:setTouchEnabled(true)
-    local scale = math.min(size.width / 960, size.height / 540)
-    local frame = ui.box(root,964,544,(size.width-964*scale)/2,(size.height-544*scale)/2,ui.theme.line)
-    frame:setScale(scale)
-    local stage = ui.box(frame,960,540,2,2,ui.felt)
-    ui.stageHeader(stage,title)
-    ui.button(stage,"返回大厅",125,44,866,508,function() root:removeFromParent() end)
-    return root, stage
+local function createSurface(parent, texName, w, h, x, y, anchor, zOrder)
+    if ccui and ccui.ImageView and ccui.ImageView.create then
+        local img = ccui.ImageView:create("hall/res/qiangyun/popup/" .. texName .. ".png")
+        if img then
+            img:ignoreContentAdaptWithSize(false)
+            img:setScale9Enabled(true)
+            img:setCapInsets(cc.rect(24, 24, 48, 48))
+            img:setAnchorPoint(anchor or cc.p(0, 0))
+            img:setContentSize(cc.size(w, h))
+            img:setPosition(x, y)
+            parent:addChild(img, zOrder or 0)
+            return img
+        end
+    end
+    return nil
 end
 
-local function serviceCard(tray, ui, x, y, w, h, title, subtitle, iconName, accentColor, action)
-    local card = ui.box(tray, w, h, x, y, ui.theme.paperEdge)
-    local fill = ui.box(card, w - 2, h - 2, 1, 1, ui.theme.paper)
-    ui.box(card, w - 12, 1, 6, h - 3, ui.theme.field):setTouchEnabled(false)
-    ui.box(card, 4, h - 18, 6, 9, accentColor):setTouchEnabled(false)
+local function modal(parent, name, title, subtitle, ui, panelW, panelH)
+    if not parent or parent:getChildByName(name) then return end
+    local skin = require("hall.PopupSkin")
+    local size = cc.Director:getInstance():getOpenGLView():getDesignResolutionSize()
+    local root = ui.box(parent, size.width, size.height, 0, 0, ui.rail)
+    root:setName(name)
+    root:setLocalZOrder(1200)
+    root:setBackGroundColorOpacity(198)
+    root:setTouchEnabled(true)
+    local function dismiss()
+        if not (tolua and tolua.isnull and tolua.isnull(root)) then root:removeFromParent() end
+    end
+    root:addTouchEventListener(function(_, event)
+        if event == ccui.TouchEventType.ended then dismiss() end
+    end)
+
+    local w, h = panelW or 980, panelH or 588
+    local scale = math.min((size.width - 36) / w, (size.height - 28) / h)
+    local stage = createSurface(root, "panel", w, h, size.width / 2, size.height / 2, cc.p(0.5, 0.5), 2)
+    if not stage then
+        local frame = ui.box(root, w + 4, h + 4, (size.width - (w + 4) * scale) / 2, (size.height - (h + 4) * scale) / 2, ui.theme.line)
+        frame:setScale(scale)
+        stage = ui.box(frame, w, h, 2, 2, ui.felt)
+    else
+        stage:setScale(scale)
+    end
+    stage:setTouchEnabled(true)
+
+    local headerH = 66
+    if skin.attachHeader then skin.attachHeader(stage, headerH) end
+    local headerY = h - 5 - headerH / 2
+    local titleLbl = ui.label(stage, title, w / 2, headerY, 30, ui.gold)
+    if titleLbl.setFontName then titleLbl:setFontName(ui.theme.titleFont) end
+    titleLbl:setTouchEnabled(false)
+    if subtitle and subtitle ~= "" then
+        local sub = ui.label(stage, subtitle, 30, headerY, 15, ui.theme.lightMuted)
+        sub:setAnchorPoint(cc.p(0, 0.5))
+        sub:setTouchEnabled(false)
+    end
+
+    if ccui and ccui.Button and ccui.Button.create and skin.closeButton then
+        local closeBtn = ccui.Button:create()
+        closeBtn:setName("btnClose")
+        skin.closeButton(closeBtn, 44)
+        closeBtn:setPosition(w - 38, headerY)
+        closeBtn:setTouchEnabled(true)
+        closeBtn:addClickEventListener(dismiss)
+        stage:addChild(closeBtn, 30)
+    else
+        ui.button(stage, "返回大厅", 120, 42, w - 82, headerY, dismiss)
+    end
+    return root, stage, w, h, headerY, dismiss
+end
+
+local function serviceCard(tray, ui, x, y, w, h, title, subtitle, iconName, featured, action)
+    local skin = require("hall.PopupSkin")
+    local card
+    if ccui and ccui.Button and ccui.Button.create then
+        card = ccui.Button:create()
+        card:ignoreContentAdaptWithSize(false)
+        card:setContentSize(cc.size(w, h))
+        card:setAnchorPoint(cc.p(0, 0))
+        card:setPosition(x, y)
+        card:setPressedActionEnabled(false)
+        skin.button(
+            card,
+            featured and "card-featured" or "card-dark",
+            featured and "card-featured-down" or "card-dark-down",
+            "disabled"
+        )
+        tray:addChild(card, 2)
+    else
+        card = ui.box(tray, w, h, x, y, ui.theme.darkEdge)
+        local fill = ui.box(card, w - 2, h - 2, 1, 1, ui.theme.surface)
+        card:setTouchEnabled(true)
+        card:addTouchEventListener(function(sender, event)
+            local touch = ccui.TouchEventType
+            local down = event == touch.began or (event == touch.moved and sender:isHighlighted())
+            fill:setBackGroundColor(down and ui.theme.raised or ui.theme.surface)
+        end)
+    end
+
+    local compact = w < 240
+    local iconSize = compact and 48 or 56
+    local iconX = compact and 38 or 46
     if ccui and ccui.ImageView and ccui.ImageView.create and iconName then
         local icon = ccui.ImageView:create("hall/res/qiangyun/service/" .. iconName .. ".png")
         if icon then
             icon:ignoreContentAdaptWithSize(false)
-            icon:setContentSize(cc.size(34, 34))
-            icon:setPosition(w / 2, h - 28)
+            icon:setContentSize(cc.size(iconSize, iconSize))
+            icon:setPosition(iconX, h / 2)
             icon:setTouchEnabled(false)
-            card:addChild(icon, 2)
+            card:addChild(icon, 3)
         end
     end
-    local titleLbl = ui.label(card, title, w / 2, 42, 19, ui.theme.ink)
+
+    local textX = compact and 72 or 86
+    local maxW = w - textX - 24
+    local titleLbl = ui.label(card, title, textX, h * 0.63, compact and 19 or 21, ui.theme.paper)
+    titleLbl:setAnchorPoint(cc.p(0, 0.5))
     titleLbl:setTouchEnabled(false)
-    if subtitle and subtitle ~= "" then
-        local subLbl = ui.label(card, subtitle, w / 2, 19, 13, ui.theme.muted)
-        subLbl:setTouchEnabled(false)
+    if titleLbl.getContentSize then
+        local mw = titleLbl:getContentSize().width
+        if mw > maxW and maxW > 40 then titleLbl:setScale(maxW / mw) end
     end
+
+    if subtitle and subtitle ~= "" then
+        local subLbl = ui.label(card, subtitle, textX, h * 0.34, compact and 13 or 14, ui.theme.lightMuted)
+        subLbl:setAnchorPoint(cc.p(0, 0.5))
+        subLbl:setTouchEnabled(false)
+        if subLbl.getContentSize then
+            local sw = subLbl:getContentSize().width
+            if sw > maxW and maxW > 40 then subLbl:setScale(maxW / sw) end
+        end
+    end
+
+    local arrow = ui.label(card, "›", w - 16, h / 2 + 1, 24, ui.gold)
+    arrow:setTouchEnabled(false)
+
     card:setTouchEnabled(true)
-    card:addTouchEventListener(function(sender, event)
-        local touch = ccui.TouchEventType
-        local down = event == touch.began or (event == touch.moved and sender:isHighlighted())
-        fill:setBackGroundColor(down and ui.theme.paperAlt or ui.theme.paper)
-    end)
     card:addClickEventListener(action)
     return card
 end
 
 function M.services(parent, ui)
-    local root, stage = panel(parent,"hallServices","大厅服务",ui)
+    local root, stage, w, h = modal(parent, "hallServices", "大厅服务", "账户资产与专属活动", ui, 980, 588)
     if not root then return end
-    local groups={
-        {title="账户与资产",accent=ui.theme.accent,pages={
-            {"兑换筹码","金币换筹码","chips",function() require("hall.ChipPurchase").open(parent,ui) end},
-            {"保险柜","资产存取","safebox",SafeBoxScene_filePath,"showScene"},
-            {"领取收益","收益与账单","income",GetMoneyScene_filePath,"showScene"},
-            {"房卡转赠","好友转房卡","gift",Gift_filePath,"showGiftScene",1},
-            {"积分商城","积分兑好礼","market",Marketce_filePath,"showMarketScene"},
-            {"账号安全","用户名与微信","account",function() require("hall.login.AccountSecurityView").openAccountCenter(parent) end}
-        }},
-        {title="活动与服务",accent=ui.theme.line,pages={
-            {"奖池报名","赛事活动报名","award",function() M.awards(parent,ui) end},
-            {"任务奖励","活跃领福利","mission",MissionScene_filePath,"showScene"},
-            {"好友推荐","邀约绑码礼","recommend",Recommend_filePath,"showView"},
-            {"代理服务","代理资格申请","agent","hall.scene.market.AgentEnrollment","showScene"}
-        }}
+
+    local groups = {
+        {
+            title = "账户与资产",
+            tag = "6 项常用服务",
+            accent = ui.theme.accent,
+            y = 216,
+            height = 286,
+            cols = 3,
+            cardH = 94,
+            pages = {
+                {"兑换筹码", "金币换百人筹码", "chips", true, function() require("hall.ChipPurchase").open(parent, ui) end},
+                {"保险柜", "资产安全存取", "safebox", false, SafeBoxScene_filePath, "showScene"},
+                {"领取收益", "收益与明细账单", "income", false, GetMoneyScene_filePath, "showScene"},
+                {"房卡转赠", "好友快捷转房卡", "gift", false, Gift_filePath, "showGiftScene", 1},
+                {"积分商城", "积分兑换精选礼", "market", false, Marketce_filePath, "showMarketScene"},
+                {"账号安全", "用户名与微信绑定", "account", false, function() require("hall.login.AccountSecurityView").openAccountCenter(parent) end},
+            },
+        },
+        {
+            title = "活动与服务",
+            tag = "4 项特色入口",
+            accent = ui.gold,
+            y = 24,
+            height = 176,
+            cols = 4,
+            cardH = 98,
+            pages = {
+                {"奖池报名", "赛事活动报名", "award", true, function() M.awards(parent, ui) end},
+                {"任务奖励", "活跃任务领福利", "mission", false, MissionScene_filePath, "showScene"},
+                {"好友推荐", "邀约好友绑码礼", "recommend", false, Recommend_filePath, "showView"},
+                {"代理服务", "代理资格与登记", "agent", false, "hall.scene.market.AgentEnrollment", "showScene"},
+            },
+        },
     }
-    -- 两组服务各占一行卡片槽，附图标与副标题，点击后关闭面板并进入对应服务。
-    for i,group in ipairs(groups) do
-        local trayFrame = ui.box(stage,906,204,27,246-(i-1)*220,ui.theme.darkEdge)
-        local tray = ui.box(trayFrame,904,202,1,1,ui.rail)
-        ui.box(tray,4,22,18,158,group.accent):setTouchEnabled(false)
-        ui.label(tray,group.title,32,169,22,ui.gold):setAnchorPoint(cc.p(0,0.5))
-        ui.label(tray,tostring(#group.pages).." 项服务",884,169,15,ui.theme.lightMuted):setAnchorPoint(cc.p(1,0.5))
-        ui.box(tray,864,1,20,144,ui.theme.darkEdge):setTouchEnabled(false)
-        local gap=10
-        local width=(864-(#group.pages-1)*gap)/#group.pages
-        for j,page in ipairs(group.pages) do
-            local cx = 20 + (j-1)*(width+gap)
-            serviceCard(tray, ui, cx, 18, width, 112, page[1], page[2], page[3], group.accent, function()
+
+    local trayW = w - 56 -- 924
+    for _, group in ipairs(groups) do
+        local tray = createSurface(stage, "inset", trayW, group.height, 28, group.y, cc.p(0, 0), 1)
+        if not tray then
+            local frame = ui.box(stage, trayW, group.height, 28, group.y, ui.theme.darkEdge)
+            tray = ui.box(frame, trayW - 2, group.height - 2, 1, 1, ui.rail)
+        end
+        local headerY = group.height - 28
+        ui.box(tray, 4, 20, 22, headerY - 10, group.accent):setTouchEnabled(false)
+        local gTitle = ui.label(tray, group.title, 36, headerY, 21, ui.gold)
+        gTitle:setAnchorPoint(cc.p(0, 0.5))
+        if gTitle.setFontName then gTitle:setFontName(ui.theme.titleFont) end
+        local gTag = ui.label(tray, group.tag, trayW - 24, headerY, 14, ui.theme.lightMuted)
+        gTag:setAnchorPoint(cc.p(1, 0.5))
+        ui.box(tray, trayW - 44, 1, 22, group.height - 52, ui.theme.darkEdge):setTouchEnabled(false)
+
+        local padX, gapX, gapY = 22, 14, 14
+        local cols = group.cols
+        local cardW = math.floor((trayW - padX * 2 - gapX * (cols - 1)) / cols)
+        local rows = math.ceil(#group.pages / cols)
+        local topRowY = group.height - 64 - group.cardH
+        for idx, page in ipairs(group.pages) do
+            local r = math.floor((idx - 1) / cols)
+            local c = (idx - 1) % cols
+            local cx = padX + c * (cardW + gapX)
+            local cy = rows == 1 and 20 or (topRowY - r * (group.cardH + gapY))
+            serviceCard(tray, ui, cx, cy, cardW, group.cardH, page[1], page[2], page[3], page[4], function()
                 root:removeFromParent()
-                if type(page[4]) == "function" then
-                    page[4]()
+                if type(page[5]) == "function" then
+                    page[5]()
                 else
-                    local view=require(page[4])
-                    view[page[5]](view,page[6])
+                    local view = require(page[5])
+                    view[page[6]](view, page[7])
                 end
             end)
         end
@@ -93,30 +221,33 @@ function M.services(parent, ui)
 end
 
 function M.awards(parent, ui)
-    local root, stage = panel(parent,"awardPools","奖池活动",ui)
+    local root, stage, w, h, headerY = modal(parent, "awardPools", "奖池活动", "在线赛事与实时报名", ui, 960, 560)
     if not root then return end
-    local content = ui.box(stage,920,385,20,65,ui.felt)
-    local message = ui.label(stage,"",480,28,18,ui.gold)
+    local content = createSurface(stage, "inset", w - 56, 398, 28, 72, cc.p(0, 0), 1)
+    if not content then
+        content = ui.box(stage, w - 56, 398, 28, 72, ui.felt)
+    end
+    local message = ui.label(stage, "", w / 2, 36, 18, ui.gold)
     local cursors = {"0"}
     local alive, busy = true, false
     local refresh, render
-    root:registerScriptHandler(function(event) if event=="exit" then alive=false end end)
+    root:registerScriptHandler(function(event) if event == "exit" then alive = false end end)
 
     local function request(path, form, done)
         if busy or not alive then return end
         busy = true
-        cct.createHttRq({url=HttpAddr..path, date=form, type_="POST", isshowfailTip=false,
-            onFailure=function()
-                busy=false
+        cct.createHttRq({url = HttpAddr .. path, date = form, type_ = "POST", isshowfailTip = false,
+            onFailure = function()
+                busy = false
                 if alive then message:setString("网络异常，请刷新查看报名状态") end
             end,
-            callBack=function(reply)
-                busy=false
+            callBack = function(reply)
+                busy = false
                 if not alive then return end
-                local ok,res=pcall(json.decode,reply.netData)
-                if not ok or type(res)~="table" then
+                local ok, res = pcall(json.decode, reply.netData)
+                if not ok or type(res) ~= "table" then
                     message:setString("回执读取失败，请刷新")
-                elseif tostring(res.returnCode)~="0" then
+                elseif tostring(res.returnCode) ~= "0" then
                     message:setString(res.error or "请求失败，请刷新")
                 else
                     done(res.data)
@@ -124,49 +255,56 @@ function M.awards(parent, ui)
             end})
     end
 
-    refresh=function(cursor,page)
+    refresh = function(cursor, page)
         message:setString("正在加载活动…")
-        request("/game/awardPools",{before=cursor},function(data)
-            cursors[page]=cursor
-            while #cursors>page do table.remove(cursors) end
+        request("/game/awardPools", {before = cursor}, function(data)
+            cursors[page] = cursor
+            while #cursors > page do table.remove(cursors) end
             message:setString("")
             render(data)
         end)
     end
 
-    render=function(data)
+    render = function(data)
         content:removeAllChildren()
-        if #data.pools==0 then ui.label(content,"当前没有开放报名的活动",460,225,23) end
-        for i,pool in ipairs(data.pools) do
-            local y=345-(i-1)*78
-            local rowFrame = ui.box(content,904,68,8,y-44,ui.theme.darkEdge)
-            local rowBody = ui.box(rowFrame,902,66,1,1,ui.rail)
-            ui.box(rowBody,4,46,8,10,ui.gold):setTouchEnabled(false)
-            local title=ui.label(rowBody,pool.title,24,44,23,ui.gold)
-            title:setAnchorPoint(cc.p(0,0.5))
-            title:setContentSize(cc.size(630,30))
-            local detail=ui.label(rowBody,"玩法 "..pool.gameId.."    截止 "..pool.endsAt,24,18,17,ui.theme.lightMuted)
-            detail:setAnchorPoint(cc.p(0,0.5))
-            if tonumber(pool.enrolled)==1 then
-                ui.label(rowBody,"已报名",816,33,20,ui.gold)
+        local cw = w - 56
+        if #data.pools == 0 then
+            ui.label(content, "当前没有开放报名的活动", cw / 2, 220, 22, ui.theme.lightMuted)
+        end
+        for i, pool in ipairs(data.pools) do
+            local y = 314 - (i - 1) * 78
+            local rowBody = createSurface(content, "card-dark", cw - 28, 68, 14, y, cc.p(0, 0), 2)
+            if not rowBody then
+                local rowFrame = ui.box(content, cw - 28, 68, 14, y, ui.theme.darkEdge)
+                rowBody = ui.box(rowFrame, cw - 30, 66, 1, 1, ui.rail)
+            end
+            ui.box(rowBody, 4, 42, 14, 13, ui.gold):setTouchEnabled(false)
+            local title = ui.label(rowBody, pool.title, 30, 44, 22, ui.gold)
+            title:setAnchorPoint(cc.p(0, 0.5))
+            title:setContentSize(cc.size(610, 30))
+            local detail = ui.label(rowBody, "玩法 " .. pool.gameId .. "    ·    截止 " .. pool.endsAt, 30, 19, 16, ui.theme.lightMuted)
+            detail:setAnchorPoint(cc.p(0, 0.5))
+            if tonumber(pool.enrolled) == 1 then
+                ui.label(rowBody, "已报名", cw - 110, 34, 19, ui.gold)
             else
-                ui.button(rowBody,"报名",128,44,816,33,function()
-                    request("/game/applyGameAwardPool",{poolId=pool.poolId,gameId=pool.gameId},function()
-                        pool.enrolled=1
+                ui.button(rowBody, "报名", 124, 42, cw - 110, 34, function()
+                    request("/game/applyGameAwardPool", {poolId = pool.poolId, gameId = pool.gameId}, function()
+                        pool.enrolled = 1
                         render(data)
                         message:setString("报名成功")
                     end)
-                end,"primary")
+                end, "primary")
             end
         end
-        local page=#cursors
-        if page>1 then ui.button(content,"上一页",110,38,300,28,function() refresh(cursors[page-1],page-1) end) end
+        local page = #cursors
+        if page > 1 then ui.button(content, "上一页", 112, 38, cw / 2 - 140, 26, function() refresh(cursors[page - 1], page - 1) end) end
         if data.hasMore then
-            ui.button(content,"下一页",110,38,620,28,function() refresh(data.pools[#data.pools].poolId,page+1) end)
+            ui.button(content, "下一页", 112, 38, cw / 2 + 140, 26, function() refresh(data.pools[#data.pools].poolId, page + 1) end)
         end
     end
-    ui.button(stage,"刷新",100,42,717,508,function() refresh(cursors[#cursors],#cursors) end)
-    refresh("0",1)
+
+    ui.button(stage, "刷新", 92, 38, w - 122, headerY, function() refresh(cursors[#cursors], #cursors) end)
+    refresh("0", 1)
 end
 
 return M

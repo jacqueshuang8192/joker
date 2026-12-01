@@ -131,6 +131,8 @@ function AnnouncementView:fitPage(page)
     local panelHeight=317-(179-paperHeight)+15
     self.wanfaBg:setContentSize(cc.size(810,panelHeight))
     self.wanfaBg:setPositionY(317-panelHeight)
+    local headerBar=self.wanfaBg:getChildByName("qiangyunPopupHeader")
+    if headerBar then headerBar:setPositionY(panelHeight-7) end
     local offset=(panelHeight-647)/2
     self.root:setPositionY(self.originalRootY+offset)
     self.title:setPositionY(self.originalTitleY+offset)

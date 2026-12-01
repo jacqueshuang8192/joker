@@ -305,14 +305,15 @@ function HallMainLayer:attachGameMenu()
     local menu = ccui.Layout:create()
     menu:setBackGroundColorType(1)
     menu:setBackGroundColor(theme.ink)
-    menu:setBackGroundColorOpacity(202)
+    menu:setBackGroundColorOpacity(204)
     menu:setTouchEnabled(true)
     self:addChild(menu, 1000)
     self.gameMenu = menu
     menu:setVisible(false)
 
+    local panelW, panelH = 960, 624
     local panel = ccui.Layout:create()
-    panel:setContentSize(cc.size(880, 570))
+    panel:setContentSize(cc.size(panelW, panelH))
     panel:setAnchorPoint(cc.p(0.5, 0.5))
     panel:setTouchEnabled(true)
     menu:addChild(panel)
@@ -321,32 +322,112 @@ function HallMainLayer:attachGameMenu()
     end)
 
     skin.menuPanel(panel)
-    local title = ccui.Text:create("游戏列表", theme.titleFont, 32)
-    title:setAnchorPoint(cc.p(0, 0.5))
-    title:setPosition(35, 531)
-    title:setColor(theme.paper)
+    local popupSkin = require("hall.PopupSkin")
+    local headerY = panelH - 5 - 32
+    local title = ccui.Text:create("更多游戏", theme.titleFont, 30)
+    title:setAnchorPoint(cc.p(0.5, 0.5))
+    title:setPosition(panelW / 2, headerY)
+    title:setColor(theme.brass)
     panel:addChild(title)
-    local close = skin.button("关闭", 100, 42)
-    close:setPosition(811, 531)
-    panel:addChild(close)
+
+    local subHint = ccui.Text:create("全站玩法 · 随选即开", theme.font, 15)
+    subHint:setAnchorPoint(cc.p(0, 0.5))
+    subHint:setPosition(43, headerY)
+    subHint:setColor(theme.lightMuted)
+    panel:addChild(subHint)
+
+    local close
+    if ccui and ccui.Button and ccui.Button.create and popupSkin.closeButton then
+        close = ccui.Button:create()
+        close:setName("btnCloseMoreGames")
+        popupSkin.closeButton(close, 44)
+        close:setPosition(panelW - 43, headerY)
+        panel:addChild(close, 20)
+    else
+        close = skin.button("关闭", 100, 42)
+        close:setPosition(panelW - 70, headerY)
+        panel:addChild(close, 20)
+    end
     close:addClickEventListener(function() menu:setVisible(false) end)
+
+    -- 分类筛选标签栏（全部 / 扑克牌 / 麻将类 / 字牌跑胡 / 百人场 / 联盟牌桌）
+    local countBadge = ccui.Text:create("", theme.font, 15)
+    countBadge:setAnchorPoint(cc.p(1, 0.5))
+    countBadge:setPosition(panelW - 43, 528)
+    countBadge:setColor(theme.brass)
+    panel:addChild(countBadge, 5)
+
+    local categories = {
+        {key = "all", label = "全部玩法", w = 104},
+        {key = "poker", label = "扑克牌", w = 90},
+        {key = "mahjong", label = "麻将类", w = 90},
+        {key = "zipai", label = "字牌跑胡", w = 104},
+        {key = "hundred", label = "百人场", w = 90},
+        {key = "club", label = "联盟牌桌", w = 104},
+    }
+    local activeCat = "all"
+    local pillNodes = {}
+    local function refreshPills()
+        for _, item in ipairs(categories) do
+            local btn = pillNodes[item.key]
+            if btn and popupSkin.pill then
+                popupSkin.pill(btn, activeCat == item.key, item.label)
+            end
+        end
+    end
+    local function selectCategory(catKey)
+        activeCat = catKey
+        refreshPills()
+        if self.gameItem and self.GameListView then
+            local total = require("hall.FriendTable").populateFiltered(
+                self.GameListView,
+                self.gameItem,
+                catKey,
+                self._clubGameIds,
+                self._clubGameEnter
+            )
+            countBadge:setString("共 " .. tostring(total or 0) .. " 款玩法")
+        end
+    end
+    local pillX = 43
+    for _, item in ipairs(categories) do
+        local btn = ccui.Button:create()
+        btn:setName("btnCat_" .. item.key)
+        btn:ignoreContentAdaptWithSize(false)
+        btn:setContentSize(cc.size(item.w, 36))
+        btn:setPosition(pillX + item.w / 2, 528)
+        btn:setPressedActionEnabled(false)
+        if popupSkin.pill then
+            popupSkin.pill(btn, item.key == activeCat, item.label)
+        end
+        btn:addClickEventListener(function()
+            if activeCat ~= item.key then selectCategory(item.key) end
+        end)
+        panel:addChild(btn, 5)
+        pillNodes[item.key] = btn
+        pillX = pillX + item.w + 10
+    end
 
     local list = self.GameListView
     list:retain()
     list:removeFromParentAndCleanup(false)
-    panel:addChild(list)
+    panel:addChild(list, 2)
     list:release()
     list:setAnchorPoint(cc.p(0.5, 0))
-    list:setPosition(440, 14)
+    list:setPosition(panelW / 2, 22)
     list:setContentSize(cc.size(850, 477))
     list:setVisible(true)
     list:setScrollBarEnabled(true)
-    list:setScrollBarColor(theme.line)
+    list:setScrollBarColor(theme.brass)
     entry:addClickEventListener(function()
         local size = cc.Director:getInstance():getOpenGLView():getDesignResolutionSize()
         menu:setContentSize(size)
         panel:setPosition(size.width / 2, size.height / 2)
-        panel:setScale(math.min(size.width / 920, size.height / 610))
+        panel:setScale(math.min((size.width - 36) / panelW, (size.height - 28) / panelH))
+        if countBadge:getString() == "" and self.gameItem then
+            local total = require("hall.FriendTable").totalCount(self._clubGameIds)
+            countBadge:setString("共 " .. tostring(total) .. " 款玩法")
+        end
         menu:setVisible(true)
     end)
 end

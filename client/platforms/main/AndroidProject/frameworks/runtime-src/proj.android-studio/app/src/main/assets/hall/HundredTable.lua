@@ -12,7 +12,7 @@ function M.addEntries(list,template,ui)
             local kind=(i-1)%2+1
             local slot=row:getChildByName("btnGame"..i)
             local subtitle=kind==1 and "经典桌" or "拼庄桌"
-            ui.menuTile(slot,titles[level],level==9103 and subtitle.." · 独立规则" or subtitle,function() M.open(g_hallMainLayer,level,kind,ui) end)
+            ui.menuTile(slot,titles[level],level==9103 and subtitle.." · 独立规则" or subtitle,function() M.open(g_hallMainLayer,level,kind,ui) end,"hundred")
         end
         list:pushBackCustomItem(row)
     end

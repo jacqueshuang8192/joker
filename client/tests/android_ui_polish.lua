@@ -306,7 +306,7 @@ local function findByName(node, target)
 end
 setting:setUserInfo()
 local card = assert(setting.root:getChildByName("qiangyunAccountCard"))
-assert(findText(card, "阿满") and findText(card, "版本 1.2.7"))
+assert(findText(card, "阿满") and findText(card, "版本 1.2.8"))
 assert(assert(findByName(card, "btnAccountSecurity")).titleText == "配置用户名")
 USER_INFO.hasUsername, USER_INFO.username, USER_INFO.wechatBound = true, "aman001", false
 setting:setUserInfo()
@@ -677,5 +677,73 @@ local bindPollReq = respondXhr({returnCode = "0", data = {status = "completed", 
 assert(bindPollReq.url:find("/playerUser/account/wechat/relay/poll%?XYUid=88&XYToken=u%-token"))
 assert(USER_INFO.wechatBound == true and lastToast == "微信绑定成功")
 print("Third-party WeChat relay login, username auto-init and WeChat binding checks passed")
+
+-- 14. 弹窗标题居中、关闭按钮内收与统一材质验证（PopupSkin + ServiceSkin）
+local function checkPopupAligned(csbPath, panelName, panelPos, panelSz, panelAnc, panelScale, titleName, closeName, closeSz)
+    local root = makeNode("cc.Node", "Layer")
+    local panel = makeNode("ccui.ImageView", panelName)
+    panel:setPosition(panelPos[1], panelPos[2])
+    panel:setContentSize({width = panelSz[1], height = panelSz[2]})
+    panel:setAnchorPoint({x = panelAnc[1], y = panelAnc[2]})
+    panel:setScale(panelScale or 1)
+    if type(panelScale) == "table" then
+        panel.getScaleX = function() return panelScale[1] end
+        panel.getScaleY = function() return panelScale[2] end
+    end
+    root:addChild(panel)
+    local titleNode
+    if titleName then
+        titleNode = makeNode("ccui.Text", titleName, "测试标题")
+        titleNode:setPosition(panelPos[1] + 25, panelPos[2] + 300)
+        root:addChild(titleNode)
+    end
+    local closeNode
+    if closeName then
+        closeNode = makeNode("ccui.Button", closeName)
+        closeNode:setContentSize({width = closeSz or 106, height = closeSz or 99})
+        closeNode:setPosition(panelPos[1] + 600, panelPos[2] + 400)
+        root:addChild(closeNode)
+    end
+    PopupSkin.apply(root, csbPath)
+    local sx = type(panelScale) == "table" and panelScale[1] or (panelScale or 1)
+    local sy = type(panelScale) == "table" and panelScale[2] or (panelScale or 1)
+    local effW, effH = panelSz[1] * sx, panelSz[2] * sy
+    local left = panelPos[1] - panelAnc[1] * effW
+    local right = left + effW
+    local top = panelPos[2] - panelAnc[2] * effH + effH
+    local cx = left + effW / 2
+    assert(panel:getChildByName("qiangyunPopupHeader"), "header bar missing for " .. csbPath)
+    local actualTitle = titleNode or root:getChildByName("qiangyunDialogTitle")
+    assert(actualTitle, "title missing for " .. csbPath)
+    assert(math.abs(actualTitle.x - cx) < 0.5, "title not centered for " .. csbPath)
+    assert(actualTitle.y < top - 15 and actualTitle.y > top - 60, "title Y out of header band for " .. csbPath)
+    if closeNode then
+        assert(closeNode.textures[1] == "hall/res/qiangyun/popup/close.png")
+        assert(closeNode.size.width <= 46 and closeNode.size.height <= 46, "oversized close btn for " .. csbPath)
+        assert(closeNode.x + closeNode.size.width / 2 < right - 6, "close btn overflows right edge for " .. csbPath)
+        assert(math.abs(closeNode.y - actualTitle.y) < 0.5, "close btn not vertically aligned with title for " .. csbPath)
+    end
+end
+checkPopupAligned("hall/res/setting/hallSettingLayer.csb", "settingBg", {640, 360}, {975, 605}, {0.5, 0.5}, 1, "Text_1", "btnClose", 42)
+checkPopupAligned("hall/res/createRoom/enterRoomLayer.csb", "enter_bg", {640, -3}, {695, 585}, {0.5, 0.5}, 1, nil, "btnClose", 106)
+checkPopupAligned("hall/res/FriendScircle/updateGameNameLayer.csb", "settingBg", {640, -5}, {756, 522}, {0.5, 0.5}, {0.78, 0.62}, "Text_1", "btnCloseGameName", 42)
+checkPopupAligned("hall/res/FriendScircle/selectTheGametip.csb", "tip_bg", {640, 357}, {1238, 654}, {0.5, 0.5}, 1, nil, "btnClose", 106)
+checkPopupAligned("hall/res/record/recordLayerInfo.csb", "Image_bg1", {640, 360}, {1160, 650}, {0.5, 0.5}, 1, "Text_title", "btnReturn", 42)
+
+-- 15. 更多游戏分类筛选与大厅服务弹窗关闭按钮验证
+assert(hallScene.gameMenu and findByName(hallScene.gameMenu, "btnCat_all") and findByName(hallScene.gameMenu, "btnCat_mahjong") and findByName(hallScene.gameMenu, "btnCloseMoreGames"))
+local ft = require("hall.FriendTable")
+local filterList = makeNode("ccui.ListView", "filterList")
+local tpl = makeNode("ccui.Layout", "tpl")
+tpl.clone = function()
+    local r = makeNode("ccui.Layout", "row")
+    for i = 1, 4 do r:addChild(makeNode("ccui.Button", "btnGame" .. i)) end
+    return r
+end
+local mjCount = ft.populateFiltered(filterList, tpl, "mahjong")
+assert(mjCount == 8 and #filterList.children == 2, "mahjong filter expected 8 games in 2 rows")
+local hundredCount = ft.populateFiltered(filterList, tpl, "hundred")
+assert(hundredCount == 6 and #filterList.children == 2, "hundred filter expected 6 tables")
+print("Popup header/title/close alignment and More Games category filtering passed")
 
 print("ALL ANDROID UI POLISH CHECKS PASSED")

@@ -41,7 +41,7 @@ function missionScene:showScene()
         local theme = require("hall.Theme")
         self.statusLabel = ccui.Text:create("正在加载任务…", theme.font, 36)
         self.statusLabel:setColor(theme.lightMuted)
-        self.statusLabel:setPosition(0, 0)
+        self.statusLabel:setPosition(640, 360)
         root_ly:addChild(self.statusLabel, 20)
 
 	    local back_bt = root_ly:getChildByName("back_bt")

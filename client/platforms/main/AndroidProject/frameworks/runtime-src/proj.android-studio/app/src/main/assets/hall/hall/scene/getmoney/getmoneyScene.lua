@@ -58,6 +58,10 @@ function getmoneyScene:showScene()
         local root_ly = s:getChildByName("root_ly")
 
         local Image_1 = root_ly:getChildByName("Image_1")
+        if serviceSkin.createClose and Image_1 then
+            local sz = Image_1:getContentSize()
+            serviceSkin.createClose(root_ly, sz.width / 2 - 36, sz.height / 2 - 37, 44, function() self:removeScene() end)
+        end
         Image_1:setTouchEnabled(true)
         Image_1:addTouchEventListener(
 

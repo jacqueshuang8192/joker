@@ -236,19 +236,30 @@ function SettingLayer:setUserInfo()
     local cardW, cardH = 668, 102
     local cx = self.btnExchange:getPositionX()
     local cy = self.btnExchange:getPositionY() + 108
-    local card = ccui.Layout:create()
-    card:setName("qiangyunAccountCard")
-    card:setAnchorPoint(cc.p(0.5, 0.5))
-    card:setContentSize(cc.size(cardW, cardH))
-    card:setPosition(cx, cy)
-    card:setBackGroundColorType(1)
-    card:setBackGroundColor(theme.line)
-    card:setTouchEnabled(false)
+    local card
+    if ccui and ccui.ImageView and ccui.ImageView.create then
+        card = ccui.ImageView:create("hall/res/qiangyun/popup/inset.png")
+        card:setScale9Enabled(true)
+        card:setCapInsets(cc.rect(24, 24, 48, 48))
+        card:setName("qiangyunAccountCard")
+        card:setAnchorPoint(cc.p(0.5, 0.5))
+        card:setContentSize(cc.size(cardW, cardH))
+        card:setPosition(cx, cy)
+        card:setTouchEnabled(false)
+    else
+        card = ccui.Layout:create()
+        card:setName("qiangyunAccountCard")
+        card:setAnchorPoint(cc.p(0.5, 0.5))
+        card:setContentSize(cc.size(cardW, cardH))
+        card:setPosition(cx, cy)
+        card:setBackGroundColorType(1)
+        card:setBackGroundColor(theme.line)
+        card:setTouchEnabled(false)
+    end
     local inner = ccui.Layout:create()
     inner:setContentSize(cc.size(cardW - 2, cardH - 2))
     inner:setPosition(1, 1)
-    inner:setBackGroundColorType(1)
-    inner:setBackGroundColor(theme.ink)
+    inner:setBackGroundColorType(0)
     inner:setTouchEnabled(false)
     card:addChild(inner)
     local accent = ccui.Layout:create()
@@ -499,7 +510,7 @@ end
 
 
 function SettingLayer:getVersion()
-    return "版本 1.2.7"
+    return "版本 1.2.8"
 end
 
 function SettingLayer:onClickBtnQuitGame(sender, event)

@@ -37,15 +37,18 @@ function MarketScene:showMarketScene()
     local okSkin, popupSkin = pcall(require, "hall.PopupSkin")
     if market_bg and okSkin and ccui and ccui.Button and ccui.Button.create then
         local closeBtn = ccui.Button:create()
-        closeBtn:setContentSize(cc.size(48, 48))
-        popupSkin.button(closeBtn, "button", "selected", "disabled", "×")
-        closeBtn:setTitleFontSize(32)
-        local panelSize = market_bg:getContentSize()
-        closeBtn:setPosition(panelSize.width - 36, panelSize.height - 36)
+        if popupSkin.closeButton then
+            popupSkin.closeButton(closeBtn, 44)
+        else
+            closeBtn:setContentSize(cc.size(48, 48))
+            popupSkin.button(closeBtn, "button", "selected", "disabled", "×")
+            closeBtn:setTitleFontSize(32)
+        end
+        closeBtn:setPosition(450 + 884 / 2 - 36, 314 + 574 / 2 - 36)
         closeBtn:addTouchEventListener(function(_, event)
             if event == TOUCH_EVENT_ENDED then closeMarket() end
         end)
-        market_bg:addChild(closeBtn, 20)
+        market_bg:addChild(closeBtn, 30)
     end
 
     self.sene_ = MarketSceneCsb

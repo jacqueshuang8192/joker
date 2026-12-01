@@ -132,28 +132,57 @@ local function menuRow(template)
     return row
 end
 
-local function menuTile(slot,title,subtitle,activate)
+local function categoryForLevel(level, subtitle)
+    if subtitle and (subtitle:find("经典桌") or subtitle:find("拼庄桌")) then return "hundred" end
+    if subtitle and subtitle:find("联盟") then return "club" end
+    if level == 315 or level == 318 then return "domino" end
+    if mahjong[level] then return "mahjong" end
+    if word[level] or level == 388 then return "zipai" end
+    return "poker"
+end
+
+local function menuTile(slot,title,subtitle,activate,category)
     local skin=require("hall.PopupSkin")
-    skin.button(slot,"page","page-down","disabled")
+    local cat = category or categoryForLevel(nil, subtitle)
+    local isHundred = cat == "hundred" or (subtitle and (subtitle:find("经典桌") or subtitle:find("拼庄桌")))
+    skin.button(
+        slot,
+        isHundred and "card-featured" or "card-dark",
+        isHundred and "card-featured-down" or "card-dark-down",
+        "disabled"
+    )
     local size=slot:getContentSize()
-    local accentColor, badgeTextColor = theme.darkEdge, theme.muted
-    if subtitle:find("好友桌") then
-        accentColor, badgeTextColor = theme.accent, theme.accent
-    elseif subtitle:find("经典桌") or subtitle:find("拼庄桌") then
-        accentColor, badgeTextColor = theme.line, theme.accentPressed
+    local badgeTextColor = theme.lightMuted
+    if isHundred then
+        badgeTextColor = theme.brass
+    elseif subtitle and subtitle:find("好友桌") then
+        badgeTextColor = cc.c3b(166, 206, 178)
     end
-    local bar = box(slot,4,size.height-20,6,10,accentColor)
-    bar:setTouchEnabled(false)
-    local rule = box(slot,size.width-34,1,20,45,theme.paperEdge)
-    rule:setTouchEnabled(false)
+    local hasIcon = false
+    if ccui and ccui.ImageView and ccui.ImageView.create then
+        local icon = ccui.ImageView:create("hall/res/qiangyun/game/" .. cat .. ".png")
+        if icon then
+            icon:ignoreContentAdaptWithSize(false)
+            icon:setContentSize(cc.size(44, 44))
+            icon:setPosition(32, size.height / 2)
+            icon:setTouchEnabled(false)
+            slot:addChild(icon, 2)
+            hasIcon = true
+        end
+    end
+    local textX = hasIcon and 60 or 16
+    local maxTextW = size.width - textX - 20
     local function textLine(text,y,points,color)
-        local node=label(slot,text,20,y,points,color)
+        local node=label(slot,text,textX,y,points,color)
         node:setAnchorPoint(cc.p(0,0.5))
+        node:setTouchEnabled(false)
         local measured=node:getContentSize().width
-        if measured>size.width-36 then node:setScale((size.width-36)/measured) end
+        if measured>maxTextW and maxTextW>30 then node:setScale(maxTextW/measured) end
     end
-    textLine(title,69,24,ink)
-    textLine(subtitle,26,16,badgeTextColor)
+    textLine(title,65,19,paper)
+    textLine(subtitle,34,13,badgeTextColor)
+    local chevron = label(slot, "›", size.width - 13, size.height / 2 + 1, 20, gold)
+    chevron:setTouchEnabled(false)
     slot:setVisible(true)
     slot:setTouchEnabled(true)
     slot:setPropagateTouchEvents(true)
@@ -203,7 +232,7 @@ function M.addEntries(list,template)
     local row = menuRow(template)
     for i,level in ipairs({324,325,308}) do
         local slot = row:getChildByName("btnGame"..i)
-        menuTile(slot,names[level],"好友桌",function() M.open(g_hallMainLayer,level) end)
+        menuTile(slot,names[level],"好友桌",function() M.open(g_hallMainLayer,level) end,categoryForLevel(level))
     end
     list:pushBackCustomItem(row)
     require("hall.HundredTable").addEntries(list,template,ui)
@@ -211,7 +240,7 @@ function M.addEntries(list,template)
         local extra=menuRow(template)
         for i,level in ipairs(levels) do
             local slot=extra:getChildByName("btnGame"..i)
-            menuTile(slot,names[level],"独立规则 · 好友桌",function() M.open(g_hallMainLayer,level) end)
+            menuTile(slot,names[level],"独立规则 · 好友桌",function() M.open(g_hallMainLayer,level) end,categoryForLevel(level))
         end
         list:pushBackCustomItem(extra)
     end
@@ -225,8 +254,72 @@ function M.addClubEntries(list,template,levels,enter)
         local col=(i-1)%4+1
         if col==1 then row=menuRow(template);list:pushBackCustomItem(row) end
         local slot=row:getChildByName("btnGame"..col)
-        menuTile(slot,catalog:getName(level),"联盟牌桌",function() enter(level) end)
+        menuTile(slot,catalog:getName(level),"联盟牌桌",function() enter(level) end,"club")
     end
+end
+
+function M.totalCount(clubLevels)
+    local total = 3 + 6
+    for _, grp in ipairs(independent) do total = total + #grp end
+    return total + (clubLevels and #clubLevels or 0)
+end
+
+-- 按分类动态筛选更多游戏列表：all / poker / mahjong / zipai / hundred / club。
+function M.populateFiltered(list, template, category, clubLevels, clubEnter)
+    if list.removeAllItems then
+        list:removeAllItems()
+    else
+        list:removeAllChildren()
+    end
+    list:setItemsMargin(0)
+    if category == "all" then
+        M.addEntries(list, template)
+        if clubLevels and #clubLevels > 0 and clubEnter then
+            M.addClubEntries(list, template, clubLevels, clubEnter)
+        end
+        local total = 3 + 6
+        for _, grp in ipairs(independent) do total = total + #grp end
+        total = total + (clubLevels and #clubLevels or 0)
+        if list.forceDoLayout then list:forceDoLayout() end
+        if list.jumpToTop then list:jumpToTop() end
+        return total
+    elseif category == "hundred" then
+        require("hall.HundredTable").addEntries(list, template, ui)
+        if list.forceDoLayout then list:forceDoLayout() end
+        if list.jumpToTop then list:jumpToTop() end
+        return 6
+    elseif category == "club" then
+        if clubLevels and #clubLevels > 0 and clubEnter then
+            M.addClubEntries(list, template, clubLevels, clubEnter)
+        end
+        if list.forceDoLayout then list:forceDoLayout() end
+        if list.jumpToTop then list:jumpToTop() end
+        return clubLevels and #clubLevels or 0
+    end
+
+    local matched = {}
+    local function maybeAdd(level, sub)
+        local cat = categoryForLevel(level)
+        if category == "poker" and (cat == "poker" or cat == "domino") then
+            matched[#matched + 1] = {level = level, sub = sub, cat = cat}
+        elseif category == cat then
+            matched[#matched + 1] = {level = level, sub = sub, cat = cat}
+        end
+    end
+    for _, level in ipairs({324, 325, 308}) do maybeAdd(level, "好友桌") end
+    for _, levels in ipairs(independent) do
+        for _, level in ipairs(levels) do maybeAdd(level, "独立规则 · 好友桌") end
+    end
+    local row
+    for i, entry in ipairs(matched) do
+        local col = (i - 1) % 4 + 1
+        if col == 1 then row = menuRow(template); list:pushBackCustomItem(row) end
+        local slot = row:getChildByName("btnGame" .. col)
+        menuTile(slot, names[entry.level], entry.sub, function() M.open(g_hallMainLayer, entry.level) end, entry.cat)
+    end
+    if list.forceDoLayout then list:forceDoLayout() end
+    if list.jumpToTop then list:jumpToTop() end
+    return #matched
 end
 
 function M.open(parent,level)

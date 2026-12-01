@@ -32,7 +32,7 @@ function ShareLayer:ctor(data)
     local isImage = data.imagePath == "screen"
     ticket.station(sheet,151,h-4,77,h/2,isImage and "留 影" or "邀 请 函")
     ticket.label(sheet,isImage and "分享图片" or "发送邀请",34,184,342,theme.ink):setAnchorPoint(cc.p(0,0.5))
-    ticket.tap(ticket.button(sheet,"",48,48,661,344,"cream",20,"close"),function() self:removeSelf() end)
+    ticket.tap(ticket.button(sheet,"",46,46,688,344,"cream",20,"close"),function() self:removeSelf() end)
     ticket.box(sheet,502,1,434,300,theme.paperEdge)
 
     -- 按实际文本高度排版；运营配置的长标题、换行正文与链接可以滚动查看。

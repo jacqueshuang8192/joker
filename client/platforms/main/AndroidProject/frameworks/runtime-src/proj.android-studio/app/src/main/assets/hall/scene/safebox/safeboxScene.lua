@@ -56,6 +56,10 @@ function safeboxScene:showScene()
         local root_ly = s:getChildByName("root_ly")
         local config_bg = root_ly:getChildByName("config_bg")
         if config_bg then config_bg:setTouchEnabled(true) end
+        if serviceSkin.createClose and config_bg then
+            local sz = config_bg:getContentSize()
+            serviceSkin.createClose(root_ly, sz.width / 2 - 42, sz.height / 2 - 39, 46, function() self:removeScene() end)
+        end
 
      --    local Image_1 = root_ly:getChildByName("Image_1")
 	    -- Image_1:setTouchEnabled(true)
