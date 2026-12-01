@@ -51,4 +51,25 @@ public interface UsernameCredentialMapper extends BaseMapper<UsernameCredential>
                 selectCountByQuery(
                         QueryWrapper.create().where(UsernameCredential::getUsername).eq(username)));
     }
+
+    default String findUsernameByUserId(long userId) {
+        var row =
+                selectOneByQuery(
+                        QueryWrapper.create()
+                                .where(UsernameCredential::getUserId)
+                                .eq(userId));
+        return row == null ? null : row.getUsername();
+    }
+
+    default Credential lockByUserId(long userId) {
+        var row =
+                selectOneByQuery(
+                        QueryWrapper.create()
+                                .where(UsernameCredential::getUserId)
+                                .eq(userId)
+                                .forUpdate());
+        return row == null
+                ? null
+                : new Credential(row.getUserId(), row.getPasswordHash(), row.getRecoveryHash());
+    }
 }

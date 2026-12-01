@@ -56,9 +56,11 @@ function M.station(parent,w,h,x,y,caption)
 end
 
 function M.paper(parent,w,h,x,y)
-    local sheet = M.box(parent,w,h,x,y,theme.paperEdge)
+    local sheet = M.box(parent,w,h,x,y,theme.line)
+    M.box(sheet,w-2,h-2,w/2,h/2,theme.paperEdge)
     M.box(sheet,w-4,h-4,w/2,h/2,theme.paper)
-    M.box(sheet,w-16,1,w/2,h-9,theme.brass)
+    M.box(sheet,w-18,2,w/2,h-8,theme.brass)
+    M.box(sheet,w-18,1,w/2,8,theme.paperEdge)
     return sheet
 end
 

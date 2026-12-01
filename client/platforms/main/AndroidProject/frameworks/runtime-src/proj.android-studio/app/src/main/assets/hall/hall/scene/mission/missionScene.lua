@@ -27,48 +27,38 @@ function missionScene:showScene()
 
 	    s = cc.CSLoader:createNode(MissionSceneCsb_filePath)
         serviceSkin.apply(s,"mission")
+        s:setScale(1280/1920)
+        if serviceSkin.frame then serviceSkin.frame(s, 1920, 1080, function() self:removeScene() end) end
 	    s:setName("missionScene")
-	    SCENENOW["scene"]:addChild(s,9999999)
+	    SCENENOW["scene"]:addChild(s, 1200)
         local action = cc.CSLoader:createTimeline(MissionSceneCsb_filePath)
-        action:retain()
         s:runAction(action)
         action:gotoFrameAndPlay(0, 25, false)
-
-        s:setScale(1280/1920)
         _w = self:loadChildrenWidget(s)
 
         curIndex = 1
         root_ly = s:getChildByName("root_ly")
-
+        local theme = require("hall.Theme")
+        self.statusLabel = ccui.Text:create("正在加载任务…", theme.font, 36)
+        self.statusLabel:setColor(theme.lightMuted)
+        self.statusLabel:setPosition(0, 0)
+        root_ly:addChild(self.statusLabel, 20)
 
 	    local back_bt = root_ly:getChildByName("back_bt")
 
 	    back_bt:setTouchEnabled(true)
 
         local closeFunc = function(sender,event)
-
-                if event == TOUCH_EVENT_BEGAN then
-                    sender:setScale(1.0)
-                end
-
-                --触摸取消
-                if event == TOUCH_EVENT_CANCELED then
-                    sender:setScale(1.0)
-                end
-
-                --触摸结束
-                if event == TOUCH_EVENT_ENDED then
-                	sender:setScale(1.0)
-
-                	self:removeScene()
-
-                end
-
+            if event == TOUCH_EVENT_ENDED then
+                self:removeScene()
             end
+        end
 
         back_bt:addTouchEventListener(closeFunc)
         _w["Panel_1"]:addTouchEventListener(closeFunc)
-        _w["Image_1"]:addTouchEventListener(closeFunc)
+        -- 背景面板吞噬触摸，防止点弹窗内部空白处直接误关窗口。
+        _w["Image_1"]:setTouchEnabled(true)
+        _w["Image_1"]:addTouchEventListener(function() end)
 
         -- local Image_1 = root_ly:getChildByName("Image_1")
 	    -- Image_1:setTouchEnabled(false)
@@ -308,37 +298,42 @@ end
 --获取任务数据
 
 function missionScene:getMissionData()
-    -- body
-    
     local params = {}
     params["userId"] = USER_INFO["uid"]
     params["interfaceType"] = "J"
+    local currentScene = s
     cct.createHttRq({
         url=HttpAddr .. "/task/getTaskList",
         date= params,
         type_="POST",
+        isshowfailTip = false,
+        onFailure = function()
+            if s == currentScene and not tolua.isnull(self.statusLabel) then
+                self.statusLabel:setString("任务加载失败，请稍后重试")
+                self.statusLabel:setVisible(true)
+            end
+        end,
         callBack = function(data)
-
-        
-            data_netData = json.decode(data["netData"])
+            if s ~= currentScene or tolua.isnull(currentScene) then return end
+            local ok, data_netData = pcall(json.decode, data and data["netData"])
+            data_netData = ok and type(data_netData) == "table" and data_netData or nil
             dump(data_netData,"----任务数据----")
 
-            if data_netData.returnCode == "0" then
-                --todo
-                local sData = data_netData.data
-                if sData ~= nil  then
-                    --todo
-                   
+            if data_netData and tostring(data_netData.returnCode) == "0" then
+                local sData = type(data_netData.data) == "table" and data_netData.data or {}
+                if next(sData) ~= nil then
+                    if not tolua.isnull(self.statusLabel) then self.statusLabel:setVisible(false) end
                     self:initTabTable(sData)
-
+                elseif not tolua.isnull(self.statusLabel) then
+                    self.statusLabel:setString("暂无可领取任务")
+                    self.statusLabel:setVisible(true)
                 end
-
-            end   
-
+            elseif not tolua.isnull(self.statusLabel) then
+                self.statusLabel:setString((data_netData and data_netData.error) or "任务加载失败，请稍后重试")
+                self.statusLabel:setVisible(true)
+            end
         end
-
     })
-
 end
 
 
@@ -616,12 +611,13 @@ function missionScene:initTaskTable(data)
             taskDescribe = taskDescribe .. "  钻石x" .. gold.."   " 
         end
 
-        local re1 = ccui.RichElementText:create(1, cc.c3b(0x32,0x35,0x93), 255, taskDescribe.."     ", "hall/scene/res/common/font/FZY3JW.TTF", 30)  
+        local theme = require("hall.Theme")
+        local re1 = ccui.RichElementText:create(1, theme.paper, 255, taskDescribe.."     ", theme.font, 30)  
               tiliRichText:pushBackElement(re1)
 
         if  bonusTxtPos then
             local re2 = ccui.RichElementImage:create(1, cc.c3b(255,255,255), 255, "hall/scene/res/" .. resFolder .."/image/mission/money.png")  
-            local re3 = ccui.RichElementText:create(3, cc.c3b(0x32,0x35,0x93), 255, "x"..bonusDescribe, "hall/scene/res/common/font/FZY3JW.TTF", 30)  
+            local re3 = ccui.RichElementText:create(3, theme.brass, 255, "x"..bonusDescribe, theme.font, 30)  
             tiliRichText:pushBackElement(re2)
             tiliRichText:pushBackElement(re3)
         end

@@ -90,13 +90,16 @@ local function shortcuts(hall)
             artwork:setScale(scale)
             artwork:setPosition(w/2,h/2)
             face:addChild(artwork)
-            block(face,1,h-3,17,2,gold)
-            block(face,1,h-17,2,16,gold)
-            block(face,w-18,1,17,2,copper)
-            block(face,w-3,1,2,16,copper)
-            local ribbon = block(face,3,3,w-6,38,ink)
-            ribbon:setBackGroundColorOpacity(205)
-            text(face,game[3],w/2,22,23,paper)
+            block(face,1,h-3,22,2,gold)
+            block(face,1,h-22,2,21,gold)
+            block(face,w-23,h-3,22,2,copper)
+            block(face,w-3,h-22,2,21,copper)
+            block(face,w-23,1,22,2,copper)
+            block(face,w-3,1,2,21,copper)
+            local ribbon = block(face,3,3,w-6,42,ink)
+            ribbon:setBackGroundColorOpacity(218)
+            block(face,14,44,w-28,1,gold)
+            text(face,game[3],w/2,24,23,paper)
             slot.setHallPressed = function(pressed)
                 artwork:setColor(pressed and theme.lightMuted or cc.c3b(255,255,255))
                 ribbon:setBackGroundColor(pressed and theme.accentPressed or ink)
@@ -135,8 +138,9 @@ end
 
 local function club(hall)
     local list = hall.bg_club_list
-    local face, size = replaceBackground(list, theme.darkEdge, ink)
-    block(face,15,size.height-44,size.width-30,1,theme.darkEdge)
+    local face, size = replaceBackground(list, copper, ink)
+    block(face,14,size.height-44,size.width-28,1,copper)
+    block(face,size.width/2-28,size.height-45,56,2,gold)
     text(face, "大联盟", size.width / 2, size.height - 21, 24, gold)
     local empty = block(face, 6, 154, size.width-12, 180, ink)
     local center = (size.width-12)/2
@@ -151,8 +155,22 @@ local function club(hall)
     text(empty,"可用邀请码加入",center,43,17,theme.lightMuted)
     hall.emptyClub = empty
     empty:setVisible(false)
+    local statusPanel = block(face, 6, 174, size.width-12, 120, ink)
+    local statusLabel = text(statusPanel, "正在加载联盟…", center, 68, 20, theme.lightMuted)
+    local retryHint = text(statusPanel, "", center, 36, 16, gold)
+    statusPanel:setTouchEnabled(false)
+    statusPanel:addTouchEventListener(function(_, event)
+        if event == ccui.TouchEventType.ended and hall.loadClub then
+            hall:loadClub()
+        end
+    end)
+    hall.clubStatus = statusPanel
+    hall.clubStatusLabel = statusLabel
+    hall.clubRetryHint = retryHint
+    statusPanel:setVisible(false)
     local enter = list:getChildByName("Image_17")
-    local enterFace, enterSize = fill(enter, theme.darkEdge, slate)
+    local enterFace, enterSize = fill(enter, gold, theme.accent)
+    block(enterFace, 6, enterSize.height - 4, enterSize.width - 12, 1, theme.paper)
     text(enterFace, "进入", enterSize.width / 2, enterSize.height / 2, 22, paper)
     readableText(list:getChildByName("txt-qb_0"), gold)
     list:getChildByName("Image_17_0"):setVisible(false)
@@ -170,13 +188,26 @@ local function club(hall)
     end
 end
 
--- 首次获取、空列表和有联盟三种状态共用侧栏，不显示无目标的进入按钮。
+-- 首次获取、失败重试、空列表和有联盟四种状态共用侧栏，不显示无目标的进入按钮。
 function M.clubCount(hall, count)
-    local hasClub = count and count > 0
+    local hasClub = type(count) == "number" and count > 0
+    local failed = count == false
+    local loading = count == nil
+    if hall.clubStatus then
+        hall.clubStatus:setVisible(loading or failed)
+        hall.clubStatus:setTouchEnabled(failed)
+        if hall.clubStatusLabel then
+            hall.clubStatusLabel:setString(failed and "联盟加载失败" or "正在加载联盟…")
+            hall.clubStatusLabel:setColor(failed and paper or theme.lightMuted)
+        end
+        if hall.clubRetryHint then
+            hall.clubRetryHint:setString(failed and "轻触此处重试" or "")
+        end
+    end
     hall.emptyClub:setVisible(count == 0)
     hall.PageView_1:setVisible(hasClub == true)
     hall.bg_club_list:getChildByName("Image_17"):setVisible(hasClub == true)
-    hall.bg_club_list:getChildByName("txt-qb_0"):setVisible(count ~= nil and count > 1)
+    hall.bg_club_list:getChildByName("txt-qb_0"):setVisible(type(count) == "number" and count > 1)
     hall.txt_page:setVisible(hasClub == true)
 end
 
@@ -226,11 +257,12 @@ end
 
 function M.menuPanel(panel)
     local w, h = 880, 570
-    block(panel,0,0,w,h,theme.darkEdge,-3)
-    block(panel,1,1,w-2,h-2,slate,-2)
-    block(panel,1,h-74,w-2,73,ink,-1)
-    block(panel,1,h-75,w-2,1,theme.darkEdge)
-    block(panel,17,h-53,4,30,theme.brass)
+    block(panel,0,0,w,h,copper,-3)
+    block(panel,2,2,w-4,h-4,slate,-2)
+    block(panel,2,h-74,w-4,72,ink,-1)
+    block(panel,12,h-75,w-24,1,copper)
+    block(panel,18,h-53,4,30,theme.brass)
+    block(panel,18,h-5,w-36,1,theme.brass)
 end
 
 function M.apply(hall)

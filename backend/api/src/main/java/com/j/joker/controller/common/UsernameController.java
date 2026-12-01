@@ -1,6 +1,7 @@
 package com.j.joker.controller.common;
 
 import com.j.joker.constants.Constants;
+import com.j.joker.operations.PlayerIdentityStore;
 import com.j.joker.service.common.UsernameService;
 import com.j.joker.utils.InfServerException;
 import com.j.joker.vo.response.Response;
@@ -13,9 +14,11 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/playerUser/username")
 public class UsernameController {
     private final UsernameService usernames;
+    private final PlayerIdentityStore identities;
 
-    public UsernameController(UsernameService usernames) {
+    public UsernameController(UsernameService usernames, PlayerIdentityStore identities) {
         this.usernames = usernames;
+        this.identities = identities;
     }
 
     public record Credentials(String username, String password, Integer device, boolean requestRecoveryCode) {}
@@ -54,8 +57,12 @@ public class UsernameController {
         var login = usernames.login(input.username(),input.password(),input.device()==null ? 3 : input.device(),input.requestRecoveryCode());
         Response response = new Response();
         var data = new LinkedHashMap<String,Object>();
-        data.put("userId",login.session().getUserid());
-        data.put("token",login.session().getToken());
+        long uid = login.session().getUserid();
+        data.put("userId", uid);
+        data.put("token", login.session().getToken());
+        data.put("username", input.username().toLowerCase(java.util.Locale.ROOT));
+        data.put("hasUsername", true);
+        data.put("wechatBound", identities.hasWechatBinding(uid));
         if (login.recoveryCode()!=null) data.put("recoveryCode",login.recoveryCode());
         response.setData(data);
         return response;

@@ -17,16 +17,30 @@ import static com.j.joker.datasource.FlexStore.select;
 public class Channels {
     private final FlexStore db;
     private final AgentRegistration agents;
+    private final WechatConfigStore wechatConfig;
 
-    public Channels(FlexStore db, AgentRegistration agents) {
+    public Channels(FlexStore db, AgentRegistration agents, WechatConfigStore wechatConfig) {
         this.db = db;
         this.agents = agents;
+        this.wechatConfig = wechatConfig;
     }
 
     public Map<String, Boolean> current() {
         Map<String, Boolean> values = new LinkedHashMap<>();
         var rows = db.rows(select("joker_channel", "name", "enabled").orderBy(field("name").asc()));
         for (var row : rows) values.put(row.getString("name"), row.getBoolean("enabled", false));
+        return values;
+    }
+
+    public Map<String, Object> publicStatus() {
+        Map<String, Object> values = new LinkedHashMap<>(current());
+        boolean wxOpen = Boolean.TRUE.equals(values.get("wechatLogin"));
+        var cfg = wechatConfig.current();
+        values.put("wechatMode", cfg.mode());
+        values.put("wechatOfficial", wxOpen && cfg.allowsOfficial());
+        values.put("wechatRelay", wxOpen && cfg.allowsRelay());
+        values.put("wechatOfficialReady", cfg.officialReady());
+        values.put("wechatRelayReady", cfg.relayReady());
         return values;
     }
 

@@ -18,14 +18,36 @@ function ReminderView:ctor(family_id)
     ReminderView.super.ctor(self, csbPath)
 
     self:enableMask(true)
+    self:setClickMaskClose()
     self:initEvent()
     self.dataList = {}
 	self.allData = {}
     self.curPage = 1
 	self.page_num = 10
 	self.tatolPage = 1
+    self.handlingMsg = false
+    self:createEmptyState()
     self:createTableView()
+    self:updatePager()
     self:InitGame()
+end
+
+function ReminderView:createEmptyState()
+    local theme = require("hall.Theme")
+    local list = self.ListView_1
+    local posX, posY = list:getPosition()
+    local size = list:getContentSize()
+    local anchor = list:getAnchorPoint()
+    local centerX = posX + (0.5 - anchor.x) * size.width
+    local centerY = posY + (0.5 - anchor.y) * size.height
+    self.emptyLabel = ccui.Text:create("正在加载消息…", theme.font, 24)
+    self.emptyLabel:setColor(theme.lightMuted)
+    self.emptyLabel:setPosition(centerX, centerY)
+    self.root:addChild(self.emptyLabel, 100)
+end
+
+function ReminderView:updatePager()
+    require("hall.PopupSkin").pager(self.btn_l, self.btn_r, self.curPage, self.tatolPage)
 end
 
 function ReminderView:initEvent()
@@ -80,14 +102,21 @@ function ReminderView:initCellInfo(item, data, index)
     dump(data)
     local nickName = data.nickName or ""
     local playerId = data.playerId or ""
-    local str = string.format("%s (ID: %s ) ", nickName, playerId)
+    local str = string.format("%s（ID %s）", nickName, playerId)
     if data.status == 0 then
-        str = str .. "申请加入联盟,是否同意?"
+        str = str .. "申请加入联盟，是否同意？"
     elseif data.status == 5 then
-        str = str .. "邀请你加入联盟,是否同意?"
+        str = str .. "邀请你加入联盟，是否同意？"
     end
     item.nameAndId:setString(str)
     require("hall.PopupSkin").readable(item.nameAndId,require("hall.Theme").ink)
+    if item.btnAgree and item.nameAndId.getVirtualRendererSize then
+        local left = item.nameAndId:getPositionX()
+        local rightLimit = item.btnAgree:getPositionX() - item.btnAgree:getContentSize().width / 2 - 20
+        local maxWidth = math.max(120, rightLimit - left)
+        local measured = item.nameAndId:getVirtualRendererSize().width
+        item.nameAndId:setScale(measured > maxWidth and (maxWidth / measured) or 1)
+    end
     item.btnAgree.msgId = data.id
     item.btnAgree.status = data.status
     item.btnAgree.playerId = data.playerId
@@ -100,10 +129,10 @@ function ReminderView:initCellInfo(item, data, index)
 end
 
 function ReminderView:onClickBtnAgree( event )
-    local data = {}
+    if self.handlingMsg then return end
+    self.handlingMsg = true
     local target = event.target
     local msgId = target.msgId
-    local playerId = target.playerId
     --POST /updateApplyForStatus群主处理玩家的申请信息 0:待审核 1:通过 2:忽略 3:拒绝 4:已读 5:邀请 6:同意 7:拒绝
     local data = {
         XYUid = USER_INFO["uid"],
@@ -120,10 +149,10 @@ function ReminderView:onClickBtnAgree( event )
 end
 
 function ReminderView:onClickBtnRefuse( event )
-    local data = {}
+    if self.handlingMsg then return end
+    self.handlingMsg = true
     local target = event.target
     local msgId = target.msgId
-    local playerId = target.playerId
     --POST /updateApplyForStatus群主处理玩家的申请信息 0:待审核 1:通过 2:忽略 3:拒绝 4:已读 5:邀请 6:同意 7:拒绝
     local data = {
         XYUid = USER_INFO["uid"],
@@ -145,6 +174,7 @@ function ReminderView:UPDATE_APPLY_FOR_STATUS( event )
     -- 请求管理器按场景广播同一个回调，处理成功的提示和刷新都只执行一次。
     if event.reminderHandled then return end
     event.reminderHandled=true
+    self.handlingMsg = false
     local hall=self.hall
     if hall~=g_hallMainLayer or (hall and tolua.isnull(hall)) then return end
     local reply=event.netData
@@ -152,6 +182,9 @@ function ReminderView:UPDATE_APPLY_FOR_STATUS( event )
     if tonumber(reply.returnCode)~=0 then
         if open then viewMgr:showTip({text=reply.error}) end
         return
+    end
+    if hall and hall.loadClub then
+        hall:loadClub()
     end
     if open then
         viewMgr:showTip({text=reply.data})
@@ -194,10 +227,22 @@ function ReminderView:numberOfCellsInTableView()
 end
 
 function ReminderView:InitGame(page, playerId)
+    if self.emptyLabel and #self.allData == 0 then
+        self.emptyLabel:setString("正在加载消息…")
+        self.emptyLabel:setVisible(true)
+    end
     if PURE_JAVA_HALL and self.hall then
         self.hall:refreshPendingMessages(function(rows,message)
             if self.closed or tolua.isnull(self) then return end
-            if rows then self:setMessages(rows) else viewMgr:showTip({text=message}) end
+            if rows then
+                self:setMessages(rows)
+            else
+                if self.emptyLabel and #self.allData == 0 then
+                    self.emptyLabel:setString(message or "消息加载失败，请重新打开重试")
+                    self.emptyLabel:setVisible(true)
+                end
+                viewMgr:showTip({text=message})
+            end
         end)
         return
     end
@@ -237,6 +282,10 @@ function ReminderView:setMessages(rows)
     self.allData=rows
     self.tatolPage=math.max(1,math.ceil(#rows/self.page_num))
     self.curPage=math.min(self.curPage,self.tatolPage)
+    if self.emptyLabel then
+        self.emptyLabel:setString("暂无待处理消息")
+        self.emptyLabel:setVisible(#rows == 0)
+    end
     self:handleData(self.curPage)
 end
 
@@ -255,6 +304,7 @@ function ReminderView:handleData(curPage)
     local data = table.slice(self.allData, startIdx, self.page_num, true)
     self:reloadData(data)
     self.txt_page:setString(self.curPage.."/"..self.tatolPage)
+    self:updatePager()
 end
 
 function ReminderView:btn_r_page()

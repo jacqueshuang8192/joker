@@ -54,9 +54,16 @@ local function button(parent,title,w,h,x,y,action,style,textColor)
     local entry = style == "entry"
     local light = style == true or selected or entry
     local face = primary and theme.accent or (light and paper or theme.raised)
-    local edge = primary and theme.accentPressed or (light and theme.paperEdge or theme.darkEdge)
+    local edge = primary and theme.brass or (light and theme.paperEdge or theme.line)
     local node = box(parent,w,h,x-w/2,y-h/2,edge)
     local fill = box(node,w-2,h-2,1,1,face)
+    if primary then
+        local sheen = box(node,w-14,1,7,h-4,theme.brass)
+        sheen:setTouchEnabled(false)
+    elseif light then
+        local sheen = box(node,w-14,1,7,h-3,theme.field)
+        sheen:setTouchEnabled(false)
+    end
     local caption = label(node,title,entry and 18 or w/2,h/2,20,textColor or (light and ink or paper))
     if entry then
         caption:setAnchorPoint(cc.p(0,0.5))
@@ -66,7 +73,7 @@ local function button(parent,title,w,h,x,y,action,style,textColor)
             stroke:setRotation(offset<0 and -45 or 45)
         end
     elseif selected then
-        box(node,24,3,(w-24)/2,2,theme.accent)
+        box(node,28,3,(w-28)/2,2,theme.accent)
     end
     node:setTouchEnabled(true)
     node:addTouchEventListener(function(sender,event)
@@ -129,14 +136,24 @@ local function menuTile(slot,title,subtitle,activate)
     local skin=require("hall.PopupSkin")
     skin.button(slot,"page","page-down","disabled")
     local size=slot:getContentSize()
+    local accentColor, badgeTextColor = theme.darkEdge, theme.muted
+    if subtitle:find("好友桌") then
+        accentColor, badgeTextColor = theme.accent, theme.accent
+    elseif subtitle:find("经典桌") or subtitle:find("拼庄桌") then
+        accentColor, badgeTextColor = theme.line, theme.accentPressed
+    end
+    local bar = box(slot,4,size.height-20,6,10,accentColor)
+    bar:setTouchEnabled(false)
+    local rule = box(slot,size.width-34,1,20,45,theme.paperEdge)
+    rule:setTouchEnabled(false)
     local function textLine(text,y,points,color)
-        local node=label(slot,text,16,y,points,color)
+        local node=label(slot,text,20,y,points,color)
         node:setAnchorPoint(cc.p(0,0.5))
         local measured=node:getContentSize().width
-        if measured>size.width-32 then node:setScale((size.width-32)/measured) end
+        if measured>size.width-36 then node:setScale((size.width-36)/measured) end
     end
-    textLine(title,65,25,ink)
-    textLine(subtitle,29,17,theme.muted)
+    textLine(title,69,24,ink)
+    textLine(subtitle,26,16,badgeTextColor)
     slot:setVisible(true)
     slot:setTouchEnabled(true)
     slot:setPropagateTouchEvents(true)
@@ -158,10 +175,11 @@ local function menuTile(slot,title,subtitle,activate)
 end
 
 local function stageHeader(stage,title)
-    box(stage,960,61,0,479,theme.ink)
-    box(stage,936,1,12,479,theme.line)
-    box(stage,4,26,21,496,theme.brass)
-    label(stage,title,36,509,27,theme.paper):setAnchorPoint(cc.p(0,0.5))
+    box(stage,960,64,0,476,theme.ink)
+    box(stage,960,2,0,538,theme.brass)
+    box(stage,932,1,14,476,theme.line)
+    box(stage,4,28,22,494,theme.brass)
+    label(stage,title,38,508,27,theme.paper):setAnchorPoint(cc.p(0,0.5))
 end
 
 local ui={box=box,label=label,button=button,faces=faces,gold=gold,felt=felt,rail=rail,
@@ -171,7 +189,15 @@ function M.openAwards(parent)
     require("hall.HallServices").awards(parent,ui)
 end
 
--- 复用大厅游戏栏的卡槽和字号，好友入口与原有联盟入口分别保留。
+function M.openServices(parent)
+    require("hall.HallServices").services(parent,ui)
+end
+
+function M.openWallet(parent)
+    require("hall.ChipPurchase").open(parent,ui)
+end
+
+-- 复用大厅游戏栏的卡槽和字号；更多游戏只放玩法入口，钱包与大厅服务由独立入口打开。
 function M.addEntries(list,template)
     list:setItemsMargin(0)
     local row = menuRow(template)
@@ -179,8 +205,6 @@ function M.addEntries(list,template)
         local slot = row:getChildByName("btnGame"..i)
         menuTile(slot,names[level],"好友桌",function() M.open(g_hallMainLayer,level) end)
     end
-    local wallet=row:getChildByName("btnGame4")
-    menuTile(wallet,"兑换筹码","游戏钱包",function() require("hall.ChipPurchase").open(g_hallMainLayer,ui) end)
     list:pushBackCustomItem(row)
     require("hall.HundredTable").addEntries(list,template,ui)
     for _,levels in ipairs(independent) do

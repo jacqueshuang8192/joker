@@ -17,6 +17,8 @@ function M:showScene()
     local root = cc.CSLoader:createNode("hall/scene/res/" .. resFolder .. "/hall/agent_ad.csb")
     serviceSkin.apply(root,"agent")
     root:setScale(1280/1920)
+    local bgPanel = root:getChildByName("background")
+    if bgPanel then bgPanel:setTouchEnabled(true) end
     scene:addChild(root, 1200)
     local shop = root:getChildByName("buycard_plane")
     local list = shop:getChildByName("buycard_list")
@@ -27,14 +29,16 @@ function M:showScene()
     local phone = form:getChildByName("phone_ly"):getChildByName("input_tf")
     password:setPasswordEnabled(true)
     confirm:setPasswordEnabled(true)
-    local caption = ccui.Text:create("", "hall/res/font/wryh.ttf", 30)
+    local theme = require("hall.Theme")
+    local caption = ccui.Text:create("", theme.font, 32)
+    caption:setColor(theme.brass)
     caption:setPosition(960, 990)
     root:addChild(caption, 3)
     local function button(name, title, x)
-        local prefix = "hall/scene/res/" .. resFolder .. "/image/common/"
-        local node = ccui.Button:create(prefix.."sure_bt_n.png",prefix.."sure_bt_c.png")
+        local node = ccui.Button:create()
         node:setName(name)
-        node:setTitleText(title)
+        node:setContentSize(cc.size(180, 58))
+        require("hall.PopupSkin").button(node, "button", "selected", "disabled", title)
         node:setTitleFontSize(26)
         node:setPosition(x, 65)
         root:addChild(node, 3)
@@ -53,6 +57,7 @@ function M:showScene()
         active=nil
         root:removeFromParent()
     end
+    if serviceSkin.frame then serviceSkin.frame(root, 1920, 1080, close) end
     local function request(path, args, finished)
         local seq=epoch
         local function valid() return current.alive() and seq==epoch end

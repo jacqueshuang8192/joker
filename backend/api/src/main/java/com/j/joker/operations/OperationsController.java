@@ -1,6 +1,8 @@
 package com.j.joker.operations;
 
 import com.j.joker.datasource.FlexStore;
+import com.j.joker.service.common.UsernameService;
+import com.j.joker.utils.InfServerException;
 
 import static org.springframework.http.HttpStatus.*;
 import jakarta.servlet.http.HttpServletRequest;
@@ -24,13 +26,21 @@ import com.j.joker.cache.CacheManager;
 @RestController
 public class OperationsController {
     private final Channels channels;
+    private final WechatConfigStore wechatConfig;
+    private final PlayerIdentityStore identities;
+    private final UsernameService usernames;
     private final FlexStore db;
     private final Environment env;
     private final TransactionTemplate tx;
 
-    public OperationsController(Channels channels, FlexStore db, Environment env,
+    public OperationsController(Channels channels, WechatConfigStore wechatConfig,
+                                PlayerIdentityStore identities, UsernameService usernames,
+                                FlexStore db, Environment env,
                                 @Qualifier("transactionManager") PlatformTransactionManager manager) {
         this.channels = channels;
+        this.wechatConfig = wechatConfig;
+        this.identities = identities;
+        this.usernames = usernames;
         this.db = db;
         this.env = env;
         tx = new TransactionTemplate(manager);
@@ -40,7 +50,26 @@ public class OperationsController {
     void noCache(HttpServletResponse res) { res.setHeader("Cache-Control", "no-store"); }
 
     @GetMapping("/public/channels")
-    public Map<String,Boolean> channels() { return channels.current(); }
+    public Map<String,Object> channels() { return channels.publicStatus(); }
+
+    @GetMapping("/ops/wechat-config")
+    public Map<String, Object> readWechatConfig(HttpServletRequest req) {
+        permit(req, "settings");
+        return wechatConfig.adminView();
+    }
+
+    @PostMapping(value = "/ops/wechat-config", consumes = "application/json", headers = "X-Joker-Ops=1")
+    public Map<String, Object> updateWechatConfig(HttpServletRequest req, @RequestBody WechatConfigStore.UpdateRequest input) {
+        String who = permit(req, "settings");
+        tx.executeWithoutResult(status -> {
+            var saved = wechatConfig.save(input);
+            String detail = "模式=" + saved.mode()
+                    + "，官方=" + (saved.officialReady() ? "已配置" : "未配置")
+                    + "，第三方=" + (saved.relayReady() ? "已配置(" + saved.relayScope() + ")" : "未配置");
+            audit(who, "微信登录配置", "wechatLogin", detail);
+        });
+        return wechatConfig.adminView();
+    }
 
     public record ShareContent(String title, String description, String url) {}
     private static final String SHARE_TABLE = "joker_hall_share";
@@ -80,6 +109,7 @@ public class OperationsController {
     public record Login(String username, String password) {}
     public record Switch(Boolean enabled) {}
     public record State(Boolean banned, String reason) {}
+    public record InitUsername(String username, String password, String reason) {}
     private static final Set<String> ROLES = OperatorAccounts.BUILT_INS;
     private final Map<String,ArrayDeque<Long>> failures = new HashMap<>();
 
@@ -175,9 +205,39 @@ public class OperationsController {
         if (key.isBlank() || key.length()>64) throw new ResponseStatusException(BAD_REQUEST);
         var matches=field("t_username_credential.username").eq(key).or(field("t_user.account").eq(key));
         if(key.matches("[0-9]{1,18}")) matches=matches.or(field("t_user.userid").eq(Long.parseLong(key)));
-        return db.list(select("t_user","t_user.userid","nick_name","state","last_login","t_username_credential.username")
+        var rows = db.list(select("t_user","t_user.userid","nick_name","state","last_login","t_username_credential.username")
                 .leftJoin("t_username_credential").on(field("t_username_credential.user_id").eq(field("t_user.userid")))
                 .where(matches).orderBy(field("t_user.userid").asc()).limit(50));
+        for (var row : rows) {
+            Object rawUid = row.get("userid");
+            boolean bound = rawUid instanceof Number n && identities.hasWechatBinding(n.longValue());
+            row.put("wechat_bound", bound ? "已绑定" : "未绑定");
+        }
+        return rows;
+    }
+
+    @PostMapping(value = "/ops/players/{uid}/init-username", headers = "X-Joker-Ops=1", consumes = "application/json")
+    public Map<String, Object> initPlayerUsername(HttpServletRequest req, @PathVariable long uid, @RequestBody InitUsername input) {
+        String who = permit(req, "settings");
+        String reason = input == null || input.reason() == null ? "" : input.reason().trim();
+        if (reason.isBlank() || reason.length() > 200) {
+            throw new ResponseStatusException(BAD_REQUEST, "请填写操作原因");
+        }
+        try {
+            var created = tx.execute(s -> {
+                var result = usernames.setupForExistingPlayer(uid, input.username(), input.password(), true);
+                audit(who, "初始化用户名", String.valueOf(uid), result.username() + " · " + reason);
+                return result;
+            });
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("uid", uid);
+            out.put("username", created.username());
+            if (created.initialPassword() != null) out.put("initialPassword", created.initialPassword());
+            out.put("recoveryCode", created.recoveryCode());
+            return out;
+        } catch (InfServerException ex) {
+            throw new ResponseStatusException(BAD_REQUEST, ex.getErrorMsg());
+        }
     }
 
     @PostMapping(value="/ops/players/{uid}/state",headers="X-Joker-Ops=1",consumes="application/json")

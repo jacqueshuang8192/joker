@@ -27,7 +27,7 @@ function M.tab(button, chosen, label)
 end
 
 local function section(s)
-    local first=s:match("^(.-)、")
+    local first = s:match("^(.-)、") or s:match("^(.-)：") or s:match("^(.-):")
     if not first or first=="" or #first>12 then return false end
     return first:gsub("一",""):gsub("二",""):gsub("三",""):gsub("四",""):gsub("五",""):gsub("六",""):gsub("七",""):gsub("八",""):gsub("九",""):gsub("十","")==""
 end
@@ -57,23 +57,32 @@ function M.render(list, articles)
         height=height+h
     end
     for i,article in ipairs(articles) do
-        if article.title and article.title~="" then row(article.title,"title",i==1 and 22 or 26) end
-        local gap=0
+        local heading = article.title and article.title ~= "" and article.title or nil
+        if heading then row(heading,"title",i==1 and 22 or 26) end
+        local gap, firstBody = 0, true
         for raw in (article.body:gsub("\r\n","\n"):gsub("\r","\n").."\n"):gmatch("(.-)\n") do
             local s=raw:match("^%s*(.-)%s*$")
-            if s=="" then gap=8
-            elseif section(s) then row(s,"section",math.max(gap,10));gap=0
-            else row(s,"body",height==0 and 25 or gap);gap=0 end
+            if s=="" then
+                gap=8
+            elseif firstBody and heading and (s == heading or s == heading .. "玩法介绍") then
+                firstBody = false
+            elseif section(s) then
+                firstBody = false
+                row(s,"section",math.max(gap,10)); gap=0
+            else
+                firstBody = false
+                row(s,"body",height==0 and 25 or gap); gap=0
+            end
         end
     end
     local foot=ccui.Layout:create()
-    foot:setContentSize(cc.size(width,21))
+    foot:setContentSize(cc.size(width,26))
     list:pushBackCustomItem(foot)
     list:setScrollBarEnabled(true)
     list:setScrollBarColor(theme.line)
     list:forceDoLayout()
     list:jumpToTop()
-    return height+21
+    return height+26
 end
 
 return M

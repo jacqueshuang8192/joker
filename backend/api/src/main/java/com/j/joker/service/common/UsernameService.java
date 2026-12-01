@@ -22,7 +22,9 @@ import org.springframework.stereotype.Service;
 @Service
 public class UsernameService {
     private static final SecureRandom RANDOM = new SecureRandom();
+    private static final char[] INIT_PASSWORD_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789".toCharArray();
     public record Login(LoginVo session, String recoveryCode) {}
+    public record SetupResult(String username, String initialPassword, String recoveryCode) {}
 
     private static final Pattern NAME = Pattern.compile("[A-Za-z][A-Za-z0-9_]{2,19}");
     private final Pbkdf2PasswordEncoder passwords = Pbkdf2PasswordEncoder.defaultsForSpringSecurity_v5_8();
@@ -104,6 +106,81 @@ public class UsernameService {
         try { cache.del("TOKEN_" + credential.userId()); }
         finally { CacheManager.releaseCache(cache); }
         return code;
+    }
+
+    public String findUsernameByUserId(long userId) {
+        return credentials.findUsernameByUserId(userId);
+    }
+
+    public String suggestUsername(long userId) {
+        String base = "qy" + userId;
+        if (base.length() > 16) base = base.substring(0, 16);
+        if (NAME.matcher(base).matches() && credentials.countByName(base) == 0) {
+            return base;
+        }
+        for (int attempt = 0; attempt < 24; attempt++) {
+            String suffix = String.format(Locale.ROOT, "%04d", RANDOM.nextInt(10000));
+            String candidate = base.substring(0, Math.min(base.length(), 15)) + "_" + suffix;
+            if (NAME.matcher(candidate).matches() && credentials.countByName(candidate) == 0) {
+                return candidate;
+            }
+        }
+        return "qy" + Long.toString(Math.abs(RANDOM.nextLong()), 36).substring(0, 10);
+    }
+
+    public SetupResult setupForExistingPlayer(long userId, String requestedUsername, String requestedPassword, boolean autoGenerate) {
+        users.lockUser(userId);
+        TUser user = users.findById(userId);
+        if (user == null || !Constants.USER_NOT_DEPRECATED.equals(user.getDeprecated())) {
+            throw failure("账号不可用");
+        }
+        if (credentials.lockByUserId(userId) != null) {
+            throw failure("该账号已设置用户名");
+        }
+        String name;
+        if (autoGenerate && (requestedUsername == null || requestedUsername.isBlank())) {
+            name = suggestUsername(userId).toLowerCase(Locale.ROOT);
+        } else {
+            if (requestedUsername == null || !NAME.matcher(requestedUsername.trim()).matches()) {
+                throw failure("用户名须为3至20位，以英文字母开头，可含字母、数字和下划线");
+            }
+            name = requestedUsername.trim().toLowerCase(Locale.ROOT);
+            if (credentials.countByName(name) != 0) {
+                throw failure("用户名已被使用");
+            }
+        }
+        String password;
+        String initialPassword = null;
+        if (autoGenerate && (requestedPassword == null || requestedPassword.isBlank())) {
+            password = randomInitialPassword();
+            initialPassword = password;
+        } else {
+            validate(name, requestedPassword);
+            password = requestedPassword;
+        }
+        String code = newCode();
+        String hash = passwords.encode(password);
+        try {
+            credentials.insert(name, userId, hash, digest(code));
+        } catch (DuplicateKeyException e) {
+            throw failure("用户名已被使用");
+        }
+        String currentNick = user.getNickName() == null ? "" : user.getNickName().trim();
+        if (currentNick.isBlank() || "微信玩家".equals(currentNick)) {
+            TUser update = new TUser();
+            update.setUserid(userId);
+            update.setNickName(name);
+            users.updateSelective(update);
+        }
+        return new SetupResult(name, initialPassword, code);
+    }
+
+    private static String randomInitialPassword() {
+        StringBuilder sb = new StringBuilder(10);
+        for (int i = 0; i < 10; i++) {
+            sb.append(INIT_PASSWORD_CHARS[RANDOM.nextInt(INIT_PASSWORD_CHARS.length)]);
+        }
+        return sb.toString();
     }
 
     private static String newCode() {

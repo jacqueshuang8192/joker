@@ -10,6 +10,8 @@ local playlistcacheState = 0
 local fangka_count_lb
 
 function Recommend:showView()
+    self:removeScene()
+    playlistcacheState = 0
     dump("加载成功")
   	local s
   	local path = RecommendCsb_filePath
@@ -24,18 +26,30 @@ function Recommend:showView()
     end
     
     serviceSkin.apply(s,"recommendation")
+    local function closeRecommend()
+        playlistcacheState = 0
+        if not tolua.isnull(s) then s:removeFromParent() end
+    end
+    if serviceSkin.frame then serviceSkin.frame(s, 1280, 720, closeRecommend) end
     s:setName("Recommend")
-    SCENENOW["scene"]:addChild(s)
-    
+    SCENENOW["scene"]:addChild(s, 1200)
+    local backdrop = s:getChildByName("Panel_1")
+    if backdrop then
+        backdrop:setTouchEnabled(true)
+        backdrop:addTouchEventListener(function(_, event)
+            if event == TOUCH_EVENT_ENDED then closeRecommend() end
+        end)
+    end
     local floor = s:getChildByName("floor")
+    local panelBg = floor:getChildByName("Image_1")
+    if panelBg then panelBg:setTouchEnabled(true) end
     local close_bt = floor:getChildByName("close_bt")
     close_bt:addTouchEventListener(
         function(sender,event)
 
             --触摸结束
             if event == TOUCH_EVENT_ENDED then
-                s:removeSelf()
-                playlistcacheState = 0
+                closeRecommend()
             end
         end
     )
@@ -73,20 +87,18 @@ function Recommend:showView()
 -----------------------------------------事件添加--------------------------------------------
         local function btn_state(from)
                 if from == "MyRecommender_bt" then 
-                    MyRecommender_bt:loadTextures("hall/scene/res/"..resFolder.."/image/Recommend/yaoqingyouli_bt02.png",nil,nil)
-                    Recommended_byme_bt:loadTextures("hall/scene/res/"..resFolder.."/image/Recommend/yaoqingyouli_bt01.png",nil,nil)
+                    serviceSkin.recommendTab(MyRecommender_bt, true, "我的推荐人")
+                    serviceSkin.recommendTab(Recommended_byme_bt, false, "我推荐的")
                     binding:setVisible(true)
                     binding_to_me:setVisible(false)
-                    -- has_not_binding:setVisible(true)
-                    -- bindingsuccess:setVisible(false)
                 elseif from == "Recommended_byme_bt" then 
-                    Recommended_byme_bt:loadTextures("hall/scene/res/"..resFolder.."/image/Recommend/yaoqingyouli_bt02.png",nil,nil)
-                    MyRecommender_bt:loadTextures("hall/scene/res/"..resFolder.."/image/Recommend/yaoqingyouli_bt01.png",nil,nil)
+                    serviceSkin.recommendTab(Recommended_byme_bt, true, "我推荐的")
+                    serviceSkin.recommendTab(MyRecommender_bt, false, "我的推荐人")
                     binding:setVisible(false)
                     binding_to_me:setVisible(true)
                 end
-
-             end 
+             end
+        btn_state("MyRecommender_bt")
             
 
 
@@ -231,7 +243,7 @@ function Recommend:showView()
                                 bindingsuccess:setVisible(true)
                                 s:removeSelf()
                             else
-                                require(CommonTips_filePath):showTips({type=3,title="提示",content="绑定失败！"})
+                                require(CommonTips_filePath):showTips({type=3,title="提示",content=(netData and netData.error) or "绑定失败！"})
                             end
 
                         end

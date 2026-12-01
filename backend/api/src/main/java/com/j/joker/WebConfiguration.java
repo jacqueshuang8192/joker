@@ -26,8 +26,9 @@ class WebConfiguration implements WebMvcConfigurer {
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(tokenInterceptor).excludePathPatterns(
-                "/ops/agency/**", "/ops/access", "/ops/access/**", "/ops/workbench/**", "/ops/article/**", "/", "/ops/login", "/ops/session", "/ops/logout", "/ops/channels/*", "/ops/players", "/ops/players/*/state",
-                "/ops/rooms", "/ops/rooms/round", "/ops/registration-assets", "/ops/room-owner-rebate", "/ops/ledger", "/ops/audit", "/ops/content/**", "/ops/cases", "/ops/cases/*/resolve", "/public/channels", "/public/hall-share", "/ops/hall-share", "/playerUser/wechat/login",
+                "/ops/agency/**", "/ops/access", "/ops/access/**", "/ops/workbench/**", "/ops/article/**", "/", "/ops/login", "/ops/session", "/ops/logout", "/ops/channels/*", "/ops/wechat-config", "/ops/players", "/ops/players/*/state", "/ops/players/*/init-username",
+                "/ops/rooms", "/ops/rooms/round", "/ops/registration-assets", "/ops/room-owner-rebate", "/ops/ledger", "/ops/audit", "/ops/content/**", "/ops/cases", "/ops/cases/*/resolve", "/public/channels", "/public/hall-share", "/ops/hall-share",
+                "/playerUser/wechat/login", "/playerUser/wechat/relay/start", "/playerUser/wechat/relay/poll", "/playerUser/wechat/relay/callback", "/playerUser/wechat/relay/qr/*",
                 "/playerUser/phone/requestCode", "/playerUser/phone/resetPassword", "/playerUser/phone/changePassword", "/playerUser/OAuthCheck", "/playerUser/quickRegister", "/playerUser/quickRegisterByPhone",
                 "/playerUser/username/register", "/playerUser/username/login",
                 "/playerUser/username/changePassword", "/playerUser/username/resetPassword",

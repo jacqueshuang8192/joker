@@ -116,6 +116,7 @@ export const labels = {
   player_id: "玩家 UID",
   nick_name: "昵称",
   username: "账号",
+  wechat_bound: "微信绑定",
   login: "运营账号",
   state: "账号状态",
   last_login: "最近登录",

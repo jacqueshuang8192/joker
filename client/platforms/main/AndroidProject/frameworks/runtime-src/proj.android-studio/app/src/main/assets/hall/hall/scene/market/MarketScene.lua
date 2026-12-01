@@ -7,12 +7,19 @@ local isShow = false
 
 
 function MarketScene:showMarketScene()
-
-	 --获取界面
+    local existing = SCENENOW["scene"] and SCENENOW["scene"]:getChildByName("MarketScene")
+    if existing then existing:removeFromParent() end
+    --获取界面
     isShow = true
     local MarketSceneCsb = cc.CSLoader:createNode(MarketCsb_filePath)
+    MarketSceneCsb:setName("MarketScene")
     serviceSkin.apply(MarketSceneCsb,"market")
-    SCENENOW["scene"]:addChild(MarketSceneCsb)
+    local function closeMarket()
+        isShow = false
+        if not tolua.isnull(MarketSceneCsb) then MarketSceneCsb:removeFromParent() end
+    end
+    if serviceSkin.frame then serviceSkin.frame(MarketSceneCsb, 1280, 720, closeMarket) end
+    SCENENOW["scene"]:addChild(MarketSceneCsb, 1200)
     --获取滚动容器
     local market_list = MarketSceneCsb:getChildByName("market_list")
     --获取兑换记录
@@ -24,29 +31,51 @@ function MarketScene:showMarketScene()
     local market_text = market_integral:getChildByName("market_text")
     --获取背景
     local bg = MarketSceneCsb:getChildByName("bg")
+    local market_bg = MarketSceneCsb:getChildByName("market_bg")
+    local bg_d = market_bg and market_bg:getChildByName("bg_d")
+    if bg_d then bg_d:setTouchEnabled(true) end
+    local okSkin, popupSkin = pcall(require, "hall.PopupSkin")
+    if market_bg and okSkin and ccui and ccui.Button and ccui.Button.create then
+        local closeBtn = ccui.Button:create()
+        closeBtn:setContentSize(cc.size(48, 48))
+        popupSkin.button(closeBtn, "button", "selected", "disabled", "×")
+        closeBtn:setTitleFontSize(32)
+        local panelSize = market_bg:getContentSize()
+        closeBtn:setPosition(panelSize.width - 36, panelSize.height - 36)
+        closeBtn:addTouchEventListener(function(_, event)
+            if event == TOUCH_EVENT_ENDED then closeMarket() end
+        end)
+        market_bg:addChild(closeBtn, 20)
+    end
 
-     self.sene_=MarketSceneCsb
-
+    self.sene_ = MarketSceneCsb
+    local exchangeRecords = nil
+    local statusLabel = nil
+    local okTheme, theme = pcall(require, "hall.Theme")
+    if okTheme and ccui and ccui.Text and ccui.Text.create then
+        statusLabel = ccui.Text:create("正在加载商品…", theme.font, 24)
+        statusLabel:setColor(theme.lightMuted)
+        statusLabel:setPosition(640, 350)
+        MarketSceneCsb:addChild(statusLabel, 5)
+    end
 
     local function touchButtonEvent(sender,event)
-        
-            --触摸结束
-            if event == TOUCH_EVENT_ENDED then
-                if sender == market_exppain then
-                      self:Exppain ()
-                end
-               if  sender == bg then
-                    isShow = false
-                   
-                    MarketSceneCsb:removeSelf()      
-               end
-          end
+        --触摸结束
+        if event == TOUCH_EVENT_ENDED then
+            if sender == market_exppain then
+                self:Exppain()
+            elseif sender == market_record then
+                self:intergra(exchangeRecords)
+            elseif sender == bg then
+                closeMarket()
+            end
+        end
     end
     market_exppain:addTouchEventListener(touchButtonEvent)
+    market_record:setTouchEnabled(true)
+    market_record:addTouchEventListener(touchButtonEvent)
     bg:addTouchEventListener(touchButtonEvent)
-   
 
-           
     market_text:setString("…")        --积分显示
     --商品接口
     local params = {}
@@ -56,92 +85,73 @@ function MarketScene:showMarketScene()
         url=HttpAddr .. "/goods/queryGoods",
         date= params,
         type_="POST",
+        isshowfailTip = false,
+        onFailure = function()
+            if isShow and self.sene_ == MarketSceneCsb and not tolua.isnull(statusLabel) then
+                if statusLabel then statusLabel:setString("商品加载失败，请稍后重试") end
+                if statusLabel then statusLabel:setVisible(true) end
+            end
+        end,
         callBack = function(data)
-           
-            local data_netData = json.decode(data["netData"])
+            local ok, data_netData = pcall(json.decode, data and data["netData"])
+            data_netData = ok and type(data_netData) == "table" and data_netData or nil
             dump(data_netData,"----dddmarekkd----")
             if not isShow or self.sene_ ~= MarketSceneCsb or tolua.isnull(MarketSceneCsb) then
-                  return
-                end
-            if data_netData.returnCode == "0" then
-                --todo
-                local sData = data_netData.data
-                if sData ~= nil and #sData > 0 then
-                    --todo
+                return
+            end
+            if data_netData and tostring(data_netData.returnCode) == "0" then
+                local sData = type(data_netData.data) == "table" and data_netData.data or {}
+                if #sData > 0 then
+                    if statusLabel then statusLabel:setVisible(false) end
                     local histories = {}
                     for k,v in ipairs(sData) do
-                      table.insert(histories, v)
-
-                      if k == 6 then
-                        --todo
-
-                        break
-                      end
+                        table.insert(histories, v)
+                        if k == 6 then break end
                     end
-                      self:MarketPoint(histories)
+                    self:MarketPoint(histories)
+                else
+                    if statusLabel then statusLabel:setString("暂无可兑换商品") end
+                    if statusLabel then statusLabel:setVisible(true) end
                 end
-            end              
+            else
+                if statusLabel then statusLabel:setString((data_netData and data_netData.error) or "商品加载失败，请稍后重试") end
+                if statusLabel then statusLabel:setVisible(true) end
+            end
         end
     })
 
     --积分 引用房接口
     self:refreshPoints()
 
-         --商品历史
-    local params = {}
-    params["userId"] = USER_INFO["uid"]
-    params["interfaceType"] = "J"
+    --商品历史
+    local historyParams = {}
+    historyParams["userId"] = USER_INFO["uid"]
+    historyParams["interfaceType"] = "J"
     cct.createHttRq({
         url=HttpAddr .. "/goods/queryExchangeHistory",
-        date= params,
+        date= historyParams,
         type_="POST",
+        isshowfailTip = false,
         callBack = function(data)
-
-            local responseData = data.netData
-            local data_netData = json.decode(responseData)
-
-            local  returnCode = data_netData["returnCode"]
-
+            local ok, data_netData = pcall(json.decode, data and data.netData)
+            data_netData = ok and type(data_netData) == "table" and data_netData or nil
             if not isShow or self.sene_ ~= MarketSceneCsb or tolua.isnull(MarketSceneCsb) then
                 return
             end
-
-            if data_netData.returnCode == "0" then
-
-                local sData = data_netData.data
-                  
-                if sData and #sData > 0 then
-                 
-                        local intergras = {}
-                        for k,v in ipairs(sData) do
-                          table.insert(intergras, v)
-
-                          if k == 12 then
-                            break
-                          end
-
-                        end   
-
-                        if tolua.isnull(market_record) then
-                           return
-                        end
-
-                        market_record:setTouchEnabled(true)
-                        market_record:addTouchEventListener(
-                        function(sender,event)
-
-                          if event == TOUCH_EVENT_ENDED then  
-                              self:intergra(intergras) 
-                          end 
-
-                        end)            
-                
-              end
-            end              
+            if data_netData and tostring(data_netData.returnCode) == "0" then
+                local sData = type(data_netData.data) == "table" and data_netData.data or {}
+                if #sData > 0 then
+                    exchangeRecords = {}
+                    for k,v in ipairs(sData) do
+                        table.insert(exchangeRecords, v)
+                        if k == 12 then break end
+                    end
+                else
+                    exchangeRecords = {}
+                end
+            end
         end
     })
-
-
 end
 
 --兑换商品界面
@@ -258,7 +268,8 @@ function MarketScene:Exchanger(returnCode,errorjf,data_result)
         local market_integral = self.sene_:getChildByName("market_integral")
         local market_text = market_integral:getChildByName("market_text") 
         local ChangerCsb = cc.CSLoader:createNode(changerCsb_filePath)
-        SCENENOW["scene"]:addChild(ChangerCsb)
+        if serviceSkin.frame then serviceSkin.frame(ChangerCsb, 1280, 720, function() if not tolua.isnull(ChangerCsb) then ChangerCsb:removeFromParent() end end) end
+        SCENENOW["scene"]:addChild(ChangerCsb, 1210)
         local exchanger = ChangerCsb:getChildByName("exchanger") --背景图
         local extext = ChangerCsb:getChildByName("extext") --文本
         local bg_changer = ChangerCsb:getChildByName("bg_changer")
@@ -295,7 +306,8 @@ function MarketScene:Exppain ()
 	 --加载csb兑换说明
 
 	  local ExppainCsb = cc.CSLoader:createNode(exppainCsb_filePath)
-	  SCENENOW["scene"]:addChild(ExppainCsb)
+      if serviceSkin.frame then serviceSkin.frame(ExppainCsb, 1280, 720, function() if not tolua.isnull(ExppainCsb) then ExppainCsb:removeFromParent() end end) end
+	  SCENENOW["scene"]:addChild(ExppainCsb, 1210)
 	--获取兑换说明bg
     local bg_exppain = ExppainCsb:getChildByName("bg_exppain")
     --获取兑换记录确定按钮
@@ -325,28 +337,24 @@ function MarketScene:Exppain ()
         url = HttpAddr .. "/baseData/queryAnnouncements",
         date = params,
         type_ ="POST",
+        isshowfailTip = false,
         callBack = function(data)
-           
-           local data_netData = json.decode(data["netData"])
-
-            if data_netData.returnCode == "0" then
-
-                local sData = data_netData.data
-                if sData ~= nil and #sData > 0 then
-                    local histories = {}
-                    for k,v in ipairs(sData) do
-                      table.insert(histories, v)
-
-                      if k == 6 then
-
-                        break
-                      end
-
-
+            if tolua.isnull(ExppainCsb) or tolua.isnull(text) then return end
+            local ok, data_netData = pcall(json.decode, data and data["netData"])
+            data_netData = ok and type(data_netData) == "table" and data_netData or nil
+            if data_netData and tostring(data_netData.returnCode) == "0" and type(data_netData.data) == "table" then
+                local lines = {}
+                for _, group in ipairs(data_netData.data) do
+                    if type(group) == "table" then
+                        for _, item in ipairs(group) do
+                            if type(item) == "table" and type(item.content) == "string" and item.content ~= "" then
+                                lines[#lines + 1] = item.content
+                            end
+                        end
                     end
-                      
                 end
-            end              
+                if #lines > 0 then text:setString(table.concat(lines, "\n")) end
+            end
         end
     })
 
@@ -360,7 +368,8 @@ function MarketScene:intergra(intergras)
 
     --加载csb兑换记录
 	  local IntergralCsb = cc.CSLoader:createNode(IntergralCsb_filepath)
-	  SCENENOW["scene"]:addChild(IntergralCsb)
+      if serviceSkin.frame then serviceSkin.frame(IntergralCsb, 1280, 720, function() if not tolua.isnull(IntergralCsb) then IntergralCsb:removeFromParent() end end) end
+	  SCENENOW["scene"]:addChild(IntergralCsb, 1210)
 	--获取兑换记录bg
     local bg_intergra = IntergralCsb:getChildByName("bg_intergra")
     --获取兑换记录确定按钮
@@ -380,8 +389,7 @@ function MarketScene:intergra(intergras)
             if event == TOUCH_EVENT_ENDED then
                  --背景触摸 or 确定按钮触摸
                 if sender == bg_intergra or sender == Button_integral then  
-                    isShow = false
-                    IntergralCsb:removeSelf()
+                    IntergralCsb:removeFromParent()
                 end
 
 
@@ -392,7 +400,7 @@ function MarketScene:intergra(intergras)
     Button_integral:addTouchEventListener(touchButtonEvent)
     
      
-    if intergras == nil  then
+    if intergras == nil or #intergras == 0 then
         no_intergara:setVisible(true)
     else
 

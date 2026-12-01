@@ -23,50 +23,183 @@ const assetNames = {
   referralCards: "累计推荐房卡",
 };
 const channels = {
-  wechatLogin: ["微信登录", "控制玩家是否可使用微信授权登录。"],
+  wechatLogin: ["微信登录", "控制玩家是否可使用微信授权登录或绑定微信（支持官方 SDK 与第三方无限回调 API）。"],
   recharge: ["充值", "关闭后，已下单的支付仍可接收渠道通知。"],
 };
+const wechatModes = {
+  official: "仅官方微信登录（移动应用 SDK）",
+  relay: "仅第三方微信登录 API（无限回调系统）",
+  both: "同时启用官方与第三方微信登录（玩家可选）",
+};
+const wechatScopes = {
+  profile: "profile（获取昵称与头像，未开通时自动降级 login）",
+  login: "login（静默授权，仅获取应用内稳定标识）",
+};
+function WechatConfigPanel({ onUpdated }) {
+  const state = useLoad("wechat-config");
+  const [copied, setCopied] = useState("");
+  const callbackOrigin =
+    typeof window !== "undefined" && window.location?.origin
+      ? window.location.origin
+      : "";
+  return (
+    <Panel
+      title="微信登录方式与接口配置"
+      hint="开启上方「微信登录」开关后生效。接入第三方微信公众号无限回调系统时，请将下方回调地址填写到回调系统的「登录应用」中。"
+    >
+      <Load state={state}>
+        {(data) => {
+          const fullCallback = callbackOrigin + (data.callbackPath || "/hbiInterface/playerUser/wechat/relay/callback");
+          return (
+            <>
+              <div className="op-row">
+                <div>
+                  <strong>第三方微信业务回调地址（redirect_uri）</strong>
+                  <small>
+                    <code>{fullCallback}</code>
+                  </small>
+                </div>
+                <Button
+                  theme="outline"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(fullCallback);
+                      setCopied("回调地址已复制，请粘贴至无限回调系统的 redirect_uri。");
+                    } catch {
+                      setCopied("请手动选中上方回调地址进行复制。");
+                    }
+                  }}
+                >
+                  复制回调地址
+                </Button>
+              </div>
+              <p className="op-note">
+                当前就绪状态：官方微信 {data.officialReady ? "已就绪" : "未配置"}
+                {data.envOfficialConfigured && !data.officialAppId ? "（沿用部署环境变量）" : ""}
+                {" · "}
+                第三方无限回调 API {data.relayReady ? "已就绪" : "未配置"}
+              </p>
+              <Message value={copied && { text: copied }} />
+              <Form
+                key={JSON.stringify([data.mode, data.officialAppId, data.relayApiBase, data.relayClientId, data.relayScope, data.officialSecretConfigured, data.relaySecretConfigured])}
+                initial={{
+                  mode: data.mode || "official",
+                  officialAppId: data.officialAppId || "",
+                  officialAppSecret: "",
+                  relayApiBase: data.relayApiBase || "",
+                  relayClientId: data.relayClientId || "",
+                  relayClientSecret: "",
+                  relayScope: data.relayScope || "profile",
+                }}
+                fields={[
+                  { name: "mode", label: "微信登录方式", options: wechatModes },
+                  {
+                    name: "officialAppId",
+                    label: "官方微信 AppID（留空则沿用环境变量）",
+                    optional: true,
+                    maxLength: 64,
+                    placeholder: "wx 开头移动应用 AppID",
+                  },
+                  {
+                    name: "officialAppSecret",
+                    label: data.officialSecretConfigured
+                      ? "官方微信 AppSecret（已保存，留空不修改）"
+                      : "官方微信 AppSecret（留空则沿用环境变量）",
+                    type: "password",
+                    optional: true,
+                    maxLength: 128,
+                    placeholder: data.officialSecretConfigured ? "已配置，输入新值可覆盖" : "移动应用 AppSecret",
+                  },
+                  {
+                    name: "relayApiBase",
+                    label: "第三方无限回调系统根地址",
+                    optional: true,
+                    type: "url",
+                    maxLength: 256,
+                    placeholder: "例如 https://callback.example.com（无需带 /api）",
+                  },
+                  {
+                    name: "relayClientId",
+                    label: "第三方 Client ID",
+                    optional: true,
+                    maxLength: 128,
+                    placeholder: "在无限回调系统「登录应用」签发的 Client ID",
+                  },
+                  {
+                    name: "relayClientSecret",
+                    label: data.relaySecretConfigured
+                      ? "第三方 Client Secret（已保存，留空不修改）"
+                      : "第三方 Client Secret",
+                    type: "password",
+                    optional: true,
+                    maxLength: 256,
+                    placeholder: data.relaySecretConfigured ? "已配置，输入新值可覆盖" : "无限回调系统签发的 Client Secret",
+                  },
+                  {
+                    name: "relayScope",
+                    label: "第三方授权范围",
+                    options: wechatScopes,
+                  },
+                ]}
+                submit="保存微信配置"
+                onSave={async (form) => {
+                  await request("wechat-config", form);
+                  state.reload();
+                  if (onUpdated) onUpdated();
+                  return "微信登录配置已保存。";
+                }}
+              />
+            </>
+          );
+        }}
+      </Load>
+    </Panel>
+  );
+}
 function ChannelSettings() {
   const state = useLoad("../public/channels"),
     task = useTask();
   return (
-    <Panel title="渠道开关">
-      <Load state={state}>
-        {(data) =>
-          Object.entries(channels).map(([id, [title, hint]]) => (
-            <div key={id} className="op-row">
-              <div>
-                <strong>{title}</strong>
-                <small>{hint}</small>
-              </div>
-              <Button
-                aria-label={
-                  title + (data[id] ? "已开启，点击关闭" : "已关闭，点击开启")
-                }
-                theme={data[id] ? "solid" : "outline"}
-                disabled={task.busy}
-                onClick={() => {
-                  if (
-                    !window.confirm(
-                      "确认" + (data[id] ? "关闭" : "开启") + title + "？",
+    <div className="op-stack">
+      <Panel title="渠道开关">
+        <Load state={state}>
+          {(data) =>
+            Object.entries(channels).map(([id, [title, hint]]) => (
+              <div key={id} className="op-row">
+                <div>
+                  <strong>{title}</strong>
+                  <small>{hint}</small>
+                </div>
+                <Button
+                  aria-label={
+                    title + (data[id] ? "已开启，点击关闭" : "已关闭，点击开启")
+                  }
+                  theme={data[id] ? "solid" : "outline"}
+                  disabled={task.busy}
+                  onClick={() => {
+                    if (
+                      !window.confirm(
+                        "确认" + (data[id] ? "关闭" : "开启") + title + "？",
+                      )
                     )
-                  )
-                    return;
-                  task.run(async () => {
-                    await request("channels/" + id, { enabled: !data[id] });
-                    state.reload();
-                    return title + "已" + (data[id] ? "关闭。" : "开启。");
-                  });
-                }}
-              >
-                {data[id] ? "已开启" : "已关闭"}
-              </Button>
-            </div>
-          ))
-        }
-      </Load>
-      <Message value={task.message} />
-    </Panel>
+                      return;
+                    task.run(async () => {
+                      await request("channels/" + id, { enabled: !data[id] });
+                      state.reload();
+                      return title + "已" + (data[id] ? "关闭。" : "开启。");
+                    });
+                  }}
+                >
+                  {data[id] ? "已开启" : "已关闭"}
+                </Button>
+              </div>
+            ))
+          }
+        </Load>
+        <Message value={task.message} />
+      </Panel>
+      <WechatConfigPanel onUpdated={state.reload} />
+    </div>
   );
 }
 function HallShareSettings() {

@@ -17,13 +17,27 @@ import java.util.concurrent.*;
 public class ChannelFlowsCheck {
     public static class TestProvider extends IdentityProvider {
         final String openId="fixture_"+UUID.randomUUID().toString();
+        final String relaySub="relaysub_"+UUID.randomUUID().toString().replace("-","");
         volatile String delivered;
         volatile int sent;
         private final Set<String> used=ConcurrentHashMap.newKeySet();
+        private final Map<String,String> relayVerifiers=new ConcurrentHashMap<>();
         TestProvider(ObjectMapper json){super(json);}
         @Override public void sendSms(String phone,String template,String key,String code){delivered=code;sent++;}
         @Override public String openId(String app,String secret,String code){
             return code.startsWith("valid-") && used.add(code) ? openId : null;
+        }
+        @Override public RelayStart relayStart(String apiBase,String clientId,String clientSecret,String state,String scope){
+            String verifier="ver_"+state;
+            relayVerifiers.put(state,verifier);
+            return new RelayStart(apiBase+"/api/login.php?t="+state,verifier,600);
+        }
+        @Override public RelayUser relayExchange(String apiBase,String clientId,String clientSecret,String ticket,String verifier){
+            if (!ticket.startsWith("ticket_") || !relayVerifiers.containsValue(verifier)) {
+                throw new RelayException("invalid_grant","invalid test grant");
+            }
+            String sub=ticket.contains("bind") ? "bindsub_"+UUID.randomUUID().toString().replace("-","") : relaySub;
+            return new RelayUser(sub,"微信测试号","https://thirdwx.qlogo.cn/test.png","profile");
         }
     }
     @Configuration(proxyBeanMethods=false)
@@ -95,6 +109,38 @@ public class ChannelFlowsCheck {
         player("playerUser/getUserInfo4GameServer",Map.of("XYUid",account.path("userId").asLong(),"XYToken",account.path("token").asText()),false,true);
         player(wx,Map.of("code","valid-first"),true,false);
         check(account.path("userId").equals(player(wx,Map.of("code","valid-second"),true,true).path("userId")),"stable WeChat binding");
+        check(!account.path("hasUsername").asBoolean() && account.path("wechatBound").asBoolean(),"WeChat user lacks username");
+        // 微信用户自行配置/一键初始化用户名后可用用户名登录同一 UID。
+        var wxSetup=player("playerUser/account/setupUsername?XYUid="+account.path("userId").asLong()+"&XYToken="+encode(account.path("token").asText()),
+                Map.of("autoGenerate",true),true,true);
+        check(!wxSetup.path("username").asText().isBlank() && !wxSetup.path("initialPassword").asText().isBlank()
+                && !wxSetup.path("recoveryCode").asText().isBlank(),"auto username setup");
+        var wxByUser=player("playerUser/username/login",Map.of("username",wxSetup.path("username").asText(),
+                "password",wxSetup.path("initialPassword").asText(),"device",1),true,true);
+        check(wxByUser.path("userId").equals(account.path("userId")) && wxByUser.path("wechatBound").asBoolean(),"username login enters same WeChat UID");
+        // 后台切换为双模式并配置第三方无限回调 API，验证第三方微信登录和用户名绑定微信。
+        check(call("ops/wechat-config",Map.of("mode","both","relayApiBase","https://callback.example.test",
+                "relayClientId","0123456789abcdef0123456789abcdef","relayClientSecret","secret0123456789abcdef0123456789",
+                "relayScope","profile"),true).statusCode()==200,"wechat relay config");
+        var relayStart=player("playerUser/wechat/relay/start",Map.of("device",1),true,true);
+        String flowId=relayStart.path("flowId").asText(), pollToken=relayStart.path("pollToken").asText();
+        String relayState=db.queryForObject("SELECT state FROM joker_wechat_relay_flow WHERE flow_id=?",String.class,flowId);
+        check(call("playerUser/wechat/relay/callback?state="+encode(relayState)+"&ticket=ticket_login_1",null,false).statusCode()==200,"relay callback");
+        var relayLogin=player("playerUser/wechat/relay/poll",Map.of("flowId",flowId,"pollToken",pollToken),true,true);
+        check("completed".equals(relayLogin.path("status").asText()) && relayLogin.path("userId").asLong()>0
+                && !relayLogin.path("hasUsername").asBoolean(),"relay login completed");
+        // 直接用户名注册的账号未绑定微信，可通过第三方无限回调绑定微信。
+        var directUser=shopper();
+        var acctStatus=player("playerUser/account/status?XYUid="+directUser.uid()+"&XYToken="+encode(directUser.token()),null,false,true);
+        check(acctStatus.path("hasUsername").asBoolean() && !acctStatus.path("wechatBound").asBoolean(),"direct user unbound");
+        var bindStart=player("playerUser/account/wechat/relay/start?XYUid="+directUser.uid()+"&XYToken="+encode(directUser.token()),Map.of(),true,true);
+        String bindFlow=bindStart.path("flowId").asText(), bindPoll=bindStart.path("pollToken").asText();
+        String bindState=db.queryForObject("SELECT state FROM joker_wechat_relay_flow WHERE flow_id=?",String.class,bindFlow);
+        check(call("playerUser/wechat/relay/callback?state="+encode(bindState)+"&ticket=ticket_bind_1",null,false).statusCode()==200,"relay bind callback");
+        var bindDone=player("playerUser/account/wechat/relay/poll?XYUid="+directUser.uid()+"&XYToken="+encode(directUser.token()),
+                Map.of("flowId",bindFlow,"pollToken",bindPoll),true,true);
+        check("completed".equals(bindDone.path("status").asText()) && bindDone.path("wechatBound").asBoolean(),"relay bind completed");
+        check(call("ops/wechat-config",Map.of("mode","official"),true).statusCode()==200,"restore official mode");
         db.update("UPDATE t_user SET state='0' WHERE userid=?",account.path("userId").asLong());
         player(wx,Map.of("code","valid-third"),true,false);toggle("wechatLogin",false);
     }

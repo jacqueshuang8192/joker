@@ -18,7 +18,9 @@ function M.open(parent,ui)
     local store=cc.UserDefault:getInstance()
     local key="chipPurchase."..tostring(uid)
     local saved=store:getStringForKey(key,"")
-    local order=saved~="" and json.decode(saved) or nil
+    local okOrder, decodedOrder = false, nil
+    if saved ~= "" then okOrder, decodedOrder = pcall(json.decode, saved) end
+    local order = (okOrder and type(decodedOrder) == "table") and decodedOrder or nil
     local alive,busy=true,false
     local amount,notice=nil,""
     local offer,room,draft,quoting,choosing=nil,nil,"",false,false

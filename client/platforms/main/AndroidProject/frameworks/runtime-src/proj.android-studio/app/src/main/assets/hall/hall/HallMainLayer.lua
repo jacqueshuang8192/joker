@@ -70,7 +70,10 @@ function HallMainLayer:ctor()
     print(0x16,"00888888")
 
     self.btnMsgRed:setVisible((tonumber(USER_INFO.msgCount) or 0)>0)
-    if PURE_JAVA_HALL then self:refreshPendingMessages() end
+    if PURE_JAVA_HALL then
+        self:refreshPendingMessages()
+        self:checkAccountSecurityStatus()
+    end
     self.club_more:setVisible(false)
 
     self.datas = {}
@@ -81,6 +84,25 @@ function HallMainLayer:ctor()
         self.txt_page:setString(getCurrentPageIndex.."/"..self.page)
     end)
     self.item:hide()
+end
+
+-- 同步当前账号的用户名与微信绑定状态；未设置用户名的玩家在每次登录首次进入大厅时引导配置或一键初始化。
+function HallMainLayer:checkAccountSecurityStatus()
+    local okSec, sec = pcall(require, "hall.login.AccountSecurityView")
+    if not (okSec and sec and sec.fetchStatus) then return end
+    sec.fetchStatus(self, function(status)
+        if not status or tolua.isnull(self) then return end
+        if status.hasUsername == false and USER_INFO and not USER_INFO.usernamePromptDismissed
+            and not self:getChildByName("setupUsernameSheet") then
+            sec.openSetupUsername(self, {
+                suggestedUsername = status.suggestedUsername,
+                fromLoginPrompt = true,
+                onSuccess = function()
+                    if not tolua.isnull(self) and self.setUserInfo then self:setUserInfo() end
+                end,
+            })
+        end
+    end)
 end
 
 -- 申请和邀请分别由服务端按状态查询，两类数据齐全后才更新角标与消息列表。
@@ -268,8 +290,17 @@ function HallMainLayer:attachGameMenu()
     local skin = require("hall.HallSkin")
     local entry = skin.button("更多游戏", 168, 52, true)
     local shortcuts = self.btn_niu:getParent()
-    entry:setPosition(shortcuts:getContentSize().width - entry:getContentSize().width/2, shortcuts:getContentSize().height + 39)
+    local topY = shortcuts:getContentSize().height + 39
+    entry:setPosition(shortcuts:getContentSize().width - entry:getContentSize().width/2, topY)
     shortcuts:addChild(entry)
+    local services = skin.button("大厅服务", 146, 52, false)
+    services:setName("btnHallServices")
+    services:setPosition(entry:getPositionX() - entry:getContentSize().width/2 - 12 - services:getContentSize().width/2, topY)
+    shortcuts:addChild(services)
+    services:addClickEventListener(function()
+        if self.gameMenu then self.gameMenu:setVisible(false) end
+        require("hall.FriendTable").openServices(self)
+    end)
 
     local menu = ccui.Layout:create()
     menu:setBackGroundColorType(1)
@@ -283,7 +314,11 @@ function HallMainLayer:attachGameMenu()
     local panel = ccui.Layout:create()
     panel:setContentSize(cc.size(880, 570))
     panel:setAnchorPoint(cc.p(0.5, 0.5))
+    panel:setTouchEnabled(true)
     menu:addChild(panel)
+    menu:addTouchEventListener(function(_, event)
+        if event == ccui.TouchEventType.ended then menu:setVisible(false) end
+    end)
 
     skin.menuPanel(panel)
     local title = ccui.Text:create("游戏列表", theme.titleFont, 32)
@@ -306,6 +341,7 @@ function HallMainLayer:attachGameMenu()
     list:setContentSize(cc.size(850, 477))
     list:setVisible(true)
     list:setScrollBarEnabled(true)
+    list:setScrollBarColor(theme.line)
     entry:addClickEventListener(function()
         local size = cc.Director:getInstance():getOpenGLView():getDesignResolutionSize()
         menu:setContentSize(size)
@@ -598,7 +634,9 @@ function HallMainLayer:onExit()
 end
 
 function HallMainLayer:loadClub()
-
+    if (self.page or 0) == 0 then
+        require("hall.HallSkin").clubCount(self, nil)
+    end
     local params = {}
     params["playerId"] = USER_INFO['uid']
     
@@ -674,6 +712,9 @@ function HallMainLayer:select_player_group(event)
             end
         end
     else
+        if (self.page or 0) == 0 then
+            require("hall.HallSkin").clubCount(self, false)
+        end
         viewMgr:showTip({text = error})
     end
 end
@@ -950,8 +991,12 @@ function HallMainLayer:APPLY_FOR_JOIN_PLAYER_GROUP(event)
 end
 
 function HallMainLayer:addNumber()
-    local addNumber = addNumber.new(handler(self, self.InvitePlayer))
-    self:addChild(addNumber)
+    local dialog = addNumber.new(handler(self, self.InvitePlayer), {
+        tip = "请输入联盟邀请码",
+        placeholder = "请输入联盟邀请码",
+        empty_error = "请输入联盟邀请码"
+    })
+    self:addChild(dialog)
 end
 
 function HallMainLayer:onChangeBg()

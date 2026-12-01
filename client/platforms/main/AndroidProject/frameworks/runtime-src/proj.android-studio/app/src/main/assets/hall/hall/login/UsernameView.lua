@@ -119,11 +119,33 @@ local function post(view, url, contentType, body, callback)
     xhr:send(body)
 end
 
+local function rememberAccount(account)
+    if not (cc and cc.UserDefault and type(account) == "string" and account ~= "") then return end
+    local prefs = cc.UserDefault:getInstance()
+    if prefs and prefs.setStringForKey then
+        prefs:setStringForKey("qiangyun_last_account", account)
+        if prefs.flush then prefs:flush() end
+    end
+end
+
+local function loadLastAccount()
+    if not (cc and cc.UserDefault) then return "" end
+    local prefs = cc.UserDefault:getInstance()
+    if not (prefs and prefs.getStringForKey) then return "" end
+    return prefs:getStringForKey("qiangyun_last_account", "") or ""
+end
+
 local function enterGame(name,data,method)
     UID, token = tonumber(data.userId), data.token
+    local resolvedMethod = method or (isPhone(name) and "phone" or "username")
     USER_INFO = {uid = UID, token = token, account = data.account or name,
                  nick = data.nickName or name, type = "P", phone = data.phone or "",
-                 loginMethod = method or (isPhone(name) and "phone" or "username")}
+                 loginMethod = resolvedMethod,
+                 username = data.username or (resolvedMethod == "username" and name or ""),
+                 hasUsername = data.hasUsername ~= nil and data.hasUsername == true or (resolvedMethod == "username"),
+                 suggestedUsername = data.suggestedUsername,
+                 wechatBound = data.wechatBound == true or resolvedMethod == "wechat"}
+    if method ~= "wechat" then rememberAccount(data.account or name) end
     if device.platform == "android" then
         local bridge = require("cocos.cocos2d.luaj")
         bridge.callStaticMethod(luaJniClass, "setUserID", {UID}, "(I)V")
@@ -158,7 +180,7 @@ local function open(loginLayer, entry, startWithRegistration)
     if loginLayer.loginBrand then loginLayer.loginBrand:setVisible(false) end
     wechat:setVisible(false)
     local pending, registering = false, false
-    local close = closeButton(panel,459,344)
+    local close = closeButton(panel,454,344)
     onTap(close, function()
         if pending then return end
         entry:setVisible(true)
@@ -178,6 +200,10 @@ local function open(loginLayer, entry, startWithRegistration)
     local username, nameHint = input(panel, "账号", 249, false, updateProfileLink,true)
     local password, passHint = input(panel, "密码", 181, true,nil,true)
     local status = label(panel, "", 18, panelWidth / 2, 133, vermilion)
+    local function showStatus(message, isHint)
+        status:setColor(isHint and muted or vermilion)
+        status:setString(message or "")
+    end
     local primary, primaryText, switchButton, switchText
 
     local function setMode(register)
@@ -188,7 +214,7 @@ local function open(loginLayer, entry, startWithRegistration)
         passHint:setString(register and "设置登录密码" or "请输入密码")
         primaryText:setString(register and "注册并登录" or "登录游戏")
         switchText:setString(register and "已有账号？去登录" or "没有账号？去注册")
-        status:setString("")
+        showStatus(register and "用户名需字母开头3-20位、密码8位起；手机号密码6位起" or "", register)
     end
 
     local function setBusy(busy, message)
@@ -214,53 +240,105 @@ local function open(loginLayer, entry, startWithRegistration)
     end
 
     local function saveCode(name,code,done)
-        local view=sheet("保存一次性恢复码",360)
-        label(view,"用户名  "..name,22,295,236,ink)
+        local view=sheet("保存一次性恢复码",372)
+        label(view,"用户名  "..name,22,295,248,ink)
         local groups={}
         for group in code:gmatch("....") do groups[#groups+1]=group end
-        label(view,table.concat(groups,"-",1,4),28,295,194,ink)
-        label(view,table.concat(groups,"-",5,8),28,295,160,ink)
-        label(view,"恢复码只显示一次，请按两行顺序保存，勿交给他人。",18,295,111,muted)
-        textAction(view,"已保存，继续",215,295,55,function()
-            view:removeFromParent()
-            folio:setVisible(true)
-            done()
-        end,true)
+        local line1,line2=table.concat(groups,"-",1,4),table.concat(groups,"-",5,8)
+        local fullCode=line1.."-"..line2
+        label(view,line1,28,295,206,ink)
+        label(view,line2,28,295,172,ink)
+        local tip=label(view,"恢复码只显示一次，请按两行顺序保存，勿交给他人。",18,295,121,muted)
+        if device.platform == "android" then
+            local copyBtn=actionButton(view,"复制恢复码",196,48,185,57,false,20,"copy")
+            onTap(copyBtn,function()
+                local ok = require("cocos.cocos2d.luaj").callStaticMethod("com/j/joker/mobile/PlayerShare","send",
+                    {"copy","强运恢复码","恢复码已复制，请妥善保存",fullCode,""},
+                    "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V")
+                tip:setColor(ok and ink or vermilion)
+                tip:setString(ok and "恢复码已复制到剪贴板，请粘贴保存到安全位置。" or "无法复制到剪贴板，请手动记录以上两行。")
+            end)
+            textAction(view,"已保存，继续",196,405,57,function()
+                view:removeFromParent()
+                folio:setVisible(true)
+                done()
+            end,true)
+        else
+            textAction(view,"已保存，继续",215,295,57,function()
+                view:removeFromParent()
+                folio:setVisible(true)
+                done()
+            end,true)
+        end
     end
 
-    local function manage(reset)
+    local function manage(reset, forcedPhoneMode)
         if pending then return end
-        local phoneMode = isPhone(username:getText())
+        local phoneMode = forcedPhoneMode
+        if phoneMode == nil then phoneMode = isPhone(username:getText()) end
         local view=sheet(reset and "找回账号密码" or "修改账号密码",475)
         local account,accountHint=input(view,phoneMode and "手机号" or "用户名",367,false)
-        account:setText(username:getText())
+        local initialAccount = username:getText()
+        if phoneMode == isPhone(initialAccount) then account:setText(initialAccount) end
         accountHint:setString(phoneMode and "输入注册的手机号" or "输入注册的用户名")
         accountHint:setVisible(account:getText()=="")
-        local proof,proofHint=input(view,reset and (phoneMode and "验证码" or "恢复码") or "原密码",303,true)
+        local proof,proofHint=input(view,reset and (phoneMode and "验证码" or "恢复码") or "原密码",303,not (reset and phoneMode))
         proofHint:setString(reset and (phoneMode and "输入六位短信验证码" or "输入保存的完整恢复码") or "输入原登录密码")
         local newPwd,newHint=input(view,"新密码",239,true)
         newHint:setString("设置 8 至 64 字节的新密码")
         local confirm,confirmHint=input(view,"确认密码",175,true)
         confirmHint:setString("再次输入新密码")
-        local note=label(view,"",18,295,127,muted)
+        local note=label(view,"",18,295,127,vermilion)
+        local function setNote(text, isInfo)
+            note:setColor(isInfo and muted or vermilion)
+            note:setString(text or "")
+        end
         local sending=false
-        local back=closeButton(view,548,431)
+        local back=closeButton(view,540,434)
         onTap(back,function()
             if sending then return end
             view:removeFromParent()
             folio:setVisible(true)
         end)
+        textAction(view,phoneMode and "改用用户名" or "改用手机号",124,442,434,function()
+            if sending then return end
+            view:removeFromParent()
+            manage(reset, not phoneMode)
+        end)
         if phoneMode and reset then
-            textAction(view,"获取验证码",180,173,66,function()
-                if sending then return end
+            local cooldown = 0
+            local codeBtn, codeBtnText
+            local function tickCooldown()
+                if tolua.isnull(view) or not view:getParent() then return end
+                if cooldown <= 0 then
+                    codeBtn:setTouchEnabled(true)
+                    codeBtnText:setString("获取验证码")
+                    return
+                end
+                codeBtnText:setString(cooldown .. "秒后重发")
+                cooldown = cooldown - 1
+                if bm and bm.SchedulerPool then bm.SchedulerPool:delayCall(tickCooldown, 1) end
+            end
+            codeBtn, codeBtnText = textAction(view,"获取验证码",180,173,66,function()
+                if sending or cooldown > 0 then return end
                 local phone = account:getText()
                 local base = channels.base()
-                if not isPhone(phone) then note:setString("请输入有效的11位手机号"); return end
-                if not base then note:setString("请先配置本服的 HTTPS 接口地址"); return end
+                if not isPhone(phone) then setNote("请输入有效的11位手机号"); return end
+                if not base then setNote("请先配置本服的 HTTPS 接口地址"); return end
                 sending=true
+                setNote("正在发送验证码…", true)
                 post(view,base.."/playerUser/phone/requestCode","application/json",json.encode({phone=phone}),function(result)
                     sending=false
-                    note:setString(result and (result.error or result.data) or "无法连接短信服务")
+                    if result and result.returnCode == "0" then
+                        setNote(result.data or "验证码已发送，请查收", true)
+                        if bm and bm.SchedulerPool then
+                            cooldown = 60
+                            codeBtn:setTouchEnabled(false)
+                            tickCooldown()
+                        end
+                    else
+                        setNote(result and (result.error or result.data) or "无法连接短信服务")
+                    end
                 end)
             end)
         end
@@ -269,30 +347,30 @@ local function open(loginLayer, entry, startWithRegistration)
             local name=account:getText():match("^%s*(.-)%s*$")
             local secret,pwd=proof:getText(),newPwd:getText()
             if phoneMode then
-                if not isPhone(name) then note:setString("请输入有效的11位手机号"); return end
+                if not isPhone(name) then setNote("请输入有效的11位手机号"); return end
             elseif #name<3 or #name>20 or not name:match("^[A-Za-z][A-Za-z0-9_]*$") then
-                note:setString("请输入有效的用户名"); return
+                setNote("请输入有效的用户名"); return
             end
             if reset and phoneMode then
-                if #secret~=6 or not secret:match("^%d+$") then note:setString("请输入六位短信验证码"); return end
+                if #secret~=6 or not secret:match("^%d+$") then setNote("请输入六位短信验证码"); return end
             elseif reset then
                 secret=secret:gsub("[%s%-]",""):upper()
-                if #secret~=32 or not secret:match("^%x+$") then note:setString("请输入完整的 32 位恢复码"); return end
-            elseif secret=="" then note:setString("请输入原密码"); return end
-            if #pwd<8 or #pwd>64 or not pwd:find("%S") then note:setString("新密码须为 8 至 64 字节"); return end
-            if pwd~=confirm:getText() then note:setString("两次输入的新密码不一致"); return end
+                if #secret~=32 or not secret:match("^%x+$") then setNote("请输入完整的 32 位恢复码"); return end
+            elseif secret=="" then setNote("请输入原密码"); return end
+            if #pwd<8 or #pwd>64 or not pwd:find("%S") then setNote("新密码须为 8 至 64 字节"); return end
+            if pwd~=confirm:getText() then setNote("两次输入的新密码不一致"); return end
             local base=channels.base()
-            if not base then note:setString("请先配置本服的 HTTPS 接口地址"); return end
+            if not base then setNote("请先配置本服的 HTTPS 接口地址"); return end
             local payload={newPassword=pwd}
             payload[phoneMode and "phone" or "username"]=name
             payload[reset and (phoneMode and "code" or "recoveryCode") or "oldPassword"]=secret
             sending=true
-            note:setString("正在保存…")
+            setNote("正在保存…", true)
             post(view,base..(phoneMode and "/playerUser/phone/" or "/playerUser/username/")..(reset and "resetPassword" or "changePassword"),
                 "application/json",json.encode(payload),function(result)
                     sending=false
-                    if not result then note:setString("结果待确认，可先用新密码登录"); return end
-                    if result.returnCode~="0" then note:setString(result.error or "未能更改密码"); return end
+                    if not result then setNote("结果待确认，可先用新密码登录"); return end
+                    if result.returnCode~="0" then setNote(result.error or "未能更改密码"); return end
                     view:removeFromParent()
                     setMode(false)
                     username:setText(name); nameHint:setVisible(false)
@@ -300,12 +378,12 @@ local function open(loginLayer, entry, startWithRegistration)
                     local code = type(result.data) == "table" and result.data.recoveryCode
                     if phoneMode then
                         folio:setVisible(true)
-                        status:setString("密码已更新，请用新密码登录")
+                        showStatus("密码已更新，请用新密码登录", true)
                     elseif validCode(code) then
-                        saveCode(name,code,function() status:setString("密码已更新，请用新密码登录") end)
+                        saveCode(name,code,function() showStatus("密码已更新，请用新密码登录", true) end)
                     else
                         folio:setVisible(true)
-                        status:setString("未收到恢复码，请用新密码登录后再次改密领取")
+                        showStatus("未收到恢复码，请用新密码登录后再次改密领取")
                     end
                 end)
         end,true)
@@ -314,16 +392,16 @@ local function open(loginLayer, entry, startWithRegistration)
     local function authenticate(base,name,pwd,register,justRegistered,profile)
         local path,contentType,body=requestBody(name,pwd,register,profile)
         setBusy(true,register and "正在注册…" or "正在登录…")
-        status:setString("")
+        showStatus("")
         post(overlay,base..path,contentType,body,function(result)
             setBusy(false)
             if not result then
-                if justRegistered then status:setString("账号已创建，连接失败，请重新登录")
-                elseif register then status:setString("注册结果未确认，请重试或切换登录")
-                else status:setString("无法连接登录服务，请稍后重试") end
+                if justRegistered then showStatus("账号已创建，连接失败，请重新登录")
+                elseif register then showStatus("注册结果未确认，请重试或切换登录")
+                else showStatus("无法连接登录服务，请稍后重试") end
                 return
             end
-            if result.returnCode~="0" then status:setString(result.error or "登录服务响应异常"); return end
+            if result.returnCode~="0" then showStatus(result.error or "登录服务响应异常"); return end
             local data=type(result.data)=="table" and result.data or {}
             local function proceed()
                 if register then
@@ -331,7 +409,7 @@ local function open(loginLayer, entry, startWithRegistration)
                     authenticate(base,name,pwd,false,true)
                 elseif tonumber(data.userId) and type(data.token)=="string" and data.token~="" then
                     enterGame(name,data)
-                else status:setString("登录响应缺少玩家身份信息") end
+                else showStatus("登录响应缺少玩家身份信息") end
             end
             if validCode(data.recoveryCode) then saveCode(name,data.recoveryCode,proceed) else proceed() end
         end)
@@ -342,31 +420,31 @@ local function open(loginLayer, entry, startWithRegistration)
         local name = username:getText():match("^%s*(.-)%s*$")
         local pwd = password:getText()
         if name == "" then
-            status:setString("请输入手机号或用户名")
+            showStatus("请输入手机号或用户名")
             return
         end
         if name:match("^%d+$") then
             if not isPhone(name) then
-                status:setString("请输入有效的11位手机号")
+                showStatus("请输入有效的11位手机号")
                 return
             end
             if pwd == "" or (registering and #pwd < 6) then
-                status:setString(registering and "手机号注册密码至少6位" or "请输入登录密码")
+                showStatus(registering and "手机号注册密码至少6位" or "请输入登录密码")
                 return
             end
         else
             if #name < 3 or #name > 20 or not name:match("^[A-Za-z][A-Za-z0-9_]*$") then
-                status:setString("请输入手机号，或3至20位字母开头的用户名")
+                showStatus("请输入手机号，或3至20位字母开头的用户名")
                 return
             end
             if #pwd < 8 or #pwd > 64 or not pwd:find("%S") then
-                status:setString("用户名密码长度须为8至64字节")
+                showStatus("用户名密码长度须为8至64字节")
                 return
             end
         end
         local base=channels.base()
         if not base then
-            status:setString("请先配置本服的 HTTPS 接口地址")
+            showStatus("请先配置本服的 HTTPS 接口地址")
             return
         end
         authenticate(base, name, pwd, registering, false, profile)
@@ -394,6 +472,13 @@ local function open(loginLayer, entry, startWithRegistration)
     end)
     changeLink=textAction(panel,"修改密码",112,85,31,function() manage(false) end)
     forgotLink=textAction(panel,"忘记密码",112,431,31,function() manage(true) end)
+    if not startWithRegistration then
+        local savedAccount = loadLastAccount()
+        if savedAccount ~= "" then
+            username:setText(savedAccount)
+            nameHint:setVisible(false)
+        end
+    end
     setMode(startWithRegistration)
 end
 
@@ -424,6 +509,9 @@ function M.attach(layer)
         channels.read(function(flags)
             if tolua.isnull(layer) then return end
             layer.wechatOpen = flags.wechatLogin == true
+            layer.wechatMode = flags.wechatMode or "official"
+            layer.wechatOfficial = flags.wechatOfficial == true or (layer.wechatOpen and layer.wechatMode ~= "relay")
+            layer.wechatRelay = flags.wechatRelay == true or (layer.wechatOpen and (layer.wechatMode == "relay" or layer.wechatMode == "both"))
             wechat:setVisible(layer.wechatOpen and not layer:getChildByName("usernameForm"))
             entry:setPosition(layer.wechatOpen and x + (wechatWidth + gap) / 2 or x, y)
         end)
@@ -450,11 +538,10 @@ function M.wechat(view)
         end
         return false
     end
-    channels.read(function(flags)
-        if tolua.isnull(view) or not view:getParent() then return end
-        if flags.wechatLogin ~= true then done("微信登录暂未开放"); return end
+    local function runOfficial()
+        view.wechatPending = true
         local ok, result = call("start")
-        if not ok or result ~= "pending" then done(ok and result or "此客户端未配置微信登录"); return end
+        if not ok or result ~= "pending" then done(ok and result or "此客户端未配置官方微信登录"); return end
         local remaining=120
         local function poll()
             if tolua.isnull(view) or not view:getParent() then return end
@@ -477,6 +564,34 @@ function M.wechat(view)
                 end)
         end
         poll()
+    end
+    local function runRelay()
+        view.wechatPending = false
+        require("hall.login.AccountSecurityView").openWechatRelay(view, {
+            purpose = "login",
+            onSuccess = function(data)
+                if type(data) == "table" and tonumber(data.userId) and type(data.token) == "string" and data.token ~= "" then
+                    enterGame(data.nickName or "微信玩家", data, "wechat")
+                else
+                    done("微信登录响应缺少玩家身份信息")
+                end
+            end,
+        })
+    end
+    channels.read(function(flags)
+        if tolua.isnull(view) or not view:getParent() then return end
+        if flags.wechatLogin ~= true then done("微信登录暂未开放"); return end
+        local mode = flags.wechatMode or "official"
+        local useOfficial = mode == "official" or mode == "both"
+        local useRelay = mode == "relay" or mode == "both"
+        if useOfficial and useRelay then
+            view.wechatPending = false
+            require("hall.login.AccountSecurityView").chooseWechatMethod(view, "选择微信登录方式", runOfficial, runRelay)
+        elseif useRelay then
+            runRelay()
+        else
+            runOfficial()
+        end
     end)
 end
 

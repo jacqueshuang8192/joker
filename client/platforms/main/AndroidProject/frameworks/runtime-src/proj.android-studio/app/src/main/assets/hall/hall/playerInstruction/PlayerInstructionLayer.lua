@@ -47,8 +47,14 @@ function PlayerInstructionLayer:ctor()
     self.gameListView:setContentSize(cc.size(190,550))
     self.gameListView:setPositionX(174)
     self.gameListView:setItemsMargin(12)
+    if self.contentListView then
+        local contentSize = self.contentListView:getContentSize()
+        self.contentListView:setContentSize(cc.size(contentSize.width, math.max(120, contentSize.height - 20)))
+        self.contentListView:setPositionY(self.contentListView:getPositionY() + 10)
+    end
     self:loadAllGameLst()
     self:enableMask(true)
+    self:setClickMaskClose()
     self.btn_item:hide()
 end
 

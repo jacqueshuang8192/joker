@@ -319,8 +319,27 @@ voting.version=5; voting.voted=true; voting.voteCount=1; respond(voting)
 tap(root,"撤回提议"); assert(request.date.action=="dissolveNo")
 tap(root,"返回大厅")
 
+local function openServicesPanel()
+    if ui.openServices then
+        ui.openServices(g_hallMainLayer)
+    else
+        list.children[3]:getChildByName("btnGame4").click()
+    end
+    return assert(g_hallMainLayer:getChildByName("hallServices"))
+end
+
+if ui.openServices then
+    -- 更多游戏仅保留游戏玩法，非游戏功能统一从大厅服务入口打开。
+    assert(not hasText(list,"兑换筹码") and not hasText(list,"奖池报名") and not hasText(list,"大厅服务"))
+end
+
 local function openWallet()
-    list.children[1]:getChildByName("btnGame4").click()
+    if ui.openServices then
+        local services = openServicesPanel()
+        tap(services,"兑换筹码")
+    else
+        list.children[1]:getChildByName("btnGame4").click()
+    end
     return g_hallMainLayer:getChildByName("chipPurchase")
 end
 root=openWallet()
@@ -395,8 +414,13 @@ assert(hasText(root,"本笔已兑换 105 筹码，房主收益 5 金币"))
 tap(root,"返回大厅")
 print("Verified opt-in 302 owner rebate quotes, changed activity, regular purchases and receipt replay.")
 
--- 驱动游戏列表上的实际入口，覆盖同玩法不同活动、断网和返回后迟到的回包。
-list.children[3]:getChildByName("btnGame3").click()
+-- 驱动实际入口，覆盖同玩法不同活动、断网和返回后迟到的回包。
+if ui.openServices then
+    local services = openServicesPanel()
+    tap(services,"奖池报名")
+else
+    list.children[3]:getChildByName("btnGame3").click()
+end
 local awards=assert(g_hallMainLayer:getChildByName("awardPools"))
 local pool={poolId="17",gameId="302",title="周末牛牛",endsAt="2026-12-01 12:30",enrolled=0}
 respond({pools={pool},hasMore=true})
@@ -418,8 +442,7 @@ respond({pools={},hasMore=false})
 local opened=0
 SafeBoxScene_filePath="test.SafeBox"
 package.loaded[SafeBoxScene_filePath]={showScene=function() opened=opened+1 end}
-list.children[3]:getChildByName("btnGame4").click()
-local services=assert(g_hallMainLayer:getChildByName("hallServices"))
+local services=openServicesPanel()
 tap(services,"保险柜")
 assert(opened==1 and not g_hallMainLayer:getChildByName("hallServices"))
 print("Verified award registration, pagination, retry and hall services entry.")

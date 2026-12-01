@@ -2,6 +2,7 @@ package com.j.joker.mobile;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
 import android.os.SystemClock;
 import com.tencent.mm.opensdk.modelbase.BaseResp;
 import com.tencent.mm.opensdk.modelmsg.SendAuth;
@@ -69,5 +70,23 @@ public final class WechatLogin {
         }
         if (SystemClock.elapsedRealtime() > expires) { state = null; return "微信授权已过期"; }
         return "pending";
+    }
+
+    public static String openWechatApp() {
+        final Activity activity = Cocos2dxHelper.getActivity();
+        if (activity == null || activity.isFinishing()) return "error";
+        try {
+            final Intent launch = activity.getPackageManager().getLaunchIntentForPackage("com.tencent.mm");
+            if (launch == null) return "not_installed";
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            activity.runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    try { activity.startActivity(launch); } catch (RuntimeException ignored) {}
+                }
+            });
+            return "ok";
+        } catch (RuntimeException ex) {
+            return "error";
+        }
     }
 }

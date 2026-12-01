@@ -21,11 +21,18 @@ function ShareLayer:ctor(data)
     shadow:setTouchEnabled(true)
     local w,h = 736,388
     local sheet = ticket.paper(shadow,w,h,screen.width/2,screen.height/2)
-    sheet:setScale(math.min(1,(screen.width-44)/w,(screen.height-40)/h))
+    local sheetScale = math.min(1,(screen.width-44)/w,(screen.height-40)/h)
+    sheet:setScale(sheetScale)
+    sheet:setTouchEnabled(true)
+    shadow:addTouchEventListener(function(_, event)
+        if event == ccui.TouchEventType.ended and not self.capturing then
+            self:removeSelf()
+        end
+    end)
     local isImage = data.imagePath == "screen"
     ticket.station(sheet,151,h-4,77,h/2,isImage and "留 影" or "邀 请 函")
     ticket.label(sheet,isImage and "分享图片" or "发送邀请",34,184,342,theme.ink):setAnchorPoint(cc.p(0,0.5))
-    ticket.tap(ticket.button(sheet,"",48,48,690,344,"cream",20,"close"),function() self:removeSelf() end)
+    ticket.tap(ticket.button(sheet,"",48,48,661,344,"cream",20,"close"),function() self:removeSelf() end)
     ticket.box(sheet,502,1,434,300,theme.paperEdge)
 
     -- 按实际文本高度排版；运营配置的长标题、换行正文与链接可以滚动查看。
@@ -56,11 +63,19 @@ function ShareLayer:ctor(data)
         buttons[#buttons+1] = button
         button:setEnabled(false)
     end
-    choice("wx","微信好友","wechat",230,302,91,"red")
-    if not data.friendOnly then choice("pyq","朋友圈","moments",230,564,91,"ink") end
+    if data.friendOnly then
+        choice("wx","微信好友","wechat",320,434,91,"red")
+    else
+        choice("wx","微信好友","wechat",230,302,91,"red")
+        choice("pyq","朋友圈","moments",230,564,91,"ink")
+    end
     if device.platform == "android" then
-        if not isImage then choice("copy","复制链接","copy",230,302,36,"cream") end
-        choice("system","更多方式","more",230,564,36,"cream")
+        if isImage then
+            choice("system","更多方式","more",320,434,36,"cream")
+        else
+            choice("copy","复制链接","copy",230,302,36,"cream")
+            choice("system","更多方式","more",230,564,36,"cream")
+        end
     end
     content.read(data,function(payload)
         if tolua.isnull(self) then return end

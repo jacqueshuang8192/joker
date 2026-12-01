@@ -28,15 +28,23 @@ function LoginLayer:ctor()
     self.ArmatureNode_1 = nil
 
     -- 提示独立于背景绘制，在超宽和窄屏上都能显示完整。
+    local theme = require("hall.Theme")
     local screen = cc.Director:getInstance():getOpenGLView():getDesignResolutionSize()
     local footer = ccui.Layout:create()
     footer:setContentSize(cc.size(screen.width, 43))
     footer:setBackGroundColorType(1)
-    footer:setBackGroundColor(cc.c3b(29, 24, 40))
-    footer:setBackGroundColorOpacity(220)
+    footer:setBackGroundColor(theme.ink)
+    footer:setBackGroundColorOpacity(228)
     self.root:addChild(footer)
+    local topRule = ccui.Layout:create()
+    topRule:setContentSize(cc.size(screen.width, 1))
+    topRule:setBackGroundColorType(1)
+    topRule:setBackGroundColor(theme.darkEdge)
+    topRule:setPosition(0, 42)
+    footer:addChild(topRule)
     local notice = ccui.Text:create("抵制不良游戏  拒绝盗版游戏  注意自我保护  谨防受骗上当  适度游戏益脑  沉迷游戏伤身  合理安排时间  享受健康生活",
-        "hall/res/font/wryh.ttf", 18)
+        theme.font, 18)
+    notice:setColor(theme.lightMuted)
     notice:setScale(math.min(1, (screen.width - 48) / math.max(1, notice:getContentSize().width)))
     notice:setPosition(screen.width / 2, 21)
     footer:addChild(notice)
@@ -60,7 +68,7 @@ function LoginLayer:ctor()
 end
 
 function LoginLayer:onClickBtnLogin(sender, event)
-    if device.platform == "windows" then
+    if device.platform == "windows" and not self.wechatRelay then
         require("hall.tool.viewManager"):showTip({text = "微信登录请使用手机客户端"})
         return
     end

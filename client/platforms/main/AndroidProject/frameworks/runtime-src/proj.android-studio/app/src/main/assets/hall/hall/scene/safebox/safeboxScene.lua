@@ -15,11 +15,13 @@ function safeboxScene:showScene()
         if PURE_JAVA_HALL then require(GameScene_filePath):queryRoomCardCount() end
 
 	    local s = cc.CSLoader:createNode(SafeBoxSceneCsb_filePath)
+        local legacyBg = s:getChildByName("backGround")
+        if legacyBg then legacyBg:setVisible(false) end
         serviceSkin.apply(s,"safebox")
+        if serviceSkin.frame then serviceSkin.frame(s, 1280, 720, function() self:removeScene() end) end
 	    s:setName("safeboxScene")
-	    SCENENOW["scene"]:addChild(s)
-        action = cc.CSLoader:createTimeline(SafeBoxSceneCsb_filePath)
-        action:retain()
+	    SCENENOW["scene"]:addChild(s, 1200)
+        local action = cc.CSLoader:createTimeline(SafeBoxSceneCsb_filePath)
         s:runAction(action)
         action:gotoFrameAndPlay(0, 25, false)
 
@@ -52,6 +54,8 @@ function safeboxScene:showScene()
         )
 
         local root_ly = s:getChildByName("root_ly")
+        local config_bg = root_ly:getChildByName("config_bg")
+        if config_bg then config_bg:setTouchEnabled(true) end
 
      --    local Image_1 = root_ly:getChildByName("Image_1")
 	    -- Image_1:setTouchEnabled(true)
@@ -311,12 +315,14 @@ function safeboxScene:showScene()
 end
 
 function safeboxScene:save2repository(playerId, count, type)
-
-    if count == nil or count == "" then
-        require(CommonTips_filePath):showTips({type=3,title="提示",content="请输入金币数"})
+    if self.submitting then return end
+    local trimmed = tostring(count or ""):match("^%s*(.-)%s*$")
+    local amount = tonumber(trimmed)
+    if not amount or amount <= 0 or amount ~= math.floor(amount) then
+        require(CommonTips_filePath):showTips({type=3,title="提示",content="请输入有效的正整数金额"})
         return
     end
-    
+    self.submitting = true
     local params = {}
     params["playerId"] = playerId
     params["count"] = count
@@ -336,18 +342,23 @@ function safeboxScene:save2repository(playerId, count, type)
         date = params,
         type_= "POST",
         requestMsg = msg,
+        isshowfailTip = false,
+        onFailure = function()
+            self.submitting = false
+            require(CommonTips_filePath):showTips({type=3,title="提示",content="网络异常，请稍后重试"})
+        end,
         callBack = function(data)
-
-            local responseData = data.netData
+            self.submitting = false
+            local raw = data and data.netData
+            local ok, responseData = pcall(json.decode, raw)
+            responseData = ok and type(responseData) == "table" and responseData or nil
             if responseData then
-
-                responseData = json.decode(responseData)
                 dump(responseData, "-----存取金币返回-----")
 
-                local returnCode = responseData.returnCode
+                local returnCode = tostring(responseData.returnCode or "")
                 if returnCode == "0" then
                     require(CommonTips_filePath):showTips({type=3,title="提示",content="操作成功！"})
-                    gold_tf:setString("")
+                    if not tolua.isnull(gold_tf) then gold_tf:setString("") end
                     tbNumber = {}
                     numPos = 0
 
@@ -355,14 +366,15 @@ function safeboxScene:save2repository(playerId, count, type)
                     if responseData.error ~= nil then
                         require(CommonTips_filePath):showTips({type=3,title="提示",content=responseData.error})
                     else
-                        require(CommonTips_filePath):showTips({type=3,title="提示",content="未知错误，操作失败"})
+                        require(CommonTips_filePath):showTips({type=3,title="提示",content="操作失败，请重试"})
                     end
 
                 end
 
                 --更新用户金币数量
                 require(GameScene_filePath):queryRoomCardCount()
-
+            else
+                require(CommonTips_filePath):showTips({type=3,title="提示",content="服务响应异常，请重试"})
             end
 
         end

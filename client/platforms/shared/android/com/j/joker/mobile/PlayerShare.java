@@ -35,7 +35,7 @@ public final class PlayerShare {
             if ("copy".equals(channel)) {
                 ClipboardManager clip = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
                 clip.setPrimaryClip(ClipData.newPlainText(title, url));
-                notice(activity, "邀请链接已复制");
+                notice(activity, description != null && !description.isEmpty() ? description : "邀请链接已复制");
             } else if ("system".equals(channel)) {
                 Intent intent = new Intent(Intent.ACTION_SEND);
                 intent.putExtra(Intent.EXTRA_SUBJECT, title);

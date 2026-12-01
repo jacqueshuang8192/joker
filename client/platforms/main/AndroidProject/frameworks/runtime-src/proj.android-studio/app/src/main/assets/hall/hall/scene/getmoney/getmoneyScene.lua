@@ -20,10 +20,10 @@ function getmoneyScene:showScene()
 
 	    local s = cc.CSLoader:createNode(GetMoneySceneCsb_filePath)
         serviceSkin.apply(s,"income")
+        if serviceSkin.frame then serviceSkin.frame(s, 1280, 720, function() self:removeScene() end) end
 	    s:setName("getmoneyScene")
-	    SCENENOW["scene"]:addChild(s)
-        action = cc.CSLoader:createTimeline(GetMoneySceneCsb_filePath)
-        action:retain()
+	    SCENENOW["scene"]:addChild(s, 1200)
+        local action = cc.CSLoader:createTimeline(GetMoneySceneCsb_filePath)
         s:runAction(action)
         action:gotoFrameAndPlay(0, 25, false)
 
@@ -220,10 +220,20 @@ function getmoneyScene:showScene()
 
                 --触摸结束
                 if event == TOUCH_EVENT_ENDED then
-                    gold_tf:setString(USER_INFO["owerIncome"])
-
+                    local avail = math.floor(tonumber(USER_INFO["owerIncome"]) or 0)
                     tbNumber = {}
                     numPos = 0
+                    if avail > 0 then
+                        local digits = tostring(avail)
+                        for idx = 1, #digits do
+                            tbNumber[idx] = tonumber(digits:sub(idx, idx))
+                        end
+                        numPos = #tbNumber
+                        gold_tf:setString(digits)
+                    else
+                        gold_tf:setString("")
+                        require(CommonTips_filePath):showTips({type=3,title="提示",content="当前暂无可提取收益"})
+                    end
 
                 end
 
@@ -379,6 +389,8 @@ function getmoneyScene:showScene()
             local root_ly = DateCell:getChildByName("root_ly")
             local name_tt = root_ly:getChildByName("name_tt")
             name_tt:setString(v)
+            require("hall.PopupSkin").readable(name_tt, require("hall.Theme").paper)
+            require("hall.PopupSkin").readable(name_tt, require("hall.Theme").paper)
 
             --定义一个按钮
             local typeButton = ccui.Button:create()
@@ -549,12 +561,14 @@ end
 
 --提取金币
 function getmoneyScene:pickUpGold(playerId, count)
-
-    if count == nil or count == "" then
-        require(CommonTips_filePath):showTips({type=3,title="提示",content="请输入金币数"})
+    if self.submitting then return end
+    local trimmed = tostring(count or ""):match("^%s*(.-)%s*$")
+    local amount = tonumber(trimmed)
+    if not amount or amount <= 0 or amount ~= math.floor(amount) then
+        require(CommonTips_filePath):showTips({type=3,title="提示",content="请输入有效的提取金额"})
         return
     end
-    
+    self.submitting = true
     local params = {}
     params["playerId"] = playerId
     params["count"] = count
@@ -564,18 +578,22 @@ function getmoneyScene:pickUpGold(playerId, count)
         date = params,
         type_= "POST",
         requestMsg = "正在提取金币",
+        isshowfailTip = false,
+        onFailure = function()
+            self.submitting = false
+            require(CommonTips_filePath):showTips({type=3,title="提示",content="网络异常，请稍后重试"})
+        end,
         callBack = function(data)
-
-            local responseData = data.netData
+            self.submitting = false
+            local ok, responseData = pcall(json.decode, data and data.netData)
+            responseData = ok and type(responseData) == "table" and responseData or nil
             if responseData then
-
-                responseData = json.decode(responseData)
                 dump(responseData, "-----提取金币返回-----")
 
-                local returnCode = responseData.returnCode
+                local returnCode = tostring(responseData.returnCode or "")
                 if returnCode == "0" then
                     require(CommonTips_filePath):showTips({type=3,title="提示",content="操作成功！"})
-                    gold_tf:setString("")
+                    if not tolua.isnull(gold_tf) then gold_tf:setString("") end
                     tbNumber = {}
                     numPos = 0
 
@@ -583,14 +601,15 @@ function getmoneyScene:pickUpGold(playerId, count)
                     if responseData.error ~= nil then
                         require(CommonTips_filePath):showTips({type=3,title="提示",content=responseData.error})
                     else
-                        require(CommonTips_filePath):showTips({type=3,title="提示",content="未知错误，操作失败"})
+                        require(CommonTips_filePath):showTips({type=3,title="提示",content="操作失败，请重试"})
                     end
 
                 end
 
                 --更新用户金币数量
                 require(GameScene_filePath):queryRoomCardCount()
-
+            else
+                require(CommonTips_filePath):showTips({type=3,title="提示",content="服务响应异常，请重试"})
             end
 
         end
@@ -620,21 +639,25 @@ function getmoneyScene:getPlayerCommissionList(playerId, year, month)
             local responseData = data.netData
             if responseData then
 
-                responseData = json.decode(responseData)
+                local ok, decoded = pcall(json.decode, responseData)
+                responseData = ok and type(decoded) == "table" and decoded or nil
+                if not responseData then return end
                 dump(responseData, "-----查询返利返回-----")
 
-                local returnCode = responseData.returnCode
-                if returnCode == "0" then
+                local returnCode = tostring(responseData.returnCode or "")
+                if returnCode == "0" and type(responseData.data) == "table" then
 
                     bill_content_ly:removeAllChildren()
 
                     local backdata = responseData.data
-                    local count = backdata.count
-                    totalincome_tt:setString("总返利：" .. count)
+                    local count = backdata.count or 0
+                    totalincome_tt:setString("总返利：" .. tostring(count))
 
-                    local everyDay = backdata.everyDay
+                    local everyDay = type(backdata.everyDay) == "table" and backdata.everyDay or {}
                     dump(everyDay, "-----everyDay-----")
-                    for k,v in pairs(everyDay) do
+                    local popupSkin = require("hall.PopupSkin")
+                    local theme = require("hall.Theme")
+                    for k,v in ipairs(everyDay) do
             
                         local BillCell = cc.CSLoader:createNode(BillCellScene_filePath)
                         BillCell:setPosition(0, 30 * k * -1)
@@ -642,10 +665,12 @@ function getmoneyScene:getPlayerCommissionList(playerId, year, month)
 
                         local root_ly = BillCell:getChildByName("root_ly")
                         local time_tt = root_ly:getChildByName("time_tt")
-                        time_tt:setString(v.date)
+                        time_tt:setString(tostring(v.date or ""))
+                        popupSkin.readable(time_tt, theme.paper)
 
                         local gold_tt = root_ly:getChildByName("gold_tt")
-                        gold_tt:setString(v.goldCount)
+                        gold_tt:setString(tostring(v.goldCount or 0))
+                        popupSkin.readable(gold_tt, theme.brass)
 
                     end
                     

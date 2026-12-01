@@ -13,13 +13,21 @@ function addNumber:ctor(callback, param)
     local csbPath = "hall/res/FriendScircle/addNumber.csb"
     addNumber.super.ctor(self, csbPath)
     self:enableMask(true)
+    self:setClickMaskClose()
     self.callback = callback
     self.param = param
     self.saveEnterNum = {}
-    -- SCREEN_WIDTH = cc.Director:getInstance():getOpenGLView():getDesignResolutionSize().width
-    -- SCREEN_HEIGHT = cc.Director:getInstance():getOpenGLView():getDesignResolutionSize().height
-    -- self:setScale(SCREEN_WIDTH/1280,SCREEN_HEIGHT/720)
-    self.tipStr:setString(param.tip or "")
+    local title = param.tip or "请输入数字"
+    self.tipStr:setString(title)
+    if self.num_bg then
+        local theme = require("hall.Theme")
+        local size = self.num_bg:getContentSize()
+        local hint = ccui.Text:create(param.placeholder or title, theme.font, 22)
+        hint:setColor(theme.lightMuted)
+        hint:setPosition(size.width / 2, size.height / 2)
+        self.num_bg:addChild(hint, 1)
+        self.placeholderLabel = hint
+    end
 	
 	if param.curPoint then
 		self.btnAddPartner_All:setVisible(true)
@@ -37,6 +45,9 @@ function addNumber:showRoomNum()
         end
     end
     self.txt_num:setString(str)
+    if self.placeholderLabel then
+        self.placeholderLabel:setVisible(str == "")
+    end
 end
 
 function addNumber:onClickBtnNum1(sender, event)
@@ -118,10 +129,10 @@ end
 
 function addNumber:onClickBtnAddPartner()
     local strCode = table.concat(self.saveEnterNum)
-    -- if not tonumber(strCode) then
-    --     viewMgr:showTip({text = "请输入有效的数值！"})
-    --     return
-    -- end
+    if strCode == "" and not self.param.allowEmpty then
+        viewMgr:showTip({text = self.param.empty_error or "请输入有效数字"})
+        return
+    end
     local data = clone(self.param)
     data.number = tonumber(strCode)
     data.strNumber = strCode

@@ -175,11 +175,20 @@ export function RoomLookup({ initial = null }) {
 
 export function Players({ identity }) {
   const [player, setPlayer] = useState(null),
+    [initTarget, setInitTarget] = useState(null),
+    [initReceipt, setInitReceipt] = useState(null),
     [refresh, setRefresh] = useState(0),
     [notice, setNotice] = useState("");
   const canBan = allowed(identity, "settings");
   const action = canBan
-    ? (r) => <Action onClick={() => setPlayer(r)}>变更状态</Action>
+    ? (r) => (
+        <div className="op-inline">
+          <Action onClick={() => setPlayer(r)}>变更状态</Action>
+          {!r.username && (
+            <Action onClick={() => setInitTarget(r)}>初始化用户名</Action>
+          )}
+        </div>
+      )
     : undefined;
   const fields = [
     {
@@ -249,6 +258,78 @@ export function Players({ identity }) {
               setNotice("玩家账号状态已更新。");
             }}
           />
+        </Dialog>
+      )}
+      {initTarget && (
+        <Dialog
+          title={"初始化玩家用户名 · " + initTarget.userid}
+          note="适用于尚未配置用户名的微信或旧账号玩家。留空用户名或密码时由系统自动生成。"
+          onClose={() => setInitTarget(null)}
+        >
+          <Form
+            fields={[
+              {
+                name: "username",
+                label: "指定用户名（留空自动生成）",
+                optional: true,
+                pattern: "[A-Za-z][A-Za-z0-9_]{2,19}",
+                maxLength: 20,
+                placeholder: "如 qy" + initTarget.userid,
+              },
+              {
+                name: "password",
+                label: "初始密码（留空自动生成 10 位密码）",
+                type: "password",
+                optional: true,
+                pattern: ".{8,64}",
+                maxLength: 64,
+                placeholder: "8 至 64 位，留空自动生成",
+              },
+              noteField("reason", "初始化原因"),
+            ]}
+            close={() => setInitTarget(null)}
+            submit="确认初始化"
+            onSave={(d) =>
+              request("players/" + initTarget.userid + "/init-username", {
+                username: d.username || "",
+                password: d.password || "",
+                reason: d.reason,
+              })
+            }
+            onDone={(receipt) => {
+              setInitTarget(null);
+              setInitReceipt(receipt);
+              setRefresh((v) => v + 1);
+              setNotice("已为玩家 " + receipt.uid + " 初始化用户名 " + receipt.username + "。");
+            }}
+          />
+        </Dialog>
+      )}
+      {initReceipt && (
+        <Dialog
+          title={"初始化结果 · 玩家 " + initReceipt.uid}
+          note="初始密码与一次性恢复码仅展示一次，请立即记录并安全转交玩家。"
+          onClose={() => setInitReceipt(null)}
+        >
+          <div className="op-stack">
+            <p>
+              <strong>用户名：</strong>
+              <code>{initReceipt.username}</code>
+            </p>
+            {initReceipt.initialPassword && (
+              <p>
+                <strong>初始密码：</strong>
+                <code>{initReceipt.initialPassword}</code>
+              </p>
+            )}
+            <p>
+              <strong>一次性恢复码：</strong>
+              <code>{initReceipt.recoveryCode}</code>
+            </p>
+            <div className="op-actions">
+              <Primary onClick={() => setInitReceipt(null)}>我已保存</Primary>
+            </div>
+          </div>
         </Dialog>
       )}
     </>

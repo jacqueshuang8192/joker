@@ -14,13 +14,6 @@ function M.addEntries(list,template,ui)
             local subtitle=kind==1 and "经典桌" or "拼庄桌"
             ui.menuTile(slot,titles[level],level==9103 and subtitle.." · 独立规则" or subtitle,function() M.open(g_hallMainLayer,level,kind,ui) end)
         end
-        if levels[1]==9103 then
-            local services = {{"奖池报名","awards"},{"大厅服务","services"}}
-            for i,entry in ipairs(services) do
-                local slot=row:getChildByName("btnGame"..(i+2))
-                ui.menuTile(slot,entry[1],entry[2]=="awards" and "活动" or "账号与资产",function() require("hall.HallServices")[entry[2]](g_hallMainLayer,ui) end)
-            end
-        end
         list:pushBackCustomItem(row)
     end
 end

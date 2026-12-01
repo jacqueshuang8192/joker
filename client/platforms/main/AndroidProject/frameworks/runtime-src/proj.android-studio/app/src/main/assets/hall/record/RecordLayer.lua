@@ -27,6 +27,7 @@ function RecordLayer:ctor(family_id, searchId, roleType)
     else
         RecordLayer.super.ctor(self, csbPath)
         self:enableMask(true)
+        self:setClickMaskClose()
     end
    
     self.type = 2 --type =2 => 积分 type =3 => 房卡  1:百人场
@@ -66,13 +67,14 @@ function RecordLayer:initUI(  )
     self.item:hide()
     self.listView:setScrollBarEnabled(false)
     self:createTableView()
-    self.txt_message:setString("暂无战绩,快去约上好友大战三百回合吧!")
+    self.txt_message:setString("暂无战绩，快去约上好友切磋一局吧")
     self.btn_1:hide()
     if isShowBaiRen then
         self.btn_1:show()
     else
         self.btn_1:hide()
     end
+    require("hall.PopupSkin").pager(self.l_page, self.r_page, self.curPage, self.tatolPage)
 end
 
 function RecordLayer:setBtns( isInit )
@@ -84,6 +86,13 @@ function RecordLayer:setBtns( isInit )
         btn:setEnabled(not flag)
     end
     if isInit then
+        self.AllHeHuoRenList = {}
+        self.curPage = 1
+        self.tatolPage = 1
+        self.r_text:setString("1/1")
+        if self.userList then self.userList:reloadData() end
+        require("hall.PopupSkin").pager(self.l_page, self.r_page, 1, 1)
+        self.txt_message:setString("正在加载战绩…")
         self.txt_message:show()
         self:getZJData()
     end
@@ -118,28 +127,30 @@ end
 function RecordLayer:resultZJ( event )
     local netData = event.netData
     local param = event.param
-    local returnCode = netData.returnCode
-    local data = netData.data
-    local error = netData.error
-    if netData.returnCode == 0 then
-        if data.listCount >= 1 then
+    local data = netData and netData.data
+    local error = netData and netData.error
+    if netData and netData.returnCode == 0 and type(data) == "table" then
+        local count = tonumber(data.listCount) or 0
+        if count >= 1 then
             self.txt_message:hide()
+        else
+            self.txt_message:setString("暂无战绩，快去约上好友切磋一局吧")
+            self.txt_message:show()
         end
-        self.tatolPage = math.ceil(data.listCount / self.page_num)
-        if self.tatolPage == 0 then
-            self.tatolPage = 1
-        end
-        self.curPage = param.page
-        -- self.type = param.type
-        -- self:setBtns(false)
-
-        if data ~= nil then
-            self.AllHeHuoRenList = data.list
-            self.userList:reloadData()
-            self.r_text:setString(self.curPage.."/"..self.tatolPage)
-        end
+        self.tatolPage = math.max(1, math.ceil(count / self.page_num))
+        self.curPage = (param and param.page) or 1
+        self.AllHeHuoRenList = type(data.list) == "table" and data.list or {}
+        self.userList:reloadData()
+        self.r_text:setString(self.curPage.."/"..self.tatolPage)
+        require("hall.PopupSkin").pager(self.l_page, self.r_page, self.curPage, self.tatolPage)
+    else
+        self.AllHeHuoRenList = {}
+        if self.userList then self.userList:reloadData() end
+        self.txt_message:setString((type(error) == "string" and error ~= "") and error or "战绩加载失败，请稍后重试")
+        self.txt_message:show()
+        require("hall.PopupSkin").pager(self.l_page, self.r_page, self.curPage, self.tatolPage)
     end
- end
+end
 
 function RecordLayer:onClickItem( event )
     if event.name == "ended" then
@@ -200,29 +211,31 @@ function RecordLayer:initCellInfo(ly, data, index)
     if self.type == type_bairen then
         item.roomIdStr:hide()
         item.state_0:hide()
-        score = data.changePoint / 100
-        time_str = os.date("%Y-%m-%d %H:%M:%S", data.changeTime/1000)
-        local remarkInfo = json.decode(data["remarkInfo"])
-        item.gameTypeStr:setString(remarkInfo.gameName)
+        score = (tonumber(data.changePoint) or 0) / 100
+        time_str = os.date("%Y-%m-%d %H:%M:%S", (tonumber(data.changeTime) or 0)/1000)
+        local ok, remarkInfo = pcall(json.decode, data["remarkInfo"] or "{}")
+        remarkInfo = ok and type(remarkInfo) == "table" and remarkInfo or {}
+        item.gameTypeStr:setString(remarkInfo.gameName or "百人场")
     else
-        time_str = os.date("%Y-%m-%d %H:%M:%S", data.endDate/1000)
+        time_str = os.date("%Y-%m-%d %H:%M:%S", (tonumber(data.endDate) or 0)/1000)
         item.id = data.activityId
         item.level = data.level
-        local content = json.decode(data["content"])
-        item.gameTypeStr:setString(content.gameName)
-        local roomCode = "战绩码："..content.roomNum
+        local ok, content = pcall(json.decode, data["content"] or "{}")
+        content = ok and type(content) == "table" and content or {}
+        item.gameTypeStr:setString(content.gameName or "牌局战绩")
+        local roomCode = "战绩码："..tostring(content.roomNum or "-")
         if PURE_JAVA_HALL and tonumber(data.level)==302 and data.activityId and require("hall.ChipPurchase").showActivityIds() then
             roomCode = roomCode.."\n活动号："..data.activityId
         end
         item.roomIdStr:setString(roomCode)
         item.roomIdStr:show()
         item.state_0:show()
-        for k, userInfo in ipairs(content.userinfos) do
+        for k, userInfo in ipairs(content.userinfos or {}) do
             if userInfo.uid == USER_INFO.uid then
-                score = userInfo.score / 100
+                score = (tonumber(userInfo.score) or 0) / 100
                 break
             elseif self.searchId ~= nil and userInfo.uid == self.searchId then
-                score = userInfo.score / 100
+                score = (tonumber(userInfo.score) or 0) / 100
                 break
             end
 

@@ -25,6 +25,7 @@ function SettingLayer:ctor(showBtn, bgData)
     SettingLayer.super.ctor(self, csbPath)
     GameUtils.setNodeNameBindObj(self._csbNode)
     self:enableMask(true)
+    self:setClickMaskClose()
     -- self.versionTxt:hide()
     self:initInfo(showBtn)
     self:initCardNode()
@@ -133,6 +134,12 @@ function SettingLayer:initBgMusicNode( )
 	        musicVw.index = idx
 	        musicVw:onClick(handler(self, self.onClickMusic))
 	        musicVw.btn_music:setEnabled(musicPath ~= idx)
+	        if musicVw.txt_music and musicVw.btn_music then
+	            local minX = musicVw.btn_music:getPositionX() + musicVw.btn_music:getContentSize().width / 2 + 10
+	            if musicVw.txt_music:getPositionX() < minX then
+	                musicVw.txt_music:setPositionX(minX)
+	            end
+	        end
     	end
 	else
 		self.bgMusicNode:setVisible(false)
@@ -222,17 +229,112 @@ function SettingLayer:initInfo(showBtn)
 end
 
 function SettingLayer:setUserInfo()
-    -- self.userID:setString("ID: "..(USER_INFO["uid"] or "0"))
+    if not (self.root and self.btnExchange and self.btnExchange:isVisible() and USER_INFO and USER_INFO.uid) then return end
+    local existing = self.root:getChildByName("qiangyunAccountCard")
+    if existing then existing:removeFromParent() end
+    local theme = require("hall.Theme")
+    local cardW, cardH = 668, 102
+    local cx = self.btnExchange:getPositionX()
+    local cy = self.btnExchange:getPositionY() + 108
+    local card = ccui.Layout:create()
+    card:setName("qiangyunAccountCard")
+    card:setAnchorPoint(cc.p(0.5, 0.5))
+    card:setContentSize(cc.size(cardW, cardH))
+    card:setPosition(cx, cy)
+    card:setBackGroundColorType(1)
+    card:setBackGroundColor(theme.line)
+    card:setTouchEnabled(false)
+    local inner = ccui.Layout:create()
+    inner:setContentSize(cc.size(cardW - 2, cardH - 2))
+    inner:setPosition(1, 1)
+    inner:setBackGroundColorType(1)
+    inner:setBackGroundColor(theme.ink)
+    inner:setTouchEnabled(false)
+    card:addChild(inner)
+    local accent = ccui.Layout:create()
+    accent:setContentSize(cc.size(4, cardH - 26))
+    accent:setPosition(16, 13)
+    accent:setBackGroundColorType(1)
+    accent:setBackGroundColor(theme.brass)
+    accent:setTouchEnabled(false)
+    inner:addChild(accent)
+    local nick = ccui.Text:create(tostring(USER_INFO.nick or USER_INFO.account or "玩家"), theme.titleFont, 23)
+    nick:setAnchorPoint(cc.p(0, 0.5))
+    nick:setPosition(34, 72)
+    nick:setColor(theme.paper)
+    inner:addChild(nick)
+    local meta = "ID  " .. tostring(USER_INFO.uid) .. "    ·    房卡  " .. tostring(tonumber(USER_INFO.cardCount) or 0)
+    local detail = ccui.Text:create(meta, theme.font, 17)
+    detail:setAnchorPoint(cc.p(0, 0.5))
+    detail:setPosition(34, 44)
+    detail:setColor(theme.lightMuted)
+    inner:addChild(detail)
 
-    -- local strNick = require("hall.GameCommon"):formatNick(USER_INFO["nick"], 3)
-    -- self.name:setString(strNick or "")
+    local hasUser = USER_INFO.hasUsername == true or (type(USER_INFO.username) == "string" and USER_INFO.username ~= "")
+    local wxBound = USER_INFO.wechatBound == true
+    local bindLine = (hasUser and ("账号 " .. tostring(USER_INFO.username or USER_INFO.account or "已配置")) or "用户名未配置")
+        .. "    ·    " .. (wxBound and "微信已绑定" or "微信未绑定")
+    local securityText = ccui.Text:create(bindLine, theme.font, 15)
+    securityText:setAnchorPoint(cc.p(0, 0.5))
+    securityText:setPosition(34, 19)
+    securityText:setColor((hasUser and wxBound) and theme.brass or theme.lightMuted)
+    inner:addChild(securityText)
 
-    -- require("hall.GameCommon"):getUserHead(USER_INFO["icon_url"], USER_INFO["uid"], USER_INFO["sex"], self.headImg, 69, false, USER_INFO["nick"])
+    local ver = ccui.Text:create(self:getVersion(), theme.font, 15)
+    ver:setAnchorPoint(cc.p(1, 0.5))
+    ver:setPosition(cardW - 20, 76)
+    ver:setColor(theme.brass)
+    inner:addChild(ver)
+
+    local actionCaption = not hasUser and "配置用户名" or (not wxBound and "绑定微信" or "账号安全")
+    local actionBtn = ccui.Button:create()
+    actionBtn:setName("btnAccountSecurity")
+    actionBtn:ignoreContentAdaptWithSize(false)
+    actionBtn:setContentSize(cc.size(132, 38))
+    actionBtn:setPosition(cardW - 86, 32)
+    local okSkin, popupSkin = pcall(require, "hall.PopupSkin")
+    if okSkin and popupSkin and popupSkin.button then
+        popupSkin.button(actionBtn, (not hasUser or not wxBound) and "accent" or "button", "pressed", "disabled", actionCaption)
+        actionBtn:setTitleFontSize(17)
+    else
+        actionBtn:setTitleText(actionCaption)
+    end
+    local function openSecurity()
+        local sec = require("hall.login.AccountSecurityView")
+        local host = SCENENOW and SCENENOW.scene or self:getParent()
+        if not hasUser then
+            sec.openSetupUsername(host, {
+                suggestedUsername = USER_INFO.suggestedUsername,
+                onSuccess = function()
+                    if not tolua.isnull(self) then self:setUserInfo() end
+                end,
+            })
+        else
+            sec.openAccountCenter(host, function()
+                if not tolua.isnull(self) then self:setUserInfo() end
+            end)
+        end
+    end
+    actionBtn:setTouchEnabled(true)
+    actionBtn:addClickEventListener(openSecurity)
+    inner:addChild(actionBtn)
+
+    self.root:addChild(card, 2)
+    if not self._accountStatusFetched and HttpAddr and USER_INFO.token then
+        self._accountStatusFetched = true
+        local okSec, sec = pcall(require, "hall.login.AccountSecurityView")
+        if okSec and sec and sec.fetchStatus then
+            sec.fetchStatus(self, function(data)
+                if data and not tolua.isnull(self) then self:setUserInfo() end
+            end)
+        end
+    end
 end
 
 local function soundButton(button, enabled)
     local base = "hall/res/qiangyun/popup/" .. (enabled and "sound" or "mute")
     local size = button:getContentSize()
+    button:ignoreContentAdaptWithSize(false)
     button:loadTextures(base .. ".png", base .. "-down.png", base .. ".png")
     button:setContentSize(size)
     button:setColor(cc.c3b(255,255,255))
@@ -241,6 +343,8 @@ end
 function SettingLayer:initSliders()
     local musicPrecent = cc.UserDefault:getInstance():getFloatForKey("MusicVolume")*100
     local effectPrecent = cc.UserDefault:getInstance():getFloatForKey("EffectsVolume")*100
+    self.lastMusicVolume = musicPrecent > 0 and musicPrecent or 50
+    self.lastEffectVolume = effectPrecent > 0 and effectPrecent or 50
     self.sliderMusic:setPercent(musicPrecent)
     self.sliderEffect:setPercent(effectPrecent)
     self.sliderMusic:addEventListener(handler(self, self.callbackSlider))
@@ -274,6 +378,7 @@ function SettingLayer:callbackSlider(sender, eventType)
                 MUSIC_ON = false
                 soundButton(self.musicImg, MUSIC_ON)
             else
+                self.lastMusicVolume = amount
                 MUSIC_ON = true
                 soundButton(self.musicImg, MUSIC_ON)
             end
@@ -285,6 +390,7 @@ function SettingLayer:callbackSlider(sender, eventType)
                 SOUND_ON = false
                 soundButton(self.effectImg, SOUND_ON)
             else
+                self.lastEffectVolume = amount
                 SOUND_ON = true
                 soundButton(self.effectImg, SOUND_ON)
             end
@@ -393,14 +499,21 @@ end
 
 
 function SettingLayer:getVersion()
-    return "版本号: 000001"
+    return "版本 1.2.7"
 end
 
 function SettingLayer:onClickBtnQuitGame(sender, event)
 end
 
 function SettingLayer:onClickBtnExchange(sender, event)
-    require("hall.login.PlayerSession").logout()
+    require("hall.tips.CommonTips"):showTips({
+        type = 2,
+        title = "退出账号",
+        content = "确定退出当前账号并返回登录页吗？",
+        callBackSure = function()
+            require("hall.login.PlayerSession").logout()
+        end
+    })
 end
 
 function SettingLayer:onClickBtnVoice(sender, event)
@@ -411,13 +524,15 @@ function SettingLayer:onClickBtnVoice(sender, event)
 
         if name == "musicImg" then
             if MUSIC_ON == true then
+                local current = cc.UserDefault:getInstance():getFloatForKey("MusicVolume") * 100
+                if current > 0 then self.lastMusicVolume = current end
                 MUSIC_ON = false
                 audioEngine:setMusicVolume(0)
                 cc.UserDefault:getInstance():setFloatForKey("MusicVolume", 0)
                 soundButton(sender, MUSIC_ON)
             else
                 MUSIC_ON = true
-                local amount = 50
+                local amount = (self.lastMusicVolume and self.lastMusicVolume > 0) and self.lastMusicVolume or 50
                 audioEngine:setMusicVolume(amount / 100)
                 cc.UserDefault:getInstance():setFloatForKey("MusicVolume", amount / 100)
                 soundButton(sender, MUSIC_ON)
@@ -428,13 +543,15 @@ function SettingLayer:onClickBtnVoice(sender, event)
         elseif name == "effectImg" then
 
             if SOUND_ON == true then
+                local current = cc.UserDefault:getInstance():getFloatForKey("EffectsVolume") * 100
+                if current > 0 then self.lastEffectVolume = current end
                 SOUND_ON = false
                 audioEngine:setEffectsVolume(0)
                 cc.UserDefault:getInstance():setFloatForKey("EffectsVolume", 0)
                 soundButton(sender, SOUND_ON)
             else
                 SOUND_ON = true
-                local amount = 50
+                local amount = (self.lastEffectVolume and self.lastEffectVolume > 0) and self.lastEffectVolume or 50
                 audioEngine:setEffectsVolume(amount / 100)
                 cc.UserDefault:getInstance():setFloatForKey("EffectsVolume", amount / 100)
                 soundButton(sender, SOUND_ON)

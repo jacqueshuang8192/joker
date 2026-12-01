@@ -3,6 +3,8 @@ local AnnouncementView = class("AnnouncementView", ViewBaseLayer)
 
 function AnnouncementView:ctor()
     AnnouncementView.super.ctor(self, "hall/res/announcement/announcement.csb")
+    self:enableMask(true)
+    self:setClickMaskClose()
     local path = "hall/announcement/disclaimer_config.json"
     local ok, docs = pcall(json.decode, cc.FileUtils:getInstance():getStringFromFile(path))
     if not ok or type(docs) ~= "table" then docs = {} end

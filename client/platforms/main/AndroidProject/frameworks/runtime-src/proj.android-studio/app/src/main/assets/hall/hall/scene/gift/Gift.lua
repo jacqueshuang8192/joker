@@ -6,24 +6,54 @@ local reuslt1 = 0
 local GiftSceneCsb
 
 function Gift:showGiftScene(typ)	 
+	self:removeScene()
 	isShow = true
    
 	GiftSceneCsb = cc.CSLoader:createNode(GiftCsb_filePath):setScale(1280/1920)
+    GiftSceneCsb:setName("GiftScene")
     serviceSkin.apply(GiftSceneCsb,"gift")
-    GiftSceneCsb:setPosition(cc.p(0,0))   --SCREEN_HEIGHT - 650)
-    SCENENOW["scene"]:addChild(GiftSceneCsb,999)
+    GiftSceneCsb:setPosition(cc.p(0,0))
+    if serviceSkin.frame then
+        serviceSkin.frame(GiftSceneCsb, 1920, 1080, function()
+            isShow = false
+            self:removeScene()
+        end)
+    end
+    SCENENOW["scene"]:addChild(GiftSceneCsb, 1200)
+
+    local mask = GiftSceneCsb:getChildByName("mask")
+    if mask then
+        mask:setTouchEnabled(true)
+        mask:addTouchEventListener(function(_, event)
+            if event == TOUCH_EVENT_ENDED then
+                isShow = false
+                self:removeScene()
+            end
+        end)
+    end
+    local config_bg = GiftSceneCsb:getChildByName("config_bg")
+    if config_bg then config_bg:setTouchEnabled(true) end
 
     local btn_close = GiftSceneCsb:getChildByName("btn_close")  
+    if btn_close and config_bg then
+        local okPos, bx, by = pcall(function() return config_bg:getPositionX(), config_bg:getPositionY() end)
+        if okPos and bx and by then
+            local bgSize = config_bg:getContentSize()
+            btn_close:setPosition(bx + bgSize.width / 2 - 58, by + bgSize.height / 2 - 58)
+        end
+    end
     --按钮
     local btn_sure = GiftSceneCsb:getChildByName("btn_sure") 
 
     local box_content = GiftSceneCsb:getChildByName("box_content")
-    --赠送人id
-    local amountInput = box_content:getChildByName("gift_p")
-    amountInput:setTextHorizontalAlignment(cc.TEXT_ALIGNMENT_CENTER)
-    --赠送房卡数
-    local recipientInput = box_content:getChildByName("gift_k")
+    --受赠人 ID（gift_p 对应 txt_title_p「受赠人ID」）
+    local recipientInput = box_content:getChildByName("gift_p")
     recipientInput:setTextHorizontalAlignment(cc.TEXT_ALIGNMENT_CENTER)
+    recipientInput:setPlaceHolder("请输入受赠人 ID")
+    --赠送房卡数（gift_k 对应 txt_title_k「房卡数」）
+    local amountInput = box_content:getChildByName("gift_k")
+    amountInput:setTextHorizontalAlignment(cc.TEXT_ALIGNMENT_CENTER)
+    amountInput:setPlaceHolder("请输入赠送数量")
 
     local txt_title = GiftSceneCsb:getChildByName("txt_title")
 
@@ -37,10 +67,11 @@ function Gift:showGiftScene(typ)
 
     local giftName = typ == 1 and "房卡"  or "钻石" 
 
+    local sending = false
     local function explain()
-
-        local amount = tonumber(amountInput:getString())
-        local recipient = tonumber(recipientInput:getString())
+        if sending then return end
+        local amount = tonumber((amountInput:getString() or ""):match("^%s*(.-)%s*$"))
+        local recipient = tonumber((recipientInput:getString() or ""):match("^%s*(.-)%s*$"))
         if not recipient or recipient <= 0 or recipient ~= math.floor(recipient) or recipient > 2147483647 then
             require(CommonTips_filePath):showTips({type=3,content="请输入有效的受赠人 ID"})
             return
@@ -74,13 +105,22 @@ function Gift:showGiftScene(typ)
 
         end  
 
+        sending = true
         cct.createHttRq({
             url= _url,
             date= params,
             type_="POST",
+            isshowfailTip = false,
+            onFailure = function()
+                sending = false
+                if isShow then
+                    require(CommonTips_filePath):showTips({type=3,content="网络异常，请稍后重试"})
+                end
+            end,
             callBack = function(data)
-               
-                local data_netData = json.decode(data["netData"])
+                sending = false
+                local ok, data_netData = pcall(json.decode, data and data["netData"])
+                data_netData = ok and type(data_netData) == "table" and data_netData or nil
 
                 if  not isShow then
                     return
@@ -91,6 +131,7 @@ function Gift:showGiftScene(typ)
                     require(HallServer_filePath):SendHallMsg(recipient, json.encode(msg))
                     require("hall.gameScene"):queryRoomCardCount()
                     require(CommonTips_filePath):showTips({type=3,content="赠送成功"})
+                    isShow = false
                     self:removeScene()
                 else
                     require(CommonTips_filePath):showTips({type=3,content=data_netData and data_netData.error or "赠送失败"})
@@ -105,7 +146,6 @@ function Gift:showGiftScene(typ)
 
             if  sender == btn_sure then
                 explain()
-                self:removeScene()
             end
 
             if  sender == btn_close then

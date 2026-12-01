@@ -18,23 +18,30 @@ function FamilyCreateTip:ctor(parentes)
     -- dump(USER_INFO)
     local csbPath = "hall/res/FriendScircle/createFamilyTip.csb"
     FamilyCreateTip.super.ctor(self, csbPath)
+    if self.cjqyq_2 then self.cjqyq_2:setString("创建联盟") end
+    if self.tipTTF_down then self.tipTTF_down:setString("每个玩家最多可创建与加入15个联盟") end
     self.input_word:setString("") 
     self.__parentes = parentes
+    self.submitting = false
 end
 
 function FamilyCreateTip:onClickBtnCreate(sender , event)
-    local family_name = self.input_word:getString()
+    if self.submitting then return end
+    local family_name = (self.input_word:getString() or ""):match("^%s*(.-)%s*$")
     local number = CocosUtil:LuaWordNum(family_name)
     if number < 2 or number > 8 then 
-        CommonTips:showTips(FamilyUntils:SetCommTipLabel("输入正确的联盟名称"))
-        self.input_word:setString("")
+        CommonTips:showTips(FamilyUntils:SetCommTipLabel("联盟名称需为2至8个字"))
         return 
     end 
     self:CreateFamilySucess(family_name)
 end
 
 function FamilyCreateTip:CreateFamilySucess(family_name)
-
+    self.submitting = true
+    if self.btnCreate then
+        self.btnCreate:setEnabled(false)
+        self.btnCreate:setBright(false)
+    end
     local data =  {
         playerId = USER_INFO["uid"],
         groupName = family_name,
@@ -44,16 +51,21 @@ function FamilyCreateTip:CreateFamilySucess(family_name)
     }  
 
     local function callback(returnCode, data, error)
+        if tolua.isnull(self) then return end
+        self.submitting = false
+        if self.btnCreate then
+            self.btnCreate:setEnabled(true)
+            self.btnCreate:setBright(true)
+        end
         if 0 == returnCode then
             CommonTips:showTips(FamilyUntils:SetCommTipLabel("创建联盟成功"))
-            self.__parentes:loadClub()
+            if self.__parentes and self.__parentes.loadClub then self.__parentes:loadClub() end
             self:removeSelf()
             return    
         end
-        CommonTips:showTips(FamilyUntils:SetCommTipLabel(error))
+        CommonTips:showTips(FamilyUntils:SetCommTipLabel((type(error) == "string" and error ~= "") and error or "创建联盟失败，请重试"))
     end
     clubSendData:requestCreateClub(data, callback)
-    self:setVisible(false) 
 end 
 
 function FamilyCreateTip:onClickBtnClose(...)
