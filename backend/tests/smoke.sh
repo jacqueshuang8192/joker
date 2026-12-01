@@ -183,12 +183,13 @@ if [[ ${CHECK_JAVA_VARIANT:-0} == 1 ]]; then
   "${dc[@]}" cp hall-room-check/. api:/tmp/room-classes/
   alloc_container=$("${dc[@]}" ps -q alloc)
   before_close=$(docker inspect -f '{{.State.StartedAt}}' "$alloc_container")
-  for scenario in --password --club --ordinary; do
+  # 第一桌普通房满局后，再经同一分房进程创建并打完下一桌。
+  for scenario in --password --club --ordinary --ordinary; do
     "${dc[@]}" exec -T api java -Dloader.path=/tmp/room-classes -Dloader.main=HallRoomCheck \
       -cp /srv/joker/joker-api.jar org.springframework.boot.loader.launch.PropertiesLauncher "$scenario"
+    if [[ $(docker inspect -f '{{.State.Running}} {{.State.StartedAt}}' "$alloc_container") != "true $before_close" ]]; then
+      echo "场景 $scenario 退桌时 alloc 异常退出，不能连续分房。" >&2
+      exit 1
+    fi
   done
-  if [[ $(docker inspect -f '{{.State.Running}} {{.State.StartedAt}}' "$alloc_container") != "true $before_close" ]]; then
-    echo "真实大厅对局退桌时 alloc 异常退出，不能连续分房。" >&2
-    exit 1
-  fi
 fi

@@ -1,5 +1,5 @@
 FROM almalinux:8 AS build
-RUN dnf -qy --enablerepo=powertools --setopt=install_weak_deps=False install gcc-c++ make zlib-devel libmemcached-devel mariadb-connector-c-devel && dnf clean all
+RUN dnf -qy --enablerepo=powertools --setopt=install_weak_deps=False install gcc-c++ make patch zlib-devel libmemcached-devel mariadb-connector-c-devel && dnf clean all
 # ACE 6.3.0 headers for the archived x86-64 library. Verify the upstream archive before extraction.
 ADD https://codeload.github.com/DOCGroup/ACE_TAO/tar.gz/4d4eee0c19b81f9b1f755acbceea41580a8138a9 /tmp/ace.tgz
 RUN echo "c85a0ef7f9dfcc192fea7c02d98994739e8f240ca471ee2184a6fcac100bf3b4  /tmp/ace.tgz" | sha256sum -c - && mkdir -p /sdk && \
@@ -14,6 +14,7 @@ COPY backend/native/services/gold/ /work/CCGoldUpdateServer/
 COPY backend/native/services/alloc/ /work/NewAllocServer/
 COPY backend/native/vendor/hiredis/ /work/hiredis/
 COPY backend/native/shared/panel_redis.h backend/native/vendor/hiredis/hiredis.h /usr/local/include/
+COPY backend/native/patches/alloc-cancel-group.patch /work/patches/
 COPY backend/native/build.sh /usr/local/bin/build-services
 RUN bash /usr/local/bin/build-services
 

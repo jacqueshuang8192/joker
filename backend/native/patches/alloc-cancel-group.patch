@@ -1,0 +1,10 @@
+--- a/Game/GameGroup.cpp
++++ b/Game/GameGroup.cpp
+@@ -1000 +1000 @@
+-		for (map<int,int>::iterator  itr = pGameServer->m_GroupTidCreatorDict.begin(); itr!= pGameServer->m_GroupTidCreatorDict.end(); itr++)
++		for (map<int,int>::iterator  itr = pGameServer->m_GroupTidCreatorDict.begin(); itr != pGameServer->m_GroupTidCreatorDict.end();)
+@@ -1012 +1012,3 @@
+-				pGameServer->m_GroupTidCreatorDict.erase(itr);
++				itr = pGameServer->m_GroupTidCreatorDict.erase(itr);
++			} else {
++				++itr;

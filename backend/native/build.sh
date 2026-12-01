@@ -31,6 +31,9 @@ build_data_service() {
 build_data_service CCMDataServerNew mdata CCMemDataServer data
 build_data_service CCGoldUpdateServer goldupdate CCGoldUpdateServer gold
 
+# 只在镜像内修补归档文件。原文件混用 CRLF 和 LF，先统一行尾让补丁可严格匹配。
+sed -i 's/\r$//' NewAllocServer/Game/GameGroup.cpp
+patch --batch --forward --fuzz=0 -p1 -d NewAllocServer < /work/patches/alloc-cancel-group.patch
 # Build the room allocator against the same ACE ABI shipped with the game.
 make -s -C NewAllocServer -j2
 install -D NewAllocServer/AllocRoomServer /out/alloc/bin/AllocRoomServer
