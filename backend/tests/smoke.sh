@@ -126,8 +126,8 @@ SQL
   -cp /srv/joker/joker-api.jar org.springframework.boot.loader.launch.PropertiesLauncher
 # A second invocation must preserve both the test record and the migration history.
 "${dc[@]}" up -d --force-recreate --wait --wait-timeout 300
-applied=$(mysql_query <<<"SELECT COUNT(*) FROM flyway_schema_history WHERE version IN ('1','2','3','4','5','6','7','8','9','10','11','12','13','14','15','16','17','18','19','20','21','22','23','24','25','26','27') AND type='SQL' AND success=1")
-[[ $applied == 27 ]]
+source "$repo/backend/tests/verify-schema.sh"
+verify_schema mysql_query "$repo"
 [[ $(mysql_query <<<"SELECT COUNT(*) FROM t_game g JOIN t_group_game gg ON gg.game_id=g.game_Id JOIN t_game_config c ON c.level=g.level JOIN t_game_type t ON t.game_id=g.game_Id WHERE g.code='niuniu' AND gg.port=11603 AND JSON_EXTRACT(c.content,'$.level')=302") == 1 ]]
 [[ $(mysql_query <<<"SELECT COUNT(*) FROM t_game_server") == 0 ]]
 "${dc[@]}" exec -T api wget -qO- 'http://127.0.0.1:8080/hbiInterface/version/queryVersion?type=2&interfaceType=J' | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["returnCode"]=="0" and r["data"]["version"]=="ci-smoke"'
@@ -146,15 +146,7 @@ expires=$(( ($(date +%s) + 180) * 1000 ))
 "${infra[@]}" exec -T redis redis-cli EXPIRE TOKEN_ci-docs 180 >/dev/null
 "${dc[@]}" exec -T api wget -qO- 'http://127.0.0.1:8080/hbiInterface/api-docs?XYUid=ci-docs&XYToken=ci-docs' |
   python3 -c 'import json,sys; spec=json.load(sys.stdin); assert "get" in spec["paths"]["/version/queryVersion"]'
-tables=$(mysql_query <<<"SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name <> 'flyway_schema_history'")
-[[ $tables -ge 163 ]]
-
-missing=$(mysql_query < tools/check-schema.sql)
-if [[ -n $missing ]]; then
-  printf 'Missing game tables or columns:\n%s\n' "$missing" >&2
-  exit 1
-fi
-echo "Verified external MySQL, Redis, MongoDB and Memcached, migrations, JSPs and application version read; business tables: $tables."
+echo "Verified external MySQL, Redis, MongoDB and Memcached, JSPs and application version read."
 
 # 在同一批临时服务上切换 data 和 gold，再用原大厅真实心跳验证游戏网关。
 if [[ ${CHECK_JAVA_VARIANT:-0} == 1 ]]; then

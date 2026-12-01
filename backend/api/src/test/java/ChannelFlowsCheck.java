@@ -108,10 +108,11 @@ public class ChannelFlowsCheck {
         check(account.path("userId").asLong()>0 && !account.path("token").asText().isBlank(),"WeChat session");
         player("playerUser/getUserInfo4GameServer",Map.of("XYUid",account.path("userId").asLong(),"XYToken",account.path("token").asText()),false,true);
         player(wx,Map.of("code","valid-first"),true,false);
-        check(account.path("userId").equals(player(wx,Map.of("code","valid-second"),true,true).path("userId")),"stable WeChat binding");
+        var nextLogin=player(wx,Map.of("code","valid-second"),true,true);
+        check(account.path("userId").equals(nextLogin.path("userId")),"stable WeChat binding");
         check(!account.path("hasUsername").asBoolean() && account.path("wechatBound").asBoolean(),"WeChat user lacks username");
         // 微信用户自行配置/一键初始化用户名后可用用户名登录同一 UID。
-        var wxSetup=player("playerUser/account/setupUsername?XYUid="+account.path("userId").asLong()+"&XYToken="+encode(account.path("token").asText()),
+        var wxSetup=player("playerUser/account/setupUsername?XYUid="+account.path("userId").asLong()+"&XYToken="+encode(nextLogin.path("token").asText()),
                 Map.of("autoGenerate",true),true,true);
         check(!wxSetup.path("username").asText().isBlank() && !wxSetup.path("initialPassword").asText().isBlank()
                 && !wxSetup.path("recoveryCode").asText().isBlank(),"auto username setup");

@@ -1,7 +1,9 @@
 -- 选中业务库后执行只读检查，返回缺少的表和字段。
 -- 分表按游戏服使用的 0 至 9 后缀逐一核对。
-SELECT expected.table_name AS missing_table
+-- 空库验收设置 @joker_exact_schema=1 时，也报告不在清单内的表。已有业务库可保留自定义表。
+SELECT IF(MAX(required_table)=1, table_name, CONCAT('意外的表 ', table_name)) AS table_difference
 FROM (
+  SELECT expected.table_name, 1 AS required_table FROM (
   SELECT 'bullfight_gameinfo' AS table_name
   UNION ALL
   SELECT 'joker_douniu_room_password' AS table_name
@@ -25,6 +27,26 @@ FROM (
   UNION ALL SELECT 'joker_channel'
   UNION ALL SELECT 'joker_phone_challenge'
   UNION ALL SELECT 'joker_wechat_account'
+  UNION ALL SELECT 'joker_wechat_config'
+  UNION ALL SELECT 'joker_wechat_relay_flow'
+  UNION ALL SELECT 'joker_ops_role'
+  UNION ALL SELECT 'joker_ops_account'
+  UNION ALL SELECT 'joker_ops_article'
+  UNION ALL SELECT 'joker_ops_card_issue'
+  UNION ALL SELECT 'joker_ops_order_edit'
+  UNION ALL SELECT 'joker_hall_share'
+  UNION ALL SELECT 'ims_tpnode'
+  UNION ALL SELECT 'ims_tprole'
+  UNION ALL SELECT 't_activity_history'
+  UNION ALL SELECT 't_default_photo'
+  UNION ALL SELECT 't_game_level_card'
+  UNION ALL SELECT 't_game_message'
+  UNION ALL SELECT 't_game_server'
+  UNION ALL SELECT 't_limit_game'
+  UNION ALL SELECT 't_login_history'
+  UNION ALL SELECT 't_memdata_server'
+  UNION ALL SELECT 't_robot_info'
+  UNION ALL SELECT 't_user_card_change'
   UNION ALL SELECT 'joker_ops_audit'
   UNION ALL SELECT 'joker_ops_case'
   UNION ALL SELECT 'joker_hall_receipt'
@@ -210,11 +232,14 @@ FROM (
     SELECT 0 AS n UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4
     UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9
   ) AS digits
-) AS expected
-LEFT JOIN information_schema.tables AS actual
-  ON actual.table_schema=DATABASE() AND LOWER(actual.table_name)=expected.table_name
-WHERE actual.table_name IS NULL
-ORDER BY expected.table_name;
+  ) AS expected
+  UNION ALL
+  SELECT LOWER(table_name), 0 FROM information_schema.tables
+  WHERE table_schema=DATABASE() AND table_name <> 'flyway_schema_history'
+) AS inventory
+GROUP BY table_name
+HAVING MIN(required_table)=1 OR (MAX(required_table)=0 AND COALESCE(@joker_exact_schema,0)=1)
+ORDER BY table_name;
 
 -- 核对 1Panel 运行时依赖的筹码、分销和返利字段，兼容 MySQL 5.7。
 SELECT CONCAT(expected.table_name, '.', expected.column_name) AS missing_column

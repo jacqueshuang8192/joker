@@ -42,8 +42,10 @@ public class FlywayUpgradeCheck {
         db.update("""
                 INSERT INTO joker_chip_purchase(game_id,uid,request_id,activity,wanted,bring_amount,accepted,chips_after,money_after)
                 VALUES(1,731,'old-chip-purchase',0,10,0,1,25,300)""");
-        var upgrade = target(source, "27");
-        require(upgrade.migrate().migrationsExecuted == 6, "未依次执行 V22 至 V27");
+        db.update("INSERT INTO joker_wechat_account(app_id,open_id,uid) VALUES('legacy-app','legacy-open',731)");
+        var upgrade = target(source, "latest");
+        int pending = upgrade.info().pending().length;
+        require(pending > 0 && upgrade.migrate().migrationsExecuted == pending, "未执行全部待升级迁移");
         require(upgrade.validateWithResult().validationSuccessful, "已有迁移的校验和发生变化");
         require(upgrade.migrate().migrationsExecuted == 0, "重复启动不应再次应用迁移");
         require(rows(db, """
@@ -73,12 +75,17 @@ public class FlywayUpgradeCheck {
                 AND rebate_gold=0 AND rebate_time IS NULL""") == 1, "历史兑换余额或收益归属发生变化");
         require(rows(db, "SELECT COUNT(*) FROM joker_room_owner_rebate_policy WHERE id=1 AND rate_percent=0") == 1,
                 "升级后不应自行开启房主返利");
+        require(rows(db, "SELECT COUNT(*) FROM joker_wechat_account WHERE app_id='legacy-app' AND open_id='legacy-open' AND uid=731") == 1,
+                "升级后微信账号绑定发生变化");
+        require(rows(db, "SELECT COUNT(*) FROM joker_wechat_config WHERE id=1 AND mode='official' AND relay_scope='profile'") == 1,
+                "升级后微信登录配置未正确初始化");
         var factory = new FlexSqlSessionFactoryBean();
         factory.setDataSource(new FlexDataSource("upgrade", source));
         var assets = new RegistrationAssets(new FlexStore(new SqlSessionTemplate(factory.getObject())));
         require(assets.current().equals(
                 new RegistrationAssets.Values(9999,9999,9999,9999,9999,9999)), "新注册默认资产不兼容");
-        System.out.println("Verified V21 to V27 upgrade and repeat startup, preserving old cases, player assets and registration defaults.");
+        System.out.printf("已验证 V21 升级至 V%s 和重复启动，旧工单、玩家资产及微信绑定均已保留。%n",
+                upgrade.info().current().getVersion());
     }
 
     private static int rows(JdbcTemplate db, String sql) {

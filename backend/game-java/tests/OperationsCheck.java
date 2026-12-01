@@ -23,7 +23,11 @@ public class OperationsCheck {
         return c;
     }
     private static void flags(HttpClient c,boolean wx,boolean recharge)throws Exception{
-        if(!Json.parseObject(call(c,"public/channels",null,200)).equals(Map.of("wechatLogin",wx,"recharge",recharge)))throw new AssertionError("channel independence");
+        // 空库使用官方微信模式，两个渠道均未配置外部凭据。
+        var actual = Json.parseObject(call(c, "public/channels", null, 200));
+        var expected = Map.of("wechatLogin", wx, "recharge", recharge, "wechatMode", "official",
+                "wechatOfficial", wx, "wechatRelay", false, "wechatOfficialReady", false, "wechatRelayReady", false);
+        if (!actual.equals(expected)) throw new AssertionError("公开渠道配置与预期不符：" + actual.keySet());
     }
     private static void assets(HttpClient guest, HttpClient admin, HttpClient support, HttpClient finance) throws Exception {
         String path="ops/registration-assets";
