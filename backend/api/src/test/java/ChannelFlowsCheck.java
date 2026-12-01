@@ -76,6 +76,15 @@ public class ChannelFlowsCheck {
     void toggle(String name,boolean on)throws Exception{
         check(call("ops/channels/"+name,Map.of("enabled",on),true).statusCode()==200,"channel update");
     }
+    void completeRelayCallback(String flowId, String purpose) throws Exception {
+        String state = db.queryForObject("SELECT state FROM joker_wechat_relay_flow WHERE flow_id=?", String.class, flowId);
+        String ticket = "ticket_" + purpose + "_" + UUID.randomUUID();
+        var callback = call("playerUser/wechat/relay/callback?state=" + encode(state) + "&ticket=" + encode(ticket), null, false);
+        check(callback.statusCode() == 200, "微信回调 HTTP " + callback.statusCode());
+        // 微信回调的成功页和失败页都返回 200，轮询前先确认本次授权已入库。
+        var flow = db.queryForMap("SELECT status,error_message FROM joker_wechat_relay_flow WHERE flow_id=?", flowId);
+        check("authorized".equals(flow.get("status")), "微信回调 " + purpose + "：" + flow);
+    }
     void identities()throws Exception{
         String phone="139"+String.format(Locale.ROOT,"%08d",new java.security.SecureRandom().nextInt(100000000));
         String initial="test-pass-0",updated="test-pass-1",reset="test-pass-2";
@@ -125,8 +134,7 @@ public class ChannelFlowsCheck {
                 "relayScope","profile"),true).statusCode()==200,"wechat relay config");
         var relayStart=player("playerUser/wechat/relay/start",Map.of("device",1),true,true);
         String flowId=relayStart.path("flowId").asText(), pollToken=relayStart.path("pollToken").asText();
-        String relayState=db.queryForObject("SELECT state FROM joker_wechat_relay_flow WHERE flow_id=?",String.class,flowId);
-        check(call("playerUser/wechat/relay/callback?state="+encode(relayState)+"&ticket=ticket_login_1",null,false).statusCode()==200,"relay callback");
+        completeRelayCallback(flowId, "login");
         var relayLogin=player("playerUser/wechat/relay/poll",Map.of("flowId",flowId,"pollToken",pollToken),true,true);
         check("completed".equals(relayLogin.path("status").asText()) && relayLogin.path("userId").asLong()>0
                 && !relayLogin.path("hasUsername").asBoolean(),"relay login completed");
@@ -136,8 +144,7 @@ public class ChannelFlowsCheck {
         check(acctStatus.path("hasUsername").asBoolean() && !acctStatus.path("wechatBound").asBoolean(),"direct user unbound");
         var bindStart=player("playerUser/account/wechat/relay/start?XYUid="+directUser.uid()+"&XYToken="+encode(directUser.token()),Map.of(),true,true);
         String bindFlow=bindStart.path("flowId").asText(), bindPoll=bindStart.path("pollToken").asText();
-        String bindState=db.queryForObject("SELECT state FROM joker_wechat_relay_flow WHERE flow_id=?",String.class,bindFlow);
-        check(call("playerUser/wechat/relay/callback?state="+encode(bindState)+"&ticket=ticket_bind_1",null,false).statusCode()==200,"relay bind callback");
+        completeRelayCallback(bindFlow, "bind");
         var bindDone=player("playerUser/account/wechat/relay/poll?XYUid="+directUser.uid()+"&XYToken="+encode(directUser.token()),
                 Map.of("flowId",bindFlow,"pollToken",bindPoll),true,true);
         check("completed".equals(bindDone.path("status").asText()) && bindDone.path("wechatBound").asBoolean(),"relay bind completed");
