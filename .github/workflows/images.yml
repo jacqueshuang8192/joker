@@ -121,8 +121,10 @@ jobs:
             docker tag "$PREFIX-$kind:$TAG" "$PREFIX-$kind:java-$TAG"
             docker push "$PREFIX-$kind:java-$TAG"
             if [[ "$GITHUB_REF" == refs/heads/main ]]; then
-              docker tag "$PREFIX-$kind:$TAG" "$PREFIX-$kind:java-main"
-              docker push "$PREFIX-$kind:java-main"
+              for alias in java-main latest; do
+                docker tag "$PREFIX-$kind:$TAG" "$PREFIX-$kind:$alias"
+                docker push "$PREFIX-$kind:$alias"
+              done
             fi
           done
       - name: Prepare versioned pure Java Compose
@@ -188,6 +190,10 @@ jobs:
             for kind in api native game-java; do
               docker tag "$PREFIX-$kind:$TAG" "$PREFIX-$kind:$GITHUB_REF_NAME"
               docker push "$PREFIX-$kind:$GITHUB_REF_NAME"
+              if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+                docker tag "$PREFIX-$kind:$TAG" "$PREFIX-$kind:latest"
+                docker push "$PREFIX-$kind:latest"
+              fi
             done
           fi
 
