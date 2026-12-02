@@ -65,6 +65,13 @@ public interface FriendTableMapper {
 
     List<HistoryRound> rounds(@Param("uid") int uid, @Param("code") int code);
 
+    record SealedDeal(int roundNo,int dealNo,String outcome) {}
+    record SupportRoom(int code,int level,String phase,String lastActivityUtc) {}
+    List<SealedDeal> sealedDeals(@Param("code") int code, @Param("offset") int offset);
+    Replay sealedReplay(@Param("code") int code, @Param("round") int round, @Param("deal") int deal);
+    List<SupportRoom> supportRooms(@Param("uid") int uid,@Param("since") java.time.LocalDateTime since,
+                                    @Param("until") java.time.LocalDateTime until,@Param("offset") int offset);
+
     Replay finishedReplay(
             @Param("uid") int uid,
             @Param("code") int code,

@@ -75,11 +75,33 @@
             FROM joker_friend_replay WHERE code=#{code} GROUP BY round_no
         ) p ON r.round_no=p.round_no ORDER BY r.round_no
     </select>
+    <!-- 重发过牌的局中也会有归档片段；只有同一局出现最终回执后才能查询。 -->
+    <sql id="sealedRound">EXISTS (SELECT 1 FROM joker_friend_replay e WHERE e.code=p.code AND e.round_no=p.round_no
+                      AND e.outcome IN ('SETTLED','DISSOLVED'))</sql>
+    <select id="sealedDeals" resultType="com.j.joker.mapper.FriendTableMapper$SealedDeal">
+        SELECT p.round_no,p.deal_no,p.outcome FROM joker_friend_replay p
+        WHERE p.code=#{code} AND <include refid="sealedRound"/>
+        ORDER BY p.round_no DESC,p.deal_no LIMIT #{offset},51
+    </select>
+    <select id="sealedReplay" resultType="com.j.joker.mapper.FriendTableMapper$Replay">
+        SELECT p.journal,p.outcome,t.level FROM joker_friend_replay p
+        JOIN joker_friend_table t ON t.code=p.code
+        WHERE p.code=#{code} AND p.round_no=#{round} AND p.deal_no=#{deal} AND <include refid="sealedRound"/>
+    </select>
+    <sql id="lastActivityUtc">CASE WHEN t.revision=0 THEN TIMESTAMPADD(SECOND,UNIX_TIMESTAMP(t.changed_at),'1970-01-01') ELSE t.changed_at END</sql>
+    <select id="supportRooms" resultType="com.j.joker.mapper.FriendTableMapper$SupportRoom">
+        SELECT t.code,t.level,t.phase,DATE_FORMAT(<include refid="lastActivityUtc"/>,'%Y-%m-%dT%H:%i:%sZ') AS lastActivityUtc
+        FROM joker_friend_seat s JOIN joker_friend_table t ON t.code=s.code
+        WHERE s.uid=#{uid} AND (
+            (<include refid="lastActivityUtc"/>&gt;=#{since} AND <include refid="lastActivityUtc"/>&lt;#{until})
+            OR EXISTS (SELECT 1 FROM joker_friend_replay p WHERE p.code=t.code
+                       AND p.archived_at&gt;=#{since} AND p.archived_at&lt;#{until} AND <include refid="sealedRound"/>))
+        ORDER BY lastActivityUtc DESC,t.code DESC LIMIT #{offset},51
+    </select>
     <select id="finishedReplay" resultType="com.j.joker.mapper.FriendTableMapper$Replay">
         SELECT p.journal,p.outcome,s.level FROM joker_friend_replay p
         JOIN joker_friend_seat s ON s.code=p.code AND s.uid=#{uid}
         WHERE p.code=#{code} AND p.round_no=#{round} AND p.deal_no=#{deal}
-          AND EXISTS (SELECT 1 FROM joker_friend_replay e WHERE e.code=p.code AND e.round_no=p.round_no
-                      AND e.outcome IN ('SETTLED','DISSOLVED'))
+          AND <include refid="sealedRound"/>
     </select>
 </mapper>

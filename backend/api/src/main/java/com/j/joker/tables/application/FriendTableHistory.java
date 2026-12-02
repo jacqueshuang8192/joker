@@ -28,7 +28,7 @@ public class FriendTableHistory {
         // 调用方持有房间行锁；整局封存、积分和房间状态在同一事务内生效。
         int deal = queries.nextDeal(code, round);
         db.insert("joker_friend_replay", Row.of("code", code).set("round_no", round).set("deal_no", deal)
-                .set("journal", journal).set("outcome", outcome));
+                .set("journal", journal).set("outcome", outcome).setRaw("archived_at","UTC_TIMESTAMP(3)"));
     }
 
     public Map<String,Object> history(int uid, int level, int before) {
@@ -52,6 +52,15 @@ public class FriendTableHistory {
     public Map<String,Object> replay(int uid,int code,int round,int deal,int step) {
         // 重新发牌的片段也须等本局完成或解散后才能读，防止泄露当前牌局。
         var stored = queries.finishedReplay(uid, code, round, deal);
+        return frame(uid,code,step,stored);
+    }
+
+    /** 客服复核与玩家回放共用解牌逻辑和封存条件，桌面以首个座位为视角。 */
+    public Map<String,Object> review(int code, int round, int deal, int step) {
+        return frame(null,code,step,queries.sealedReplay(code,round,deal));
+    }
+
+    private Map<String,Object> frame(Integer uid,int code,int step,FriendTableMapper.Replay stored) {
         if (stored == null) throw new IllegalArgumentException("本局没有可查看的已封存牌谱");
         FriendTables.Journal journal;
         try { journal=json.readValue(stored.journal(),FriendTables.Journal.class); }
@@ -68,7 +77,7 @@ public class FriendTableHistory {
         var players = db.rows(select(FriendTables.SEAT, "uid").where(field("code").eq(code))
                 .orderBy(field("position").asc())).stream().map(row -> row.getInt("uid")).toList();
         result.put("players",players);
-        result.put("board",state.board(players.indexOf(uid)));
+        result.put("board",state.board(uid==null ? 0 : players.indexOf(uid)));
         if (step>0) result.put("move",journal.moves().get(step-1));
         var hands = new ArrayList<List<Integer>>();
         for (int i=0;i<rules.seats;i++) hands.add(state.hand(i));

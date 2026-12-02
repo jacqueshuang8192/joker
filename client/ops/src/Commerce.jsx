@@ -1,3 +1,4 @@
+import { Reconciliation, DailyReports } from "./Finance";
 import React, { useState, useSyncExternalStore } from "react";
 import {
   Action,
@@ -477,13 +478,15 @@ export function Promotion() {
     </SelectView>
   );
 }
-export function Ledger() {
+export function Ledger({ identity }) {
+  const writable = identity?.permissions?.includes("financeWrite");
   return (
     <SelectView
       items={{
         ledger: "按单查询",
         rebates: "房卡返利",
         agentReports: "代理经营日报",
+        recon: "渠道对账",
       }}
     >
       {(kind) =>
@@ -510,10 +513,14 @@ export function Ledger() {
               },
             ]}
           />
+        ) : kind === "agentReports" ? (
+          <DailyReports writable={writable} />
+        ) : kind === "recon" ? (
+          <Reconciliation writable={writable} />
         ) : (
           <Report
             kind={kind}
-            title={kind === "rebates" ? "房卡分销返利" : "经营日报"}
+            title="房卡分销返利"
             placeholder="输入代理编号查询"
           />
         )

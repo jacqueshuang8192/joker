@@ -174,14 +174,27 @@ public class ChannelFlowsCheck {
             String balance=category==0?"SELECT card_count FROM t_user WHERE userid=?":"SELECT money FROM bullfight_gameinfo"+uid%10+" WHERE mid=?";
             int before=db.queryForObject(balance,Integer.class,uid);
             toggle("recharge",false);
+            // 历史待付订单缺少渠道时，付款通知须通过签名、金额和状态校验才可归属。
+            if (category==0) db.update("UPDATE ims_tporders SET joker_channel=NULL WHERE order_no=?",order);
             check(!callback(order,""+uid,"2.50",false).equals("success"),"invalid signature");
             check(!callback(order,""+uid,"1.00",true).equals("success"),"wrong amount");
             check(db.queryForObject(balance,Integer.class,uid)==before,"invalid callback changed wallet");
+            if(category==0) check(db.queryForObject("SELECT COUNT(*) FROM ims_tporders WHERE order_no=? AND joker_channel IS NULL",Integer.class,order)==1,"失败回调不应补记渠道");
             try(var threads=Executors.newFixedThreadPool(2)){
                 var calls=threads.invokeAll(Collections.nCopies(2,(Callable<String>)()->callback(order,""+uid,"2.50",true)));
                 for(var result:calls)check(result.get().equals("success"),"signed callback");
             }
             check(db.queryForObject(balance,Integer.class,uid)==before+14,"single credit of purchased quantity");
+            if(category==0) {
+                String lookup="SELECT joker_channel FROM ims_tporders WHERE order_no=?";
+                check("qilin".equals(db.queryForObject(lookup,String.class,order)), "首次入账未补记真实渠道");
+                db.update("UPDATE ims_tporders SET joker_channel=NULL WHERE order_no=?",order);
+                check(callback(order,""+uid,"2.50",true).equals("success") && "qilin".equals(db.queryForObject(lookup,String.class,order)), "已付款历史单未在可信回调补记渠道");
+                check(db.queryForObject(balance,Integer.class,uid)==before+14,"重复回调归属改动钱包");
+                db.update("UPDATE ims_tporders SET joker_channel='biqi' WHERE order_no=?",order);
+                check(!callback(order,""+uid,"2.50",true).equals("success") && "biqi".equals(db.queryForObject(lookup,String.class,order)), "其他渠道的已付单被覆盖");
+                db.update("UPDATE ims_tporders SET joker_channel='qilin' WHERE order_no=?",order);
+            }
             var cardLedger=db.queryForList("SELECT c.* FROM ims_tpcard c JOIN ims_tporders o ON o.orderid=c.joker_order_id WHERE o.order_no=?",order);
             if(category==0) {
                 check(cardLedger.size()==1 && ((Number)cardLedger.getFirst().get("money")).intValue()==250

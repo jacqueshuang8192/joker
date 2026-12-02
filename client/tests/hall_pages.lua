@@ -30,13 +30,17 @@ function Node:setVisible(v) self.visible=v; return self end
 function Node:addClickEventListener(fn) self.tap=fn end
 function Node:registerScriptHandler(fn) self.lifecycle=fn end
 function Node:removeFromParent()
-    if self.lifecycle then self.lifecycle("exit") end
+    if rawget(self,"lifecycle") then self.lifecycle("exit") end
     self.parent=nil
 end
+function Node:removeSelf() self:removeFromParent() end
 function Node:addTo(parent) parent:addChild(self); return self end
 function Node:setString(value) self.text=tostring(value); return self end
 function Node:getString() return self.text or "" end
 function Node:getContentSize() return {width=1280,height=720} end
+function Node:getSize() return {width=600,height=100} end
+function Node:setInnerContainerSize(size) self.innerSize=size end
+function Node:getInnerContainerSize() return self.innerSize end
 function Node:addTouchEventListener(fn) self.click=fn; return self end
 local nodeMethods = {__index=function(_,key)
     if Node[key] then return Node[key] end
@@ -49,6 +53,11 @@ local function node(tree)
     local obj=setmetatable({name=tree[1],kind=tree.kind,children={}},nodeMethods)
     for i=2,#tree do obj:addChild(node(tree[i])) end
     return obj
+end
+function Node:clone()
+    local copy=node({self.name,kind=self.kind})
+    for _,c in ipairs(self.children) do copy:addChild(c:clone()) end
+    return copy
 end
 ccui={Button={create=function(_,png,pressed)
     if png then assert(textures[png] and textures[pressed]) end
@@ -96,6 +105,28 @@ for _,page in ipairs(pages) do
         assert(bill:getChildByName("totalincome_tt").text=="总返利：23")
         local years=bill:getChildByName("year_bt"):getChildByName("year_ly"):getChildByName("year_sv"):getChildByName("content_ly")
         assert(years:getChildren()[1]:getChildByName("root_ly"):getChildByName("name_tt").text==os.date("%Y"))
+    elseif page[1]==Marketce_filePath then
+        local button=opened:getChildByName("market_record")
+        local function open(status)
+            button.click(button,TOUCH_EVENT_ENDED)
+            local request=assert(pending[HttpAddr.."/goods/queryExchangeHistory"])
+            request.callBack({netData={returnCode="0",data={{goodsName="桌游",nickname="自己",exchangeCode="voucher",status=status}}}})
+            local popup=SCENENOW.scene.children[#SCENENOW.scene.children]
+            assert(popup:getChildByName("top_integral"):getChildByName("palyer2").text=="发放状态")
+            local close=popup:getChildByName("Button_integral")
+            local row=popup:getChildByName("integral_rocm").children[1]
+            close.click(close,TOUCH_EVENT_ENDED)
+            return row
+        end
+        assert(open(0):getChildByName("scoredl2").text=="待发放")
+        local delivered=open(1)
+        assert(delivered:getChildByName("scoredl2").text=="已发放")
+        local receipt
+        package.loaded[CommonTips_filePath]={showTips=function(_,v) receipt=v.content end}
+        delivered.click(delivered,TOUCH_EVENT_ENDED)
+        assert(receipt:find("voucher",1,true) and receipt:find("已发放",1,true))
+        assert(open(2):getChildByName("scoredl2").text=="已确认")
+        assert(open(nil):getChildByName("scoredl2").text=="待核实")
     elseif page[1]==Recommend_filePath then
         local floor=opened:getChildByName("floor")
         for _,name in ipairs({"MyRecommender_bt","Recommended_byme_bt"}) do

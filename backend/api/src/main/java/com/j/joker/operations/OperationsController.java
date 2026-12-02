@@ -154,7 +154,7 @@ public class OperationsController {
         if(ROLES.contains(name)) return switch(name) {
             case "admin" -> new Identity(name,name,"管理员",OperatorAccounts.MODULES);
             case "support" -> new Identity(name,name,"客服",Set.of("players","rooms","tickets","clubs","promotion"));
-            default -> new Identity(name,name,"财务",Set.of("ledger","orders"));
+            default -> new Identity(name,name,"财务",Set.of("ledger","orders","financeWrite"));
         };
         var query=select("joker_ops_account","joker_ops_role.title","joker_ops_role.permissions")
                 .innerJoin("joker_ops_role").on(field("joker_ops_role.id").eq(field("joker_ops_account.role_id")))

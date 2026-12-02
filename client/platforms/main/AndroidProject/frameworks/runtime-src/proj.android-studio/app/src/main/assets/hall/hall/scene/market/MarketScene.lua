@@ -52,7 +52,6 @@ function MarketScene:showMarketScene()
     end
 
     self.sene_ = MarketSceneCsb
-    local exchangeRecords = nil
     local statusLabel = nil
     local okTheme, theme = pcall(require, "hall.Theme")
     if okTheme and ccui and ccui.Text and ccui.Text.create then
@@ -67,16 +66,12 @@ function MarketScene:showMarketScene()
         if event == TOUCH_EVENT_ENDED then
             if sender == market_exppain then
                 self:Exppain()
-            elseif sender == market_record then
-                self:intergra(exchangeRecords)
             elseif sender == bg then
                 closeMarket()
             end
         end
     end
     market_exppain:addTouchEventListener(touchButtonEvent)
-    market_record:setTouchEnabled(true)
-    market_record:addTouchEventListener(touchButtonEvent)
     bg:addTouchEventListener(touchButtonEvent)
 
     market_text:setString("…")        --积分显示
@@ -126,35 +121,29 @@ function MarketScene:showMarketScene()
     --积分 引用房接口
     self:refreshPoints()
 
-    --商品历史
-    local historyParams = {}
-    historyParams["userId"] = USER_INFO["uid"]
-    historyParams["interfaceType"] = "J"
-    cct.createHttRq({
-        url=HttpAddr .. "/goods/queryExchangeHistory",
-        date= historyParams,
-        type_="POST",
-        isshowfailTip = false,
-        callBack = function(data)
-            local ok, data_netData = pcall(json.decode, data and data.netData)
-            data_netData = ok and type(data_netData) == "table" and data_netData or nil
-            if not isShow or self.sene_ ~= MarketSceneCsb or tolua.isnull(MarketSceneCsb) then
-                return
-            end
-            if data_netData and tostring(data_netData.returnCode) == "0" then
-                local sData = type(data_netData.data) == "table" and data_netData.data or {}
-                if #sData > 0 then
-                    exchangeRecords = {}
-                    for k,v in ipairs(sData) do
-                        table.insert(exchangeRecords, v)
-                        if k == 12 then break end
-                    end
+    -- 每次打开重新读取，客服刚完成的核销可以立即显示。
+    market_record:setTouchEnabled(true)
+    local lastHistoryRequest = 0
+    market_record:addTouchEventListener(function(_, event)
+        if event ~= TOUCH_EVENT_ENDED then return end
+        lastHistoryRequest = lastHistoryRequest + 1
+        local request = lastHistoryRequest
+        cct.createHttRq({
+            url = HttpAddr .. "/goods/queryExchangeHistory",
+            date = {userId = USER_INFO["uid"], interfaceType = "J"},
+            type_ = "POST",
+            callBack = function(data)
+                if request ~= lastHistoryRequest or not isShow or self.sene_ ~= MarketSceneCsb
+                    or tolua.isnull(MarketSceneCsb) then return end
+                local parsed, result = pcall(json.decode, data and data.netData)
+                if parsed and type(result) == "table" and result.returnCode == "0" then
+                    self:intergra(type(result.data) == "table" and result.data or {})
                 else
-                    exchangeRecords = {}
+                    require(CommonTips_filePath):showTips({type=3, content="读取兑换记录失败，请重试"})
                 end
             end
-        end
-    })
+        })
+    end)
 end
 
 --兑换商品界面
@@ -367,7 +356,7 @@ end
 
 --兑换记录
 function MarketScene:intergra(intergras)
-    local intergras = intergras
+    intergras = intergras or {}
 
     --加载csb兑换记录
 	  local IntergralCsb = cc.CSLoader:createNode(IntergralCsb_filepath)
@@ -375,6 +364,7 @@ function MarketScene:intergra(intergras)
 	  SCENENOW["scene"]:addChild(IntergralCsb, 1210)
 	--获取兑换记录bg
     local bg_intergra = IntergralCsb:getChildByName("bg_intergra")
+    IntergralCsb:getChildByName("top_integral"):getChildByName("palyer2"):setString("发放状态")
     --获取兑换记录确定按钮
     local Button_integral = IntergralCsb:getChildByName("Button_integral")
     --获取兑换滚动容器
@@ -403,15 +393,15 @@ function MarketScene:intergra(intergras)
     Button_integral:addTouchEventListener(touchButtonEvent)
     
      
-    if intergras == nil or #intergras == 0 then
+    if #intergras == 0 then
         no_intergara:setVisible(true)
     else
 
     --滚动清除一次容器
     integral_rocm:removeAllChildren()
     --设置滚动容器大小 就是滚动内部大小
-    integral_rocm:setInnerContainerSize(cc.size(integral_rocm:getSize().width / 2, integral_hell:getSize().height * table.getn(intergras)-10))
-    table.foreach(intergras,function(i, v) 
+    integral_rocm:setInnerContainerSize(cc.size(integral_rocm:getSize().width, math.max(integral_rocm:getSize().height, integral_hell:getSize().height * #intergras)))
+    for i, v in ipairs(intergras) do
         --克隆记录条
 
         local cell = integral_hell:clone()
@@ -420,8 +410,20 @@ function MarketScene:intergra(intergras)
         local scoredl3 = cell:getChildByName("scoredl3")
     
         if intergras[i] then
-            scoredl1:setString(intergras[i]["goodsName"])
-            scoredl2:setString(intergras[i]["nickname"])
+            scoredl1:setString(type(v.goodsName) == "string" and v.goodsName or "积分商品")
+            local status = ({[0]="待发放", [1]="已发放", [2]="已确认"})[tonumber(v.status)] or "待核实"
+            scoredl2:setString(status)
+            cell:setTouchEnabled(true)
+            cell:addTouchEventListener(function(_, event)
+                if event ~= TOUCH_EVENT_ENDED then return end
+                local details = (type(v.goodsName) == "string" and v.goodsName or "积分商品") .. " · " .. status
+                    .. "\n玩家：" .. (type(v.nickname) == "string" and v.nickname or "未记录") .. "\n兑换码：" .. (type(v.exchangeCode) == "string" and v.exchangeCode or "未记录")
+                local fulfilled = tonumber(v.fulfilledAt)
+                if fulfilled then
+                    details = details .. "\n发放时间：" .. os.date("%Y-%m-%d %H:%M", math.floor(fulfilled / 1000))
+                end
+                require(CommonTips_filePath):showTips({type=1, content=details})
+            end)
             local timestamp = tonumber(intergras[i]["time"])
             local time_str = timestamp and os.date("%Y-%m-%d %H:%M:%S",math.floor(timestamp/1000)) or "时间未知"
             scoredl3:setString(time_str)
@@ -433,7 +435,7 @@ function MarketScene:intergra(intergras)
         cell:setPosition(integral_rocm:getSize().width / 2, integral_rocm:getInnerContainerSize().height - cell:getSize().height / 2 - cell:getSize().height * (i-1))
         --把记录条放人滚动容器
         integral_rocm:addChild(cell)
-        end)
+    end
 
       end
         

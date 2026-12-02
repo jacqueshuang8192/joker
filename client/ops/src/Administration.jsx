@@ -294,7 +294,7 @@ export function Settings() {
 }
 
 const grantNames = Object.fromEntries(
-  Object.entries({ ...names, orderWrite: "添加及更正订单" }).filter(
+  Object.entries({ ...names, orderWrite: "添加及更正订单", financeWrite: "导入对账、处理差异与补算日报" }).filter(
     ([k]) => k !== "overview",
   ),
 );
@@ -335,9 +335,11 @@ function RoleForm({ record, onClose, onDone }) {
                   if (e.target.checked) {
                     next.add(id);
                     if (id === "orderWrite") next.add("orders");
+                    if (id === "financeWrite") next.add("ledger");
                   } else {
                     next.delete(id);
                     if (id === "orders") next.delete("orderWrite");
+                    if (id === "ledger") next.delete("financeWrite");
                   }
                   setPerms(next);
                 }}

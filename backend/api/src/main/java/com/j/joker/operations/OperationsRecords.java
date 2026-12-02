@@ -232,17 +232,28 @@ public class OperationsRecords {
         String kind = ticket.roomKind() == null ? "friend" : ticket.roomKind();
         require(ticket.room() == null || OperationsRooms.validReference(kind, ticket.room()));
         tx.executeWithoutResult(s -> {
-            db.insert("joker_ops_case",Row.of("uid",ticket.uid()).set("room_code",ticket.room())
+            var row = Row.ofKey(com.mybatisflex.core.row.RowKey.AUTO).set("uid",ticket.uid()).set("room_code",ticket.room())
                     .set("room_kind",ticket.room()==null?"friend":kind).set("category",ticket.category())
-                    .set("description",ticket.description()).set("opened_by",who));
+                    .set("description",ticket.description()).set("opened_by",who);
+            db.insert("joker_ops_case",row);
+            SupportCases.event(db,row.getLong("id"),"登记",who,ticket.category());
             access.audit(who,"登记工单",ticket.uid().toString(),ticket.category());
         });
     }
     @GetMapping("/cases")
-    public List<Map<String,Object>> cases(HttpServletRequest req,@RequestParam(defaultValue="open") String state) {
+    public List<Map<String,Object>> cases(HttpServletRequest req,@RequestParam(defaultValue="open") String state,
+                                          @RequestParam(required=false) Long id, @RequestParam(required=false) Long uid,
+                                          @RequestParam(defaultValue="0") long before, @RequestParam(defaultValue="100") int limit) {
         access.permit(req,"tickets");
-        require(Set.of("open","resolved").contains(state));
-        return db.list(select("joker_ops_case","id","uid","room_code","room_kind","category","description","state","opened_by","created_at","resolved_at","resolved_by","resolution").where(field("state").eq(state)).orderBy(field("id").desc()).limit(100));
+        require(Set.of("open","resolved","all").contains(state) && (id==null || id>0) && (uid==null || uid>0)
+                && before>=0 && limit>0 && limit<=100);
+        var q=select("joker_ops_case","id","uid","room_code","room_kind","category","description","state","opened_by",
+                "assignee","source_kind","source_id","created_at","resolved_at","resolved_by","resolution");
+        if (!state.equals("all")) q.and(field("state").eq(state));
+        if (id!=null) q.and(field("id").eq(id));
+        if (uid!=null) q.and(field("uid").eq(uid));
+        if (before!=0) q.and(field("id").lt(before));
+        return db.list(q.orderBy(field("id").desc()).limit(limit));
     }
     @PostMapping(value="/cases/{id}/resolve",headers="X-Joker-Ops=1",consumes="application/json")
     public void resolve(HttpServletRequest req,@PathVariable long id,@RequestBody Resolution value) {
@@ -251,6 +262,7 @@ public class OperationsRecords {
         tx.executeWithoutResult(s -> {
             if(db.update("joker_ops_case",Row.of("state","resolved").set("resolved_at",LocalDateTime.now()).set("resolved_by",who).set("resolution",value.resolution()),field("id").eq(id).and(field("state").eq("open")))!=1)
                 throw new ResponseStatusException(CONFLICT,"工单已处理或不存在");
+            SupportCases.event(db,id,"结单",who,value.resolution());
             access.audit(who,"处理工单",String.valueOf(id),value.resolution());
         });
     }

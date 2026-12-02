@@ -13,6 +13,7 @@ import com.mybatisflex.core.row.Row;
 import static com.j.joker.datasource.FlexStore.field;
 import static com.j.joker.datasource.FlexStore.select;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import static org.springframework.http.HttpStatus.*;
@@ -20,7 +21,7 @@ import static org.springframework.http.HttpStatus.*;
 @RestController
 @RequestMapping("/ops/access")
 public class OperatorAccounts {
-    static final Set<String> MODULES = Set.of("players","rooms","tickets","ledger","agents","clubs","promotion","orders","orderWrite","issue","content","settings","audit","access","system");
+    static final Set<String> MODULES = Set.of("players","rooms","tickets","ledger","agents","clubs","promotion","orders","orderWrite","financeWrite","fulfill","issue","content","settings","audit","access","system");
     static final Set<String> BUILT_INS = Set.of("admin","support","finance");
     private static final SecureRandom RANDOM = new SecureRandom();
     private final FlexStore db;
@@ -57,7 +58,7 @@ public class OperatorAccounts {
         return Map.of("roles",db.list(select("joker_ops_role","id","title","permissions").orderBy(field("id").asc())),
                 "accounts",db.list(accounts));
     }
-    @Transactional
+    @Transactional(isolation=Isolation.READ_COMMITTED)
     @PostMapping(value="/roles",headers="X-Joker-Ops=1",consumes="application/json")
     public void role(HttpServletRequest req,@RequestBody Role change) {
         String who=access.permit(req,"access");
@@ -65,6 +66,7 @@ public class OperatorAccounts {
             throw new ResponseStatusException(BAD_REQUEST);
         var granted=new TreeSet<>(change.permissions());
         if(granted.contains("orderWrite")) granted.add("orders");
+        if(granted.contains("financeWrite")) granted.add("ledger");
         Set<String> scope=access.session(req).permissions();
         checkGrant(scope,granted);
         String permissions=String.join(",",granted);
@@ -72,8 +74,13 @@ public class OperatorAccounts {
             var values=Row.of("title",change.title().trim()).set("permissions",permissions);
             if(change.id()==null) db.insert("joker_ops_role",values);
             else {
-                checkRole(scope,change.id());
+                var previous=checkRole(scope,change.id());
                 db.update("joker_ops_role",values,field("id").eq(change.id()));
+                if(previous.contains("tickets") && !granted.contains("tickets")) {
+                    var accounts=db.rows(select("joker_ops_account","login").where(field("role_id").eq(change.id())).orderBy(field("id").asc()));
+                    for (var account:accounts)
+                        SupportCases.handoff(db,account.getString("login"),null,who,"岗位已撤销客服权限");
+                }
             }
         } catch(DataIntegrityViolationException e){throw new ResponseStatusException(CONFLICT,"岗位名称已存在");}
         access.audit(who,"保存岗位",change.title(),permissions);
@@ -82,17 +89,35 @@ public class OperatorAccounts {
     private static void checkGrant(Set<String> scope,Collection<String> grants) {
         if(!scope.containsAll(grants)) throw new ResponseStatusException(FORBIDDEN,"账号无权管理此岗位的权限范围");
     }
-    private void checkRole(Set<String> scope,long id) {
-        var roles=db.list(select("joker_ops_role","permissions").where(field("id").eq(id)).forUpdate());
+    private Set<String> checkRole(Set<String> scope,long id) {
+        var roles=db.rows(select("joker_ops_role","permissions").where(field("id").eq(id)).forUpdate());
         if(roles.isEmpty()) throw new ResponseStatusException(NOT_FOUND);
-        checkGrant(scope,List.of(roles.getFirst().get("permissions").toString().split(",")));
+        var permissions=Set.copyOf(Arrays.asList(roles.getFirst().getString("permissions").split(",")));
+        checkGrant(scope,permissions);
+        return permissions;
     }
-    private void checkAccount(Set<String> scope,long id) {
-        var accounts=db.list(select("joker_ops_account","role_id").where(field("id").eq(id)).forUpdate());
+
+    private record AccountChange(String login,boolean receivesCases) {}
+    private AccountChange lockAccountChange(Set<String> scope,long id,Long targetRole) {
+        var found=db.rows(select("joker_ops_account","role_id").where(field("id").eq(id)));
+        if(found.isEmpty()) throw new ResponseStatusException(NOT_FOUND);
+        long prior=found.getFirst().getLong("role_id");
+        // 同时换岗时先按编号锁住两个岗位，避免双向调岗锁序相反。
+        var roles=new TreeSet<Long>();
+        roles.add(prior);
+        if(targetRole!=null) roles.add(targetRole);
+        boolean receivesCases=false;
+        for (Long role:roles) {
+            var permissions=checkRole(scope,role);
+            if(role.equals(targetRole)) receivesCases=permissions.contains("tickets");
+        }
+        var accounts=db.rows(select("joker_ops_account","role_id","login").where(field("id").eq(id)).forUpdate());
         if(accounts.isEmpty()) throw new ResponseStatusException(NOT_FOUND);
-        checkRole(scope,((Number)accounts.getFirst().get("role_id")).longValue());
+        var account=accounts.getFirst();
+        if(account.getLong("role_id")!=prior) throw new ResponseStatusException(CONFLICT,"账号岗位已修改，请刷新后重试");
+        return new AccountChange(account.getString("login"),receivesCases);
     }
-    @Transactional
+    @Transactional(isolation=Isolation.READ_COMMITTED)
     @PostMapping(value="/accounts",headers="X-Joker-Ops=1",consumes="application/json")
     public void account(HttpServletRequest req,@RequestBody Account a) {
         String who=access.permit(req,"access");
@@ -100,27 +125,34 @@ public class OperatorAccounts {
         boolean reset=a.password()!=null&&!a.password().isEmpty();
         if((a.id()==null&&!reset)||(reset&&(a.password().length()<12||a.password().length()>128))) throw new ResponseStatusException(BAD_REQUEST,"密码须为 12 至 128 位");
         Set<String> scope=access.session(req).permissions();
-        checkRole(scope,a.roleId());
         try {
             var values=Row.of("login",a.login()).set("role_id",a.roleId()).set("enabled",a.enabled());
             if(reset) values.set("password_hash",encode(a.password()));
-            if(a.id()==null) db.insert("joker_ops_account",values);
-            else {
-                checkAccount(scope,a.id());
+            if(a.id()==null) {
+                checkRole(scope,a.roleId());
+                db.insert("joker_ops_account",values);
+            } else {
+                var old=lockAccountChange(scope,a.id(),a.roleId());
                 values.setRaw("revision",field("revision").add(1));
                 db.update("joker_ops_account",values,field("id").eq(a.id()));
+                String next=a.enabled() && old.receivesCases() ? a.login() : null;
+                String reason=!a.enabled()?"账号已停用":old.receivesCases()?"运营账号改名":"账号已转至无客服权限的岗位";
+                SupportCases.handoff(db,old.login(),next,who,reason);
             }
         } catch(DataIntegrityViolationException e){throw new ResponseStatusException(CONFLICT,"账号已被使用");}
         access.audit(who,"保存运营账号",a.login(),String.valueOf(a.roleId()));
     }
-    @Transactional
+    @Transactional(isolation=Isolation.READ_COMMITTED)
     @PostMapping(value="/{kind}/delete",headers="X-Joker-Ops=1",consumes="application/json")
     public void remove(HttpServletRequest req,@PathVariable String kind,@RequestBody Id input) {
         String who=access.permit(req,"access");
         String table=switch(kind){case "roles" -> "joker_ops_role"; case "accounts" -> "joker_ops_account"; default -> throw new ResponseStatusException(NOT_FOUND);};
         Set<String> scope=access.session(req).permissions();
         if(kind.equals("roles")) checkRole(scope,input.id());
-        else checkAccount(scope,input.id());
+        else {
+            var old=lockAccountChange(scope,input.id(),null);
+            SupportCases.handoff(db,old.login(),null,who,"运营账号已删除");
+        }
         try { db.delete(table,field("id").eq(input.id())); }
         catch(DataIntegrityViolationException e){throw new ResponseStatusException(CONFLICT,"请先给该岗位的账号分配其他岗位");}
         access.audit(who,"删除"+(kind.equals("roles")?"岗位":"账号"),Long.toString(input.id()),"");

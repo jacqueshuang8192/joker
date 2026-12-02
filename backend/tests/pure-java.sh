@@ -25,7 +25,7 @@ cleanup() {
 }
 "${dc[@]}" config --quiet
 mkdir "$stage/tests"
-javac --release 23 -cp "$repo/backend/game-java/target/classes" -d "$stage/tests" "$repo/backend/game-java/tests/"{PureRoomsCheck,HallRoomCheck,DouniuCheck,VariantsWireCheck,LegacyFlowsCheck,FriendTableCheck,HundredTableCheck,GatewayCheck,OperationsCheck,WorkbenchCheck,ClubManagementCheck,HallOperationsCheck,UsernameRecoveryCheck}.java
+javac --release 23 -cp "$repo/backend/game-java/target/classes" -d "$stage/tests" "$repo/backend/game-java/tests/"{PureRoomsCheck,HallRoomCheck,DouniuCheck,VariantsWireCheck,LegacyFlowsCheck,FriendTableCheck,HundredTableCheck,GatewayCheck,OperationsCheck,WorkbenchCheck,FinanceWorkbenchCheck,FulfillmentCheck,OperationsDeskCheck,ClubManagementCheck,HallOperationsCheck,UsernameRecoveryCheck}.java
 docker network create --internal "$PANEL_NETWORK" >/dev/null
 trap cleanup EXIT
 "${infra[@]}" up -d --wait --wait-timeout 180
@@ -52,6 +52,9 @@ testjava() {
 "${dc[@]}" cp "$repo/backend/tests/local-channel-flows.sh" api:/tmp/run-channel-flows.sh
 testjava OperationsCheck
 testjava WorkbenchCheck
+testjava FinanceWorkbenchCheck
+testjava FulfillmentCheck
+testjava OperationsDeskCheck
 "${dc[@]}" cp "$repo/backend/api/target/test-classes/." api:/tmp/room-classes/
 "${dc[@]}" exec -T api sh /tmp/run-channel-flows.sh
 testjava UsernameRecoveryCheck

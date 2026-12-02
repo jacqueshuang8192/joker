@@ -146,16 +146,31 @@ public class BaseChargeService {
             ImsTpOrders imsTpOrders = new ImsTpOrders();
             imsTpOrders.setOrderNo(orderId);
             imsTpOrders = imsTpOrdersMapper.selectOne(imsTpOrders);
-            if (imsTpOrders.getJokerChannel()!=null && !imsTpOrders.getJokerChannel().equals(channel))
+            String recordedChannel = imsTpOrders.getJokerChannel();
+            boolean unassigned = recordedChannel == null || recordedChannel.isBlank();
+            if (channel != null && !PaymentChannels.supports(channel))
+                throw new InfServerException(Constants.RETURN_CODE_FAIL,"未知付款渠道");
+            boolean verifiedAttribution = channel != null && unassigned;
+            if (recordedChannel != null && !recordedChannel.equals(channel) && !verifiedAttribution)
                 throw new InfServerException(Constants.RETURN_CODE_FAIL,"订单渠道不匹配");
             if (channel!=null && (paid==null || java.math.BigDecimal.valueOf(imsTpOrders.getPrice()).compareTo(new java.math.BigDecimal(paid))!=0))
                 throw new InfServerException(Constants.RETURN_CODE_FAIL,"订单金额不符");
-            if (Integer.valueOf(Constants.PAY_TO_BE_CONFIRMED).equals(imsTpOrders.getOrderstatus())) return;
+            if (Integer.valueOf(Constants.PAY_TO_BE_CONFIRMED).equals(imsTpOrders.getOrderstatus())) {
+                // 可信回调迟到时只补记旧单渠道，保留首次到账时间、分佣和钱包余额。
+                if (verifiedAttribution) {
+                    var attribution = new ImsTpOrders();
+                    attribution.setJokerChannel(channel);
+                    imsTpOrdersMapper.updateSelectiveByQuery(attribution,QueryWrapper.create()
+                            .where(ImsTpOrders::getOrderId).eq(imsTpOrders.getOrderId()));
+                }
+                return;
+            }
             if (!Integer.valueOf(Constants.PAY_CANCEL).equals(imsTpOrders.getOrderstatus()))
                 throw new InfServerException(Constants.RETURN_CODE_FAIL,"订单状态无效");
 
             ImsTpOrders imsTpOrders1 = new ImsTpOrders();
             imsTpOrders1.setOrderstatus(Integer.parseInt(Constants.PAY_TO_BE_CONFIRMED));
+            if (verifiedAttribution) imsTpOrders1.setJokerChannel(channel);
             imsTpOrders1.setCallbackTime((System.currentTimeMillis()/1000)+"");
 
             //渠道费

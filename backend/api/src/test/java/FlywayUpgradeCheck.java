@@ -43,6 +43,14 @@ public class FlywayUpgradeCheck {
                 INSERT INTO joker_chip_purchase(game_id,uid,request_id,activity,wanted,bring_amount,accepted,chips_after,money_after)
                 VALUES(1,731,'old-chip-purchase',0,10,0,1,25,300)""");
         db.update("INSERT INTO joker_wechat_account(app_id,open_id,uid) VALUES('legacy-app','legacy-open',731)");
+        // 旧归档可含相同兑换码、缺失状态以及同一天的多份代理日报。
+        db.update("""
+                INSERT INTO t_exchange_history(user_id,goods_name,exchange_code,status)
+                VALUES(731,'旧待领','legacy-duplicate',0),(731,'旧已发','legacy-duplicate',1),
+                      (731,'旧确认',NULL,2),(731,'待核实',NULL,NULL)""");
+        db.update("""
+                INSERT INTO ims_tpagentgoldreport(agent_id,date,order_count,surplus)
+                VALUES(731,'2025-01-09',2,12),(731,'2025-01-09',3,25)""");
         var upgrade = target(source, "latest");
         int pending = upgrade.info().pending().length;
         require(pending > 0 && upgrade.migrate().migrationsExecuted == pending, "未执行全部待升级迁移");
@@ -79,12 +87,23 @@ public class FlywayUpgradeCheck {
                 "升级后微信账号绑定发生变化");
         require(rows(db, "SELECT COUNT(*) FROM joker_wechat_config WHERE id=1 AND mode='official' AND relay_scope='profile'") == 1,
                 "升级后微信登录配置未正确初始化");
+        require(rows(db, """
+                SELECT COUNT(*) FROM t_exchange_history WHERE user_id=731
+                AND fulfilled_by IS NULL AND fulfilled_at IS NULL
+                AND ((goods_name='旧待领' AND exchange_code='legacy-duplicate' AND status=0)
+                  OR (goods_name='旧已发' AND exchange_code='legacy-duplicate' AND status=1)
+                  OR (goods_name='旧确认' AND exchange_code IS NULL AND status=2)
+                  OR (goods_name='待核实' AND exchange_code IS NULL AND status IS NULL))""") == 4,
+                "历史兑换状态、兑换码或核销记录发生变化");
+        require(rows(db, """
+                SELECT COUNT(*) FROM ims_tpagentgoldreport WHERE agent_id=731 AND date='2025-01-09'
+                AND (order_count,surplus) IN ((2,12),(3,25))""") == 2, "历史代理日报被覆盖");
         var factory = new FlexSqlSessionFactoryBean();
         factory.setDataSource(new FlexDataSource("upgrade", source));
         var assets = new RegistrationAssets(new FlexStore(new SqlSessionTemplate(factory.getObject())));
         require(assets.current().equals(
                 new RegistrationAssets.Values(9999,9999,9999,9999,9999,9999)), "新注册默认资产不兼容");
-        System.out.printf("已验证 V21 升级至 V%s 和重复启动，旧工单、玩家资产及微信绑定均已保留。%n",
+        System.out.printf("已验证 V21 升级至 V%s 和重复启动，旧工单、玩家资产、微信绑定、积分兑换与原代理日报均已保留。%n",
                 upgrade.info().current().getVersion());
     }
 

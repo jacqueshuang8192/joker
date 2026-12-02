@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.mapper.FinanceMapper">
+  <insert id="reserveBatch">
+    INSERT INTO joker_recon_batch(id,business_day,channel,created_by) VALUES(#{batch},#{day},#{channel},#{operator})
+    ON DUPLICATE KEY UPDATE id=VALUES(id)
+  </insert>
+  <!-- 按渠道收款日对比原订单，忽略运营端的隐藏和展示金额。同号多单交由财务核实。 -->
+  <insert id="matchReceipts">
+    INSERT INTO joker_recon_item(batch_id,order_no,bill_amount,local_id,local_amount,local_paid_at,local_channel,result)
+    SELECT #{batch},b.order_no,b.amount,IF(COUNT(o.orderid)=1,MAX(o.orderid),NULL),
+           IF(COUNT(o.orderid)=1,MAX(o.price),NULL),IF(COUNT(o.orderid)=1,MAX(o.callback_time),NULL),
+           IF(COUNT(o.orderid)=1,MAX(o.joker_channel),NULL),
+           CASE WHEN COUNT(o.orderid)=0 THEN 'missing_order'
+                WHEN COUNT(o.orderid)>1 THEN 'ambiguous'
+                WHEN MAX(o.joker_channel) IS NULL OR MAX(o.joker_channel) != #{channel} THEN 'channel'
+                WHEN COALESCE(MAX(o.ordersstatus),0)!=1 THEN 'unpaid'
+                WHEN MAX(o.price) IS NULL OR MAX(o.price)!=b.amount THEN 'amount'
+                WHEN MAX(o.callback_time) IS NULL OR MAX(o.callback_time)&lt;#{start} OR MAX(o.callback_time)>=#{end} THEN 'date'
+                ELSE 'matched' END
+    FROM (<foreach collection="rows" item="r" separator=" UNION ALL ">
+      SELECT CAST(#{r.orderNo} AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_bin AS order_no,
+             CAST(#{r.amount} AS DECIMAL(20,2)) AS amount
+    </foreach>) b LEFT JOIN ims_tporders o ON o.order_no=b.order_no
+      AND BINARY o.order_no=BINARY b.order_no
+    GROUP BY b.order_no,b.amount
+  </insert>
+  <insert id="findMissingReceipts">
+    INSERT INTO joker_recon_item(batch_id,order_no,local_id,local_amount,local_paid_at,local_channel,result)
+    SELECT #{batch},o.order_no,o.orderid,o.price,o.callback_time,o.joker_channel,'missing_receipt'
+    FROM ims_tporders o LEFT JOIN joker_recon_item i ON i.batch_id=#{batch} AND i.order_no=o.order_no
+      AND BINARY i.order_no=BINARY o.order_no
+    WHERE o.joker_channel=#{channel} AND o.ordersstatus=1 AND o.callback_time>=#{start} AND o.callback_time&lt;#{end} AND i.id IS NULL
+  </insert>
+  <insert id="reserveDay">
+    INSERT INTO joker_agent_report_day(business_day,generated_by) VALUES(#{day},#{operator})
+    ON DUPLICATE KEY UPDATE business_day=VALUES(business_day)
+  </insert>
+  <!-- 直属付款按下单时的 parentid，返佣按到账时三个受益人的快照。无关联订单的旧返佣只计佣金。 -->
+  <insert id="buildDetail">
+    INSERT INTO joker_agent_report_detail(business_day,agent_id,source_kind,source_id,order_no,player_id,direct_orders,paid_amount,commission_cents)
+    SELECT #{day},agent,kind,ref,MAX(order_no),MAX(uid),SUM(direct_count),SUM(amount),SUM(commission)
+    FROM (
+      SELECT o.parentid AS agent,'order' AS kind,o.orderid AS ref,o.order_no,o.player_id AS uid,
+             1 AS direct_count,COALESCE(o.price,0) AS amount,0 AS commission
+      FROM ims_tporders o WHERE o.ordersstatus=1 AND o.parentid>1 AND o.callback_time>=#{start} AND o.callback_time&lt;#{end}
+      UNION ALL
+      SELECT CASE tier.n WHEN 1 THEN c.agentid WHEN 2 THEN c.parentid ELSE c.grandparentid END AS agent,
+             IF(o.orderid IS NULL,'receipt','order') AS kind,COALESCE(o.orderid,c.id) AS ref,o.order_no,c.userid,
+             0,0,COALESCE(CASE tier.n WHEN 1 THEN c.agentincome WHEN 2 THEN c.parentincome ELSE c.grandparentincome END,0)
+      FROM ims_tpcard c LEFT JOIN ims_tporders o ON o.orderid=c.joker_order_id
+      CROSS JOIN (SELECT 1 AS n UNION ALL SELECT 2 UNION ALL SELECT 3) tier
+      WHERE (o.ordersstatus=1 AND o.callback_time>=#{start} AND o.callback_time&lt;#{end})
+         OR (o.orderid IS NULL AND c.create_time>=FROM_UNIXTIME(#{start}) AND c.create_time&lt;FROM_UNIXTIME(#{end}))
+    ) movements
+    WHERE agent>1 GROUP BY agent,kind,ref
+  </insert>
+  <insert id="buildTotal">
+    INSERT INTO joker_agent_report_total(business_day,agent_id,payer_count,order_count,paid_amount,commission_cents)
+    SELECT business_day, agent_id, COUNT(DISTINCT IF(direct_orders>0,player_id,NULL)),SUM(direct_orders),SUM(paid_amount),SUM(commission_cents)
+    FROM joker_agent_report_detail WHERE business_day=#{day} GROUP BY business_day,agent_id
+  </insert>
+</mapper>

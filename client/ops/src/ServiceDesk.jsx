@@ -1,8 +1,8 @@
+import { FriendRoomSearch, FriendReplays } from "./FriendRoomReview";
+import { CaseQueue } from "./CaseQueue";
 import React, { useState } from "react";
 import {
   Action,
-  Button,
-  Field,
   Load,
   Message,
   Pager,
@@ -10,7 +10,6 @@ import {
   Primary,
   Table,
   useLoad,
-  useTask,
 } from "./ui";
 import { query, request } from "./api";
 import {
@@ -21,8 +20,6 @@ import {
   noteField,
   Report,
   SelectView,
-  Tabs,
-  uidField,
 } from "./controls";
 
 export const roomKinds = {
@@ -55,7 +52,7 @@ function roomRows(value) {
   if (value && typeof value === "object") return [value];
   return [];
 }
-export function RoomLookup({ initial = null }) {
+export function RoomLookup({ initial = null, uid = null }) {
   const [ref, setRef] = useState(initial),
     [listPage, setListPage] = useState(0),
     [round, setRound] = useState(null),
@@ -154,6 +151,7 @@ export function RoomLookup({ initial = null }) {
           />
         </Panel>
       )}
+      {!initial && <FriendRoomSearch uid={uid} open={go} />}
       {ref &&
         (round ? (
           <Panel title="结算详情">
@@ -166,7 +164,20 @@ export function RoomLookup({ initial = null }) {
         ) : (
           <Panel title={roomKinds[ref.kind] + " · " + ref.code}>
             {history.length > 0 && <Action onClick={back}>返回活动列表</Action>}
-            <Load state={summary}>{(data) => results(data, false)}</Load>
+            <Load state={summary}>
+              {(data) => (
+                <>
+                  {results(data, false)}
+                  {ref.kind === "friend" && data.rooms?.length > 0 && (
+                    <FriendReplays
+                      key={ref.code}
+                      code={ref.code}
+                      level={data.rooms[0].level}
+                    />
+                  )}
+                </>
+              )}
+            </Load>
           </Panel>
         ))}
     </div>
@@ -300,7 +311,13 @@ export function Players({ identity }) {
               setInitTarget(null);
               setInitReceipt(receipt);
               setRefresh((v) => v + 1);
-              setNotice("已为玩家 " + receipt.uid + " 初始化用户名 " + receipt.username + "。");
+              setNotice(
+                "已为玩家 " +
+                  receipt.uid +
+                  " 初始化用户名 " +
+                  receipt.username +
+                  "。",
+              );
             }}
           />
         </Dialog>
@@ -365,135 +382,11 @@ export function Clubs() {
 }
 
 export function Tickets({ identity }) {
-  const [tab, setTab] = useState("cases"),
-    [status, setStatus] = useState("open"),
-    [ticket, setTicket] = useState(null),
-    [room, setRoom] = useState(null),
-    [notice, setNotice] = useState("");
-  const state = useLoad(
-    tab === "cases" ? query("cases", { state: status }) : null,
-  );
-  const ticketFields = [
-    uidField,
-    { name: "roomKind", label: "关联牌桌类型", options: roomKinds },
-    {
-      name: "room",
-      label: "牌桌编号（选填）",
-      optional: true,
-      inputMode: "numeric",
-      pattern: "[0-9]{1,18}",
-    },
-    {
-      name: "category",
-      label: "工单类别",
-      options: {
-        账号申诉: "账号申诉",
-        结算争议: "结算争议",
-        充值问题: "充值问题",
-      },
-    },
-    { ...noteField("description", "情况说明"), maxLength: 500 },
-  ];
   return (
-    <>
-      <Tabs
-        items={{ cases: "工单", complaints: "历史投诉", feedback: "历史反馈" }}
-        value={tab}
-        onChange={setTab}
-      />
-      {tab === "cases" ? (
-        <Panel title="申诉与争议工单">
-          <div className="op-tools">
-            <Field label="工单状态">
-              <select
-                value={status}
-                onChange={(e) => setStatus(e.target.value)}
-              >
-                <option value="open">待处理</option>
-                <option value="resolved">已处理</option>
-              </select>
-            </Field>
-            <Button theme="solid" onClick={() => setTicket({})}>
-              登记工单
-            </Button>
-          </div>
-          <Load state={state}>
-            {(rows) => (
-              <Table
-                rows={rows}
-                columns={[
-                  "id",
-                  "uid",
-                  "category",
-                  "description",
-                  "room_code",
-                  ...(status === "resolved"
-                    ? ["resolution", "resolved_by"]
-                    : ["opened_by"]),
-                ]}
-                action={(r) => (
-                  <div className="op-inline">
-                    {r.room_code && allowed(identity, "rooms") && (
-                      <Action
-                        onClick={() =>
-                          setRoom({
-                            code: String(r.room_code),
-                            kind: r.room_kind,
-                          })
-                        }
-                      >
-                        查看牌桌
-                      </Action>
-                    )}
-                    {status === "open" && (
-                      <Action onClick={() => setTicket(r)}>结单</Action>
-                    )}
-                  </div>
-                )}
-              />
-            )}
-          </Load>
-        </Panel>
-      ) : (
-        <Report
-          key={tab}
-          kind={tab}
-          title={tab === "complaints" ? "历史投诉" : "历史反馈"}
-          placeholder="玩家 UID 或记录编号"
-        />
-      )}
-      <Message value={notice && { text: notice }} />
-      {ticket && (
-        <Dialog
-          title={ticket.id ? "处理工单 " + ticket.id : "登记新工单"}
-          onClose={() => setTicket(null)}
-        >
-          <Form
-            fields={
-              ticket.id
-                ? [{ ...noteField("resolution", "处理结论"), maxLength: 500 }]
-                : ticketFields
-            }
-            close={() => setTicket(null)}
-            submit={ticket.id ? "确认结单" : "登记工单"}
-            onSave={(d) =>
-              ticket.id
-                ? request("cases/" + ticket.id + "/resolve", d)
-                : request("cases", { ...d, room: d.room || null })
-            }
-            onDone={() => {
-              setNotice(ticket.id ? "工单已结单。" : "已登记工单。");
-              setTicket(null);
-              state.reload();
-            }}
-          />
-        </Dialog>
-      )}
-      {room && (
-        <Dialog title="工单关联牌桌" onClose={() => setRoom(null)}>
-          <RoomLookup initial={room} />
-        </Dialog>
-      )}
-    </>
+    <CaseQueue
+      identity={identity}
+      RoomLookup={RoomLookup}
+      roomKinds={roomKinds}
+    />
   );
 }

@@ -3,6 +3,7 @@ import { Players, Clubs, Tickets, RoomLookup } from "./ServiceDesk";
 import { Orders, Issue, Agents, Promotion, Ledger } from "./Commerce";
 import { Access, Audit, Settings } from "./Administration";
 import Content from "./Content";
+import { Fulfillment } from "./RewardOperations";
 import Maintenance from "./Maintenance";
 import { SelectView, Report } from "./controls";
 import "./business.css";
@@ -41,11 +42,13 @@ export default function Business({ page, identity, navigate }) {
     case "orders":
       return <Orders {...props} />;
     case "ledger":
-      return <Ledger />;
+      return <Ledger {...props} />;
     case "issue":
       return <Issue {...props} />;
     case "content":
-      return <Content />;
+      return <Content {...props} />;
+    case "fulfill":
+      return <Fulfillment {...props} />;
     case "settings":
       return <Settings />;
     case "access":

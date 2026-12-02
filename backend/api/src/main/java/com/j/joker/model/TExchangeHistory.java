@@ -19,6 +19,16 @@ public class TExchangeHistory {
     private String  exchangeCode;
     private Date    time;
     private Integer status;
+    private Date fulfilledAt;
+
+    @JsonFormat(shape = JsonFormat.Shape.NUMBER)
+    public Date getFulfilledAt() {
+        return fulfilledAt;
+    }
+
+    public void setFulfilledAt(Date fulfilledAt) {
+        this.fulfilledAt = fulfilledAt;
+    }
 
     public Long getId() {
         return id;

@@ -40,6 +40,7 @@ export const icons = {
   ledger: IconCreditCardStroked,
   orders: IconFile,
   issue: IconCreditCardStroked,
+  fulfill: IconTicketCodeStroked,
   content: IconFile,
   settings: IconSettingStroked,
   audit: IconHistory,
@@ -83,6 +84,7 @@ export const nav = [
     "运营管理",
     [
       ["content", "内容与商城"],
+      ["fulfill", "兑换履约"],
       ["settings", "运营设置"],
       ["access", "账号与权限"],
       ["audit", "操作记录"],
@@ -94,14 +96,15 @@ export const names = Object.fromEntries(nav.flatMap(([, items]) => items));
 export const descriptions = {
   overview: "当前岗位的业务概况与常用操作。",
   players: "查询玩家资料、会员归属与账号状态。",
-  rooms: "按房号、活动号或桌号核对牌局与结算。",
+  rooms: "按玩家或房号查桌，复核已封存牌谱与结算。",
   tickets: "跟进账号申诉、结算争议和历史反馈。",
   clubs: "核对俱乐部、联盟和成员归属。",
   agents: "管理代理登记、审核和房卡分佣。",
   promotion: "查询推广关系，分享已发布的运营文章。",
   orders: "查阅充值单并管理运营更正记录。",
-  ledger: "按玩家、订单或活动编号核对资金记录。",
+  ledger: "核对渠道收款与业务流水，查看代理日报和明细。",
   issue: "管理房卡充值、派发与库存记录。",
+  fulfill: "查询积分兑换单，核销商品并记录交付。",
   content: "维护玩家可见的公告、商品、文章与活动。",
   settings: "管理登录渠道、新账号初值和房主收益。",
   access: "管理运营账号、岗位与功能授权。",
@@ -366,7 +369,7 @@ export function useTask() {
   }
   return { busy, message, run };
 }
-export function useLoad(path) {
+export function useLoad(path, body) {
   const [state, setState] = useState({ loading: true }),
     [tick, setTick] = useState(0);
   useEffect(() => {
@@ -376,7 +379,7 @@ export function useLoad(path) {
       return;
     }
     setState({ loading: true });
-    request(path, undefined, c.signal)
+    request(path, body, c.signal)
       .then((data) => {
         if (!c.signal.aborted) setState({ data });
       })
@@ -385,7 +388,7 @@ export function useLoad(path) {
           setState({ error: e.message });
       });
     return () => c.abort();
-  }, [path, tick]);
+  }, [path, body, tick]);
   return { ...state, reload: () => setTick((v) => v + 1) };
 }
 export function Loading() {

@@ -12,6 +12,7 @@ import {
   useLoad,
   useTask,
 } from "./ui";
+import { Fulfillment, Roster } from "./RewardOperations";
 import { query, request } from "./api";
 import { Dialog, Form } from "./controls";
 
@@ -188,6 +189,7 @@ function ContentList({ kind }) {
     [edit, setEdit] = useState(null),
     [preview, setPreview] = useState(null),
     [notice, setNotice] = useState("");
+  const [roster, setRoster] = useState(null);
   const task = useTask(),
     resource = useLoad(query("content/" + kind, { before: cursors.at(-1) }));
   const fields = fieldsFor(kind),
@@ -210,6 +212,7 @@ function ContentList({ kind }) {
       return "记录已删除。";
     });
   }
+  if (roster) return <Roster pool={roster} onBack={() => setRoster(null)} />;
   return (
     <Panel title={kinds[kind]}>
       <Button theme="solid" onClick={() => setEdit({})}>
@@ -224,6 +227,7 @@ function ContentList({ kind }) {
               columns={["record_id", ...summary[kind]]}
               action={(row) => (
                 <div className="op-inline">
+                  {kind === "pools" && <Action onClick={() => setRoster(row)}>报名名单</Action>}
                   {kind === "articles" && (
                     <Action onClick={() => setPreview(row)}>预览</Action>
                   )}
@@ -292,20 +296,20 @@ function ContentList({ kind }) {
     </Panel>
   );
 }
-export default function Content() {
+export default function Content({ identity }) {
   const [kind, setKind] = useState("news");
   return (
     <div className="op-stack">
       <Field label="内容类型">
         <select value={kind} onChange={(e) => setKind(e.target.value)}>
-          {Object.entries(kinds).map(([k, v]) => (
+          {Object.entries({ ...kinds, fulfillment: "积分兑换履约" }).map(([k, v]) => (
             <option key={k} value={k}>
               {v}
             </option>
           ))}
         </select>
       </Field>
-      <ContentList key={kind} kind={kind} />
+      {kind === "fulfillment" ? <Fulfillment identity={identity} /> : <ContentList key={kind} kind={kind} />}
     </div>
   );
 }
