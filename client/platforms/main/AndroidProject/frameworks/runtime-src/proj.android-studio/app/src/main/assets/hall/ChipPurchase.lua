@@ -132,6 +132,12 @@ function M.open(parent,ui)
                     or (tonumber(receipt.rebateActivityId)==tonumber(order.rebateActivityId)
                     and tonumber(receipt.rebateOwnerId)==tonumber(order.rebateOwnerId)
                     and tonumber(receipt.rebateGold)==tonumber(order.expectedRebateGold))) then
+                    if USER_INFO and tonumber(receipt.chipsAfter) then
+                        USER_INFO.chips=tonumber(receipt.chipsAfter)
+                    end
+                    if PURE_JAVA_HALL and GameScene_filePath and SCENENOW and SCENENOW["scene"] then
+                        pcall(function() require(GameScene_filePath):queryRoomCardCount() end)
+                    end
                     notice=string.format("本笔已兑换 %.0f 筹码",receipt.chips)
                     if order.rebateActivityId then notice=notice.."，房主收益 "..receipt.rebateGold.." 金币" end
                 elseif tostring(res.returnCode)=="1" and res.error then
@@ -177,12 +183,16 @@ function M.open(parent,ui)
         else
             ui.button(panel,"返回大厅",120,42,870,508,function() root:removeFromParent() end)
         end
+        local curGold=math.floor(tonumber(USER_INFO and USER_INFO.gold) or 0)
+        local curChips=math.floor(tonumber(USER_INFO and USER_INFO.chips) or 0)
+        ui.label(panel,string.format("钱包可用金币：%d（原钻石）    ·    当前百人筹码：%d（折合 %.2f 分）",curGold,curChips,curChips/100),480,438,16,ui.gold)
+        ui.box(panel,844,1,58,416,ui.theme.darkEdge):setTouchEnabled(false)
         if choosing then
-            ui.label(panel,"选择最近的 302 活动，或输入你与房主共同结算过的活动号",480,392,22)
+            ui.label(panel,"选择最近的 302 活动，或输入你与房主共同结算过的活动号",480,384,22)
             for i=1,math.min(#recent,3) do
                 local activity=tonumber(recent[i].rebateActivityId)
                 if activity then
-                    ui.button(panel,"活动 "..activity,238,42,215+(i-1)*265,322,function()
+                    ui.button(panel,"活动 "..activity,238,42,215+(i-1)*265,318,function()
                         if quoting then return end
                         draft=tostring(activity); notice=""; quote(activity); render()
                     end)
@@ -204,8 +214,8 @@ function M.open(parent,ui)
         elseif order or amount then
             local chips=order and order.chips or amount
             local selection=order or room
-            ui.label(panel,string.format("扣除钱包余额 %.0f，兑换 %.0f 筹码",math.floor(chips*1200/1000),chips),480,385,24)
-            ui.label(panel,string.format("百人场计分 %.2f 分",chips/100),480,344,19)
+            ui.label(panel,string.format("扣除钱包金币 %.0f，兑换 %.0f 筹码",math.floor(chips*1200/1000),chips),480,380,24)
+            ui.label(panel,string.format("百人场计分 %.2f 分（100 筹码 = 1.00 分）",chips/100),480,342,18,ui.theme.lightMuted)
             if selection and selection.rebateActivityId then
                 ui.label(panel,"302 活动 "..selection.rebateActivityId.."    房主 "..(selection.ownerName or "").."（"..selection.rebateOwnerId.."）",480,293,21,ui.gold)
                 ui.label(panel,string.format("手续费 %.0f 金币的 %d%% 计给房主，本笔收益 %.0f 金币",
@@ -225,9 +235,17 @@ function M.open(parent,ui)
                 end
             end
         else
-            ui.label(panel,"输入筹码数量，下一步核对扣款金额",480,362,22)
-            local field=numberField("筹码数量","",278)
-            ui.button(panel,"核对金额",165,50,480,177,function()
+            ui.label(panel,"输入筹码数量，下一步核对扣款金额",480,382,22)
+            ui.label(panel,"比例：1,200 金币 = 1,000 筹码  ·  专用于百人龙虎 / 百人神兽 / 百家乐下注与上庄",480,346,15,ui.theme.lightMuted)
+            local field=numberField("筹码数量","",284)
+            for idx,preset in ipairs({1000,5000,10000}) do
+                ui.button(panel,"+"..tostring(preset),116,34,344+(idx-1)*136,226,function()
+                    local cur=tonumber(field:getText()) or 0
+                    local nextVal=math.min(2147483647,cur+preset)
+                    field:setText(tostring(nextVal))
+                end)
+            end
+            ui.button(panel,"核对金额",165,50,480,152,function()
                 local value=field:getText()
                 local n=tonumber(value)
                 if not n or not value:match("^%d+$") or n<1 or n>2147483647 then

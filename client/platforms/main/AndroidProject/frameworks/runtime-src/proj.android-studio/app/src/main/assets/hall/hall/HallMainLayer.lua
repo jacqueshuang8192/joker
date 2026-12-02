@@ -239,9 +239,14 @@ function HallMainLayer:setUserInfo()
 end
 
 function HallMainLayer:updateGold()
+    local numUtil = require(NumberUtil_filePath)
     local label = self.glod
-    label:setString(tostring(require(NumberUtil_filePath):toWan(tonumber(USER_INFO.cardCount) or 0, 99999)))
-    label:setScale(math.min(1, 76 / math.max(1, label:getVirtualRendererSize().width)))
+    label:setString(tostring(numUtil:toWan(tonumber(USER_INFO.cardCount) or 0, 99999)))
+    label:setScale(math.min(1, 62 / math.max(1, label:getVirtualRendererSize().width)))
+    if self.walletGold then
+        self.walletGold:setString(tostring(numUtil:toWan(tonumber(USER_INFO.gold) or 0, 99999)))
+        self.walletGold:setScale(math.min(1, 62 / math.max(1, self.walletGold:getVirtualRendererSize().width)))
+    end
 end
 
 function HallMainLayer:showAllAni()
@@ -300,6 +305,14 @@ function HallMainLayer:attachGameMenu()
     services:addClickEventListener(function()
         if self.gameMenu then self.gameMenu:setVisible(false) end
         require("hall.FriendTable").openServices(self)
+    end)
+    local assetsBtn = skin.button("我的资产", 146, 52, false)
+    assetsBtn:setName("btnHallAssets")
+    assetsBtn:setPosition(services:getPositionX() - services:getContentSize().width/2 - 12 - assetsBtn:getContentSize().width/2, topY)
+    shortcuts:addChild(assetsBtn)
+    assetsBtn:addClickEventListener(function()
+        if self.gameMenu then self.gameMenu:setVisible(false) end
+        require("hall.FriendTable").openAssets(self)
     end)
 
     local menu = ccui.Layout:create()
@@ -419,16 +432,22 @@ function HallMainLayer:attachGameMenu()
     list:setVisible(true)
     list:setScrollBarEnabled(true)
     list:setScrollBarColor(theme.brass)
-    entry:addClickEventListener(function()
+    local function openMoreGames(catKey)
         local size = cc.Director:getInstance():getOpenGLView():getDesignResolutionSize()
         menu:setContentSize(size)
         panel:setPosition(size.width / 2, size.height / 2)
         panel:setScale(math.min((size.width - 36) / panelW, (size.height - 28) / panelH))
-        if countBadge:getString() == "" and self.gameItem then
+        if catKey and catKey ~= activeCat then
+            selectCategory(catKey)
+        elseif countBadge:getString() == "" and self.gameItem then
             local total = require("hall.FriendTable").totalCount(self._clubGameIds)
             countBadge:setString("共 " .. tostring(total) .. " 款玩法")
         end
         menu:setVisible(true)
+    end
+    self.openMoreGames = openMoreGames
+    entry:addClickEventListener(function()
+        openMoreGames(nil)
     end)
 end
 

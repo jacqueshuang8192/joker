@@ -222,6 +222,10 @@ function M.openServices(parent)
     require("hall.HallServices").services(parent,ui)
 end
 
+function M.openAssets(parent)
+    require("hall.HallServices").assets(parent,ui)
+end
+
 function M.openWallet(parent)
     require("hall.ChipPurchase").open(parent,ui)
 end

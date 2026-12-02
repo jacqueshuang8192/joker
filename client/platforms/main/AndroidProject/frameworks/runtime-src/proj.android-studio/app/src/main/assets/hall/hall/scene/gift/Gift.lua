@@ -59,13 +59,87 @@ function Gift:showGiftScene(typ)
 
     local txt_title_k = box_content:getChildByName("txt_title_k")
 
-    dump(typ, "showGiftScene")
-    if typ == 1 then
-        txt_title:setString("赠送房卡")
-        txt_title_k:setString("房卡数")
+    local currentType = (tonumber(typ) == 2) and 2 or 1
+    local okSkin, popupSkin = pcall(require, "hall.PopupSkin")
+    local okTheme, theme = pcall(require, "hall.Theme")
+    local balanceLabel = nil
+    local tabCardBtn, tabGoldBtn = nil, nil
+
+    local bx, by, bw, bh = 960, 510, 1080, 680
+    if config_bg then
+        local okP, px, py = pcall(function() return config_bg:getPositionX(), config_bg:getPositionY() end)
+        if okP and type(px) == "number" and type(py) == "number" then bx, by = px, py end
+        local okS, sz = pcall(function() return config_bg:getContentSize() end)
+        if okS and type(sz) == "table" and type(sz.width) == "number" and sz.width > 200 then
+            bw, bh = sz.width, sz.height
+        end
     end
 
-    local giftName = typ == 1 and "房卡"  or "钻石" 
+    if okTheme and ccui and ccui.Text and ccui.Text.create then
+        balanceLabel = ccui.Text:create("", theme.font, 24)
+        balanceLabel:setName("qiangyunGiftBalance")
+        balanceLabel:setColor(theme.brass)
+        balanceLabel:setPosition(bx, by - bh / 2 + 178)
+        GiftSceneCsb:addChild(balanceLabel, 25)
+    end
+
+    local function syncGiftMode()
+        if currentType == 1 then
+            if txt_title then txt_title:setString("赠送房卡") end
+            if txt_title_k then txt_title_k:setString("房卡数") end
+            amountInput:setPlaceHolder("请输入赠送房卡数量")
+            if balanceLabel then
+                local cards = math.floor(tonumber(USER_INFO and USER_INFO.cardCount) or 0)
+                balanceLabel:setString("当前可用房卡：" .. tostring(cards) .. " 张  ·  输入好友数字 ID 即时到账")
+            end
+        else
+            if txt_title then txt_title:setString("赠送金币（原钻石）") end
+            if txt_title_k then txt_title_k:setString("金币数") end
+            amountInput:setPlaceHolder("请输入赠送金币数量")
+            if balanceLabel then
+                local gold = math.floor(tonumber(USER_INFO and USER_INFO.gold) or 0)
+                balanceLabel:setString("当前钱包可用金币：" .. tostring(gold) .. "（不含保险柜存款）· 即时到账")
+            end
+        end
+        if okSkin and popupSkin and popupSkin.pill then
+            if tabCardBtn then popupSkin.pill(tabCardBtn, currentType == 1, "赠送房卡") end
+            if tabGoldBtn then popupSkin.pill(tabGoldBtn, currentType == 2, "赠送金币(原钻石)") end
+        end
+    end
+
+    if okSkin and popupSkin and popupSkin.pill and ccui and ccui.Button and ccui.Button.create then
+        local tabY = by + bh / 2 - 134
+        tabCardBtn = ccui.Button:create()
+        tabCardBtn:setName("btnGiftTabCard")
+        pcall(function() tabCardBtn:ignoreContentAdaptWithSize(false) end)
+        tabCardBtn:setContentSize(cc.size(210, 52))
+        tabCardBtn:setPosition(bx - 118, tabY)
+        pcall(function() tabCardBtn:setPressedActionEnabled(false) end)
+        tabCardBtn:addTouchEventListener(function(_, ev)
+            if ev == TOUCH_EVENT_ENDED and currentType ~= 1 then
+                currentType = 1
+                syncGiftMode()
+            end
+        end)
+        GiftSceneCsb:addChild(tabCardBtn, 25)
+
+        tabGoldBtn = ccui.Button:create()
+        tabGoldBtn:setName("btnGiftTabGold")
+        pcall(function() tabGoldBtn:ignoreContentAdaptWithSize(false) end)
+        tabGoldBtn:setContentSize(cc.size(236, 52))
+        tabGoldBtn:setPosition(bx + 118, tabY)
+        pcall(function() tabGoldBtn:setPressedActionEnabled(false) end)
+        tabGoldBtn:addTouchEventListener(function(_, ev)
+            if ev == TOUCH_EVENT_ENDED and currentType ~= 2 then
+                currentType = 2
+                syncGiftMode()
+            end
+        end)
+        GiftSceneCsb:addChild(tabGoldBtn, 25)
+    end
+
+    dump(currentType, "showGiftScene")
+    syncGiftMode()
 
     local sending = false
     local function explain()
@@ -85,11 +159,11 @@ function Gift:showGiftScene(typ)
             return
         end
 
-        --赠送房卡接口
+        --赠送房卡或钱包金币接口
         local params = {}
         local _url
 
-        if typ == 1 then 
+        if currentType == 1 then 
             params["userId"] = USER_INFO["uid"]
             params["toUserId"] = recipient
             params["roomCard"] = amount
@@ -99,8 +173,10 @@ function Gift:showGiftScene(typ)
             params["playerId1"] = USER_INFO["uid"]
             params["playerId2"] = recipient
             params["count"] = amount
-            params["sign"] = crypto.md5(USER_INFO["uid"] .. "&"..recipient.."*"..amount.."-yigelajidemima", false)
-            dump(params["sign"],"xadadwdcaw") 
+            params["remark"] = ""
+            if not PURE_JAVA_HALL then
+                params["sign"] = crypto.md5(USER_INFO["uid"] .. "&"..recipient.."*"..amount.."-yigelajidemima", false)
+            end
             _url = HttpAddr .. "/playerXXX"
 
         end  

@@ -17,12 +17,12 @@ import { Dialog, Form, FormFields, numberField, Tabs } from "./controls";
 import "./settings.css";
 
 const assetNames = {
-  roomCards: "初始房卡",
-  coins: "初始金币",
-  accountPoints: "初始积分",
-  claimableIncome: "可领取收益",
-  totalIncome: "累计收益",
-  referralCards: "累计推荐房卡",
+  roomCards: "初始房卡（用于创建牌桌、转赠好友）",
+  coins: "初始金币（原钻石，用于兑百人筹码、存保险柜、转赠）",
+  accountPoints: "初始商城积分（用于积分商城兑换礼品）",
+  claimableIncome: "初始可领取收益（提取后转入钱包金币）",
+  totalIncome: "初始累计收益统计",
+  referralCards: "初始累计推荐房卡统计",
 };
 const channels = {
   wechatLogin: ["微信登录", "控制玩家是否可使用微信授权登录或绑定微信（支持官方 SDK 与第三方无限回调 API）。"],

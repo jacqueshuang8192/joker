@@ -142,25 +142,292 @@ local function serviceCard(tray, ui, x, y, w, h, title, subtitle, iconName, feat
     return card
 end
 
+local function formatQty(val)
+    local n = math.floor(tonumber(val) or 0)
+    local sign = n < 0 and "-" or ""
+    local s = tostring(math.abs(n))
+    local formatted = s:reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
+    return sign .. formatted
+end
+
+local function fitLabelWidth(lbl, maxW)
+    if lbl and lbl.getContentSize and maxW and maxW > 30 then
+        local w = lbl:getContentSize().width
+        if w > maxW then lbl:setScale(maxW / w) end
+    end
+end
+
+function M.assets(parent, ui)
+    local root, stage, w, h, headerY, dismiss = modal(parent, "assetCenter", "我的资产", "全部账户余额与用途说明", ui, 980, 612)
+    if not root then return end
+
+    local alive, loading = true, false
+    if root.registerScriptHandler then
+        root:registerScriptHandler(function(event)
+            if event == "exit" then alive = false end
+        end)
+    end
+
+    local bodyHost = ui.box(stage, w - 56, 514, 28, 22, ui.felt)
+    bodyHost:setBackGroundColorOpacity(0)
+    bodyHost:setTouchEnabled(false)
+
+    local statusHint = ui.label(stage, "", w - 196, headerY, 14, ui.theme.lightMuted)
+    statusHint:setAnchorPoint(cc.p(1, 0.5))
+
+    local function openSceneModule(modPath, method, arg)
+        dismiss()
+        if type(modPath) == "function" then
+            modPath()
+        elseif modPath then
+            local view = require(modPath)
+            view[method](view, arg)
+        end
+    end
+
+    local function jumpMoreGames(cat)
+        dismiss()
+        if parent and parent.openMoreGames then
+            parent.openMoreGames(cat)
+        elseif g_hallMainLayer and g_hallMainLayer.openMoreGames then
+            g_hallMainLayer.openMoreGames(cat)
+        end
+    end
+
+    local function renderCards()
+        bodyHost:removeAllChildren()
+        local bw = w - 56 -- 924
+
+        -- 顶部统一术语与汇率说明条
+        local banner = createSurface(bodyHost, "inset", bw, 36, 0, 476, cc.p(0, 0), 1)
+        if not banner then
+            banner = ui.box(bodyHost, bw, 36, 0, 476, ui.rail)
+        end
+        local noteText = "资产说明：历史界面中的「钻石」即「钱包金币」；百人场筹码按 1,200 金币 = 1,000 筹码（100 筹码 = 1.00 分）兑换"
+        local noteLbl = ui.label(banner, noteText, bw / 2, 18, 14, ui.gold)
+        fitLabelWidth(noteLbl, bw - 32)
+
+        local cards = tonumber(USER_INFO and USER_INFO.cardCount) or 0
+        local gold = tonumber(USER_INFO and USER_INFO.gold) or 0
+        local vault = tonumber(USER_INFO and USER_INFO.repositoryMony) or 0
+        local chips = tonumber(USER_INFO and USER_INFO.chips) or 0
+        local points = tonumber(USER_INFO and USER_INFO.points) or 0
+        local income = tonumber(USER_INFO and USER_INFO.owerIncome) or 0
+        local totalIncome = tonumber(USER_INFO and USER_INFO.goldCount) or 0
+        local refCards = tonumber(USER_INFO and USER_INFO.yaoqingRoomcards) or 0
+
+        local items = {
+            {
+                title = "房卡",
+                tag = "建房凭证",
+                icon = "wallet",
+                featured = false,
+                balance = formatQty(cards) .. " 张",
+                subStat = "推荐礼累计 " .. formatQty(refCards) .. " 张",
+                desc1 = "用于创建好友积分桌、大联盟房间",
+                desc2 = "支持输入好友数字 ID 直接转赠",
+                actions = {
+                    {"去开房", function() jumpMoreGames("all") end},
+                    {"转赠房卡", function() openSceneModule(Gift_filePath, "showGiftScene", 1) end, "primary"},
+                },
+            },
+            {
+                title = "钱包金币（原钻石）",
+                tag = "通用钱包",
+                icon = "chips",
+                featured = true,
+                balance = formatQty(gold),
+                subStat = "可用余额",
+                desc1 = "用于牛牛金币场结算与兑换百人筹码",
+                desc2 = "可免费存入保险柜，或转赠给好友",
+                actions = {
+                    {"兑换筹码", function() openSceneModule(function() require("hall.ChipPurchase").open(parent, ui) end) end, "primary"},
+                    {"转赠金币", function() openSceneModule(Gift_filePath, "showGiftScene", 2) end},
+                },
+            },
+            {
+                title = "保险柜存款",
+                tag = "安全金库",
+                icon = "safebox",
+                featured = false,
+                balance = formatQty(vault),
+                subStat = "零手续费",
+                desc1 = "安全隔离闲置金币，牌桌内不直接扣减",
+                desc2 = "需要用款时可随时取出至钱包金币",
+                actions = {
+                    {"存入 / 取出金币", function() openSceneModule(SafeBoxScene_filePath, "showScene") end, "primary"},
+                },
+            },
+            {
+                title = "百人场筹码",
+                tag = string.format("折合 %.2f 分", chips / 100),
+                icon = "chips",
+                featured = true,
+                balance = formatQty(chips),
+                subStat = "100 筹码 = 1 分",
+                desc1 = "专用于百人龙虎、百人神兽、百家乐",
+                desc2 = "支持牌桌内下注与申请上庄坐庄",
+                actions = {
+                    {"兑换筹码", function() openSceneModule(function() require("hall.ChipPurchase").open(parent, ui) end) end, "primary"},
+                    {"去百人场", function() jumpMoreGames("hundred") end},
+                },
+            },
+            {
+                title = "商城积分",
+                tag = "活跃兑礼",
+                icon = "market",
+                featured = false,
+                balance = formatQty(points),
+                subStat = "凭码核销",
+                desc1 = "参与日常牌局对局自动累积商城积分",
+                desc2 = "兑换商品生成唯一兑换码，联系客服发放",
+                actions = {
+                    {"前往积分商城", function() openSceneModule(Marketce_filePath, "showMarketScene") end, "primary"},
+                },
+            },
+            {
+                title = "可领收益",
+                tag = "累计 " .. formatQty(totalIncome),
+                icon = "income",
+                featured = false,
+                balance = formatQty(income),
+                subStat = "提取入钱包",
+                desc1 = "来自 302 牌桌房主手续费分成返利",
+                desc2 = "提取后实时转入钱包金币，可查每日账单",
+                actions = {
+                    {"领取收益", function() openSceneModule(GetMoneyScene_filePath, "showScene") end, "primary"},
+                    {"好友推荐", function() openSceneModule(Recommend_filePath, "showView") end},
+                },
+            },
+        }
+
+        local cols, gapX, gapY = 3, 15, 14
+        local cardW = math.floor((bw - gapX * (cols - 1)) / cols) -- 298
+        local cardH = 224
+        for idx, item in ipairs(items) do
+            local r = math.floor((idx - 1) / cols)
+            local c = (idx - 1) % cols
+            local cx = c * (cardW + gapX)
+            local cy = (1 - r) * (cardH + gapY) + 4
+
+            local card = createSurface(bodyHost, item.featured and "card-featured" or "card-dark", cardW, cardH, cx, cy, cc.p(0, 0), 2)
+            if not card then
+                local frame = ui.box(bodyHost, cardW, cardH, cx, cy, ui.theme.darkEdge)
+                card = ui.box(frame, cardW - 2, cardH - 2, 1, 1, ui.theme.surface)
+            end
+
+            if ccui and ccui.ImageView and ccui.ImageView.create and item.icon then
+                local ico = ccui.ImageView:create("hall/res/qiangyun/service/" .. item.icon .. ".png")
+                if ico then
+                    ico:ignoreContentAdaptWithSize(false)
+                    ico:setContentSize(cc.size(40, 40))
+                    ico:setPosition(34, cardH - 32)
+                    ico:setTouchEnabled(false)
+                    card:addChild(ico, 3)
+                end
+            end
+
+            local tLbl = ui.label(card, item.title, 62, cardH - 32, 19, ui.theme.paper)
+            tLbl:setAnchorPoint(cc.p(0, 0.5))
+            fitLabelWidth(tLbl, 150)
+
+            local tagLbl = ui.label(card, item.tag, cardW - 18, cardH - 32, 13, ui.gold)
+            tagLbl:setAnchorPoint(cc.p(1, 0.5))
+            fitLabelWidth(tagLbl, 84)
+
+            ui.box(card, cardW - 36, 1, 18, cardH - 58, ui.theme.darkEdge):setTouchEnabled(false)
+
+            local balLbl = ui.label(card, item.balance, 20, cardH - 84, 26, ui.gold)
+            balLbl:setAnchorPoint(cc.p(0, 0.5))
+            fitLabelWidth(balLbl, 178)
+
+            local subStatLbl = ui.label(card, item.subStat, cardW - 18, cardH - 84, 13, ui.theme.lightMuted)
+            subStatLbl:setAnchorPoint(cc.p(1, 0.5))
+            fitLabelWidth(subStatLbl, 96)
+
+            local d1 = ui.label(card, item.desc1, 20, 104, 14, ui.theme.lightMuted)
+            d1:setAnchorPoint(cc.p(0, 0.5))
+            fitLabelWidth(d1, cardW - 36)
+
+            local d2 = ui.label(card, item.desc2, 20, 81, 14, ui.theme.lightMuted)
+            d2:setAnchorPoint(cc.p(0, 0.5))
+            fitLabelWidth(d2, cardW - 36)
+
+            local acts = item.actions or {}
+            if #acts == 1 then
+                ui.button(card, acts[1][1], cardW - 40, 38, cardW / 2, 34, acts[1][2], acts[1][3])
+            elseif #acts >= 2 then
+                local btnW = math.floor((cardW - 40 - 12) / 2)
+                ui.button(card, acts[1][1], btnW, 38, 20 + btnW / 2, 34, acts[1][2], acts[1][3])
+                ui.button(card, acts[2][1], btnW, 38, cardW - 20 - btnW / 2, 34, acts[2][2], acts[2][3])
+            end
+        end
+    end
+
+    local function fetchLatest()
+        if loading or not alive or not cct or not cct.createHttRq or not HttpAddr then return end
+        loading = true
+        statusHint:setString("正在同步余额…")
+        local uid = USER_INFO and USER_INFO.uid
+        local endpoint = PURE_JAVA_HALL and "/wallet/summary" or "/roomCard/queryRoomCardCount"
+        cct.createHttRq({
+            url = HttpAddr .. endpoint,
+            date = {userId = uid},
+            type_ = "POST",
+            isshowfailTip = false,
+            onFailure = function()
+                loading = false
+                if alive then statusHint:setString("网络繁忙，显示本地缓存余额") end
+            end,
+            callBack = function(reply)
+                loading = false
+                if not alive or (USER_INFO and USER_INFO.uid ~= uid) then return end
+                local ok, body = pcall(json.decode, reply and reply.netData)
+                if ok and type(body) == "table" and tostring(body.returnCode) == "0" and type(body.data) == "table" then
+                    USER_INFO = USER_INFO or {}
+                    for _, key in ipairs({"cardCount", "gold", "repositoryMony", "chips", "owerIncome", "goldCount", "points", "yaoqingRoomcards"}) do
+                        if body.data[key] ~= nil then
+                            USER_INFO[key] = tonumber(body.data[key]) or 0
+                        end
+                    end
+                    if g_hallMainLayer and g_hallMainLayer.updateGold then
+                        pcall(function() g_hallMainLayer:updateGold() end)
+                    end
+                    statusHint:setString("实时余额已同步")
+                    renderCards()
+                else
+                    statusHint:setString("")
+                end
+            end,
+        })
+    end
+
+    ui.button(stage, "刷新", 88, 36, w - 118, headerY, fetchLatest)
+    renderCards()
+    if PURE_JAVA_HALL then fetchLatest() end
+end
+
 function M.services(parent, ui)
-    local root, stage, w, h = modal(parent, "hallServices", "大厅服务", "账户资产与专属活动", ui, 980, 588)
+    local root, stage, w, h = modal(parent, "hallServices", "大厅服务", "账户资产与专属活动", ui, 980, 604)
     if not root then return end
 
     local groups = {
         {
             title = "账户与资产",
-            tag = "6 项常用服务",
+            tag = "8 项资产与安全服务",
             accent = ui.theme.accent,
             y = 216,
-            height = 286,
-            cols = 3,
-            cardH = 94,
+            height = 294,
+            cols = 4,
+            cardH = 92,
             pages = {
-                {"兑换筹码", "金币换百人筹码", "chips", true, function() require("hall.ChipPurchase").open(parent, ui) end},
-                {"保险柜", "资产安全存取", "safebox", false, SafeBoxScene_filePath, "showScene"},
-                {"领取收益", "收益与明细账单", "income", false, GetMoneyScene_filePath, "showScene"},
-                {"房卡转赠", "好友快捷转房卡", "gift", false, Gift_filePath, "showGiftScene", 1},
-                {"积分商城", "积分兑换精选礼", "market", false, Marketce_filePath, "showMarketScene"},
+                {"我的资产", "全部余额与用途说明", "wallet", true, function() M.assets(parent, ui) end},
+                {"兑换筹码", "1200金币兑1000筹码", "chips", true, function() require("hall.ChipPurchase").open(parent, ui) end},
+                {"保险柜", "闲置金币免费存取", "safebox", false, SafeBoxScene_filePath, "showScene"},
+                {"领取收益", "房主返利提取金币", "income", false, GetMoneyScene_filePath, "showScene"},
+                {"房卡转赠", "转赠好友建房房卡", "gift", false, Gift_filePath, "showGiftScene", 1},
+                {"金币转赠", "转赠好友钱包金币", "gift", false, Gift_filePath, "showGiftScene", 2},
+                {"积分商城", "积分兑礼凭码核销", "market", false, Marketce_filePath, "showMarketScene"},
                 {"账号安全", "用户名与微信绑定", "account", false, function() require("hall.login.AccountSecurityView").openAccountCenter(parent) end},
             },
         },
@@ -171,12 +438,12 @@ function M.services(parent, ui)
             y = 24,
             height = 176,
             cols = 4,
-            cardH = 98,
+            cardH = 96,
             pages = {
-                {"奖池报名", "赛事活动报名", "award", true, function() M.awards(parent, ui) end},
-                {"任务奖励", "活跃任务领福利", "mission", false, MissionScene_filePath, "showScene"},
-                {"好友推荐", "邀约好友绑码礼", "recommend", false, Recommend_filePath, "showView"},
-                {"代理服务", "代理资格与登记", "agent", false, "hall.scene.market.AgentEnrollment", "showScene"},
+                {"奖池报名", "在线赛事实时报名", "award", true, function() M.awards(parent, ui) end},
+                {"任务奖励", "活跃任务领房卡礼", "mission", false, MissionScene_filePath, "showScene"},
+                {"好友推荐", "邀约好友绑码领奖", "recommend", false, Recommend_filePath, "showView"},
+                {"代理服务", "代理资格查询登记", "agent", false, "hall.scene.market.AgentEnrollment", "showScene"},
             },
         },
     }

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { Action, Button, Load, Message, Pager, Panel, Table, useLoad, useTask } from "./ui";
-import { allowed, Dialog, Form, uidField } from "./controls";
+import { allowed, Dialog, Form, Tabs, uidField } from "./controls";
+import { ContentList } from "./Content";
 import { query, request } from "./api";
 
 const states = { all: "全部状态", pending: "待发放", delivered: "已发放或已确认", unknown: "待核实" };
@@ -11,15 +12,17 @@ const lookupFields = [
   { name: "code", label: "兑换码", maxLength: 255, optional: true },
 ];
 
-export function Fulfillment({ identity }) {
+export function Fulfillment({ identity, hideTabs = false }) {
+  const [tab, setTab] = useState("fulfill");
   const [filter, setFilter] = useState({ state: "pending" });
   const [cursors, setCursors] = useState([null]);
   const body = useMemo(() => ({ ...filter, before: cursors.at(-1) }), [filter, cursors]);
-  const result = useLoad("workbench/redemptions/search", body);
+  const result = useLoad(tab === "fulfill" || hideTabs ? "workbench/redemptions/search" : null, body);
   const task = useTask();
   const [scan, setScan] = useState(false);
   const [notice, setNotice] = useState("");
   const canFulfill = allowed(identity, "fulfill");
+  const canManageGoods = allowed(identity, "content");
 
   function confirmation(row) {
     return window.confirm(`确认已将「${row.goods || "积分商品"}」交付给玩家 ${row.uid}？`);
@@ -48,7 +51,8 @@ export function Fulfillment({ identity }) {
       received(receipt);
     });
   }
-  return <Panel title="积分兑换履约">
+
+  const fulfillPanel = <Panel title="积分兑换履约" hint="玩家在客户端「积分商城」兑换商品后将生成唯一兑换码，可在此凭码核销或按记录确认交付。">
     {canFulfill && <Button theme="solid" onClick={() => { setNotice(""); setScan(true); }}>凭兑换码核销</Button>}
     {scan && <Dialog title="凭兑换码核销" onClose={() => setScan(false)}>
       <Form fields={[{ name: "code", label: "玩家兑换码", maxLength: 255 }]} submit="核对兑换码"
@@ -73,6 +77,12 @@ export function Fulfillment({ identity }) {
     </>}</Load>
     <Message value={notice ? { text: notice } : task.message} />
   </Panel>;
+
+  if (hideTabs) return fulfillPanel;
+  return <div className="op-stack">
+    <Tabs label="积分商城与履约" items={{ fulfill: "兑换履约核销", goods: "积分商品管理" }} value={tab} onChange={setTab} />
+    {tab === "fulfill" ? fulfillPanel : <ContentList kind="exchanges" readOnly={!canManageGoods} />}
+  </div>;
 }
 
 export function Roster({ pool, onBack }) {

@@ -133,7 +133,7 @@ function gameScene:queryRoomCardCount(afterRefresh)
             if USER_INFO.uid ~= uid or SCENENOW["scene"] ~= scene or tolua.isnull(scene) then return end
             local body = json.decode(reply.netData)
             if not body or tonumber(body.returnCode) ~= 0 or type(body.data) ~= "table" then return end
-            for _,key in ipairs({"cardCount","gold","repositoryMony","owerIncome","goldCount","points"}) do
+            for _,key in ipairs({"cardCount","gold","repositoryMony","chips","owerIncome","goldCount","points","yaoqingRoomcards"}) do
                 USER_INFO[key] = tonumber(body.data[key]) or 0
             end
             USER_INFO.hasReceiveRegisterBonus = tonumber(body.data.firstLogin)

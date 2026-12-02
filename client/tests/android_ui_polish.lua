@@ -306,7 +306,7 @@ local function findByName(node, target)
 end
 setting:setUserInfo()
 local card = assert(setting.root:getChildByName("qiangyunAccountCard"))
-assert(findText(card, "阿满") and findText(card, "版本 1.2.9"))
+assert(findText(card, "阿满") and findText(card, "版本 1.2.10"))
 assert(assert(findByName(card, "btnAccountSecurity")).titleText == "配置用户名")
 USER_INFO.hasUsername, USER_INFO.username, USER_INFO.wechatBound = true, "aman001", false
 setting:setUserInfo()
@@ -745,5 +745,78 @@ assert(mjCount == 8 and #filterList.children == 2, "mahjong filter expected 8 ga
 local hundredCount = ft.populateFiltered(filterList, tpl, "hundred")
 assert(hundredCount == 6 and #filterList.children == 2, "hundred filter expected 6 tables")
 print("Popup header/title/close alignment and More Games category filtering passed")
+
+-- 16. 统一「我的资产」总览、双模式转赠（房卡/金币）与积分商城超过 6 件商品滚动验证
+local assetsBtnEntry = assert(shortcuts:getChildByName("btnHallAssets"))
+assert(assetsBtnEntry.y == svcBtnEntry.y)
+assert(assetsBtnEntry.x + assetsBtnEntry.size.width / 2 + 12 == svcBtnEntry.x - svcBtnEntry.size.width / 2)
+local assetSummaryReq
+PURE_JAVA_HALL = true
+cct = {createHttRq = function(r) assetSummaryReq = r end}
+USER_INFO = {uid = 88, cardCount = 12, gold = 3600, repositoryMony = 5000, chips = 2500, points = 180, owerIncome = 40, goldCount = 120, yaoqingRoomcards = 6}
+assetsBtnEntry.click()
+local assetPanel = assert(hallScene:getChildByName("assetCenter"))
+assert(assetSummaryReq and assetSummaryReq.url == HttpAddr .. "/wallet/summary")
+assetSummaryReq.callBack({netData = {returnCode = "0", data = {
+    cardCount = 26, gold = 8400, repositoryMony = 12000, chips = 4500, points = 320, owerIncome = 95, goldCount = 260, yaoqingRoomcards = 8,
+}}})
+assert(USER_INFO.chips == 4500 and USER_INFO.gold == 8400 and USER_INFO.cardCount == 26)
+assert(findText(assetPanel, "房卡") and findText(assetPanel, "26 张"))
+assert(findText(assetPanel, "钱包金币（原钻石）") and findText(assetPanel, "8,400"))
+assert(findText(assetPanel, "保险柜存款") and findText(assetPanel, "12,000"))
+assert(findText(assetPanel, "百人场筹码") and findText(assetPanel, "折合 45.00 分"))
+assert(findText(assetPanel, "商城积分") and findText(assetPanel, "320"))
+assert(findText(assetPanel, "可领收益") and findText(assetPanel, "95"))
+
+-- 验证 Gift 双模式（直接打开金币转赠 typ=2 并提交 /playerXXX）
+local goldGiftReq
+cct = {createHttRq = function(r) goldGiftReq = r end}
+SCENENOW = {scene = makeNode("cc.Scene", "stageGold")}
+cc.CSLoader = {createNode = function() return giftRoot end}
+Gift:showGiftScene(2)
+assert(gTitle.text == "赠送金币（原钻石）" and gTk.text == "金币数")
+gP:setString("3099")
+gK:setString("500")
+gSure.touch(gSure, TOUCH_EVENT_ENDED)
+assert(goldGiftReq and goldGiftReq.url == HttpAddr .. "/playerXXX")
+assert(goldGiftReq.date.playerId1 == 88 and goldGiftReq.date.playerId2 == 3099 and goldGiftReq.date.count == 500)
+goldGiftReq.callBack({netData = {returnCode = "0"}})
+
+-- 验证积分商城不再被 6 件硬截断（渲染 8 件商品并扩展滚动高度）
+local marketReqs = {}
+cct = {createHttRq = function(r) marketReqs[r.url] = r end}
+MarketCsb_filePath = "market.csb"
+boardCsb_filePath = "board.csb"
+local mRoot = makeNode("cc.Node", "MarketScene")
+local mList = makeNode("ccui.ScrollView", "market_list"); mList:setContentSize({width = 840, height = 450})
+local mPoint = makeNode("cc.Node", "point"); mPoint:setPosition(0, 450); mList:addChild(mPoint)
+local mRec = makeNode("ccui.Button", "market_record")
+local mExp = makeNode("ccui.Button", "market_exppain")
+local mInt = makeNode("cc.Node", "market_integral"); mInt:addChild(makeNode("ccui.Text", "market_text"))
+local mBg = makeNode("ccui.Layout", "bg")
+local mBgWrap = makeNode("cc.Node", "market_bg"); mBgWrap:addChild(makeNode("ccui.ImageView", "bg_d"))
+mRoot:addChild(mList); mRoot:addChild(mRec); mRoot:addChild(mExp); mRoot:addChild(mInt); mRoot:addChild(mBg); mRoot:addChild(mBgWrap)
+cc.CSLoader = {createNode = function(_, path)
+    if path == "market.csb" then return mRoot end
+    local cell = makeNode("cc.Node", "Cell")
+    local board = makeNode("ccui.Layout", "market_board")
+    board:addChild(makeNode("ccui.Text", "price"))
+    board:addChild(makeNode("ccui.ImageView", "picture"))
+    local prices = makeNode("ccui.Button", "prices")
+    prices:addChild(makeNode("ccui.Text", "number"))
+    board:addChild(prices)
+    cell:addChild(board)
+    return cell
+end}
+SCENENOW = {scene = makeNode("cc.Scene", "marketStage")}
+local MarketScene = require("hall.scene.market.MarketScene")
+MarketScene:showMarketScene()
+local eightGoods = {}
+for idx = 1, 8 do
+    eightGoods[idx] = {goodsId = idx, name = "好礼" .. idx, price = idx * 100, remark = idx == 1 and "包邮" or ""}
+end
+marketReqs[HttpAddr .. "/goods/queryGoods"].callBack({netData = {returnCode = "0", data = eightGoods}})
+assert(#mPoint.children == 8, "expected all 8 exchange items rendered without 6-item cap")
+print("Unified Asset Center, dual-mode Gift and unlimited Market goods checks passed")
 
 print("ALL ANDROID UI POLISH CHECKS PASSED")

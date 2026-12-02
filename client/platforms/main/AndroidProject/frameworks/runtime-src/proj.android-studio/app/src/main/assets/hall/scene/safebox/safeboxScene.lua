@@ -85,10 +85,26 @@ function safeboxScene:showScene()
      --        end
      --    )
 
-        --保险箱金币数
+        --保险箱金币数与当前钱包可用金币提示
         local gold_tt = root_ly:getChildByName("gold_tt")
         if USER_INFO["repositoryMony"] ~= nil then
             gold_tt:setString(require(NumberUtil_filePath):toWan(USER_INFO["repositoryMony"], 99999))
+        end
+        local okTheme, theme = pcall(require, "hall.Theme")
+        if okTheme and ccui and ccui.Text and ccui.Text.create and config_bg then
+            local okSz, sz = pcall(function() return config_bg:getContentSize() end)
+            if okSz and type(sz) == "table" and type(sz.height) == "number" and sz.height > 200 then
+                local walletHint = root_ly:getChildByName("qiangyunSafeboxWalletHint")
+                if not walletHint then
+                    walletHint = ccui.Text:create("", theme.font, 16)
+                    walletHint:setName("qiangyunSafeboxWalletHint")
+                    walletHint:setColor(theme.brass)
+                    walletHint:setPosition(0, -sz.height / 2 + 24)
+                    root_ly:addChild(walletHint, 25)
+                end
+                local curWallet = require(NumberUtil_filePath):toWan(tonumber(USER_INFO["gold"]) or 0, 99999)
+                walletHint:setString("当前钱包可用金币（原钻石）：" .. tostring(curWallet) .. "  ·  保险柜随存随取零手续费")
+            end
         end
 
         local save_ly = root_ly:getChildByName("save_ly")
@@ -395,6 +411,11 @@ function safeboxScene:updataGold()
         local gold_tt = root_ly:getChildByName("gold_tt")
         if USER_INFO["repositoryMony"] ~= nil then
             gold_tt:setString(require(NumberUtil_filePath):toWan(USER_INFO["repositoryMony"], 99999))
+        end
+        local walletHint = root_ly:getChildByName("qiangyunSafeboxWalletHint")
+        if walletHint then
+            local curWallet = require(NumberUtil_filePath):toWan(tonumber(USER_INFO["gold"]) or 0, 99999)
+            walletHint:setString("当前钱包可用金币（原钻石）：" .. tostring(curWallet) .. "  ·  保险柜随存随取零手续费")
         end
     end
 

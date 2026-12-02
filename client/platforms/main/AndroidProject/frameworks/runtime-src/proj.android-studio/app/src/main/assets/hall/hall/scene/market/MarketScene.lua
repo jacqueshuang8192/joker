@@ -1,6 +1,21 @@
 local serviceSkin = require("hall.ServiceSkin")
 local MarketScene = class("MarketScene")
 
+local function copyVoucherCode(voucher)
+    if type(voucher) ~= "string" or voucher == "" then return false end
+    if device and device.platform == "android" then
+        local ok, copied = pcall(function()
+            return require("cocos.cocos2d.luaj").callStaticMethod(
+                "com/j/joker/mobile/PlayerShare", "send",
+                {"copy", "积分商城兑换码", "兑换码已复制，请发送给客服核销", voucher, ""},
+                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"
+            )
+        end)
+        return ok and copied == true
+    end
+    return false
+end
+
 
 
 local isShow = false
@@ -101,14 +116,9 @@ function MarketScene:showMarketScene()
                 local sData = type(data_netData.data) == "table" and data_netData.data or {}
                 if #sData > 0 then
                     if statusLabel then statusLabel:setVisible(false) end
-                    local histories = {}
-                    for k,v in ipairs(sData) do
-                        table.insert(histories, v)
-                        if k == 6 then break end
-                    end
-                    self:MarketPoint(histories)
+                    self:MarketPoint(sData)
                 else
-                    if statusLabel then statusLabel:setString("暂无可兑换商品") end
+                    if statusLabel then statusLabel:setString("暂无上架的积分商品") end
                     if statusLabel then statusLabel:setVisible(true) end
                 end
             else
@@ -148,45 +158,52 @@ end
 
 --兑换商品界面
 function MarketScene:MarketPoint(histories)
+    local market_list = self.sene_ and self.sene_:getChildByName("market_list")
+    local point = market_list and market_list:getChildByName("point")
+    if not (self.sene_ and market_list and point) then return end
 
-   local spHead = nil
-   
-     --获取滚动容器
-   local market_list = self.sene_:getChildByName("market_list")
-   local point = market_list:getChildByName("point")
+    pcall(function() point:removeAllChildren() end)
+    local totalRows = math.max(1, math.ceil(#histories / 3))
+    local okSz, listSz = pcall(function() return market_list:getSize() end)
+    local viewW = (okSz and type(listSz) == "table" and tonumber(listSz.width)) or 840
+    local viewH = (okSz and type(listSz) == "table" and tonumber(listSz.height)) or 450
+    local extraH = math.max(0, totalRows - 2) * 200
+    market_list:setCascadeOpacityEnabled(true)
+    market_list:setInnerContainerSize(cc.size(viewW, viewH + extraH))
+    if extraH > 0 then
+        pcall(function()
+            local py = point:getPositionY()
+            if type(py) == "number" then point:setPositionY(py + extraH) end
+        end)
+    end
 
-  if self.sene_ then
+    for k, v in ipairs(histories) do
+        local data = v["name"]
+        local remark = type(v["remark"]) == "string" and v["remark"]:match("^%s*(.-)%s*$") or ""
+        local datas = v["price"]
+        local photos = v["photo"]
 
-    for k,v in ipairs(histories) do
-
-
-      local data = v[ "name"]
-       local datas = v["price"]
-      local photos  = v["photo"]
-
-    	--获取商品csb
-    	local Cell = cc.CSLoader:createNode(boardCsb_filePath)
-
-       if k > 3 then
-    	   Cell:setPosition(280*k-270*4-30, -440)
-    	 else 	
-         Cell:setPosition(280*k-270, -240) 
-    	 end 
-
-    	 point:addChild(Cell)
+        --获取商品csb
+        local Cell = cc.CSLoader:createNode(boardCsb_filePath)
+        local col = (k - 1) % 3
+        local row = math.floor((k - 1) / 3)
+        Cell:setPosition(10 + col * 280, -240 - row * 200)
+        point:addChild(Cell)
 
         --获取商品版面
-        local  market_board = Cell:getChildByName("market_board")
-         market_board:setTouchEnabled(false)
+        local market_board = Cell:getChildByName("market_board")
+        market_board:setTouchEnabled(false)
 
-        --商品价钱
+        --商品名称与简要说明
         local price = market_board:getChildByName("price")
         if data ~= nil then
-         price:setString(tostring(data)) 
+            local titleStr = tostring(data)
+            if remark ~= "" then titleStr = titleStr .. " · " .. remark end
+            price:setString(titleStr)
         else
-         price:setString("")
+            price:setString("")
         end
-     
+
         --商品图片的
         local picture = market_board:getChildByName("picture")
         if photos and photos:match("^https?://[^/]+/.+") then
@@ -197,51 +214,39 @@ function MarketScene:MarketPoint(histories)
         --商品兑换积分
         local prices = market_board:getChildByName("prices")
         local number = prices:getChildByName("number")
+        if datas then
+            number:setString(tostring(datas))
+        else
+            number:setString("")
+        end
 
-         if datas then
-           number:setString(tostring(datas))
-         else
-           number:setString("") 
-         end
-
-         local sourcePanel = self.sene_
-
-         prices:setTouchEnabled(true)
-         prices:addTouchEventListener(
-            function(sender,event)
-                --触摸结束
-                if event == TOUCH_EVENT_ENDED then
-                   local params = {}
-                   params["userId"] = USER_INFO["uid"]
-                   params["goodsId"] = v["goodsId"]
-                   params["interfaceType"] = "J"
-                   cct.createHttRq({
-                   url = HttpAddr .. "/goods/exchange",
-                   date = params,
-                   type_ = "POST",
-                   callBack = function(data)
-                            if not isShow or self.sene_ ~= sourcePanel or tolua.isnull(sourcePanel) then
-                              return
-                            end
-                           local data_netData = json.decode(data["netData"])  
-                           --积分的扣除
-                           local returnCode = data_netData["returnCode"] --兑换标记 0为成功兑换 1为不成功
-                           local errorjf = data_netData["error"] --不成功兑换结果
-                           local data_result= data_netData["data"]  --成功兑换结果
-                  
-                           self:Exchanger(returnCode,errorjf,data_result)
-
-                 end
-                  })  
-               end                
-            end)
-
-         --设置容器内容大小
-         market_list:setCascadeOpacityEnabled(true)
-         market_list:setInnerContainerSize(cc.size(500, 90*k))
+        local sourcePanel = self.sene_
+        prices:setTouchEnabled(true)
+        prices:addTouchEventListener(function(sender, event)
+            if event == TOUCH_EVENT_ENDED then
+                local params = {}
+                params["userId"] = USER_INFO["uid"]
+                params["goodsId"] = v["goodsId"]
+                params["interfaceType"] = "J"
+                cct.createHttRq({
+                    url = HttpAddr .. "/goods/exchange",
+                    date = params,
+                    type_ = "POST",
+                    callBack = function(res)
+                        if not isShow or self.sene_ ~= sourcePanel or tolua.isnull(sourcePanel) then
+                            return
+                        end
+                        local data_netData = json.decode(res["netData"])
+                        local returnCode = data_netData["returnCode"]
+                        local errorjf = data_netData["error"]
+                        local data_result = data_netData["data"]
+                        self:Exchanger(returnCode, errorjf, data_result)
+                    end
+                })
+            end
+        end)
     end
-  end   
-end   
+end
 
 --兑换结果
 function MarketScene:refreshPoints()
@@ -284,7 +289,9 @@ function MarketScene:Exchanger(returnCode,errorjf,data_result)
 
         if returnCode == "0" then
             success:setVisible(true)
-            code:setString(tostring(data_result or ""))
+            local voucherStr = tostring(data_result or "")
+            code:setString(voucherStr)
+            copyVoucherCode(voucherStr)
             self:refreshPoints()
         else
             extext:setString(errorjf or "兑换失败")
@@ -304,8 +311,11 @@ function MarketScene:Exppain ()
     local bg_exppain = ExppainCsb:getChildByName("bg_exppain")
     --获取兑换记录确定按钮
     local buttn_certain = ExppainCsb:getChildByName("buttn_certain")
-    --规则说明文本
+    --规则说明文本（默认兜底说明，若后台配置了服务与积分说明公告则自动覆盖）
     local text = ExppainCsb:getChildByName("text")
+    if text then
+        text:setString("1. 参与日常牌局对局可自动累积商城积分；\n2. 选择上架商品消耗对应积分即可兑换，生成唯一兑换码；\n3. 请凭兑换码联系客服核销发放，可在「兑换记录」实时查看待发放 / 已发放进度。")
+    end
      --触摸
      local function touchButtonEvent(sender, event)
        
@@ -416,11 +426,16 @@ function MarketScene:intergra(intergras)
             cell:setTouchEnabled(true)
             cell:addTouchEventListener(function(_, event)
                 if event ~= TOUCH_EVENT_ENDED then return end
+                local voucherCode = type(v.exchangeCode) == "string" and v.exchangeCode or "未记录"
+                local copied = (type(v.exchangeCode) == "string" and v.exchangeCode ~= "") and copyVoucherCode(v.exchangeCode)
                 local details = (type(v.goodsName) == "string" and v.goodsName or "积分商品") .. " · " .. status
-                    .. "\n玩家：" .. (type(v.nickname) == "string" and v.nickname or "未记录") .. "\n兑换码：" .. (type(v.exchangeCode) == "string" and v.exchangeCode or "未记录")
+                    .. "\n玩家：" .. (type(v.nickname) == "string" and v.nickname or "未记录") .. "\n兑换码：" .. voucherCode
                 local fulfilled = tonumber(v.fulfilledAt)
                 if fulfilled then
                     details = details .. "\n发放时间：" .. os.date("%Y-%m-%d %H:%M", math.floor(fulfilled / 1000))
+                end
+                if copied then
+                    details = details .. "\n（兑换码已复制到剪贴板）"
                 end
                 require(CommonTips_filePath):showTips({type=1, content=details})
             end)

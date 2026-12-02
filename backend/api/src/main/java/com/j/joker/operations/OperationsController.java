@@ -290,8 +290,10 @@ public class OperationsController {
                     .where(field("accepted").eq(1)).and(field("rebate_gold").gt(0))
                     .and(field("request_id").eq(key).or(field("rebate_owner").eq(id)).or(field("uid").eq(id)))
                     .orderBy(field("rebate_time").desc(),field("uid").asc(),field("request_id").asc());
-            case "gifts" -> select("t_gift_room_card","id","user_id","to_user_id","roomcard_num","create_time")
+            case "gifts" -> select("t_gift_room_card","id","user_id","to_user_id","type","roomcard_num","remark","create_time")
                     .where(field("user_id").eq(id).or(field("to_user_id").eq(id))).orderBy(field("id").desc());
+            case "redemptions" -> select("t_exchange_history","id","user_id","goods_id","goods_name","exchange_code","status","fulfilled_by","time","fulfilled_at")
+                    .where(field("exchange_code").eq(key).or(field("user_id").eq(id))).orderBy(field("id").desc());
             case "club" -> select("joker_douniu_club_bill","activity_id","round_index","club_id","fee_total","created_at")
                     .where(field("activity_id").eq(id).or(field("club_id").eq(id))).orderBy(field("created_at").desc());
             default -> throw new ResponseStatusException(BAD_REQUEST);

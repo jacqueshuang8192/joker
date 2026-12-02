@@ -552,13 +552,14 @@ export function Ledger({ identity }) {
                   payments: "充值订单",
                   chips: "筹码兑换",
                   roomOwnerRebates: "房主返利",
-                  gifts: "赠送流水",
+                  gifts: "资产互赠（房卡/金币）",
+                  redemptions: "积分商城兑换",
                   club: "俱乐部收费",
                 },
               },
               {
                 name: "key",
-                label: "订单号、UID、俱乐部或活动编号",
+                label: "订单号、兑换码、UID、俱乐部或活动编号",
                 maxLength: 100,
               },
             ]}

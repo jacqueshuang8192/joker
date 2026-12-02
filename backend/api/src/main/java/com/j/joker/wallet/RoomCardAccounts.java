@@ -56,6 +56,7 @@ public class RoomCardAccounts {
         String shard = "bullfight_gameinfo" + Math.floorMod(uid, 10);
         var wallet = db.list(QueryWrapper.create().select(
                         balanceField(shard + ".money", "gold"), balanceField(shard + ".money_repository", "repositoryMony"),
+                        balanceField(shard + ".chip", "chips"),
                         balanceField("t_user.gift_gold", "owerIncome"), balanceField("t_user.gift_gold_count", "goldCount"),
                         balanceField("t_user.yaoqing_roomcards", "yaoqingRoomcards"), balanceField("t_user.first_login", "firstLogin"),
                         balanceField("t_free_game_total.total", "points"))

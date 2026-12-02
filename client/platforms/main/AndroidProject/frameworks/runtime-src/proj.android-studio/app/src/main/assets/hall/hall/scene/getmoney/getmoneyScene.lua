@@ -171,6 +171,20 @@ function getmoneyScene:showScene()
         if USER_INFO["owerIncome"] ~= nil then
             gold_tt:setString(require(NumberUtil_filePath):toWan(USER_INFO["owerIncome"], 99999))
         end
+        local okTheme, theme = pcall(require, "hall.Theme")
+        if okTheme and ccui and ccui.Text and ccui.Text.create and Image_1 then
+            local okSz, sz = pcall(function() return Image_1:getContentSize() end)
+            if okSz and type(sz) == "table" and type(sz.height) == "number" and sz.height > 200 then
+                local incomeHint = getmoney_ly:getChildByName("qiangyunIncomeRuleHint")
+                if not incomeHint then
+                    incomeHint = ccui.Text:create("说明：302 牌桌房主返利提取后，将实时转入您的钱包可用金币", theme.font, 16)
+                    incomeHint:setName("qiangyunIncomeRuleHint")
+                    incomeHint:setColor(theme.brass)
+                    incomeHint:setPosition(0, -sz.height / 2 + 24)
+                    getmoney_ly:addChild(incomeHint, 25)
+                end
+            end
+        end
 
 	    --金额输入框
         gold_tf = getmoney_ly:getChildByName("gold_tf")

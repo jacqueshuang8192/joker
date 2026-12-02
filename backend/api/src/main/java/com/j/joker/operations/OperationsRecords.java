@@ -52,7 +52,7 @@ public class OperationsRecords {
         "news",new Catalog("t_announcement","id","name,type,content,start_date,end_date,status"),
         "versions",new Catalog("t_version","id","type,version,change_content,update_url,mani_url,is_manual,status"),
         "products",new Catalog("ims_tpgoods","goodsid","goodsname,cardnum,goodsprice,category_type,goodsstatus,photo"),
-        "exchanges",new Catalog("t_goods","goods_id","name,price,category_type,status"),
+        "exchanges",new Catalog("t_goods","goods_id","name,price,photo,remark,category_type,status"),
         "tasks",new Catalog("t_task","id","task_id,parent_id,squence,task_name,task_describe,task_term,gift,status"),
         "pools",new Catalog("joker_award_pool","id","game_id,title,starts_at,ends_at,enabled")
     );
@@ -67,7 +67,13 @@ public class OperationsRecords {
     public List<?> list(HttpServletRequest req,@PathVariable String kind,
                                          @RequestParam(defaultValue="0") long before,
                                          @RequestParam(defaultValue="all") String phase) {
-        access.permit(req,"content");
+        if (kind.equals("exchanges")) {
+            var permissions = access.session(req).permissions();
+            if (!permissions.contains("content") && !permissions.contains("fulfill"))
+                throw new ResponseStatusException(FORBIDDEN);
+        } else {
+            access.permit(req,"content");
+        }
         if (kind.equals("news")) {
             require(before >= 0 && Set.of("all","draft","upcoming","live","ended","invalid").contains(phase));
             return publications.announcements(before, phase, new Date());
@@ -137,6 +143,7 @@ public class OperationsRecords {
             c.fields.forEach(name -> record.set(name,v.get(name)));
             if (announcement != null) record.set("rich_content", announcement.rich());
             if (edit.id()==null) {
+                if (kind.equals("exchanges")) record.set("create_date", new Date());
                 db.insert(c.table,record);
             } else {
                 var prev=db.list(select(c.table,c.fields.toArray(String[]::new)).where(field(c.id).eq(edit.id())).forUpdate());
@@ -158,6 +165,7 @@ public class OperationsRecords {
             case "versions" -> invalidate.add("GAME_HALL_VERSION");
             case "news" -> invalidate.add("ANNOUNCEMENT_"+v.get("type"));
             case "products" -> invalidate.addAll(List.of("ITEM_GOODS"+v.get("category_type"),"ITEM_GOODSnull","ITEM_GOODS"));
+            case "exchanges" -> invalidate.addAll(List.of("ITEM_GOODS1","ITEM_GOODS999","ITEM_GOODS"));
             case "tasks" -> invalidate.add("TASK");
             default -> { }
         }
@@ -173,16 +181,22 @@ public class OperationsRecords {
     @PostMapping(value="/content/{kind}/delete",headers="X-Joker-Ops=1",consumes="application/json")
     public void deleteContent(HttpServletRequest req,@PathVariable String kind,@RequestBody DeleteContent input){
         String who=access.permit(req,"content");
-        if(!Set.of("articles","news","products").contains(kind)) throw new ResponseStatusException(BAD_REQUEST);
+        if(!Set.of("articles","news","products","exchanges").contains(kind)) throw new ResponseStatusException(BAD_REQUEST);
         var c=catalog(kind);
         var previous=db.list(select(c.table,c.fields.toArray(String[]::new)).where(field(c.id).eq(input.id)).forUpdate());
         if(previous.isEmpty())throw new ResponseStatusException(NOT_FOUND);
         if(kind.equals("products") && !db.list(select("ims_tporders","orderid").where(field("goodsid").eq(input.id)).limit(1)).isEmpty())
             throw new ResponseStatusException(CONFLICT,"已有订单引用此商品，请编辑为下架以保留订单关联");
+        if(kind.equals("exchanges") && !db.list(select("t_exchange_history","id").where(field("goods_id").eq(input.id)).limit(1)).isEmpty())
+            throw new ResponseStatusException(CONFLICT,"已有玩家兑换此商品，请编辑为下架以保留兑换记录");
         db.delete(c.table,field(c.id).eq(input.id));
         access.audit(who,"删除内容",kind,String.valueOf(input.id));
         if(!kind.equals("articles")) {
-            var keys=kind.equals("news") ? List.of("ANNOUNCEMENT_"+previous.getFirst().get("type")) : List.of("ITEM_GOODS"+previous.getFirst().get("category_type"),"ITEM_GOODSnull","ITEM_GOODS");
+            var keys=switch(kind) {
+                case "news" -> List.of("ANNOUNCEMENT_"+previous.getFirst().get("type"));
+                case "exchanges" -> List.of("ITEM_GOODS1","ITEM_GOODS999","ITEM_GOODS");
+                default -> List.of("ITEM_GOODS"+previous.getFirst().get("category_type"),"ITEM_GOODSnull","ITEM_GOODS");
+            };
             org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(new org.springframework.transaction.support.TransactionSynchronization(){
                 @Override public void afterCommit(){var cache=CacheManager.getCache();try{keys.forEach(cache::del);}finally{CacheManager.releaseCache(cache);}}
             });
