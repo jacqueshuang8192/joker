@@ -40,6 +40,7 @@ export const icons = {
   ledger: IconCreditCardStroked,
   orders: IconFile,
   issue: IconCreditCardStroked,
+  issueReview: IconShieldStroked,
   fulfill: IconTicketCodeStroked,
   content: IconFile,
   settings: IconSettingStroked,
@@ -78,6 +79,7 @@ export const nav = [
       ["orders", "充值订单"],
       ["ledger", "账务流水"],
       ["issue", "房卡派发"],
+      ["issueReview", "房卡复核"],
     ],
   ],
   [
@@ -104,6 +106,7 @@ export const descriptions = {
   orders: "查阅充值单并管理运营更正记录。",
   ledger: "核对渠道收款与业务流水，查看代理日报和明细。",
   issue: "管理房卡充值、派发与库存记录。",
+  issueReview: "复核大额房卡申请，核对派发结果。",
   fulfill: "查询积分兑换单，核销商品并记录交付。",
   content: "维护玩家可见的公告、商品、文章与活动。",
   settings: "管理登录渠道、新账号初值和房主收益。",

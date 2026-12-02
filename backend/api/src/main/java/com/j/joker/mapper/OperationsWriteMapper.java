@@ -10,6 +10,7 @@ public interface OperationsWriteMapper {
     int reserveIssue(@Param("requestId") String requestId, @Param("operator") String operator,
                      @Param("kind") String kind, @Param("uid") long uid, @Param("agent") long agent,
                      @Param("cards") int cards, @Param("reason") String reason);
+    int sharedCardThreshold();
     int creditStock(@Param("id") long id, @Param("cards") int cards);
     int debitStock(@Param("id") long id, @Param("cards") int cards);
     int editOrder(@Param("id") int id, @Param("note") String note, @Param("hidden") boolean hidden,

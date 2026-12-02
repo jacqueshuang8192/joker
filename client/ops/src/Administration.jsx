@@ -1,3 +1,4 @@
+import { CardPolicy } from "./CardReviews";
 import React, { useState } from "react";
 import {
   Action,
@@ -222,7 +223,7 @@ export function Settings() {
   const [tab, setTab] = useState("channels");
   const configPath =
     tab === "assets" ? "registration-assets" : "room-owner-rebate";
-  const state = useLoad(tab === "channels" || tab === "share" ? null : configPath);
+  const state = useLoad(["assets", "rebate"].includes(tab) ? configPath : null);
   return (
     <div className={"settings-page settings-" + tab}>
       <Tabs
@@ -231,6 +232,7 @@ export function Settings() {
           share: "大厅分享",
           assets: "注册初始资产",
           rebate: "房主收益",
+          cardPolicy: "房卡复核",
         }}
         value={tab}
         onChange={setTab}
@@ -239,6 +241,8 @@ export function Settings() {
         <ChannelSettings />
       ) : tab === "share" ? (
         <HallShareSettings />
+      ) : tab === "cardPolicy" ? (
+        <CardPolicy />
       ) : (
         <Panel
           title={tab === "assets" ? "新账号初始资产" : "房主返利费率"}
@@ -489,27 +493,5 @@ export function Access() {
         </Dialog>
       )}
     </>
-  );
-}
-export function Audit() {
-  const state = useLoad("audit");
-  return (
-    <Panel title="最近操作" hint="按时间倒序显示最近 100 条操作。">
-      <Action onClick={state.reload}>刷新记录</Action>
-      <Load state={state}>
-        {(rows) => (
-          <Table
-            rows={rows}
-            columns={[
-              "created_at",
-              "operator_name",
-              "action",
-              "subject",
-              "detail",
-            ]}
-          />
-        )}
-      </Load>
-    </Panel>
   );
 }

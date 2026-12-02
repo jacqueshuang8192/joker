@@ -14,7 +14,8 @@ import {
   useTask,
   values,
 } from "./ui";
-import { Tabs } from "./controls";
+import { cardRow, receiptText, reviewLabels } from "./CardReviews";
+import { Tabs, checkedRequest } from "./controls";
 import { request } from "./api";
 
 const views = {
@@ -29,7 +30,7 @@ const recordHeaders = {
   members: ["userid", "nick_name", "create_date", "last_login"],
   agents: ["id", "username", "userid", "status", "addtime"],
   rebates: ["id", "create_time", "income"],
-  issued: ["uid", "cards", "reason", "created_at"],
+  issued: ["request_id", "uid", "cards", "reason", "review_state", "review_reason", "created_at"],
 };
 function Records({ kind, refresh }) {
   const [page, setPage] = useState(0);
@@ -41,10 +42,10 @@ function Records({ kind, refresh }) {
       {(rows) => (
         <>
           <Table
-            rows={rows.slice(0, 50)}
-            emptyColumns={recordHeaders[kind]}
+            rows={kind === "issued" ? rows.slice(0, 50).map(cardRow) : rows.slice(0, 50)}
+            columns={recordHeaders[kind]}
             title={views[kind]}
-            labels={{ income: "本人返利（分）" }}
+            labels={{ ...reviewLabels, income: "本人返利（分）" }}
           />
           <Pager page={page} change={setPage} more={rows.length > 50} />
         </>
@@ -127,7 +128,7 @@ export default function Agency({ identity, logout }) {
           {view === "recharge" ? (
             <Recharge uid={identity.uid} />
           ) : view === "cards" ? (
-            <CardForm updated={() => setRefresh((i) => i + 1)} />
+            <CardForm agentId={identity.id} updated={() => setRefresh((i) => i + 1)} />
           ) : (
             <Records kind={view} refresh={refresh} />
           )}
@@ -141,32 +142,26 @@ export default function Agency({ identity, logout }) {
     </main>
   );
 }
-function CardForm({ updated }) {
-  const task = useTask(),
-    [ref, setRef] = useState(null);
+function CardForm({ agentId, updated }) {
+  const task = useTask();
   return (
     <form
       className="op-form"
       onSubmit={(e) => {
         e.preventDefault();
         const form = e.currentTarget,
-          v = values(form),
-          key = JSON.stringify(v);
+          v = values(form);
         if (!confirm("向会员 " + v.uid + " 派发 " + v.cards + " 张房卡？"))
           return;
-        const id = ref?.key === key ? ref.id : crypto.randomUUID();
-        setRef({ key, id });
         task.run(async () => {
-          const receipt = await request("agency/cards", {
-            uid: Number(v.uid),
+          const receipt = await checkedRequest("代理#" + agentId, "agency/cards", {
+            uid: v.uid,
             cards: Number(v.cards),
             reason: v.reason,
-            requestId: id,
           });
-          setRef(null);
           form.reset();
           updated();
-          return "派发成功，会员房卡余额 " + receipt.balance + " 张。";
+          return receiptText(receipt);
         });
       }}
     >

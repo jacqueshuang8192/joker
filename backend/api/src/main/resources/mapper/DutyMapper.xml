@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.mapper.DutyMapper">
+    <sql id="pendingSource">
+        <choose>
+            <when test="kind == 'cases'">c.state='open'</when>
+            <when test="kind == 'unassigned'">o.ordersstatus=1 AND (o.joker_channel IS NULL OR TRIM(o.joker_channel)='')</when>
+            <when test="kind == 'recon'">i.result!='matched' AND i.resolution IS NULL</when>
+            <otherwise>x.status=0</otherwise>
+        </choose>
+    </sql>
+    <sql id="sourceTable">
+        <choose>
+            <when test="kind == 'cases'">joker_ops_case c</when>
+            <when test="kind == 'unassigned'">ims_tporders o</when>
+            <when test="kind == 'recon'">joker_recon_item i</when>
+            <otherwise>t_exchange_history x</otherwise>
+        </choose>
+    </sql>
+    <sql id="sourceId">
+        <choose>
+            <when test="kind == 'cases'">c.id</when>
+            <when test="kind == 'unassigned'">o.orderid</when>
+            <when test="kind == 'recon'">i.id</when>
+            <otherwise>x.id</otherwise>
+        </choose>
+    </sql>
+    <select id="lockPending" resultType="long">
+        SELECT <include refid="sourceId"/> FROM <include refid="sourceTable"/>
+        WHERE <include refid="sourceId"/>=#{id} AND <include refid="pendingSource"/> FOR UPDATE
+    </select>
+
+    <!-- 自建负责人使用不可复用的账号 ID。停用、撤权后列回待认领，以相同登录名重建的账号不能继承旧任务。 -->
+    <select id="pending" resultType="java.util.LinkedHashMap">
+        SELECT t.*, TIMESTAMPDIFF(HOUR,t.pending_since,CURRENT_TIMESTAMP) AS pending_hours
+        FROM (
+            SELECT <include refid="sourceId"/> AS id,
+            <choose>
+                <when test="kind == 'cases'">
+                    c.uid,c.category AS reference,c.created_at AS pending_since,c.assignee AS owner,
+                    COALESCE(e.created_at,c.created_at) AS last_activity,e.detail AS handoff,e.operator_name AS last_operator
+                </when>
+                <otherwise>
+                    <choose>
+                        <when test="kind == 'unassigned'">
+                            o.player_id AS uid,o.order_no AS reference,o.price AS amount,
+                            FROM_UNIXTIME(NULLIF(COALESCE(NULLIF(o.callback_time,0),o.create_at),0)) AS pending_since,
+                        </when>
+                        <when test="kind == 'recon'">
+                            i.order_no AS reference,i.bill_amount,i.local_amount,i.result,b.business_day,b.channel,b.created_at AS pending_since,
+                        </when>
+                        <otherwise>
+                            x.user_id AS uid,x.goods_name AS reference,x.time AS pending_since,
+                        </otherwise>
+                    </choose>
+                    CASE WHEN f.owner_id=-1 AND #{adminEnabled} THEN 'admin'
+                         WHEN f.owner_id=-3 AND #{financeEnabled} AND #{writer}='financeWrite' THEN 'finance'
+                         WHEN FIND_IN_SET(#{writer},r.permissions)>0 THEN a.login END AS owner,
+                    f.updated_at AS last_activity,f.note AS handoff,IF(f.note='',NULL,f.operator_name) AS last_operator,COALESCE(f.revision,0) AS revision
+                </otherwise>
+            </choose>
+            FROM <include refid="sourceTable"/>
+            <choose>
+                <when test="kind == 'cases'">
+                    LEFT JOIN joker_ops_case_event e ON e.id=(SELECT MAX(h.id) FROM joker_ops_case_event h WHERE h.case_id=c.id)
+                </when>
+                <otherwise>
+                    <if test="kind == 'recon'">JOIN joker_recon_batch b ON b.id=i.batch_id</if>
+                    LEFT JOIN joker_ops_duty_follow f ON f.kind=#{kind} AND f.source_id=<include refid="sourceId"/>
+                    LEFT JOIN joker_ops_account a ON a.id=f.owner_id AND a.enabled=1
+                    LEFT JOIN joker_ops_role r ON r.id=a.role_id
+                </otherwise>
+            </choose>
+            WHERE <include refid="pendingSource"/>
+            <if test="id != null">AND <include refid="sourceId"/>=#{id}</if>
+            <if test="before != null">AND <include refid="sourceId"/>&lt;#{before}</if>
+        ) t
+        <where>
+            <choose>
+                <when test="scope == 'mine'">t.owner=#{login}</when>
+                <when test="scope == 'unclaimed'">t.owner IS NULL</when>
+                <when test="scope == 'stale'">COALESCE(t.last_activity,t.pending_since)&lt;=CURRENT_TIMESTAMP-INTERVAL 24 HOUR</when>
+            </choose>
+        </where>
+        ORDER BY t.id DESC LIMIT 26
+    </select>
+</mapper>

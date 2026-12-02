@@ -1,4 +1,6 @@
+import GameActivity from "./GameActivity";
 import { FriendRoomSearch, FriendReplays } from "./FriendRoomReview";
+import { PlayerProfile } from "./PlayerProfile";
 import { CaseQueue } from "./CaseQueue";
 import React, { useState } from "react";
 import {
@@ -192,16 +194,16 @@ export function Players({ identity }) {
     [refresh, setRefresh] = useState(0),
     [notice, setNotice] = useState("");
   const canBan = allowed(identity, "settings");
-  const action = canBan
-    ? (r) => (
+  const [profile, setProfile] = useState(null);
+  const action = (r) => (
         <div className="op-inline">
-          <Action onClick={() => setPlayer(r)}>变更状态</Action>
-          {!r.username && (
+          <Action onClick={() => setProfile(r.userid)}>服务档案</Action>
+          {canBan && <Action onClick={() => setPlayer(r)}>变更状态</Action>}
+          {canBan && !r.username && (
             <Action onClick={() => setInitTarget(r)}>初始化用户名</Action>
           )}
         </div>
-      )
-    : undefined;
+      );
   const fields = [
     {
       name: "banned",
@@ -240,6 +242,9 @@ export function Players({ identity }) {
         }
       </SelectView>
       <Message value={notice && { text: notice }} />
+      {profile && <Dialog title={"玩家服务档案 · " + profile} onClose={() => setProfile(null)}>
+        <PlayerProfile uid={profile} identity={identity} RoomLookup={RoomLookup} Tickets={Tickets} />
+      </Dialog>}
       {player && (
         <Dialog
           title={"变更玩家状态 · " + player.userid}
@@ -354,14 +359,17 @@ export function Players({ identity }) {
   );
 }
 
-export function Clubs() {
-  return (
+export function Clubs({ identity }) {
+  const [club, setClub] = useState(null);
+  const roomLookup = identity?.permissions?.includes("rooms") ? RoomLookup : undefined;
+  return (<>
     <SelectView
-      items={{ clubs: "俱乐部", unions: "联盟", clubMembers: "成员归属" }}
+      items={{ clubs: "俱乐部", unions: "联盟", clubMembers: "成员归属", daily: "经营日报" }}
     >
-      {(kind) => (
+      {(kind) => kind === "daily" ? <GameActivity clubs RoomLookup={roomLookup} /> : (
         <Report
           kind={kind}
+          action={kind === "clubs" ? row => <Action onClick={() => setClub(row.group_id)}>查看日报</Action> : undefined}
           title={
             {
               clubs: "俱乐部列表",
@@ -379,15 +387,19 @@ export function Clubs() {
         />
       )}
     </SelectView>
-  );
+    {club && <Dialog title={"俱乐部 " + club + " · 经营日报"} onClose={() => setClub(null)}>
+      <GameActivity clubs initialClub={String(club)} RoomLookup={roomLookup} />
+    </Dialog>}
+  </>);
 }
 
-export function Tickets({ identity }) {
+export function Tickets({ identity, initialId }) {
   return (
     <CaseQueue
       identity={identity}
       RoomLookup={RoomLookup}
       roomKinds={roomKinds}
+      initialId={initialId}
     />
   );
 }

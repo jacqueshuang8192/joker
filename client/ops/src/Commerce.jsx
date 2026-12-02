@@ -27,7 +27,9 @@ import {
   Tabs,
   uidField,
 } from "./controls";
-import { articleUrl, ContentEditor } from "./Content";
+import { CardReviews, receiptText } from "./CardReviews";
+import { ContentEditor } from "./Content";
+import ArticleChannels, { articleUrl } from "./ArticleChannels";
 
 const priceField = {
   name: "price",
@@ -260,13 +262,14 @@ function IssueForm({ kind, identity, onDone }) {
       }
       onSave={async (d, form) => {
         const receipt = await checkedRequest(
-          identity.username,
+          identity.operatorKey ?? identity.username,
           "workbench/cards",
           { ...d, kind, agentId: d.agentId || 0 },
+          identity.username,
         );
         onDone();
         form.reset();
-        return "已登记，操作后余额 " + receipt.balance + " 张。";
+        return receiptText(receipt);
       }}
     />
   );
@@ -285,6 +288,7 @@ export function Issue({ identity }) {
           onDone={() => setTick((v) => v + 1)}
         />
       </Panel>
+      <CardReviews mine refresh={tick} />
       <Report
         kind="issued"
         title="派发记录"
@@ -448,6 +452,7 @@ export function Agents() {
   );
 }
 function PromotionArticles({ canEdit }) {
+  const [channels, setChannels] = useState(null);
   const [edit, setEdit] = useState(null);
   const [created, setCreated] = useState(0);
   const [revision, setRevision] = useState(0);
@@ -488,6 +493,7 @@ function PromotionArticles({ canEdit }) {
                 编辑
               </Action>
             )}
+            <Action onClick={() => setChannels(row)}>渠道效果</Action>
             {(!canEdit || Number(row.published) === 1) && (
               <a className="op-link" target="_blank" rel="noreferrer" href={articleUrl(row.id)}>
                 打开分享页
@@ -497,6 +503,7 @@ function PromotionArticles({ canEdit }) {
         )}
       />
       <Message value={notice && { text: notice }} />
+      {channels && <ArticleChannels article={channels} published={!canEdit || Number(channels.published) === 1} onClose={() => setChannels(null)} />}
       {canEdit && edit && (
         <ContentEditor
           kind="articles"

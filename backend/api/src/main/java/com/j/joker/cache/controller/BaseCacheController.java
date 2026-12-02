@@ -98,7 +98,6 @@ public class BaseCacheController {
     private static final String GAME_VERSION_KEY = "GAME_VERSION_";
     private static final String BASE_DATA_VERSION_KEY = "BASE_DATA_VERSION";
     
-    private static final String ANNOUNCEMENT_KEY_PREFIX = "ANNOUNCEMENT_";
     
     private static final String FREE_GAME_INVITE_CODE_PREFIX = "FREE_GAME_INVITE_CODE_";
 
@@ -806,28 +805,9 @@ public class BaseCacheController {
         return version;
     }
     
-    public List<TAnnouncement> queryAnnouncementsByType(String type, ICache cache) {
-        // 系统公告按起止时间生效；无限期缓存会掩盖已到期或刚开始展示的记录。
-        if ("3".equals(type)) return baseCacheLoader.loadAnnouncementsByType(type);
-        List<TAnnouncement> announcements = null;
-        String key = ANNOUNCEMENT_KEY_PREFIX + type;
-        List<String> list = cache.lgetAll(key);
-        if (!CollectionUtils.isEmpty(list)) {
-            announcements = new ArrayList<TAnnouncement>();
-            for (String l : list) {
-                announcements.add(JSONObject.parseObject(l, TAnnouncement.class));
-            }
-        } else {
-            announcements = baseCacheLoader.loadAnnouncementsByType(type);
-            if (!CollectionUtils.isEmpty(announcements)) {
-                list = new ArrayList<String>();
-                for (TAnnouncement announcement : announcements) {
-                    list.add(JSON.toJSONString(announcement));
-                }
-                cache.rpush(key, list);
-            }
-        }
-        return announcements;
+    public List<TAnnouncement> queryAnnouncementsByType(String type) {
+        // 所有公告类型都按当前起止时间取数，避免到点上线或下线后仍显示旧缓存。
+        return baseCacheLoader.loadAnnouncementsByType(type);
     }
 
 //    public List<TRoomRedPacket> queryRedPacketLevels(ICache cache) {

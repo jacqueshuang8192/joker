@@ -83,7 +83,7 @@ function face(code, level) {
 const faces = (cards, level) =>
   (cards ?? []).map((c) => face(c, Number(level))).join(" ");
 const outcomes = { SETTLED: "已结算", DISSOLVED: "解散", REDEAL: "重新发牌" };
-const phases = {
+export const phases = {
   WAITING: "等待入座",
   ACTIVE: "对局中",
   INTERMISSION: "局间",

@@ -5,7 +5,6 @@ import com.j.joker.datasource.FlexStore;
 import jakarta.servlet.http.HttpServletRequest;
 import java.math.BigDecimal;
 import java.util.*;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.transaction.annotation.Isolation;
 import com.j.joker.mapper.OperationsWriteMapper;
@@ -16,7 +15,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import com.j.joker.service.player.AgentRegistration;
-import com.j.joker.wallet.RoomCardAccounts;
 import static org.springframework.http.HttpStatus.*;
 
 @RestController
@@ -26,11 +24,8 @@ public class WorkbenchActions {
     private final OperationsWriteMapper writes;
     private final OperationsController auth;
     private final AgentRegistration agents;
-    private final RoomCardAccounts wallet;
-    private final boolean pureJava;
-    WorkbenchActions(FlexStore db, OperationsWriteMapper writes, OperationsController auth, AgentRegistration agents, RoomCardAccounts wallet,
-                     @Value("${JOKER_PURE_JAVA:false}") boolean pureJava) {
-        this.db=db; this.writes=writes; this.auth=auth; this.agents=agents; this.wallet=wallet; this.pureJava=pureJava;
+    WorkbenchActions(FlexStore db, OperationsWriteMapper writes, OperationsController auth, AgentRegistration agents) {
+        this.db=db; this.writes=writes; this.auth=auth; this.agents=agents;
     }
     static void require(boolean test,String reason){if(!test)throw new ResponseStatusException(BAD_REQUEST,reason);}
     static boolean reason(String value){return value!=null && !value.isBlank() && value.length()<=200;}
@@ -78,41 +73,6 @@ public class WorkbenchActions {
         var who=auth.permit(req,"agents");
         int count=writes.syncAgentLinks();
         auth.audit(who,"同步代理关联","玩家账号",String.valueOf(count));return Map.of("count",count);
-    }
-
-    record Issue(String requestId, long uid,long agentId,int cards,String reason,String kind) {}
-    @Transactional
-    @PostMapping(value="/cards",headers="X-Joker-Ops=1",consumes="application/json")
-    public Map<String,Integer> issue(HttpServletRequest req,@RequestBody Issue r){
-        return issueFor(auth.permit(req,"issue"), r);
-    }
-
-    // 调用方已验证运营岗位或代理会话，且必须持有派发事务。
-    @Transactional(propagation=org.springframework.transaction.annotation.Propagation.MANDATORY)
-    public Map<String,Integer> issueFor(String who, Issue r){
-        require(pureJava,"当前服务使用的不是纯 Java 钱包");require(r.requestId!=null&&r.requestId.matches("[a-zA-Z0-9_-]{12,64}")&&r.cards>0&&r.uid>0&&r.agentId>=0&&reason(r.reason),"请核对派发数量、对象和原因");
-        require(Set.of("direct","agent","stock").contains(Objects.toString(r.kind,"")) && (r.kind.equals("agent")?r.agentId>0:r.agentId==0),"派发来源无效");
-        // 重发读取原回执，代理库存、玩家余额和审计记录在同一事务提交。
-        writes.reserveIssue(r.requestId,who,r.kind,r.uid,r.agentId,r.cards,r.reason);
-        var saved=db.list(select("joker_ops_card_issue","operator_name","kind","reason","uid","agent_id","cards","balance_after")
-                .where(field("request_id").eq(r.requestId)).forUpdate()).getFirst();
-        if(!who.equals(saved.get("operator_name"))||!r.kind.equals(saved.get("kind"))||!r.reason.equals(saved.get("reason"))||
-            r.uid!=((Number)saved.get("uid")).longValue()||r.agentId!=((Number)saved.get("agent_id")).longValue()||r.cards!=((Number)saved.get("cards")).intValue())
-            throw new ResponseStatusException(CONFLICT,"相同请求号已用于另一笔派发");
-        if(saved.get("balance_after") instanceof Number previous)return Map.of("balance",previous.intValue());
-        int balance;
-        if(r.kind.equals("stock")) {
-            if(writes.creditStock(r.uid,r.cards)!=1)
-                throw new ResponseStatusException(CONFLICT,"代理不存在、未启用或库存超限");
-            balance=((Number)db.list(select("ims_tpuser","cardcount").where(field("id").eq(r.uid))).getFirst().get("cardcount")).intValue();
-        } else {
-            if(r.agentId>0 && writes.debitStock(r.agentId,r.cards)!=1)
-                throw new ResponseStatusException(CONFLICT,"代理库存不足或未启用");
-            wallet.adjust(r.uid,r.cards); balance=wallet.balance(r.uid);
-        }
-        db.update("joker_ops_card_issue",Row.of("balance_after",balance),field("request_id").eq(r.requestId));
-        auth.audit(who,"房卡"+r.kind,Long.toString(r.uid),r.cards+" 张 · "+r.reason+" · "+r.requestId);
-        return Map.of("balance",balance);
     }
 
     record Order(Integer id,long uid,int goodsId,int quantity,BigDecimal price,String note,String requestId) {}

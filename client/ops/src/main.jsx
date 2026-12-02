@@ -22,6 +22,7 @@ import {
 import { request, resetRequests, setExpiryHandler } from "./api";
 import Business, { PublicArticle } from "./Business";
 import Agency from "./Agency";
+import { DutyDesk } from "./DutyDesk";
 import artwork from "../art/table.webp";
 import "./style.css";
 import "./forms.css";
@@ -156,6 +157,7 @@ function Overview({ identity, navigate }) {
           }
         </Load>
       </section>
+      <DutyDesk identity={identity} />
       <div
         className={
           "overview-grid" + (hasAudit && links.length ? " has-audit" : "")
@@ -277,9 +279,11 @@ function Shell({ identity, logout }) {
       setPage(current());
       drawer.current?.close();
     };
+    sync();
     window.addEventListener("hashchange", sync);
+    // 身份或授权变更会重新挂载工作区。本次挂载期间，允许访问的路由固定。
     return () => window.removeEventListener("hashchange", sync);
-  }, [identity]);
+  }, []);
   function navigate(key) {
     if (!allowed.has(key)) return;
     drawer.current?.close();
@@ -404,6 +408,33 @@ function App() {
       active = false;
     };
   }, [agent, article]);
+  const operatorKey = !agent && identity ? identity.operatorKey ?? identity.username : null;
+  const shellKey = operatorKey && JSON.stringify([operatorKey, [...identity.permissions].sort()]);
+  useEffect(() => {
+    if (!operatorKey || article !== null) return;
+    const controller = new AbortController();
+    let pending = false;
+    async function refreshAccess() {
+      if (pending || controller.signal.aborted || document.hidden) return;
+      pending = true;
+      try {
+        const next = await request("session", undefined, controller.signal);
+        if (!controller.signal.aborted) setIdentity(next);
+      } catch (err) {
+        if (!controller.signal.aborted && err.status === 401) clear();
+      } finally {
+        pending = false;
+      }
+    }
+    // 切回后台或操作被拒时，重新取得岗位授权，同时撤下失去权限的页面。
+    window.addEventListener("focus", refreshAccess);
+    window.addEventListener("joker:access-denied", refreshAccess);
+    return () => {
+      controller.abort();
+      window.removeEventListener("focus", refreshAccess);
+      window.removeEventListener("joker:access-denied", refreshAccess);
+    };
+  }, [operatorKey, article]);
   if (article !== null) return <PublicArticle id={article} />;
   function mode() {
     clear();
@@ -444,7 +475,7 @@ function App() {
         agent ? (
           <Agency identity={identity} logout={logout} />
         ) : (
-          <Shell identity={identity} logout={logout} />
+          <Shell key={shellKey} identity={identity} logout={logout} />
         )
       ) : (
         <Login

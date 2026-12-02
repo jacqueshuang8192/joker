@@ -19,32 +19,17 @@ public class BaseDataService {
     @Autowired
     private BaseCacheController baseCacheController;
     
-    public JSONArray queryAnnouncementByType(String type) throws Exception {
-        ICache cache = null;
+    public JSONArray queryAnnouncementByType(String type) {
         JSONArray array = new JSONArray();
-        try {
-            cache = CacheManager.getCache();
-            if (StringUtils.isNotBlank(type)) {
-                List<TAnnouncement> list = baseCacheController.queryAnnouncementsByType(type, cache);
-                if (!CollectionUtils.isEmpty(list)) {
-                    array.add(list);
-                }
-            } else {
-                type = AnnounceConstants.ANNOUNCE_TYPE_ROOM_CARD;
-                array.add(baseCacheController.queryAnnouncementsByType(type, cache));
-                type = AnnounceConstants.ANNOUNCE_TYPE_ZOUMADENG;
-                array.add(baseCacheController.queryAnnouncementsByType(type, cache));
-                type = AnnounceConstants.ANNOUNCE_TYPE_MESSAGE;
-                array.add(baseCacheController.queryAnnouncementsByType(type, cache));
-            }
-            return array;
-        } catch (Exception e) {
-            throw e;
-        } finally {
-            if (cache != null) {
-                CacheManager.releaseCache(cache);
-            }
+        if (StringUtils.isNotBlank(type)) {
+            List<TAnnouncement> list = baseCacheController.queryAnnouncementsByType(type);
+            if (!CollectionUtils.isEmpty(list)) array.add(list);
+        } else {
+            for (String kind : List.of(AnnounceConstants.ANNOUNCE_TYPE_ROOM_CARD,
+                    AnnounceConstants.ANNOUNCE_TYPE_ZOUMADENG, AnnounceConstants.ANNOUNCE_TYPE_MESSAGE))
+                array.add(baseCacheController.queryAnnouncementsByType(kind));
         }
+        return array;
     }
 
     public String queryConfig(String type) {

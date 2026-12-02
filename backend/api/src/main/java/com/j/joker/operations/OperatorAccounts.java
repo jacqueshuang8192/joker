@@ -21,8 +21,11 @@ import static org.springframework.http.HttpStatus.*;
 @RestController
 @RequestMapping("/ops/access")
 public class OperatorAccounts {
-    static final Set<String> MODULES = Set.of("players","rooms","tickets","ledger","agents","clubs","promotion","orders","orderWrite","financeWrite","fulfill","issue","content","settings","audit","access","system");
+    static final Set<String> MODULES = Set.of("players","rooms","tickets","ledger","agents","clubs","promotion","orders","orderWrite","financeWrite","fulfill","issue","issueReview","content","settings","audit","access","system");
     static final Set<String> BUILT_INS = Set.of("admin","support","finance");
+    static String newOperatorKey() {
+        return UUID.randomUUID().toString().replace("-", "");
+    }
     private static final SecureRandom RANDOM = new SecureRandom();
     private final FlexStore db;
     private final OperationsController access;
@@ -76,6 +79,11 @@ public class OperatorAccounts {
             else {
                 var previous=checkRole(scope,change.id());
                 db.update("joker_ops_role",values,field("id").eq(change.id()));
+                if ((previous.contains("financeWrite") && !granted.contains("financeWrite"))
+                        || (previous.contains("fulfill") && !granted.contains("fulfill"))) {
+                    var affected=db.rows(select("joker_ops_account","id").where(field("role_id").eq(change.id())).orderBy(field("id").asc()));
+                    for (var account:affected) DutyWorkbench.releaseLostAccess(db,account.getLong("id"),granted);
+                }
                 if(previous.contains("tickets") && !granted.contains("tickets")) {
                     var accounts=db.rows(select("joker_ops_account","login").where(field("role_id").eq(change.id())).orderBy(field("id").asc()));
                     for (var account:accounts)
@@ -97,7 +105,7 @@ public class OperatorAccounts {
         return permissions;
     }
 
-    private record AccountChange(String login,boolean receivesCases) {}
+    private record AccountChange(String login,Set<String> newPermissions) {}
     private AccountChange lockAccountChange(Set<String> scope,long id,Long targetRole) {
         var found=db.rows(select("joker_ops_account","role_id").where(field("id").eq(id)));
         if(found.isEmpty()) throw new ResponseStatusException(NOT_FOUND);
@@ -106,16 +114,16 @@ public class OperatorAccounts {
         var roles=new TreeSet<Long>();
         roles.add(prior);
         if(targetRole!=null) roles.add(targetRole);
-        boolean receivesCases=false;
+        Set<String> newPermissions=Set.of();
         for (Long role:roles) {
             var permissions=checkRole(scope,role);
-            if(role.equals(targetRole)) receivesCases=permissions.contains("tickets");
+            if(role.equals(targetRole)) newPermissions=permissions;
         }
         var accounts=db.rows(select("joker_ops_account","role_id","login").where(field("id").eq(id)).forUpdate());
         if(accounts.isEmpty()) throw new ResponseStatusException(NOT_FOUND);
         var account=accounts.getFirst();
         if(account.getLong("role_id")!=prior) throw new ResponseStatusException(CONFLICT,"账号岗位已修改，请刷新后重试");
-        return new AccountChange(account.getString("login"),receivesCases);
+        return new AccountChange(account.getString("login"),newPermissions);
     }
     @Transactional(isolation=Isolation.READ_COMMITTED)
     @PostMapping(value="/accounts",headers="X-Joker-Ops=1",consumes="application/json")
@@ -130,13 +138,15 @@ public class OperatorAccounts {
             if(reset) values.set("password_hash",encode(a.password()));
             if(a.id()==null) {
                 checkRole(scope,a.roleId());
-                db.insert("joker_ops_account",values);
+                db.insert("joker_ops_account",values.set("operator_key",newOperatorKey()));
             } else {
                 var old=lockAccountChange(scope,a.id(),a.roleId());
                 values.setRaw("revision",field("revision").add(1));
                 db.update("joker_ops_account",values,field("id").eq(a.id()));
-                String next=a.enabled() && old.receivesCases() ? a.login() : null;
-                String reason=!a.enabled()?"账号已停用":old.receivesCases()?"运营账号改名":"账号已转至无客服权限的岗位";
+                DutyWorkbench.releaseLostAccess(db,a.id(),a.enabled()?old.newPermissions():Set.of());
+                boolean receivesCases=old.newPermissions().contains("tickets");
+                String next=a.enabled() && receivesCases ? a.login() : null;
+                String reason=!a.enabled()?"账号已停用":receivesCases?"运营账号改名":"账号已转至无客服权限的岗位";
                 SupportCases.handoff(db,old.login(),next,who,reason);
             }
         } catch(DataIntegrityViolationException e){throw new ResponseStatusException(CONFLICT,"账号已被使用");}
@@ -151,6 +161,7 @@ public class OperatorAccounts {
         if(kind.equals("roles")) checkRole(scope,input.id());
         else {
             var old=lockAccountChange(scope,input.id(),null);
+            DutyWorkbench.releaseLostAccess(db,input.id(),Set.of());
             SupportCases.handoff(db,old.login(),null,who,"运营账号已删除");
         }
         try { db.delete(table,field("id").eq(input.id())); }

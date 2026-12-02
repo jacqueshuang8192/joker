@@ -39,7 +39,7 @@ function TicketHistory({ ticket }) {
           </p>
           {ticket.source_id && (
             <p>
-              {ticket.source_kind === "complaints" ? "历史投诉" : "历史反馈"} #
+              {({ complaints: "历史投诉", feedback: "历史反馈", order: "充值订单" })[ticket.source_kind] || "原记录"} #
               {ticket.source_id}
             </p>
           )}
@@ -66,12 +66,12 @@ function TicketHistory({ ticket }) {
   );
 }
 
-export function CaseQueue({ identity, RoomLookup, roomKinds }) {
+export function CaseQueue({ identity, RoomLookup, roomKinds, initialId }) {
   const [tab, setTab] = useState("cases"),
-    [status, setStatus] = useState("open");
-  const [filter, setFilter] = useState({}),
-    [draft, setDraft] = useState(""),
-    [by, setBy] = useState("uid");
+    [status, setStatus] = useState(initialId ? "all" : "open");
+  const [filter, setFilter] = useState(initialId ? { id: initialId } : {}),
+    [draft, setDraft] = useState(initialId ? String(initialId) : ""),
+    [by, setBy] = useState(initialId ? "id" : "uid");
   const [pages, setPages] = useState([0]),
     [dialog, setDialog] = useState(null),
     [notice, setNotice] = useState("");

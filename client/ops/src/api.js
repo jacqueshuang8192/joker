@@ -17,6 +17,8 @@ export async function request(path, body, signal) {
   };
   if (body !== undefined) {
     options.method = "POST";
+    if (path === "workbench/cards" || path === "agency/cards")
+      options.headers["X-Joker-Card-Receipt"] = "review-v1";
     options.headers["Content-Type"] = "application/json";
     options.body = JSON.stringify(body);
   }
@@ -29,6 +31,7 @@ export async function request(path, body, signal) {
       !["login", "session", "agency/login", "agency/session"].includes(path)
     )
       expire();
+    if (response.status === 403) window.dispatchEvent(new Event("joker:access-denied"));
     const defaults = {
       400: "请核对填写的字段。",
       401: "登录信息无效，请重新登录。",
@@ -42,13 +45,15 @@ export async function request(path, body, signal) {
       const err = await response.json();
       detail = err.detail || err.message;
     } catch {}
-    throw new Error(
+    const error = new Error(
       (typeof detail === "string" &&
       /[\u3400-\u9fff]/.test(detail) &&
       detail.length < 160
         ? detail
         : defaults[response.status]) || "请求失败，请稍后重试。",
     );
+    error.status = response.status;
+    throw error;
   }
   return response.headers.get("content-type")?.includes("json")
     ? response.json()

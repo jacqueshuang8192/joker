@@ -1,3 +1,4 @@
+import { readCardReceipt } from "./cardReceipt";
 import React, { useEffect, useId, useRef, useState } from "react";
 import { IconClose } from "@douyinfe/semi-icons";
 import {
@@ -343,20 +344,40 @@ export function Report({
 }
 
 // 服务器可能已经提交但客户端尚未收到响应。相同操作重试时复用编号，收到成功回执后才删除。
-export async function checkedRequest(operator, path, payload) {
-  const bytes = new TextEncoder().encode(JSON.stringify(payload));
-  const hash = Array.from(
-    new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
-    (b) => b.toString(16).padStart(2, "0"),
-  ).join("");
-  const key = ["joker-ops", operator, path, hash].join("/");
-  let requestId = sessionStorage.getItem(key);
+export async function checkedRequest(operator, path, payload, previousOperator = operator) {
+  const serialized = JSON.stringify(payload);
+  // HTTP 局域网没有 SubtleCrypto。完整参数编码也能精确区分同一标签页里的请求。
+  const hash = crypto.subtle
+    ? Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(serialized))),
+        (b) => b.toString(16).padStart(2, "0")).join("")
+    : encodeURIComponent(serialized);
+  const keyFor = (owner) => ["joker-ops", owner, path, hash].join("/");
+  const key = keyFor(operator);
+  const oldKey = keyFor(previousOperator);
+  let requestId = sessionStorage.getItem(key) ?? sessionStorage.getItem(oldKey);
   if (!requestId) {
-    requestId = crypto.randomUUID();
-    sessionStorage.setItem(key, requestId);
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 15) | 64;
+    bytes[8] = (bytes[8] & 63) | 128;
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    requestId = [hex.slice(0,8), hex.slice(8,12), hex.slice(12,16), hex.slice(16,20), hex.slice(20)].join("-");
   }
-  const result = await request(path, { ...payload, requestId });
-  sessionStorage.removeItem(key);
+  sessionStorage.setItem(key, requestId);
+  if (oldKey !== key && sessionStorage.getItem(oldKey) === requestId) sessionStorage.removeItem(oldKey);
+  const isCardDispatch = path === "workbench/cards" || path === "agency/cards";
+  let result;
+  try {
+    result = await request(path, { ...payload, requestId });
+  } catch (err) {
+    if (isCardDispatch && err.name !== "AbortError") {
+      const explanation = err.status ? err.message : "派卡回执未确认，请使用相同参数重试。";
+      throw new Error(explanation + " 原请求号 " + requestId, { cause: err });
+    }
+    throw err;
+  }
+  if (isCardDispatch) result = readCardReceipt(result, requestId, true);
+  // 已离开页面的旧请求可能迟到，只清除它自己的回执号。
+  if (sessionStorage.getItem(key) === requestId) sessionStorage.removeItem(key);
   return result;
 }
 

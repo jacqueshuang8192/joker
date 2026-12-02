@@ -16,6 +16,7 @@ import { Fulfillment, Roster } from "./RewardOperations";
 import { query, request } from "./api";
 import { Dialog, Form } from "./controls";
 
+import { articleUrl } from "./ArticleChannels";
 import AnnouncementEditor, { AnnouncementPreview } from "./AnnouncementEditor";
 
 const kinds = {
@@ -187,11 +188,11 @@ export function ContentEditor({ kind, row, title = kinds[kind], onClose, onSaved
     </Dialog>
   );
 }
-export const articleUrl = (id) =>
-  new URL("?article=" + encodeURIComponent(id), window.location.href).href;
+const phases = { all: "全部排期", draft: "草稿", upcoming: "待生效", live: "展示中", ended: "已结束", invalid: "排期缺失" };
 export function PublicArticle({ id }) {
   const valid = /^[1-9]\d{0,17}$/.test(String(id));
-  const state = useLoad(valid ? "article/" + id : null);
+  const channel = new URLSearchParams(window.location.search).get("channel");
+  const state = useLoad(valid ? query("article/" + id, { channel }) : null);
   return (
     <main className="op-public">
       <Brand />
@@ -217,11 +218,12 @@ function ContentList({ kind }) {
     [preview, setPreview] = useState(null),
     [notice, setNotice] = useState("");
   const [roster, setRoster] = useState(null);
+  const [phase, setPhase] = useState("all");
   const task = useTask(),
-    resource = useLoad(query("content/" + kind, { before: cursors.at(-1) }));
-  const captions = { ...schema[kind], record_id: "编号" };
+    resource = useLoad(query("content/" + kind, { before: cursors.at(-1), phase: kind === "news" ? phase : null }));
+  const captions = { ...schema[kind], record_id: "编号", display_phase: "排期状态" };
   const summary = {
-    news: ["name", "type", "start_date", "end_date", "status"],
+    news: ["name", "type", "start_date", "end_date", "display_phase"],
     articles: ["title", "published"],
     products: ["goodsname", "cardnum", "goodsprice", "goodsstatus"],
     versions: ["version", "change_content", "status"],
@@ -241,6 +243,11 @@ function ContentList({ kind }) {
   if (roster) return <Roster pool={roster} onBack={() => setRoster(null)} />;
   return (
     <Panel title={kinds[kind]}>
+      {kind === "news" && <Field label="排期状态">
+        <select value={phase} onChange={e => {setPhase(e.target.value); setCursors([0]);}}>
+          {Object.entries(phases).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>
+      </Field>}
       <Button theme="solid" onClick={() => setEdit({})}>
         新建{kinds[kind]}
       </Button>
@@ -248,7 +255,7 @@ function ContentList({ kind }) {
         {(rows) => (
           <>
             <Table
-              rows={rows}
+              rows={kind === "news" ? rows.map(r => ({...r, display_phase: phases[r.phase]})) : rows}
               labels={captions}
               columns={["record_id", ...summary[kind]]}
               action={(row) => (

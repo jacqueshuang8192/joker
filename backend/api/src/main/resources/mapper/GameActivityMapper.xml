@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.mapper.GameActivityMapper">
+    <select id="coverage" resultType="com.j.joker.mapper.GameActivityMapper$Coverage">
+        SELECT version,UNIX_TIMESTAMP(installed_on) FROM flyway_schema_history
+        WHERE success=1 AND version IN ('1','7','15','16','31','34')
+    </select>
+    <select id="friendOpens" resultType="com.j.joker.mapper.GameActivityMapper$Opened" fetchSize="-2147483648">
+        SELECT level,code FROM joker_friend_table
+        WHERE created_ms &gt;= #{w.start}*1000 AND created_ms &lt; #{w.end}*1000
+        <if test="w.level != null">AND level=#{w.level}</if>
+    </select>
+    <!-- 玩家积分按局匹配。重发牌没有结算回执，不进入参玩人数或完局数。 -->
+    <select id="friendReplays" resultType="com.j.joker.mapper.GameActivityMapper$Replay" fetchSize="-2147483648">
+        SELECT t.level,p.code,p.outcome,p.round_no,s.uid FROM joker_friend_replay p
+        JOIN joker_friend_table t ON t.code=p.code
+        LEFT JOIN joker_friend_round_score s ON p.outcome='SETTLED' AND s.code=p.code AND s.round_no=p.round_no
+        WHERE p.archived_at &gt;= #{w.utcStart} AND p.archived_at &lt; #{w.utcEnd} AND p.outcome IN ('SETTLED','DISSOLVED')
+        <if test="w.level != null">AND t.level=#{w.level}</if>
+    </select>
+    <select id="bullOpens" resultType="com.j.joker.mapper.GameActivityMapper$Opened" fetchSize="-2147483648">
+        SELECT level,activity_id FROM t_activity
+        WHERE level=302 AND create_date &gt;= FROM_UNIXTIME(#{w.start}) AND create_date &lt; FROM_UNIXTIME(#{w.end})
+        <if test="w.club != null">AND group_id=#{w.club}</if>
+    </select>
+    <select id="bullRounds" resultType="com.j.joker.mapper.GameActivityMapper$Receipt" fetchSize="-2147483648">
+        SELECT r.level,r.activity_id,r.content,s.balances FROM t_free_game_round r
+        JOIN joker_douniu_settlement s ON s.round_id=r.douniu_round_id
+        WHERE r.level=302 AND r.activity_id&gt;0 AND end_time &gt;= FROM_UNIXTIME(#{w.start}) AND end_time &lt; FROM_UNIXTIME(#{w.end})
+        <if test="w.club != null">AND r.group_id=#{w.club}</if>
+    </select>
+    <select id="hundredRounds" resultType="com.j.joker.mapper.GameActivityMapper$Receipt" fetchSize="-2147483648">
+        <!-- 桌号高 16 位是百人协议的场次。常设桌重配或移除后仍保留原局归属。 -->
+        SELECT (r.tid &gt;&gt; 16) AS level,r.tid,r.receipt,NULL AS balances FROM joker_hundred_round r
+        WHERE r.closed_at &gt;= #{w.start}*1000 AND r.closed_at &lt; #{w.end}*1000 AND r.receipt IS NOT NULL
+        <if test="w.level != null">AND (r.tid &gt;&gt; 16)=#{w.level}</if>
+    </select>
+</mapper>

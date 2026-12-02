@@ -1,6 +1,7 @@
 package com.j.joker.operations;
 
 import com.j.joker.datasource.FlexStore;
+import com.j.joker.mapper.PublicationMapper;
 
 import static org.springframework.http.HttpStatus.*;
 import com.j.joker.cache.CacheManager;
@@ -28,9 +29,11 @@ public class OperationsRecords {
     private final FlexStore db;
     private final TransactionTemplate tx;
     private final RegistrationAssets assets;
+    private final PublicationMapper publications;
 
-    OperationsRecords(OperationsController access, FlexStore db, RegistrationAssets assets, @Qualifier("transactionManager") PlatformTransactionManager manager) {
+    OperationsRecords(OperationsController access, FlexStore db, RegistrationAssets assets, PublicationMapper publications, @Qualifier("transactionManager") PlatformTransactionManager manager) {
         this.assets = assets;
+        this.publications = publications;
         this.access = access;
         this.db = db;
         this.tx = new TransactionTemplate(manager);
@@ -61,14 +64,18 @@ public class OperationsRecords {
     }
 
     @GetMapping("/content/{kind}")
-    public List<Map<String,Object>> list(HttpServletRequest req,@PathVariable String kind,
-                                         @RequestParam(defaultValue="0") long before) {
+    public List<?> list(HttpServletRequest req,@PathVariable String kind,
+                                         @RequestParam(defaultValue="0") long before,
+                                         @RequestParam(defaultValue="all") String phase) {
         access.permit(req,"content");
+        if (kind.equals("news")) {
+            require(before >= 0 && Set.of("all","draft","upcoming","live","ended","invalid").contains(phase));
+            return publications.announcements(before, phase, new Date());
+        }
         Catalog c = catalog(kind);
         var columns=new ArrayList<com.mybatisflex.core.query.QueryColumn>();
         columns.add(field(c.id).as("record_id"));
         c.fields.forEach(name->columns.add(field(name)));
-        if (kind.equals("news")) columns.add(field("rich_content"));
         var query=QueryWrapper.create().select(columns).from(c.table).orderBy(field(c.id).desc()).limit(100);
         if(kind.equals("versions")) query.and(field("type").eq(2));
         if(kind.equals("exchanges")) query.and(field("category_type").eq(1));
@@ -183,10 +190,44 @@ public class OperationsRecords {
     }
 
     @GetMapping("/article/{id}")
-    public Map<String,Object> published(@PathVariable long id) {
+    @Transactional
+    public Map<String,Object> published(@PathVariable long id, @RequestParam(required=false) String channel) {
         var rows=db.list(select("joker_ops_article","title","content","updated_at").where(field("id").eq(id)).and(field("published").eq(true)));
         if(rows.isEmpty())throw new ResponseStatusException(NOT_FOUND);
+        if (channel != null && channel.matches("[0-9a-f]{32}")) publications.visit(id,channel);
         return rows.getFirst();
+    }
+
+    @GetMapping("/promotion/articles/{id}/channels")
+    public List<Map<String,Object>> channels(HttpServletRequest req, @PathVariable long id) {
+        access.permit(req,"promotion");
+        var visible=select("joker_ops_article","id").where(field("id").eq(id));
+        if (!access.session(req).permissions().contains("content")) visible.and(field("published").eq(true));
+        if (db.rows(visible).isEmpty())
+            throw new ResponseStatusException(NOT_FOUND);
+        return db.list(select("joker_ops_article_channel","channel","token","visits","last_visited_at","created_at")
+                .where(field("article_id").eq(id)).orderBy(field("visits").desc(),field("channel").asc()));
+    }
+
+    public record Channel(String name) {}
+
+    @Transactional
+    @PostMapping(value="/promotion/articles/{id}/channels",headers="X-Joker-Ops=1",consumes="application/json")
+    public Map<String,String> share(HttpServletRequest req, @PathVariable long id, @RequestBody Channel input) {
+        String who=access.permit(req,"promotion");
+        String name=Objects.toString(input.name(),"").strip();
+        require(!name.isEmpty() && name.length()<=64 && name.chars().noneMatch(Character::isISOControl));
+        // 锁住文章，使重复点击、并发创建及撤回按同一顺序提交。
+        var article=db.rows(select("joker_ops_article","id").where(field("id").eq(id)).and(field("published").eq(true)).forUpdate());
+        if(article.isEmpty())throw new ResponseStatusException(NOT_FOUND,"文章尚未发布或已删除");
+        var existing=db.rows(select("joker_ops_article_channel","token").where(field("article_id").eq(id)).and(field("channel").eq(name)));
+        if(!existing.isEmpty())return Map.of("token",existing.getFirst().getString("token"));
+        if(db.count(select("joker_ops_article_channel","token").where(field("article_id").eq(id)))>=200)
+            throw new ResponseStatusException(CONFLICT,"每篇文章最多建立 200 个渠道");
+        String token=UUID.randomUUID().toString().replace("-","");
+        db.insert("joker_ops_article_channel",Row.of("article_id",id).set("token",token).set("channel",name));
+        access.audit(who,"创建分享渠道",String.valueOf(id),name);
+        return Map.of("token",token);
     }
 
     @GetMapping("/registration-assets")

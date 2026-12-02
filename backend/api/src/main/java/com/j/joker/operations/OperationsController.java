@@ -8,17 +8,20 @@ import static org.springframework.http.HttpStatus.*;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.*;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.env.Environment;
+import org.springframework.core.io.ClassPathResource;
 import com.mybatisflex.core.query.QueryWrapper;
 import com.mybatisflex.core.row.Row;
 import static com.j.joker.datasource.FlexStore.field;
 import static com.j.joker.datasource.FlexStore.select;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import com.j.joker.cache.CacheManager;
@@ -48,6 +51,12 @@ public class OperationsController {
 
     @ModelAttribute
     void noCache(HttpServletResponse res) { res.setHeader("Cache-Control", "no-store"); }
+
+    // JAR 内资源的构建时间固定。每次返回当前入口，避免浏览器根据旧时间沿用上版脚本。
+    @GetMapping(value="/ops/index.html", produces="text/html;charset=UTF-8")
+    public byte[] entryPage() throws IOException {
+        return new ClassPathResource("static/ops/index.html").getContentAsByteArray();
+    }
 
     @GetMapping("/public/channels")
     public Map<String,Object> channels() { return channels.publicStatus(); }
@@ -113,12 +122,13 @@ public class OperationsController {
     private static final Set<String> ROLES = OperatorAccounts.BUILT_INS;
     private final Map<String,ArrayDeque<Long>> failures = new HashMap<>();
 
+    @Transactional
     @PostMapping(value="/ops/login", consumes="application/json", headers="X-Joker-Ops=1")
     public synchronized Identity login(@RequestBody Login input, HttpServletRequest request) {
         String name = input.username();
         if (name == null || !name.matches("[a-z][a-z0-9_]{2,39}")) throw new ResponseStatusException(UNAUTHORIZED);
         var accounts = ROLES.contains(name) ? List.<Map<String,Object>>of() : db.list(
-                select("joker_ops_account","id","password_hash","revision").where(field("login").eq(name)).and(field("enabled").eq(true)));
+                select("joker_ops_account","id","password_hash","revision","operator_key").where(field("login").eq(name)).and(field("enabled").eq(true)).forUpdate());
         if (!ROLES.contains(name) && accounts.isEmpty()) throw new ResponseStatusException(UNAUTHORIZED);
         var attempts = failures.computeIfAbsent(name, unused -> new ArrayDeque<>());
         long now = System.currentTimeMillis();
@@ -140,31 +150,42 @@ public class OperationsController {
         session.setMaxInactiveInterval(1800);
         session.setAttribute("joker.operator",name);
         if(!accounts.isEmpty()){
-            session.setAttribute("joker.operatorId",accounts.getFirst().get("id"));
-            session.setAttribute("joker.revision",accounts.getFirst().get("revision"));
+            var account = accounts.getFirst();
+            String key = (String) account.get("operator_key");
+            // 回退期间旧后台新建的账号缺少身份键。在已锁住并核验密码的原账号上仅分配一次。
+            if (key == null) {
+                key = OperatorAccounts.newOperatorKey();
+                db.update("joker_ops_account",Row.of("operator_key",key),field("id").eq(account.get("id")));
+            }
+            session.setAttribute("joker.operatorId",account.get("id"));
+            session.setAttribute("joker.revision",account.get("revision"));
+            session.setAttribute("joker.operatorKey",key);
         }
         return identity(request);
     }
 
-    record Identity(String role, String username, String title, Set<String> permissions) {}
+    record Identity(String role, String username, String title, Set<String> permissions, String operatorKey) {}
     private Identity identity(HttpServletRequest req) {
         HttpSession session=req.getSession(false);
         String name=session==null ? null : (String)session.getAttribute("joker.operator");
         if(name==null) throw new ResponseStatusException(UNAUTHORIZED);
         if(ROLES.contains(name)) return switch(name) {
-            case "admin" -> new Identity(name,name,"管理员",OperatorAccounts.MODULES);
-            case "support" -> new Identity(name,name,"客服",Set.of("players","rooms","tickets","clubs","promotion"));
-            default -> new Identity(name,name,"财务",Set.of("ledger","orders","financeWrite"));
+            case "admin" -> new Identity(name,name,"管理员",OperatorAccounts.MODULES,"builtin:" + name);
+            case "support" -> new Identity(name,name,"客服",Set.of("players","rooms","tickets","clubs","promotion"),"builtin:" + name);
+            default -> new Identity(name,name,"财务",Set.of("ledger","orders","financeWrite"),"builtin:" + name);
         };
+        if (!(session.getAttribute("joker.operatorKey") instanceof String key)) throw new ResponseStatusException(UNAUTHORIZED);
         var query=select("joker_ops_account","joker_ops_role.title","joker_ops_role.permissions")
                 .innerJoin("joker_ops_role").on(field("joker_ops_role.id").eq(field("joker_ops_account.role_id")))
                 .where(field("joker_ops_account.id").eq(session.getAttribute("joker.operatorId")))
+                .and(field("operator_key").eq(key))
                 .and(field("login").eq(name)).and(field("revision").eq(session.getAttribute("joker.revision")))
                 .and(field("enabled").eq(true));
         var accounts=db.list(query);
         if(accounts.isEmpty()) throw new ResponseStatusException(UNAUTHORIZED);
         var account=accounts.getFirst();
-        return new Identity("custom",name,(String)account.get("title"),Set.of(account.get("permissions").toString().split(",")));
+        return new Identity("custom",name,(String)account.get("title"),Set.of(account.get("permissions").toString().split(",")),
+                "ops:" + key);
     }
 
     String permit(HttpServletRequest req,String module) {

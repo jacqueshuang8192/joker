@@ -97,7 +97,7 @@ public class FriendTables {
                     }
                     int code = random.nextInt(10_000_000,100_000_000);
                     db.insert(ROOM, Row.of("code", code).set("level", level).set("owner_uid", uid)
-                            .set("create_key", key).set("journal", encode(new Journal(List.of(), List.of(), -1, options)))
+                            .set("created_ms", System.currentTimeMillis()).set("create_key", key).set("journal", encode(new Journal(List.of(), List.of(), -1, options)))
                             .set("round_limit", limit));
                     addSeat(code,uid,rules,0);
                     return view(load(code),uid);

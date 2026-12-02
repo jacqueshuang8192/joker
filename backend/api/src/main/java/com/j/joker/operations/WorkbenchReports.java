@@ -53,6 +53,7 @@ public class WorkbenchReports {
         var query=select(report.from(),report.columns().split(","));
         if(kind.equals("orders")) joinVisibleOrders(query);
         if(kind.equals("applications")) query.and(field("status").eq(0));
+        if(kind.equals("issued")) query.and(field("balance_after").isNotNull());
         if(kind.equals("publishedArticles")) query.and(field("published").eq(true));
 
         if(!key.isBlank()) {
@@ -74,7 +75,7 @@ public class WorkbenchReports {
         return db.list(query.limit((long)page*50,51));
     }
 
-    private static QueryWrapper joinVisibleOrders(QueryWrapper query) {
+    static QueryWrapper joinVisibleOrders(QueryWrapper query) {
         query.leftJoin("joker_ops_order_edit").on(field("joker_ops_order_edit.order_id").eq(field("ims_tporders.orderid")));
         return query.and(field("joker_ops_order_edit.hidden").isNull().or(field("joker_ops_order_edit.hidden").eq(false)));
     }

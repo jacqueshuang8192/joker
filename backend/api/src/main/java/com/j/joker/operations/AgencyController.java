@@ -22,14 +22,14 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/ops/agency")
 public class AgencyController {
     private final FlexStore store;
-    private final WorkbenchActions actions;
+    private final CardDispatch cards;
     private final AgentRegistration registration;
     private final OperationsController ops;
     private final Map<Long,ArrayDeque<Long>> attempts = new LinkedHashMap<>();
     private static final String TABLE="ims_tpuser";
 
-    AgencyController(FlexStore store,WorkbenchActions actions,AgentRegistration registration,OperationsController ops) {
-        this.store=store; this.actions=actions; this.registration=registration; this.ops=ops;
+    AgencyController(FlexStore store,CardDispatch cards,AgentRegistration registration,OperationsController ops) {
+        this.store=store; this.cards=cards; this.registration=registration; this.ops=ops;
     }
     @ModelAttribute void privateResponse(HttpServletResponse res){res.setHeader("Cache-Control","no-store");}
     public record Login(String username,String password) {}
@@ -90,7 +90,7 @@ public class AgencyController {
         var q=switch(kind){
             case "members" -> select("t_user","userid","nick_name","create_date","last_login").where(field("agent_id").eq(id)).orderBy(field("userid").desc());
             case "agents" -> select(TABLE,"id","username","userid","status","addtime").where(field("parentid").eq(id)).orderBy(field("id").desc());
-            case "issued" -> select("joker_ops_card_issue","uid","cards","reason","created_at").where(field("agent_id").eq(id)).orderBy(field("created_at").desc(),field("request_id").desc());
+            case "issued" -> select("joker_ops_card_issue","request_id","uid","cards","reason","review_state","review_reason","created_at").where(field("agent_id").eq(id)).orderBy(field("created_at").desc(),field("request_id").desc());
             case "rebates" -> select("ims_tpcard","id","create_time","agentid","agentincome","parentid","parentincome","grandparentid","grandparentincome")
                 .where(field("agentid").eq(id).or(field("parentid").eq(id)).or(field("grandparentid").eq(id))).orderBy(field("id").desc());
             case "products" -> select("ims_tpgoods","goodsid","goodsname","goodsprice","cardnum").where(field("goodsstatus").eq("1")).and(field("category_type").eq("0")).orderBy(field("goodsid").desc());
@@ -116,9 +116,10 @@ public class AgencyController {
     public record Cards(long uid,int cards,String reason,String requestId) {}
     @Transactional
     @PostMapping(value="/cards",headers="X-Joker-Ops=1",consumes="application/json")
-    public Map<String,Integer> issue(HttpServletRequest req,@RequestBody Cards c){
-        var agent=current(req);member(c.uid(),agent.id());
-        return actions.issueFor("代理#"+agent.id(),new WorkbenchActions.Issue(c.requestId(),c.uid(),agent.id(),c.cards(),c.reason(),"agent"));
+    public CardDispatch.Receipt issue(HttpServletRequest req,@RequestBody Cards c){
+        var agent=current(req);
+        return cards.fromAgency(agent.id(),new CardDispatch.Issue(c.requestId(),c.uid(),agent.id(),c.cards(),c.reason(),"agent"),
+                CardDispatch.acceptsReviewReceipt(req));
     }
     @Transactional(rollbackFor=Exception.class)
     @PostMapping(value="/agents",headers="X-Joker-Ops=1",consumes="application/json")

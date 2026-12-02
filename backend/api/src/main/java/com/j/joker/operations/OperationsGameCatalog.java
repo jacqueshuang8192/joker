@@ -43,12 +43,6 @@ public class OperationsGameCatalog {
         access.permit(request, "rooms");
         if (!pureJava) return new Catalog(false, List.of());
 
-        List<Game> games = new ArrayList<>();
-        games.add(new Game(302, "牛牛", "douniu", null, null));
-        for (FriendRules rules : FriendRules.values()) {
-            games.add(new Game(rules.level, rules.displayName, "friend", rules.seats, null));
-        }
-
         // 经典桌与拼庄桌属于同一场次。运营移除所有桌后，仍显示规则与零张配置桌。
         var level = field("level_id");
         var query = QueryWrapper.create().select(level, count().as("table_count"))
@@ -57,9 +51,18 @@ public class OperationsGameCatalog {
         for (var row : db.rows(query)) {
             tableCounts.put(row.getInt("level_id"), row.getInt("table_count"));
         }
+        return new Catalog(true, definitions(tableCounts));
+    }
+
+    static List<Game> definitions(Map<Integer, Integer> tableCounts) {
+        List<Game> games = new ArrayList<>();
+        games.add(new Game(302, "牛牛", "douniu", null, null));
+        for (FriendRules rules : FriendRules.values()) {
+            games.add(new Game(rules.level, rules.displayName, "friend", rules.seats, null));
+        }
         HUNDRED_GAMES.forEach((id, name) ->
                 games.add(new Game(id, name, "hundred", null, tableCounts.getOrDefault(id, 0))));
         games.sort(Comparator.comparingInt(Game::level));
-        return new Catalog(true, games);
+        return games;
     }
 }

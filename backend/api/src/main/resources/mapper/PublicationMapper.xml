@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.mapper.PublicationMapper">
+    <!-- 与客户端使用相同的时刻和闭区间，排期筛选先于分页。 -->
+    <select id="announcements" resultType="com.j.joker.mapper.PublicationMapper$Announcement">
+        SELECT * FROM (
+            SELECT id AS record_id,name,type,content,start_date,end_date,status,rich_content,
+              CASE WHEN status IS NULL OR status!=2 THEN 'draft'
+                   WHEN start_date IS NULL OR end_date IS NULL OR end_date&lt;start_date THEN 'invalid'
+                   WHEN start_date&gt;#{now} THEN 'upcoming'
+                   WHEN end_date&lt;#{now} THEN 'ended' ELSE 'live' END AS phase
+            FROM t_announcement
+            <if test="before != 0">WHERE id&lt;#{before}</if>
+        ) schedule
+        <if test="phase != 'all'">WHERE phase=#{phase}</if>
+        ORDER BY record_id DESC LIMIT 100
+    </select>
+
+    <!-- 访问量只归到该文章自己的有效渠道，原子累加避免并发丢计数。 -->
+    <update id="visit">
+        UPDATE joker_ops_article_channel c JOIN joker_ops_article a ON a.id=c.article_id
+        SET c.visits=c.visits+1,c.last_visited_at=CURRENT_TIMESTAMP
+        WHERE c.token=#{token} AND c.article_id=#{article} AND a.published=1
+    </update>
+</mapper>

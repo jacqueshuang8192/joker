@@ -4,8 +4,8 @@ import { Dialog, Form, Report, SelectView } from "./controls";
 import { query, request } from "./api";
 
 const base = "workbench/finance/";
-const channels = { qilin:"麒麟", "980":"980", biqi:"比奇", rongzhou:"融州", mazhifu:"码支付", junfutong:"骏付通", shanyun:"闪云" };
-const outcomes = {
+export const channels = { qilin:"麒麟", "980":"980", biqi:"比奇", rongzhou:"融州", mazhifu:"码支付", junfutong:"骏付通", shanyun:"闪云" };
+export const outcomes = {
   matched:"一致", missing_order:"本地无订单", missing_receipt:"渠道账单缺单", unpaid:"本地未到账",
   amount:"金额不同", channel:"渠道不符或未记录", date:"到账日不同或未知", ambiguous:"本地商户单号重复",
 };
