@@ -4,6 +4,7 @@ import { Orders, Issue, Agents, Promotion, Ledger } from "./Commerce";
 import { Access, Audit, Settings } from "./Administration";
 import Content from "./Content";
 import { Fulfillment } from "./RewardOperations";
+import GameCatalog from "./GameCatalog";
 import Maintenance from "./Maintenance";
 import { SelectView, Report } from "./controls";
 import "./business.css";
@@ -22,11 +23,7 @@ export default function Business({ page, identity, navigate }) {
             kind === "search" ? (
               <RoomLookup />
             ) : (
-              <Report
-                kind="games"
-                title="游戏目录"
-                placeholder="游戏编号、场次或名称"
-              />
+              <GameCatalog />
             )
           }
         </SelectView>
