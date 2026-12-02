@@ -133,6 +133,7 @@ export function RoomLookup({ initial = null, uid = null }) {
       {!initial && (
         <Panel title="查找牌桌">
           <Form
+            inline
             fields={[
               { name: "kind", label: "查询类型", options: roomKinds },
               {

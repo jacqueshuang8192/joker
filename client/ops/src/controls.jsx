@@ -61,6 +61,7 @@ export function Form({
   initial = {},
   onSave,
   submit = "保存",
+  inline = false,
   children,
   close,
   confirmText,
@@ -85,7 +86,10 @@ export function Form({
     });
   }
   return (
-    <form className="op-edit" onSubmit={send}>
+    <form
+      className={inline ? "op-edit op-query" : "op-edit"}
+      onSubmit={send}
+    >
       <fieldset disabled={task.busy}>
         <div className="op-fields">
           {fields.map((f) => (
@@ -248,6 +252,7 @@ export function Report({
     [entry, setEntry] = useState("");
   const resource = useLoad(query("workbench/reports/" + kind, { key, page }));
   const searchInput = useRef(null);
+  const inputId = useId();
   const initialRefresh = useRef(refresh);
   useEffect(() => {
     if (initialRefresh.current !== refresh) {
@@ -268,19 +273,20 @@ export function Report({
     searchInput.current?.focus();
   }
   return (
-    <Panel title={title}>
-      <div className="op-tools">
-        <form
-          role="search"
-          aria-label={title}
-          onSubmit={search}
-          className="op-filter"
-        >
+    <Panel title={title} action={extra}>
+      <form
+        role="search"
+        aria-label={title}
+        onSubmit={search}
+        className="report-filter"
+      >
+        <div className="field">
+          <label htmlFor={inputId}>查询条件</label>
           <div className="filter-input">
             <Glyph name="search" />
             <input
+              id={inputId}
               ref={searchInput}
-              aria-label={placeholder || "输入编号或名称"}
               type="search"
               enterKeyHint="search"
               maxLength="100"
@@ -300,10 +306,9 @@ export function Report({
               </button>
             )}
           </div>
-          <Primary>查询</Primary>
-        </form>
-        {extra}
-      </div>
+        </div>
+        <Primary>查询</Primary>
+      </form>
       <Load state={resource}>
         {(rows) => (
           <>
@@ -316,7 +321,12 @@ export function Report({
               emptyColumns={reportHeaders[kind]?.split(" ")}
               empty={empty ?? (key ? "没有符合筛选条件的记录。" : "暂无记录。")}
             />
-            <Pager page={page} more={rows.length > 50} change={setPage} />
+            <Pager
+              page={page}
+              more={rows.length > 50}
+              change={setPage}
+              count={Math.min(rows.length, 50)}
+            />
           </>
         )}
       </Load>
@@ -357,6 +367,7 @@ export function FixedQuery({
     <Panel title={title}>
       <Form
         fields={fields}
+        inline
         submit="查询"
         onSave={(data) => {
           const next = query(path, data);

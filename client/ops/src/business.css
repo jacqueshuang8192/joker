@@ -4,39 +4,60 @@
   gap: 20px;
   min-width: 0;
 }
+.op-stack > .panel,
+.op-view > .panel {
+  margin: 0;
+}
+.panel-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+}
+.panel-heading > div:first-child {
+  min-width: 0;
+}
 .op-tabs {
   display: flex;
   flex-wrap: wrap;
-  align-items: stretch;
-  gap: 4px 16px;
-  border-bottom: 1px solid var(--line);
-  margin: 0 0 18px;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 4px;
+  margin: 0 0 16px;
+  border-radius: 8px;
+  background: var(--soft);
 }
 .op-tabs > button {
   appearance: none;
   border: 0;
-  border-bottom: 2px solid transparent;
+  border-radius: 5px;
   background: transparent;
   color: var(--muted);
-  padding: 10px 4px;
-  min-height: 44px;
+  padding: 8px 14px;
+  min-height: 40px;
   cursor: pointer;
   font: inherit;
+  font-size: 14px;
   font-weight: 550;
 }
 .op-tabs > button[aria-current] {
-  border-bottom-color: var(--accent);
+  background: var(--surface);
   color: var(--accent);
   font-weight: 700;
+}
+.op-tabs > button:not([aria-current]):hover {
+  color: var(--ink);
+  background: var(--canvas);
 }
 .op-tabs > button:focus-visible,
 .op-close:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-.op-filter,
 .op-actions,
-.op-tools,
 .op-inline,
 .op-row {
   display: flex;
@@ -44,9 +65,21 @@
   align-items: end;
   flex-wrap: wrap;
 }
-.op-tools {
-  align-items: center;
-  justify-content: space-between;
+.case-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+  max-width: 58rem;
+}
+.case-filter > .field {
+  flex: 1 1 8rem;
+}
+.case-filter > .field:nth-child(3) {
+  flex: 2 1 12rem;
+}
+.case-filter .op-actions {
+  gap: 4px;
 }
 .op-edit {
   display: grid;
@@ -64,6 +97,18 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
   gap: 16px;
+}
+.op-edit:not(.op-query) {
+  max-width: 58rem;
+}
+.op-query > fieldset {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 12px;
+  max-width: 52rem;
+}
+.op-query:has(.op-fields > .field:only-child) > fieldset {
+  max-width: 32rem;
 }
 .op-edit .field:has(textarea) {
   grid-column: 1/-1;
@@ -86,8 +131,69 @@
   margin: 0;
 }
 .op-summary {
-  padding: 12px 0;
+  margin-top: 18px;
+  font-size: 13px;
 }
+.op-summary strong {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.catalog-tools {
+  display: flex;
+  gap: 14px 24px;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+}
+.catalog-types {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  min-width: 0;
+}
+.catalog-types legend {
+  padding: 0;
+  margin-bottom: 6px;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.catalog-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.catalog-options button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 7px 11px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--soft);
+  color: var(--ink);
+  font-weight: 550;
+  font-size: 14px;
+}
+.catalog-options button[aria-pressed="true"] {
+  background: var(--accent);
+  color: white;
+}
+.catalog-options button[aria-pressed="false"]:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.catalog-options button span {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+.catalog-tools > .field {
+  flex: 1 1 12rem;
+  max-width: 23rem;
+}
+
 .op-row {
   align-items: center;
   justify-content: space-between;
@@ -195,17 +301,39 @@
   .op-checks {
     grid-template-columns: 1fr;
   }
-  .op-tools,
-  .op-filter {
+  .case-filter {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .case-filter > .field:nth-child(3),
+  .case-filter > .op-actions {
+    grid-column: 1 / -1;
+  }
+  .op-query > fieldset {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+  .catalog-tools > .field {
+    flex-basis: 100%;
+    max-width: none;
+  }
+  .catalog-types {
     width: 100%;
   }
-  .op-filter > .field {
-    width: 100%;
+  .catalog-options {
+    display: grid;
+    grid-template-columns: repeat(4, auto);
+  }
+  .catalog-options button {
+    justify-content: center;
+    gap: 4px;
+    padding-inline: 4px;
+  }
+  .op-tabs > button {
+    min-height: 44px;
+    padding-inline: 10px;
   }
   .op-dialog {
     max-height: 90dvh;
-  }
-  .op-tabs {
-    gap: 0 11px;
   }
 }

@@ -1,5 +1,5 @@
 import "@douyinfe/semi-ui/react19-adapter";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import Input from "@douyinfe/semi-ui/lib/es/input/index.js";
 import {
@@ -122,182 +122,243 @@ function Overview({ identity, navigate }) {
   const audit = useLoad(
     identity.permissions.includes("audit") ? "audit" : null,
   );
-  const links = [
+  const hasAudit = identity.permissions.includes("audit");
+  const quickLinks = [
     "rooms",
     "players",
     "orders",
     "tickets",
-    "agents",
-    "content",
-    "settings",
-    "ledger",
-    "access",
-    "system",
-  ]
-    .filter((x) => identity.permissions.includes(x))
+    ...Object.keys(names),
+  ];
+  const links = [...new Set(quickLinks)]
+    .filter((key) => key !== "overview" && identity.permissions.includes(key))
     .slice(0, 4);
   return (
     <>
       <section className="stat-strip" aria-label="运营概况">
         <Load state={stats}>
           {(data) =>
-            Object.entries(data).map(([k, v]) => (
-              <button
-                key={k}
-                className="stat"
-                onClick={() => navigate(metrics[k][1])}
-              >
-                <span>{metrics[k][0]}</span>
-                <strong>{Number(v).toLocaleString("zh-CN")}</strong>
-                <Glyph name={metrics[k][1]} />
-              </button>
-            ))
+            Object.entries(metrics)
+              .filter(([key]) => key in data)
+              .map(([key, [label, target]]) => (
+                <button
+                  key={key}
+                  className="stat"
+                  onClick={() => navigate(target)}
+                >
+                  <span className="stat-label">
+                    <Glyph name={target} />
+                    {label}
+                  </span>
+                  <strong>{Number(data[key]).toLocaleString("zh-CN")}</strong>
+                </button>
+              ))
           }
         </Load>
       </section>
-      <div className="overview-grid">
-        <section className="panel shortcuts">
-          <header>
-            <h2>常用操作</h2>
-          </header>
-          {links.map((k) => (
-            <button key={k} onClick={() => navigate(k)}>
-              <span className="shortcut-icon">
-                <Glyph name={k} />
-              </span>
-              <span>
-                <strong>{names[k]}</strong>
-                <small>{descriptions[k]}</small>
-              </span>
-              <Glyph name="chevron" />
-            </button>
-          ))}
-        </section>
-        <aside className="overview-aside">
-          <img src={artwork} alt="" />
-          <div>
-            <Glyph name="access" />
-            <span>当前岗位</span>
-            <strong>{identity.title}</strong>
-          </div>
-        </aside>
+      <div
+        className={
+          "overview-grid" + (hasAudit && links.length ? " has-audit" : "")
+        }
+      >
+        {hasAudit && (
+          <section className="panel activity">
+            <header className="split-line">
+              <h2>近期操作</h2>
+              <Action onClick={() => navigate("audit")}>
+                查看全部 <Glyph name="chevron" />
+              </Action>
+            </header>
+            <Load state={audit}>
+              {(rows) => (
+                <Table
+                  title="近期操作"
+                  rows={rows.slice(0, 5)}
+                  columns={["action", "operator_name", "subject", "created_at"]}
+                  empty="暂无运营操作记录。"
+                />
+              )}
+            </Load>
+          </section>
+        )}
+        {links.length > 0 && (
+          <section className="panel shortcuts">
+            <header>
+              <h2>常用操作</h2>
+            </header>
+            <div className="shortcut-list">
+              {links.map((key) => (
+                <button key={key} onClick={() => navigate(key)}>
+                  <span className="shortcut-icon">
+                    <Glyph name={key} />
+                  </span>
+                  <span className="shortcut-copy">
+                    <strong>{names[key]}</strong>
+                    <small>{descriptions[key]}</small>
+                  </span>
+                  <Glyph name="chevron" />
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
       </div>
-      {identity.permissions.includes("audit") && (
-        <section className="panel">
-          <header className="split-line">
-            <h2>近期操作</h2>
-            <Action onClick={() => navigate("audit")}>
-              查看全部 <Glyph name="chevron" />
-            </Action>
-          </header>
-          <Load state={audit}>
-            {(rows) => (
-              <Table
-                title="近期操作"
-                rows={rows.slice(0, 5)}
-                columns={["action", "operator_name", "subject", "created_at"]}
-                empty="暂无运营操作记录。"
-              />
-            )}
-          </Load>
-        </section>
-      )}
     </>
   );
 }
+
+// 相同的权限菜单在桌面侧栏和手机抽屉中复用，避免两套导航出现差异。
+function Navigation({ allowed, page, navigate, logout, close }) {
+  return (
+    <>
+      <div className="rail-head">
+        <Brand />
+        {close && (
+          <button className="close-menu" aria-label="收起菜单" onClick={close}>
+            收起
+          </button>
+        )}
+      </div>
+      <nav aria-label="运营导航">
+        {nav.map(([heading, items]) => {
+          const links = items.filter(([key]) => allowed.has(key));
+          if (!links.length) return null;
+          return (
+            <div className="nav-group" key={heading}>
+              <h2>{heading}</h2>
+              {links.map(([key, title]) => (
+                <button
+                  key={key}
+                  aria-current={page === key ? "page" : undefined}
+                  onClick={() => navigate(key)}
+                >
+                  <Glyph name={key} />
+                  {title}
+                </button>
+              ))}
+            </div>
+          );
+        })}
+      </nav>
+      <button className="logout" onClick={logout}>
+        <Glyph name="exit" />
+        退出登录
+      </button>
+    </>
+  );
+}
+
+const compactMenu = "(max-width: 1000px)";
 function Shell({ identity, logout }) {
   const allowed = new Set(["overview", ...identity.permissions]);
   const current = () => {
     const key = window.location.hash.slice(1);
     return allowed.has(key) && names[key] ? key : "overview";
   };
-  const [page, setPage] = useState(current),
-    [menu, setMenu] = useState(false);
+  const [page, setPage] = useState(current);
+  const [compact, setCompact] = useState(
+    () => window.matchMedia(compactMenu).matches,
+  );
+  const [menu, setMenu] = useState(false);
+  const drawer = useRef(null);
+  useEffect(() => {
+    const query = window.matchMedia(compactMenu);
+    const sync = () => {
+      drawer.current?.close();
+      setMenu(false);
+      setCompact(query.matches);
+    };
+    sync();
+    query.addEventListener("change", sync);
+    return () => query.removeEventListener("change", sync);
+  }, []);
   useEffect(() => {
     const sync = () => {
       setPage(current());
-      setMenu(false);
+      drawer.current?.close();
     };
     window.addEventListener("hashchange", sync);
     return () => window.removeEventListener("hashchange", sync);
   }, [identity]);
   function navigate(key) {
     if (!allowed.has(key)) return;
+    drawer.current?.close();
     location.hash = key;
     setPage(key);
-    setMenu(false);
     window.scrollTo(0, 0);
   }
+  function openMenu() {
+    drawer.current.showModal();
+    setMenu(true);
+    drawer.current.querySelector('[aria-current="page"]')?.focus();
+  }
+  const navProps = { allowed, page, navigate, logout };
   const group = nav.find(([, items]) => items.some(([k]) => k === page))?.[0];
   return (
     <div className="shell">
-      <aside
-        className={"rail" + (menu ? " open" : "")}
-        id="operator-navigation"
-      >
-        <div className="rail-head">
-          <Brand />
-          <button
-            className="close-menu"
-            aria-label="收起菜单"
-            onClick={() => setMenu(false)}
-          >
-            收起
-          </button>
-        </div>
-        <nav>
-          {nav.map(([heading, items]) => {
-            const links = items.filter(([key]) => allowed.has(key));
-            return (
-              links.length > 0 && (
-                <div className="nav-group" key={heading}>
-                  <h2>{heading}</h2>
-                  {links.map(([key, title]) => (
-                    <button
-                      key={key}
-                      aria-current={page === key ? "page" : undefined}
-                      onClick={() => navigate(key)}
-                    >
-                      <Glyph name={key} />
-                      {title}
-                    </button>
-                  ))}
-                </div>
-              )
-            );
-          })}
-        </nav>
-        <button className="logout" onClick={logout}>
-          <Glyph name="exit" />
-          退出登录
-        </button>
-      </aside>
+      {compact ? (
+        <dialog
+          ref={drawer}
+          id="operator-navigation"
+          className="nav-drawer"
+          aria-label="运营菜单"
+          onClose={() => setMenu(false)}
+          onClick={(event) => {
+            if (event.target === event.currentTarget) drawer.current.close();
+          }}
+        >
+          <div className="rail">
+            <Navigation {...navProps} close={() => drawer.current.close()} />
+          </div>
+        </dialog>
+      ) : (
+        <aside className="rail" id="operator-navigation">
+          <Navigation {...navProps} />
+        </aside>
+      )}
       <main className="work">
         <header className="topbar">
-          <button
-            className="menu-button"
-            aria-label={menu ? "收起菜单" : "展开菜单"}
-            aria-controls="operator-navigation"
-            aria-expanded={menu}
-            onClick={() => setMenu(!menu)}
-          >
-            <Glyph name="menu" />
-          </button>
-          <div className="crumb">
-            {group}
-            <Glyph name="chevron" />
-            <strong>{names[page]}</strong>
-          </div>
-          <div className="identity">
-            <i>{identity.title.slice(0, 1)}</i>
-            <span>{identity.username}</span>
+          <div className="topbar-inner">
+            {compact && (
+              <button
+                className="menu-button"
+                aria-label="展开菜单"
+                aria-haspopup="dialog"
+                aria-controls="operator-navigation"
+                aria-expanded={menu}
+                onClick={openMenu}
+              >
+                <Glyph name="menu" />
+              </button>
+            )}
+            <div className="crumb">
+              {group}
+              <Glyph name="chevron" />
+              <strong>{names[page]}</strong>
+            </div>
+            <div className="identity">
+              <span className="avatar" aria-hidden="true">
+                <Glyph name="players" />
+              </span>
+              <div>
+                <strong>{identity.username}</strong>
+                <small>{identity.title}</small>
+              </div>
+            </div>
           </div>
         </header>
         <div className="work-content" key={page}>
-          <div className="page-heading">
-            <h1>{names[page]}</h1>
-            <p>{descriptions[page]}</p>
-          </div>
+          <header
+            className={
+              "page-heading" + (page === "overview" ? " overview-heading" : "")
+            }
+          >
+            <div>
+              <h1>{names[page]}</h1>
+              <p>{descriptions[page]}</p>
+            </div>
+            {page === "overview" && <img src={artwork} alt="" />}
+          </header>
           {page === "overview" ? (
             <Overview identity={identity} navigate={navigate} />
           ) : (

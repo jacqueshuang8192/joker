@@ -3,9 +3,9 @@ import { Action, Field, Load, Panel, Table, useLoad } from "./ui";
 import { Report } from "./controls";
 
 const categories = {
-  douniu: "牛牛",
   friend: "好友桌",
   hundred: "百人场",
+  douniu: "牛牛",
 };
 
 export default function GameCatalog() {
@@ -33,6 +33,10 @@ export default function GameCatalog() {
         }
 
         const keyword = search.trim().toLowerCase();
+        const counts = { "": games.length };
+        for (const game of games) {
+          counts[game.category] = (counts[game.category] ?? 0) + 1;
+        }
         // 按整份运行时清单筛选，名称与场次不依赖旧大厅游戏表的主键。
         const filtered = games.filter(
           (game) =>
@@ -41,35 +45,40 @@ export default function GameCatalog() {
               String(game.level) === keyword),
         );
         return (
-          <Panel title="游戏目录">
-            <div className="op-tools">
-              <div className="op-inline">
-                <Field label="玩法类别">
-                  <select
-                    value={category}
-                    onChange={(e) => setCategory(e.target.value)}
-                  >
-                    <option value="">全部（{games.length}）</option>
-                    {Object.entries(categories).map(([key, name]) => (
-                      <option value={key} key={key}>
-                        {name}（{games.filter((game) => game.category === key).length}）
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-                <Field label="搜索玩法">
-                  <input
-                    type="search"
-                    placeholder="玩法名称或场次号"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                  />
-                </Field>
-              </div>
+          <Panel
+            title="游戏目录"
+            action={
               <Action onClick={() => setLegacy(true)}>查看旧大厅配置</Action>
+            }
+          >
+            <div className="catalog-tools">
+              <fieldset className="catalog-types">
+                <legend>玩法类别</legend>
+                <div className="catalog-options">
+                  {Object.entries({ "": "全部", ...categories }).map(([key, name]) => (
+                    <button
+                      type="button"
+                      key={key}
+                      aria-pressed={category === key}
+                      onClick={() => setCategory(key)}
+                    >
+                      {name}
+                      <span>{counts[key] ?? 0}</span>
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
+              <Field label="搜索玩法">
+                <input
+                  type="search"
+                  placeholder="玩法名称或场次号"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+              </Field>
             </div>
             <p className="op-summary" role="status">
-              共 {filtered.length} 个场次
+              共 <strong>{filtered.length}</strong> 个场次
             </p>
             <Table
               title="玩法清单"

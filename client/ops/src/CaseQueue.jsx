@@ -138,8 +138,25 @@ export function CaseQueue({ identity, RoomLookup, roomKinds }) {
         onChange={setTab}
       />
       {tab === "cases" ? (
-        <Panel title="申诉与争议工单">
-          <div className="op-tools">
+        <Panel
+          title="申诉与争议工单"
+          action={
+            <Button theme="solid" onClick={() => open("new")}>
+              登记工单
+            </Button>
+          }
+        >
+          <form
+            role="search"
+            aria-label="筛选工单"
+            className="case-filter"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setFilter(draft ? { [by]: draft } : {});
+              setPages([0]);
+              state.reload();
+            }}
+          >
             <Field label="工单状态">
               <select
                 value={status}
@@ -155,47 +172,36 @@ export function CaseQueue({ identity, RoomLookup, roomKinds }) {
                 ))}
               </select>
             </Field>
-            <form
-              className="op-filter"
-              onSubmit={(e) => {
-                e.preventDefault();
-                setFilter(draft ? { [by]: draft } : {});
-                setPages([0]);
-                state.reload();
-              }}
-            >
-              <Field label="检索类型">
-                <select value={by} onChange={(e) => setBy(e.target.value)}>
-                  <option value="uid">玩家 UID</option>
-                  <option value="id">工单号</option>
-                </select>
-              </Field>
-              <Field label={by === "id" ? "工单号" : "玩家 UID"}>
-                <input
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  inputMode="numeric"
-                  pattern="[1-9][0-9]{0,17}"
-                  maxLength="18"
-                  placeholder="输入编号"
-                />
-              </Field>
+            <Field label="检索类型">
+              <select value={by} onChange={(e) => setBy(e.target.value)}>
+                <option value="uid">玩家 UID</option>
+                <option value="id">工单号</option>
+              </select>
+            </Field>
+            <Field label={by === "id" ? "工单号" : "玩家 UID"}>
+              <input
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                inputMode="numeric"
+                pattern="[1-9][0-9]{0,17}"
+                maxLength="18"
+                placeholder="输入编号"
+              />
+            </Field>
+            <div className="op-actions">
               <Button htmlType="submit">查询</Button>
-            </form>
-            <Action
-              onClick={() => {
-                setDraft("");
-                setFilter({});
-                setPages([0]);
-                state.reload();
-              }}
-            >
-              清除筛选
-            </Action>
-            <Button theme="solid" onClick={() => open("new")}>
-              登记工单
-            </Button>
-          </div>
+              <Action
+                onClick={() => {
+                  setDraft("");
+                  setFilter({});
+                  setPages([0]);
+                  state.reload();
+                }}
+              >
+                清除筛选
+              </Action>
+            </div>
+          </form>
           <Load state={state}>
             {(rows) => (
               <>

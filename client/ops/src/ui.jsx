@@ -96,7 +96,7 @@ export const names = Object.fromEntries(nav.flatMap(([, items]) => items));
 export const descriptions = {
   overview: "当前岗位的业务概况与常用操作。",
   players: "查询玩家资料、会员归属与账号状态。",
-  rooms: "按玩家或房号查桌，复核已封存牌谱与结算。",
+  rooms: "查看游戏目录，按玩家或房号查桌，复核牌谱与结算。",
   tickets: "跟进账号申诉、结算争议和历史反馈。",
   clubs: "核对俱乐部、联盟和成员归属。",
   agents: "管理代理登记、审核和房卡分佣。",
@@ -308,12 +308,15 @@ export function PasswordInput(props) {
     />
   );
 }
-export function Panel({ title, children, hint }) {
+export function Panel({ title, children, hint, action }) {
   return (
     <section className="panel">
-      <header>
-        <h2>{title}</h2>
-        {hint && <p>{hint}</p>}
+      <header className="panel-heading">
+        <div>
+          <h2>{title}</h2>
+          {hint && <p>{hint}</p>}
+        </div>
+        {action}
       </header>
       {children}
     </section>
@@ -435,6 +438,8 @@ const quantityFields = new Set([
   "use_money",
   "count",
   "player_count",
+  "seats",
+  "tableCount",
   "play_count",
   "order_count",
   "points",
@@ -677,11 +682,12 @@ export function Table({
     </div>
   );
 }
-export function Pager({ page, more, change }) {
+export function Pager({ page, more, change, count }) {
   return (
     <nav className="pager" aria-label="分页">
       <span className="pager-index" aria-current="page">
         第 <strong>{page + 1}</strong> 页
+        {count != null && <span className="pager-count">本页 {count} 条</span>}
       </span>
       <div className="pager-controls">
         <button

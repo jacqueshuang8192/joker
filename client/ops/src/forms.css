@@ -158,19 +158,12 @@
 .login-form .field .semi-input {
   height: 48px;
 }
-.op-tools {
-  align-items: center;
-  row-gap: 12px;
-  margin-bottom: 16px;
-}
-.op-filter {
-  display: flex;
-  flex: 1 1 260px;
-  flex-wrap: nowrap;
-  align-items: center;
+.report-filter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
-  min-width: 0;
-  max-width: 500px;
+  align-items: end;
+  max-width: 34rem;
 }
 .filter-input {
   display: flex;
@@ -200,8 +193,7 @@
 .filter-input input::-webkit-search-cancel-button {
   display: none;
 }
-.op-filter > .semi-button {
-  flex: none;
+.report-filter > .semi-button {
   padding-inline: 20px;
   min-height: 46px;
 }
@@ -241,8 +233,7 @@
   .filter-input {
     font-size: 16px;
   }
-  .op-filter {
-    flex-basis: 100%;
+  .report-filter {
     max-width: none;
   }
 }

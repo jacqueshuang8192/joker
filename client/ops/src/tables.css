@@ -6,6 +6,9 @@
   font-size: 14px;
 }
 
+.op-summary + .record-list {
+  margin-top: 6px;
+}
 .record-tools,
 .record-nudges,
 .pager,
@@ -76,7 +79,11 @@
   overflow: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--muted) var(--soft);
-  border-radius: 4px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+.table-scroll:empty {
+  display: none;
 }
 .table-scroll table {
   width: 100%;
@@ -103,13 +110,17 @@
   white-space: nowrap;
   font-weight: 600;
   font-size: 13px;
-  color: var(--muted);
+  color: var(--ink);
   background: var(--soft);
+  border-bottom: 1px solid var(--line);
 }
 .table-scroll td {
   color: var(--ink);
   background: var(--surface);
   border-bottom: 1px solid var(--line);
+}
+.table-scroll tbody tr:last-child td {
+  border-bottom: 0;
 }
 .table-scroll tr:focus-within td {
   background: var(--accent-soft);
@@ -207,7 +218,8 @@ td[data-type="quantity"] .record-value {
 }
 
 .record-empty {
-  padding: 32px 16px;
+  padding: 28px 16px;
+  border-radius: 6px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -224,19 +236,59 @@ td[data-type="quantity"] .record-value {
   justify-content: space-between;
   gap: 12px;
   margin-block-start: 12px;
+  flex-wrap: wrap;
   font-size: 14px;
 }
 .pager-index {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: 4px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 .pager-index strong {
   color: var(--ink);
 }
+.pager-count {
+  margin-inline-start: 5px;
+  font-size: 13px;
+}
 @media (max-width: 767px) {
   .table-scroll th,
   .table-scroll td {
     padding: 10px 12px;
+  }
+  .pager {
+    gap: 6px 12px;
+  }
+  .pager-controls {
+    margin-inline-start: auto;
+  }
+  /* 场次表只有五列。窄屏让标题和长玩法名换行，保留桌数和人数。 */
+  .catalog-tools ~ .record-list table {
+    table-layout: fixed;
+  }
+  .catalog-tools ~ .record-list th,
+  .catalog-tools ~ .record-list td {
+    padding: 9px 4px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .catalog-tools ~ .record-list th:first-child {
+    width: 32%;
+  }
+  .catalog-tools ~ .record-list th:nth-child(2) {
+    width: 16%;
+  }
+  .catalog-tools ~ .record-list th:nth-child(3) {
+    width: 20%;
+  }
+  .catalog-tools ~ .record-list .record-value {
+    display: block;
+    inline-size: auto;
+    min-inline-size: 0;
+    max-inline-size: none;
   }
   .record-nudges,
   .pager-controls {
@@ -258,14 +310,16 @@ td[data-field="order_no"] .record-value {
   list-style: none;
   margin: 16px 0 0;
   padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 7px;
   font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
 .order-summaries li {
-  padding-inline: 10px;
+  padding-inline: 12px;
 }
-.order-summaries li:nth-child(odd) {
-  background: var(--canvas);
+.order-summaries li + li {
+  border-top: 1px solid var(--line);
 }
 .order-summaries details[open] {
   padding-block-end: 2px;
@@ -273,7 +327,7 @@ td[data-field="order_no"] .record-value {
 .order-summaries details > summary {
   display: grid;
   gap: 8px;
-  padding: 15px 2px;
+  padding: 13px 0;
   color: var(--ink);
   cursor: pointer;
   list-style: none;
@@ -327,7 +381,8 @@ td[data-field="order_no"] .record-value {
 .order-summary-body {
   padding: 12px;
   margin-block-end: 12px;
-  background: var(--soft);
+  border-radius: 5px;
+  background: var(--canvas);
 }
 .order-summary-body dl {
   display: grid;
