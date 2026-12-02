@@ -93,8 +93,53 @@ public class HallOperationsCheck {
             throw new AssertionError("月末最后一笔与次月首笔应分开统计");
     }
 
+    /** 同时从后台和普通大厅读回公告，验证富文本和旧客户端正文始终一致。 */
+    private static void checkAnnouncement(HallRoomCheck.Client player) throws Exception {
+        var admin = OperationsCheck.login("admin");
+        String name = "rich-notice-" + UUID.randomUUID();
+        String rich = """
+                {"type":"doc","content":[{"type":"heading","content":[{"type":"text","text":"维护安排"}]},
+                {"type":"bullet","content":[{"type":"text","text":"请稍候","marks":[{"type":"bold"}]}]}]}
+                """;
+        var values = new HashMap<String,String>(Map.of("name",name,"type","3","content","兼容文本由服务器派生",
+                "rich_content",rich,"status","2","start_date","2020-01-01T00:00:00","end_date","2099-01-01T00:00:00"));
+        OperationsCheck.call(admin,"ops/content/news",Map.of("values",values),200);
+        var items = (List<?>)com.j.joker.game.niuniu.util.Json.parse(OperationsCheck.call(admin,"ops/content/news",null,200));
+        Map<?,?> row = items.stream().map(x -> (Map<?,?>)x).filter(x -> name.equals(x.get("name"))).findFirst().orElseThrow();
+        Object id = row.get("record_id");
+        try {
+            String plain = "维护安排\n• 请稍候";
+            if (!plain.equals(row.get("content")) || !row.get("rich_content").toString().contains("bold"))
+                throw new AssertionError("后台公告预览未保留段落");
+            Map<?,?> seen = playerAnnouncement(player,name);
+            if (!plain.equals(seen.get("content")) || !row.get("rich_content").equals(seen.get("richContent")))
+                throw new AssertionError("大厅与旧客户端正文不一致");
+            values.put("rich_content",rich.replace("bold","unknownMark"));
+            OperationsCheck.call(admin,"ops/content/news",Map.of("id",id,"values",values),400);
+            values.remove("rich_content");
+            values.put("content",plain);
+            OperationsCheck.call(admin,"ops/content/news",Map.of("id",id,"values",values),200);
+            if (playerAnnouncement(player,name).get("richContent")==null) throw new AssertionError("旧后台丢失格式");
+            values.put("content","新版普通正文 < >");
+            OperationsCheck.call(admin,"ops/content/news",Map.of("id",id,"values",values),200);
+            seen=playerAnnouncement(player,name);
+            if (!values.get("content").equals(seen.get("content")) || seen.get("richContent")!=null)
+                throw new AssertionError("旧 API 替换正文后残留格式");
+        } finally {
+            OperationsCheck.call(admin,"ops/content/news/delete",Map.of("id",id),200);
+        }
+    }
+
+    private static Map<?,?> playerAnnouncement(HallRoomCheck.Client player,String name) throws Exception {
+        for (Object group : (List<?>)player.request("/baseData/queryAnnouncements",Map.of("type","3")))
+            for (Object item : (List<?>)group)
+                if (item instanceof Map<?,?> row && name.equals(row.get("name"))) return row;
+        throw new AssertionError("大厅未显示新公告");
+    }
+
     public static void main(String[] args)throws Exception{
         var a=HallRoomCheck.Client.register();var b=HallRoomCheck.Client.register();var uid=a.uid();
+        checkAnnouncement(a);
         try(var db=VariantsWireCheck.db()){
             LegacyFlowsCheck.fund(uid,1000,0,db);
             long initial=LegacyFlowsCheck.money(uid);

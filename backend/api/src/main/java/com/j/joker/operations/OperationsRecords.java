@@ -68,6 +68,7 @@ public class OperationsRecords {
         var columns=new ArrayList<com.mybatisflex.core.query.QueryColumn>();
         columns.add(field(c.id).as("record_id"));
         c.fields.forEach(name->columns.add(field(name)));
+        if (kind.equals("news")) columns.add(field("rich_content"));
         var query=QueryWrapper.create().select(columns).from(c.table).orderBy(field(c.id).desc()).limit(100);
         if(kind.equals("versions")) query.and(field("type").eq(2));
         if(kind.equals("exchanges")) query.and(field("category_type").eq(1));
@@ -94,6 +95,7 @@ public class OperationsRecords {
                     default -> { }
                 }
             }
+            if (kind.equals("articles")) require(v.get("title").length() <= 160);
             if (kind.equals("versions")) require(v.get("type").equals("2"));
             if (kind.equals("exchanges")) require(v.get("category_type").equals("1"));
             if (kind.equals("news") || kind.equals("pools")) {
@@ -115,13 +117,18 @@ public class OperationsRecords {
     public void save(HttpServletRequest req,@PathVariable String kind,@RequestBody Edit edit) {
         String who=access.permit(req,"content");
         Catalog c=catalog(kind);
-        var v=edit.values();
-        require(v!=null && v.keySet().equals(Set.copyOf(c.fields)));
+        require(edit.values()!=null);
+        var v=new HashMap<>(edit.values());
+        AnnouncementText announcement = kind.equals("news") && v.containsKey("rich_content")
+                ? AnnouncementText.parse(v.remove("rich_content")) : null;
+        if (announcement != null) v.put("content", announcement.plain());
+        require(v.keySet().equals(Set.copyOf(c.fields)));
         validate(kind,v);
         Set<String> invalidate=new HashSet<>();
         tx.executeWithoutResult(s -> {
             Row record=new Row();
             c.fields.forEach(name -> record.set(name,v.get(name)));
+            if (announcement != null) record.set("rich_content", announcement.rich());
             if (edit.id()==null) {
                 db.insert(c.table,record);
             } else {
@@ -129,7 +136,12 @@ public class OperationsRecords {
                 if (prev.isEmpty()) throw new ResponseStatusException(NOT_FOUND);
                 if(kind.equals("versions")) require("2".equals(String.valueOf(prev.getFirst().get("type"))));
                 if(kind.equals("exchanges")) require("1".equals(String.valueOf(prev.getFirst().get("category_type"))));
-                if(kind.equals("news")) invalidate.add("ANNOUNCEMENT_"+prev.getFirst().get("type"));
+                if(kind.equals("news")) {
+                    invalidate.add("ANNOUNCEMENT_"+prev.getFirst().get("type"));
+                    // 旧后台单改标题时保留格式；替换正文时清除已经失效的格式。
+                    if (announcement == null && !Objects.equals(prev.getFirst().get("content"),v.get("content")))
+                        record.set("rich_content", null);
+                }
                 if(kind.equals("products")) invalidate.add("ITEM_GOODS"+prev.getFirst().get("category_type"));
                 db.update(c.table,record,field(c.id).eq(edit.id()));
             }

@@ -14,6 +14,8 @@ public class TAnnouncement {
     private String name;
     private String type;
     private String content;
+    @Column("rich_content")
+    private String richContent;
     @Column("start_date")
     private Date startDate;
     @Column("end_date")
@@ -51,6 +53,10 @@ public class TAnnouncement {
     public void setContent(String content) {
         this.content = content;
     }
+
+    public String getRichContent() { return richContent; }
+
+    public void setRichContent(String richContent) { this.richContent = richContent; }
 
     public Date getStartDate() {
         return startDate;

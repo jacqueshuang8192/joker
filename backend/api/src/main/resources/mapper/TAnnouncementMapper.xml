@@ -7,6 +7,7 @@
 			id AS id,
 			NAME AS NAME,
 			content AS content,
+			rich_content AS richContent,
 			start_date AS startDate,
 			end_date AS endDate,
 			status AS status
@@ -17,6 +18,7 @@
 		AND STATUS = "2"
 		AND start_date &lt;= #{nowDate}
 		AND end_date &gt;= #{nowDate}
+		<if test='type == "3"'>ORDER BY start_date DESC, id DESC</if>
 	</select>
 
 </mapper>

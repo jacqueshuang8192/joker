@@ -19,7 +19,7 @@ end
 function AnnouncementView:initUI()
 	self.tabTb = self.tabs:getChildren()
 	self.contents = self.vws:getChildren()
-    self:initTab()
+    if PURE_JAVA_HALL then require("hall.HallNews").attach(self) else self:initTab() end
     self:showInstructionByGameID(self.content_3, disclaimer_config.content)
     self:showInstructionByGameID(self.content_4, disclaimer_config.content_1)
     -- self.tabs:setScrollBarEnabled(false)

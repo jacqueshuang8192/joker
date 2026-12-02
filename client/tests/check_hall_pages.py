@@ -90,4 +90,5 @@ if __name__ == "__main__":
     assert len(halls) == 7
     for hall in halls:
         check(hall)
+        subprocess.run([os.getenv("HALL_LUA", "lua"), client / "tests/hall_news.lua", hall], check=True)
     print("Verified seven hall service screens and all 16 scene resources in each of seven client packages.")

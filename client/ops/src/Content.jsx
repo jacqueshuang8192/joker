@@ -16,6 +16,8 @@ import { Fulfillment, Roster } from "./RewardOperations";
 import { query, request } from "./api";
 import { Dialog, Form } from "./controls";
 
+import AnnouncementEditor, { AnnouncementPreview } from "./AnnouncementEditor";
+
 const kinds = {
   news: "大厅公告",
   articles: "运营文章",
@@ -97,6 +99,12 @@ function fieldsFor(kind) {
             ? 160
             : 255,
     };
+    if (kind === "news" && name === "content")
+      field.render = (initial) => <AnnouncementEditor initial={initial} />;
+    if (kind === "news" && name === "type") {
+      field.options = {1: "购买房卡说明", 2: "走马灯", 3: "系统公告", 4: "服务说明"};
+      field.defaultValue = "3";
+    }
     if (name in fieldOptions) field.options = fieldOptions[name];
     if (name === "status")
       field.options =
@@ -158,7 +166,26 @@ function defaults(row, fields) {
       v = String(v).replace(" ", "T").slice(0, 19);
     initial[f.name] = v;
   }
+  if (row?.rich_content) initial.rich_content = row.rich_content;
   return initial;
+}
+export function ContentEditor({ kind, row, title = kinds[kind], onClose, onSaved }) {
+  const fields = fieldsFor(kind);
+  if (kind === "news" && row.type) {
+    const field = fields.find((item) => item.name === "type");
+    if (!(row.type in field.options)) field.options[row.type] = String(row.type);
+  }
+  return (
+    <Dialog title={(row.record_id ? "编辑" : "新建") + title} onClose={onClose}>
+      <Form
+        fields={fields}
+        initial={defaults(row, fields)}
+        close={onClose}
+        onSave={(values) => request("content/" + kind, { id: row.record_id ?? null, values })}
+        onDone={onSaved}
+      />
+    </Dialog>
+  );
 }
 export const articleUrl = (id) =>
   new URL("?article=" + encodeURIComponent(id), window.location.href).href;
@@ -192,8 +219,7 @@ function ContentList({ kind }) {
   const [roster, setRoster] = useState(null);
   const task = useTask(),
     resource = useLoad(query("content/" + kind, { before: cursors.at(-1) }));
-  const fields = fieldsFor(kind),
-    captions = { ...schema[kind], record_id: "编号" };
+  const captions = { ...schema[kind], record_id: "编号" };
   const summary = {
     news: ["name", "type", "start_date", "end_date", "status"],
     articles: ["title", "published"],
@@ -228,7 +254,7 @@ function ContentList({ kind }) {
               action={(row) => (
                 <div className="op-inline">
                   {kind === "pools" && <Action onClick={() => setRoster(row)}>报名名单</Action>}
-                  {kind === "articles" && (
+                  {["articles", "news"].includes(kind) && (
                     <Action onClick={() => setPreview(row)}>预览</Action>
                   )}
                   <Action onClick={() => setEdit(row)}>编辑</Action>
@@ -256,31 +282,20 @@ function ContentList({ kind }) {
       </Load>
       <Message value={task.message || (notice && { text: notice })} />
       {edit && (
-        <Dialog
-          title={(edit.record_id ? "编辑" : "新建") + kinds[kind]}
+        <ContentEditor
+          kind={kind}
+          row={edit}
           onClose={() => setEdit(null)}
-        >
-          <Form
-            fields={fields}
-            initial={defaults(edit, fields)}
-            close={() => setEdit(null)}
-            onSave={(v) =>
-              request("content/" + kind, {
-                id: edit.record_id ?? null,
-                values: v,
-              })
-            }
-            onDone={() => {
-              setEdit(null);
-              resource.reload();
-              setNotice("内容已保存。");
-            }}
-          />
-        </Dialog>
+          onSaved={() => {
+            setEdit(null);
+            resource.reload();
+            setNotice("内容已保存。");
+          }}
+        />
       )}
       {preview && (
-        <Dialog title={preview.title} onClose={() => setPreview(null)}>
-          <p className="op-article">{preview.content}</p>
+        <Dialog title={preview.title || preview.name} onClose={() => setPreview(null)}>
+          {kind === "news" ? <AnnouncementPreview row={preview} /> : <p className="op-article">{preview.content}</p>}
           {Number(preview.published) === 1 && (
             <a
               className="op-link"

@@ -56,8 +56,76 @@ export const noteField = (name = "reason", label = "操作原因") => ({
   type: "textarea",
   maxLength: 200,
 });
+export function FormFields({ fields, initial = {} }) {
+  return (
+    <div className="op-fields">
+      {fields.map((f) => f.render ? (
+        <React.Fragment key={f.name}>{f.render(initial)}</React.Fragment>
+      ) : (
+        <Field key={f.name} label={f.label} optional={f.optional}>
+          {f.options ? (
+            <select
+              name={f.name}
+              required={!f.optional}
+              defaultValue={
+                initial[f.name] ??
+                f.defaultValue ??
+                Object.keys(f.options)[0]
+              }
+            >
+              {Object.entries(f.options).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          ) : f.type === "textarea" ? (
+            <textarea
+              name={f.name}
+              defaultValue={initial[f.name] ?? ""}
+              maxLength={f.maxLength ?? 2000}
+              placeholder={f.placeholder}
+              required={!f.optional}
+              rows="3"
+            />
+          ) : f.type === "password" ? (
+            <PasswordInput
+              name={f.name}
+              defaultValue={initial[f.name] ?? f.defaultValue ?? ""}
+              autoComplete={f.autocomplete ?? "new-password"}
+              readOnly={f.readOnly}
+              minLength={f.minLength}
+              maxLength={f.maxLength}
+              pattern={f.pattern}
+              required={!f.optional}
+              placeholder={f.placeholder}
+            />
+          ) : (
+            <input
+              name={f.name}
+              type={f.type ?? "text"}
+              defaultValue={initial[f.name] ?? f.defaultValue ?? ""}
+              autoComplete={f.autocomplete}
+              readOnly={f.readOnly}
+              minLength={f.minLength}
+              maxLength={f.maxLength}
+              min={f.min}
+              max={f.max}
+              step={f.step}
+              pattern={f.pattern}
+              inputMode={f.inputMode}
+              placeholder={f.placeholder}
+              required={!f.optional}
+            />
+          )}
+        </Field>
+      ))}
+    </div>
+  );
+}
+
 export function Form({
-  fields,
+  fields = [],
   initial = {},
   onSave,
   submit = "保存",
@@ -91,67 +159,7 @@ export function Form({
       onSubmit={send}
     >
       <fieldset disabled={task.busy}>
-        <div className="op-fields">
-          {fields.map((f) => (
-            <Field key={f.name} label={f.label} optional={f.optional}>
-              {f.options ? (
-                <select
-                  name={f.name}
-                  required={!f.optional}
-                  defaultValue={
-                    initial[f.name] ??
-                    f.defaultValue ??
-                    Object.keys(f.options)[0]
-                  }
-                >
-                  {Object.entries(f.options).map(([k, v]) => (
-                    <option key={k} value={k}>
-                      {v}
-                    </option>
-                  ))}
-                </select>
-              ) : f.type === "textarea" ? (
-                <textarea
-                  name={f.name}
-                  defaultValue={initial[f.name] ?? ""}
-                  maxLength={f.maxLength ?? 2000}
-                  placeholder={f.placeholder}
-                  required={!f.optional}
-                  rows="3"
-                />
-              ) : f.type === "password" ? (
-                <PasswordInput
-                  name={f.name}
-                  defaultValue={initial[f.name] ?? f.defaultValue ?? ""}
-                  autoComplete={f.autocomplete ?? "new-password"}
-                  readOnly={f.readOnly}
-                  minLength={f.minLength}
-                  maxLength={f.maxLength}
-                  pattern={f.pattern}
-                  required={!f.optional}
-                  placeholder={f.placeholder}
-                />
-              ) : (
-                <input
-                  name={f.name}
-                  type={f.type ?? "text"}
-                  defaultValue={initial[f.name] ?? f.defaultValue ?? ""}
-                  autoComplete={f.autocomplete}
-                  readOnly={f.readOnly}
-                  minLength={f.minLength}
-                  maxLength={f.maxLength}
-                  min={f.min}
-                  max={f.max}
-                  step={f.step}
-                  pattern={f.pattern}
-                  inputMode={f.inputMode}
-                  placeholder={f.placeholder}
-                  required={!f.optional}
-                />
-              )}
-            </Field>
-          ))}
-        </div>
+        {fields.length > 0 && <FormFields fields={fields} initial={initial} />}
         {children}
         <div className="op-actions">
           <Primary disabled={task.busy}>

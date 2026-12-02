@@ -1,0 +1,113 @@
+/* 设置采用固定的语义分组。列数由可用内容宽度决定，抽屉或侧栏切换时无需重排字段顺序。 */
+.settings-page {
+  container: settings / inline-size;
+}
+.settings-page .panel .op-edit {
+  max-width: 56rem;
+}
+.settings-page .op-fields {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px 22px;
+}
+.settings-page .field-optional {
+  white-space: nowrap;
+}
+.settings-page .field > input,
+.settings-page .field-select select,
+.settings-page .field .semi-input-wrapper {
+  min-height: 46px;
+}
+.settings-group {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.settings-group > legend {
+  padding: 0;
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--ink);
+}
+.settings-hint {
+  margin: 4px 0 14px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.settings-page .op-edit > fieldset {
+  gap: 22px;
+}
+.settings-page .op-actions {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.settings-channel,
+.settings-callback {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px 20px;
+  align-items: center;
+  max-width: 56rem;
+}
+.settings-channel {
+  padding-block: 12px;
+}
+.settings-channel + .settings-channel {
+  border-top: 1px solid var(--line);
+}
+.settings-channel strong,
+.settings-callback strong {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+}
+.settings-channel small,
+.settings-callback small {
+  display: block;
+  font-size: 13px;
+  color: var(--muted);
+}
+.settings-channel .semi-button {
+  min-width: 76px;
+}
+.settings-callback {
+  padding: 12px 14px;
+  margin-top: 16px;
+  border-radius: 5px;
+  background: var(--canvas);
+}
+.settings-callback code {
+  display: block;
+  margin-block: 4px;
+  overflow-wrap: anywhere;
+}
+.settings-group > .feedback {
+  margin-top: 8px;
+}
+.settings-page .op-edit + .feedback {
+  margin-top: 12px;
+}
+.settings-page.settings-share .panel .op-edit {
+  max-width: 46rem;
+}
+.settings-page.settings-rebate .panel .op-edit {
+  max-width: 28rem;
+}
+@container settings (min-width: 38rem) {
+  .settings-channels .op-fields,
+  .settings-assets .op-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container settings (min-width: 56rem) {
+  .settings-assets .op-fields {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@container settings (max-width: 37.99rem) {
+  .settings-callback {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+  }
+}

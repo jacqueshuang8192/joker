@@ -80,46 +80,11 @@ end
 function AnnouncementView:loadNews()
     self.loadingNews = true
     self:showText(self.news, "正在加载公告…")
-    local function finish(message, articles)
+    require("hall.HallNews").fetch(function(articles,message)
         if tolua.isnull(self) then return end
-        self.loadingNews = false
-        self:showText(self.news, message, articles, "系统公告")
-    end
-    local function failed() finish("公告加载失败，请切换标签或重新打开重试") end
-    cct.createHttRq({
-        url = HttpAddr .. "/baseData/queryAnnouncements",
-        date = {type = "3"},
-        type_ = "POST",
-        isshowfailTip = false,
-        onFailure = failed,
-        callBack = function(event)
-            if tolua.isnull(self) then return end
-            local result = event.netData
-            if type(result) == "string" then
-                local ok, decoded = pcall(json.decode, result)
-                result = ok and decoded or nil
-            end
-            if type(result) ~= "table" or tonumber(result.returnCode) ~= 0 or type(result.data) ~= "table" then
-                failed()
-                return
-            end
-            -- 接口按公告类型分组，即使只请求一种类型也返回二维数组。
-            local entries, articles = {}, {}
-            for _, group in ipairs(result.data) do
-                for _, item in ipairs(group) do
-                    local lines = {}
-                    if type(item.name) == "string" and item.name ~= "" then lines[#lines + 1] = item.name end
-                    if type(item.content) == "string" and item.content ~= "" then lines[#lines + 1] = item.content end
-                    if #lines > 0 then
-                        entries[#entries + 1] = table.concat(lines, "\n")
-                        articles[#articles+1]={title=type(item.name)=="string" and item.name or nil,
-                            body=type(item.content)=="string" and item.content or ""}
-                    end
-                end
-            end
-            finish(#entries > 0 and table.concat(entries, "\n\n") or "暂无已发布公告", #articles>0 and articles or nil)
-        end
-    })
+        self.loadingNews=false
+        self:showText(self.news,message or "",articles,"系统公告")
+    end)
 end
 
 -- 短公告按实际文字高度收起整张弹窗；长文和两张原版图解共用完整阅读区域。
@@ -139,7 +104,12 @@ function AnnouncementView:fitPage(page)
 end
 
 function AnnouncementView:showText(list, content, articles, heading)
-    local actual=require("hall.PopupReader").render(list, articles or {{title=heading or "系统公告",body=content}})
+    local actual
+    if list==self.news then
+        actual=require("hall.HallNews").render(list,articles,content)
+    else
+        actual=require("hall.PopupReader").render(list,{{title=heading or "系统公告",body=content}})
+    end
     local height=math.min(470,math.max(134,actual))
     list:setContentSize(cc.size(list:getContentSize().width,height))
     list:forceDoLayout()

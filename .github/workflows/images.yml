@@ -52,6 +52,8 @@ jobs:
             /client/**/scene/res/singlered/mission/*.csb
             /client/**/scene/res/singlered/recommend/*.csb
             /client/**/scene/res/singlered/safebox/*.csb
+            /client/**/HallNews.lua
+            /client/**/announcement/announcement.lua
             /client/**/HallServices.lua
             /client/**/HallMainLayer.lua
             /client/**/HundredTable.lua

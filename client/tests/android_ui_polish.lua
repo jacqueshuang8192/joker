@@ -306,7 +306,7 @@ local function findByName(node, target)
 end
 setting:setUserInfo()
 local card = assert(setting.root:getChildByName("qiangyunAccountCard"))
-assert(findText(card, "阿满") and findText(card, "版本 1.2.8"))
+assert(findText(card, "阿满") and findText(card, "版本 1.2.9"))
 assert(assert(findByName(card, "btnAccountSecurity")).titleText == "配置用户名")
 USER_INFO.hasUsername, USER_INFO.username, USER_INFO.wechatBound = true, "aman001", false
 setting:setUserInfo()

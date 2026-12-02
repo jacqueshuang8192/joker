@@ -807,6 +807,8 @@ public class BaseCacheController {
     }
     
     public List<TAnnouncement> queryAnnouncementsByType(String type, ICache cache) {
+        // 系统公告按起止时间生效；无限期缓存会掩盖已到期或刚开始展示的记录。
+        if ("3".equals(type)) return baseCacheLoader.loadAnnouncementsByType(type);
         List<TAnnouncement> announcements = null;
         String key = ANNOUNCEMENT_KEY_PREFIX + type;
         List<String> list = cache.lgetAll(key);

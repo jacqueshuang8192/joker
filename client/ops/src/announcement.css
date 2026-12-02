@@ -1,0 +1,18 @@
+.announcement-field { grid-column: 1 / -1; min-width: 0; }
+.announcement-label, .announcement-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.announcement-label { justify-content: space-between; font-weight: 600; }
+.announcement-field button { color: var(--muted); background: transparent; font-size: 14px; border: 0; border-radius: 4px; min-height: 36px; padding: 4px 10px; }
+.announcement-field button:hover, .announcement-field button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+.announcement-label button { color: var(--accent); }
+.announcement-box, .announcement-preview { border: 1px solid var(--line); border-radius: 5px; background: var(--surface); }
+.announcement-toolbar { padding: 4px 6px; background: var(--canvas); border-bottom: 1px solid var(--line); }
+.announcement-input [contenteditable], .announcement-preview { padding: 12px; min-height: 8rem; max-height: 36vh; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
+.announcement-box:focus-within { outline: 2px solid var(--accent); }
+.announcement-input [contenteditable]:focus { outline: 0; }
+.announcement-input p, .announcement-preview p { min-height: 1.55em; margin: 0; }
+.announcement-input h3, .announcement-preview h3 { margin: .4em 0; font-size: 1.15em; }
+.announcement-input [data-bullet], .announcement-preview [data-bullet] { padding-left: 1em; position: relative; }
+.announcement-input [data-bullet]::before, .announcement-preview [data-bullet]::before { content: "•"; position: absolute; left: .12em; }
+.announcement-count { justify-self: end; font-size: 13px; color: var(--muted); }
+.announcement-count[data-over="true"] { color: var(--danger); }
+@media (max-width: 767px) { .announcement-field button { min-height: 44px; } }

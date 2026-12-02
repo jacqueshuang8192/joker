@@ -26,9 +26,9 @@ local pending
 cct = {createHttRq = function(request) pending = request end}
 local view = require("hall.announcement.announcement")
 view.news = {}
-function view:showText(list, text)
+function view:showText(list, text, articles)
     assert(list == self.news)
-    self.message = text
+    self.message, self.articles = text, articles
 end
 local function request()
     view:loadNews()
@@ -40,7 +40,14 @@ pending.callBack({netData = '{"returnCode":"0","data":[]}'})
 assert(not view.loadingNews and view.message == "暂无已发布公告")
 request()
 pending.callBack({netData = {returnCode = 0, data = {{{name = "维护通知", content = "大厅已开放"}}}}})
-assert(not view.loadingNews and view.message == "维护通知\n大厅已开放")
+assert(not view.loadingNews and view.articles[1].title == "维护通知" and view.articles[1].body == "大厅已开放")
+request()
+local doc='{"type":"doc","content":[{"type":"heading","content":[{"type":"text","text":"公告"}]}]}'
+pending.callBack({netData = {returnCode="0",data={{{name="格式",content="公告",richContent=doc}}}}})
+assert(view.articles[1].doc.content[1].type=="heading")
+request()
+pending.callBack({netData = {returnCode="0",data={{{name="格式",content="普通正文",richContent="?"}}}}})
+assert(not view.articles[1].doc and view.articles[1].body=="普通正文")
 request()
 pending.onFailure()
 assert(not view.loadingNews and view.message:find("公告加载失败"))

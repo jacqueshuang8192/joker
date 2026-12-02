@@ -27,7 +27,7 @@ import {
   Tabs,
   uidField,
 } from "./controls";
-import { articleUrl } from "./Content";
+import { articleUrl, ContentEditor } from "./Content";
 
 const priceField = {
   name: "price",
@@ -447,33 +447,76 @@ export function Agents() {
     </>
   );
 }
-export function Promotion() {
+function PromotionArticles({ canEdit }) {
+  const [edit, setEdit] = useState(null);
+  const [created, setCreated] = useState(0);
+  const [revision, setRevision] = useState(0);
+  const [notice, setNotice] = useState("");
+  function saved() {
+    // 新文章回到首页展示；编辑原记录时保留当前页和查询条件。
+    if (edit.record_id) setRevision((value) => value + 1);
+    else setCreated((value) => value + 1);
+    setEdit(null);
+    setNotice("推广文章已保存。");
+  }
   return (
-    <SelectView
-      items={{ promoters: "推广绑定", publishedArticles: "推广文章" }}
-    >
-      {(kind) => (
-        <Report
-          kind={kind}
-          title={kind === "promoters" ? "推广员与会员" : "已发布文章"}
-          placeholder={
-            kind === "promoters" ? "玩家或推广员 UID" : "文章编号或标题"
-          }
-          action={
-            kind === "publishedArticles"
-              ? (r) => (
-                  <a
-                    className="op-link"
-                    target="_blank"
-                    rel="noreferrer"
-                    href={articleUrl(r.id)}
-                  >
-                    打开分享页
-                  </a>
-                )
-              : undefined
-          }
+    <>
+      <Report
+        key={created}
+        refresh={revision}
+        kind={canEdit ? "articles" : "publishedArticles"}
+        title={canEdit ? "推广文章" : "已发布文章"}
+        placeholder="文章编号或完整标题"
+        columns={canEdit
+          ? ["id", "title", "publication", "updated_at"]
+          : ["id", "title", "updated_at"]
+        }
+        labels={{ publication: "发布状态" }}
+        format={canEdit ? (row) => ({
+          ...row,
+          publication: Number(row.published) === 1 ? "已发布" : "草稿",
+        }) : undefined}
+        extra={canEdit && (
+          <Button theme="solid" onClick={() => setEdit({})}>
+            新建推广文章
+          </Button>
+        )}
+        action={(row) => (
+          <div className="op-inline">
+            {canEdit && (
+              <Action onClick={() => setEdit({ ...row, record_id: row.id })}>
+                编辑
+              </Action>
+            )}
+            {(!canEdit || Number(row.published) === 1) && (
+              <a className="op-link" target="_blank" rel="noreferrer" href={articleUrl(row.id)}>
+                打开分享页
+              </a>
+            )}
+          </div>
+        )}
+      />
+      <Message value={notice && { text: notice }} />
+      {canEdit && edit && (
+        <ContentEditor
+          kind="articles"
+          title="推广文章"
+          row={edit}
+          onClose={() => setEdit(null)}
+          onSaved={saved}
         />
+      )}
+    </>
+  );
+}
+
+export function Promotion({ identity }) {
+  return (
+    <SelectView items={{ promoters: "推广绑定", articles: "推广文章" }}>
+      {(kind) => kind === "promoters" ? (
+        <Report kind="promoters" title="推广员与会员" placeholder="玩家或推广员 UID" />
+      ) : (
+        <PromotionArticles canEdit={allowed(identity, "content")} />
       )}
     </SelectView>
   );

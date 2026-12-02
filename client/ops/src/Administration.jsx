@@ -12,7 +12,8 @@ import {
   useTask,
 } from "./ui";
 import { request } from "./api";
-import { Dialog, Form, numberField, Tabs } from "./controls";
+import { Dialog, Form, FormFields, numberField, Tabs } from "./controls";
+import "./settings.css";
 
 const assetNames = {
   roomCards: "初始房卡",
@@ -27,132 +28,122 @@ const channels = {
   recharge: ["充值", "关闭后，已下单的支付仍可接收渠道通知。"],
 };
 const wechatModes = {
-  official: "仅官方微信登录（移动应用 SDK）",
-  relay: "仅第三方微信登录 API（无限回调系统）",
-  both: "同时启用官方与第三方微信登录（玩家可选）",
+  official: "仅官方微信 SDK",
+  relay: "仅第三方回调 API",
+  both: "官方及第三方（玩家可选）",
 };
 const wechatScopes = {
-  profile: "profile（获取昵称与头像，未开通时自动降级 login）",
-  login: "login（静默授权，仅获取应用内稳定标识）",
+  profile: "昵称与头像（profile）",
+  login: "仅获取应用内标识（login）",
 };
 function WechatConfigPanel({ onUpdated }) {
   const state = useLoad("wechat-config");
   const [copied, setCopied] = useState("");
-  const callbackOrigin =
-    typeof window !== "undefined" && window.location?.origin
-      ? window.location.origin
-      : "";
+  const [saved, setSaved] = useState("");
   return (
     <Panel
       title="微信登录方式与接口配置"
-      hint="开启上方「微信登录」开关后生效。接入第三方微信公众号无限回调系统时，请将下方回调地址填写到回调系统的「登录应用」中。"
+      hint="开启上方的微信登录开关后，玩家即可使用所选方式。"
     >
       <Load state={state}>
         {(data) => {
-          const fullCallback = callbackOrigin + (data.callbackPath || "/hbiInterface/playerUser/wechat/relay/callback");
+          const fullCallback = window.location.origin +
+            (data.callbackPath || "/hbiInterface/playerUser/wechat/relay/callback");
+          const initial = {
+            ...data,
+            mode: data.mode || "official",
+            relayScope: data.relayScope || "profile",
+            officialAppSecret: "",
+            relayClientSecret: "",
+          };
           return (
-            <>
-              <div className="op-row">
-                <div>
-                  <strong>第三方微信业务回调地址（redirect_uri）</strong>
-                  <small>
+            <Form
+              initial={initial}
+              fields={[{ name: "mode", label: "微信登录方式", options: wechatModes }]}
+              submit="保存微信配置"
+              onSave={async (form) => {
+                setSaved("");
+                await request("wechat-config", form);
+                setSaved("微信登录配置已保存。");
+                state.reload();
+                onUpdated();
+              }}
+            >
+              <fieldset className="settings-group">
+                <legend>官方移动应用 SDK</legend>
+                <p className="settings-hint">
+                  {data.officialReady ? "已就绪。" : "尚未配置。"}
+                  {data.envOfficialConfigured && !data.officialAppId ? "当前使用部署环境变量。" : "AppID 留空时沿用部署环境变量。"}
+                  {data.officialSecretConfigured ? "已保存密钥，留空可保留原值。" : "AppSecret 留空时沿用部署环境变量。"}
+                </p>
+                <FormFields
+                  initial={initial}
+                  fields={[
+                    {
+                      name: "officialAppId", label: "AppID", optional: true,
+                      maxLength: 64, placeholder: "wx 开头的移动应用 AppID",
+                    },
+                    {
+                      name: "officialAppSecret", label: "AppSecret", type: "password",
+                      optional: true, maxLength: 128,
+                      placeholder: data.officialSecretConfigured ? "已配置，输入新值可覆盖" : "移动应用 AppSecret",
+                    },
+                  ]}
+                />
+              </fieldset>
+              <fieldset className="settings-group">
+                <legend>第三方无限回调系统</legend>
+                <p className="settings-hint">
+                  {data.relayReady ? "已就绪。" : "尚未配置。"}
+                  {data.relaySecretConfigured && "已保存密钥，留空可保留原值。"}
+                  未开通昵称与头像权限时，系统会自动切换至 login。
+                </p>
+                <FormFields
+                  initial={initial}
+                  fields={[
+                    {
+                      name: "relayApiBase", label: "系统根地址", optional: true,
+                      type: "url", maxLength: 256, placeholder: "https://callback.example.com（不含 /api）",
+                    },
+                    { name: "relayScope", label: "授权范围", options: wechatScopes },
+                    {
+                      name: "relayClientId", label: "Client ID", optional: true,
+                      maxLength: 128, placeholder: "登录应用签发的 Client ID",
+                    },
+                    {
+                      name: "relayClientSecret", label: "Client Secret", type: "password",
+                      optional: true, maxLength: 256,
+                      placeholder: data.relaySecretConfigured ? "已配置，输入新值可覆盖" : "登录应用签发的 Client Secret",
+                    },
+                  ]}
+                />
+                <div className="settings-callback">
+                  <div>
+                    <strong>业务回调地址（redirect_uri）</strong>
                     <code>{fullCallback}</code>
-                  </small>
+                    <small>请填写到第三方回调系统的「登录应用」中。</small>
+                  </div>
+                  <Button
+                    theme="outline" htmlType="button"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(fullCallback);
+                        setCopied("回调地址已复制。");
+                      } catch {
+                        setCopied("请选择上方的完整回调地址并手动复制。");
+                      }
+                    }}
+                  >
+                    复制回调地址
+                  </Button>
                 </div>
-                <Button
-                  theme="outline"
-                  onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(fullCallback);
-                      setCopied("回调地址已复制，请粘贴至无限回调系统的 redirect_uri。");
-                    } catch {
-                      setCopied("请手动选中上方回调地址进行复制。");
-                    }
-                  }}
-                >
-                  复制回调地址
-                </Button>
-              </div>
-              <p className="op-note">
-                当前就绪状态：官方微信 {data.officialReady ? "已就绪" : "未配置"}
-                {data.envOfficialConfigured && !data.officialAppId ? "（沿用部署环境变量）" : ""}
-                {" · "}
-                第三方无限回调 API {data.relayReady ? "已就绪" : "未配置"}
-              </p>
-              <Message value={copied && { text: copied }} />
-              <Form
-                key={JSON.stringify([data.mode, data.officialAppId, data.relayApiBase, data.relayClientId, data.relayScope, data.officialSecretConfigured, data.relaySecretConfigured])}
-                initial={{
-                  mode: data.mode || "official",
-                  officialAppId: data.officialAppId || "",
-                  officialAppSecret: "",
-                  relayApiBase: data.relayApiBase || "",
-                  relayClientId: data.relayClientId || "",
-                  relayClientSecret: "",
-                  relayScope: data.relayScope || "profile",
-                }}
-                fields={[
-                  { name: "mode", label: "微信登录方式", options: wechatModes },
-                  {
-                    name: "officialAppId",
-                    label: "官方微信 AppID（留空则沿用环境变量）",
-                    optional: true,
-                    maxLength: 64,
-                    placeholder: "wx 开头移动应用 AppID",
-                  },
-                  {
-                    name: "officialAppSecret",
-                    label: data.officialSecretConfigured
-                      ? "官方微信 AppSecret（已保存，留空不修改）"
-                      : "官方微信 AppSecret（留空则沿用环境变量）",
-                    type: "password",
-                    optional: true,
-                    maxLength: 128,
-                    placeholder: data.officialSecretConfigured ? "已配置，输入新值可覆盖" : "移动应用 AppSecret",
-                  },
-                  {
-                    name: "relayApiBase",
-                    label: "第三方无限回调系统根地址",
-                    optional: true,
-                    type: "url",
-                    maxLength: 256,
-                    placeholder: "例如 https://callback.example.com（无需带 /api）",
-                  },
-                  {
-                    name: "relayClientId",
-                    label: "第三方 Client ID",
-                    optional: true,
-                    maxLength: 128,
-                    placeholder: "在无限回调系统「登录应用」签发的 Client ID",
-                  },
-                  {
-                    name: "relayClientSecret",
-                    label: data.relaySecretConfigured
-                      ? "第三方 Client Secret（已保存，留空不修改）"
-                      : "第三方 Client Secret",
-                    type: "password",
-                    optional: true,
-                    maxLength: 256,
-                    placeholder: data.relaySecretConfigured ? "已配置，输入新值可覆盖" : "无限回调系统签发的 Client Secret",
-                  },
-                  {
-                    name: "relayScope",
-                    label: "第三方授权范围",
-                    options: wechatScopes,
-                  },
-                ]}
-                submit="保存微信配置"
-                onSave={async (form) => {
-                  await request("wechat-config", form);
-                  state.reload();
-                  if (onUpdated) onUpdated();
-                  return "微信登录配置已保存。";
-                }}
-              />
-            </>
+                <Message value={copied && { text: copied }} />
+              </fieldset>
+            </Form>
           );
         }}
       </Load>
+      <Message value={saved && { text: saved }} />
     </Panel>
   );
 }
@@ -165,7 +156,7 @@ function ChannelSettings() {
         <Load state={state}>
           {(data) =>
             Object.entries(channels).map(([id, [title, hint]]) => (
-              <div key={id} className="op-row">
+              <div key={id} className="settings-channel">
                 <div>
                   <strong>{title}</strong>
                   <small>{hint}</small>
@@ -174,6 +165,7 @@ function ChannelSettings() {
                   aria-label={
                     title + (data[id] ? "已开启，点击关闭" : "已关闭，点击开启")
                   }
+                  aria-pressed={data[id]}
                   theme={data[id] ? "solid" : "outline"}
                   disabled={task.busy}
                   onClick={() => {
@@ -232,7 +224,7 @@ export function Settings() {
     tab === "assets" ? "registration-assets" : "room-owner-rebate";
   const state = useLoad(tab === "channels" || tab === "share" ? null : configPath);
   return (
-    <>
+    <div className={"settings-page settings-" + tab}>
       <Tabs
         items={{
           channels: "渠道开关",
@@ -289,7 +281,7 @@ export function Settings() {
           </Load>
         </Panel>
       )}
-    </>
+    </div>
   );
 }
 

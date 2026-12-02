@@ -35,7 +35,7 @@ export default function Business({ page, identity, navigate }) {
     case "agents":
       return <Agents />;
     case "promotion":
-      return <Promotion />;
+      return <Promotion {...props} />;
     case "orders":
       return <Orders {...props} />;
     case "ledger":

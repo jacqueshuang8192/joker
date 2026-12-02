@@ -27,10 +27,40 @@ public class WorkbenchCheck {
         get(guest,"workbench/overview",401);get(finance,"workbench/reports/members",403);
         post(finance,"workbench/orders/delete",Map.of("id",1,"note","权限测试"),403);
         try(var db=VariantsWireCheck.db()){
-            catalog(OperationsCheck.login("support"),finance,guest,db);
+            var support=OperationsCheck.login("support");
+            catalog(support,finance,guest,db);
+            promotionArticles(admin,support,guest);
             roles(admin,db);agency(admin,db);order(admin,db);concurrentOrders(admin,db);
         }
         out.println("Verified operations reporting, live access revocation, agency isolation, exactly-once card allocation and paid-order audit.");
+    }
+
+    private static void promotionArticles(HttpClient admin, HttpClient support, HttpClient guest) throws Exception {
+        String title = "promo-" + UUID.randomUUID();
+        var draft = Map.of("title", title, "content", "推广正文", "published", "0");
+        String adminList = "workbench/reports/articles?key=" + title;
+        String publicList = "workbench/reports/publishedArticles?key=" + title;
+        post(support, "content/articles", Map.of("values", draft), 403);
+        post(admin, "content/articles", Map.of("values", Map.of("title", "x".repeat(161),
+                "content", "标题超出上限", "published", "1")), 400);
+        post(admin, "content/articles", Map.of("values", draft), 200);
+        var drafts = (List<?>) Json.parse(get(admin, adminList, 200));
+        check(drafts.size() == 1, "推广中心应列出刚创建的草稿");
+        var saved = (Map<?,?>) drafts.getFirst();
+        long id = ((Number) saved.get("id")).longValue();
+        check("推广正文".equals(saved.get("content")), "草稿正文已保存");
+        get(support, adminList, 403);
+        check(((List<?>) Json.parse(get(support, publicList, 200))).isEmpty(), "推广只读岗位不可见草稿");
+        get(guest, "article/" + id, 404);
+
+        post(admin, "content/articles", Map.of("id", id, "values",
+                Map.of("title", title, "content", "推广正文", "published", "1")), 200);
+        check(get(support, publicList, 200).contains(title), "发布后可在推广中心分享");
+        check("推广正文".equals(Json.parseObject(get(guest, "article/" + id, 200)).get("content")),
+                "未登录访客可以阅读已发布文章");
+        post(admin, "content/articles", Map.of("id", id, "values", draft), 200);
+        get(guest, "article/" + id, 404);
+        post(admin, "content/articles/delete", Map.of("id", id), 200);
     }
 
     private static Map<Integer,Map<?,?>> catalogByLevel(HttpClient operator) throws Exception {

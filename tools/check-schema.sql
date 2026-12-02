@@ -252,6 +252,7 @@ ORDER BY table_name;
 SELECT CONCAT(expected.table_name, '.', expected.column_name) AS missing_column
 FROM (
   SELECT 't_activity_user' AS table_name, 'bring_chip' AS column_name
+  UNION ALL SELECT 't_announcement', 'rich_content'
   UNION ALL SELECT 't_activity_user', 'present_chip'
   UNION ALL SELECT 'ims_tpcard', 'joker_order_id'
   UNION ALL SELECT 't_exchange_history', 'fulfilled_by'
