@@ -39,11 +39,14 @@ export default function Maintenance(){
           columns={['id','created','kind','operator','size']} labels={{id:'备份编号',created:'备份时间',kind:'来源',size:'压缩大小'}}
           empty="尚未创建业务库备份。"
           action={b=><Action disabled={task.busy||!!pending||data.creating||recoveryRequired} onClick={()=>{select(b.id);confirmDatabase('');}}>还原备份</Action>}/>
-        {selected&&<form onSubmit={queue}>
-          <h3>登记还原单</h3>
-          <p>将使用备份 {selected} 覆盖业务库。提交只登记任务，执行时会自动保留操作前的备份。</p>
+        {selected&&<form className="op-form" onSubmit={queue}>
+          <h3 className="op-subhead">登记还原单</h3>
+          <p className="op-note">将使用备份 {selected} 覆盖业务库。提交只登记任务，执行时会自动保留操作前的备份。</p>
           <Field label={'输入库名 '+name+' 确认'}><input value={database} onChange={e=>confirmDatabase(e.target.value)} required autoComplete="off"/></Field>
-          <Primary disabled={task.busy||database!==name}>确认登记</Primary><Action onClick={()=>select('')}>取消</Action>
+          <div className="op-actions">
+            <Primary disabled={task.busy||database!==name}>确认登记</Primary>
+            <Action onClick={()=>select('')}>取消</Action>
+          </div>
         </form>}
         {(pending||recoveryRequired)&&<div>
           <h3>{recoveryRequired?'维护中断恢复':'执行已登记的还原'}</h3>

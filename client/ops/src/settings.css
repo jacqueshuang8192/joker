@@ -15,7 +15,10 @@
 .settings-page .field > input,
 .settings-page .field-select select,
 .settings-page .field .semi-input-wrapper {
-  min-height: 46px;
+  min-height: 40px;
+}
+.settings-channels .op-edit > fieldset > .op-fields {
+  grid-template-columns: minmax(0, 22rem);
 }
 .settings-group {
   min-inline-size: 0;
@@ -91,8 +94,9 @@
 .settings-page.settings-share .panel .op-edit {
   max-width: 46rem;
 }
-.settings-page.settings-rebate .panel .op-edit {
-  max-width: 28rem;
+.settings-page.settings-rebate .panel .op-edit,
+.settings-page.settings-cardPolicy .panel .op-edit {
+  max-width: 26rem;
 }
 @container settings (min-width: 38rem) {
   .settings-channels .op-fields,

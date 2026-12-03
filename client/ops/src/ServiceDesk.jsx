@@ -222,6 +222,10 @@ export function Players({ identity }) {
               title="会员列表"
               placeholder="UID、代理编号或昵称"
               refresh={refresh}
+              format={(r) => ({
+                ...r,
+                state: { 0: "已封禁", 1: "正常" }[String(r.state)] ?? r.state,
+              })}
               action={action}
             />
           ) : (
@@ -229,6 +233,10 @@ export function Players({ identity }) {
               key={refresh}
               title="查询账号"
               path="players"
+              format={(r) => ({
+                ...r,
+                state: { 0: "已封禁", 1: "正常" }[String(r.state)] ?? r.state,
+              })}
               fields={[
                 {
                   name: "key",
@@ -242,7 +250,7 @@ export function Players({ identity }) {
         }
       </SelectView>
       <Message value={notice && { text: notice }} />
-      {profile && <Dialog title={"玩家服务档案 · " + profile} onClose={() => setProfile(null)}>
+      {profile && <Dialog wide title={"玩家服务档案 · " + profile} onClose={() => setProfile(null)}>
         <PlayerProfile uid={profile} identity={identity} RoomLookup={RoomLookup} Tickets={Tickets} />
       </Dialog>}
       {player && (
@@ -253,7 +261,10 @@ export function Players({ identity }) {
           <Form
             fields={fields}
             initial={{
-              banned: String(player.state) === "1" ? "true" : "false",
+              banned:
+                String(player.state) === "1" || player.state === "正常"
+                  ? "true"
+                  : "false",
             }}
             close={() => setPlayer(null)}
             submit="确认变更"
@@ -387,7 +398,7 @@ export function Clubs({ identity }) {
         />
       )}
     </SelectView>
-    {club && <Dialog title={"俱乐部 " + club + " · 经营日报"} onClose={() => setClub(null)}>
+    {club && <Dialog wide title={"俱乐部 " + club + " · 经营日报"} onClose={() => setClub(null)}>
       <GameActivity clubs initialClub={String(club)} RoomLookup={roomLookup} />
     </Dialog>}
   </>);

@@ -14,7 +14,7 @@ import {
 } from "./ui";
 import { Fulfillment, Roster } from "./RewardOperations";
 import { query, request } from "./api";
-import { Dialog, Form } from "./controls";
+import { Dialog, Form, Tabs } from "./controls";
 
 import { articleUrl } from "./ArticleChannels";
 import AnnouncementEditor, { AnnouncementPreview } from "./AnnouncementEditor";
@@ -319,16 +319,25 @@ export function ContentList({ kind, readOnly = false }) {
         ? "管理玩家端充值商城商品（房卡、金币、代理礼包），上架后在开启充值渠道时展示。"
         : undefined;
   return (
-    <Panel title={kinds[kind]} hint={hint}>
-      {kind === "news" && <Field label="排期状态">
-        <select value={phase} onChange={e => {setPhase(e.target.value); setCursors([0]);}}>
-          {Object.entries(phases).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-        </select>
-      </Field>}
-      {!readOnly && (
-        <Button theme="solid" onClick={() => setEdit({})}>
-          新建{kinds[kind]}
-        </Button>
+    <Panel
+      title={kinds[kind]}
+      hint={hint}
+      action={
+        !readOnly && (
+          <Button theme="solid" onClick={() => setEdit({})}>
+            新建{kinds[kind]}
+          </Button>
+        )
+      }
+    >
+      {kind === "news" && (
+        <div className="op-toolbar">
+          <Field label="排期状态">
+            <select value={phase} onChange={e => {setPhase(e.target.value); setCursors([0]);}}>
+              {Object.entries(phases).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </select>
+          </Field>
+        </div>
       )}
       <Load state={resource}>
         {(rows) => (
@@ -406,15 +415,12 @@ export default function Content({ identity }) {
   const [kind, setKind] = useState("news");
   return (
     <div className="op-stack">
-      <Field label="内容类型">
-        <select value={kind} onChange={(e) => setKind(e.target.value)}>
-          {Object.entries({ ...kinds, fulfillment: "积分兑换履约" }).map(([k, v]) => (
-            <option key={k} value={k}>
-              {v}
-            </option>
-          ))}
-        </select>
-      </Field>
+      <Tabs
+        label="内容类型"
+        items={{ ...kinds, fulfillment: "积分兑换履约" }}
+        value={kind}
+        onChange={setKind}
+      />
       {kind === "fulfillment" ? <Fulfillment identity={identity} hideTabs /> : <ContentList key={kind} kind={kind} />}
     </div>
   );

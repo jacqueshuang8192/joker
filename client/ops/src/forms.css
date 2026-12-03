@@ -1,7 +1,7 @@
 /* 登录、查询和编辑共用字号、轮廓及焦点色，状态同时通过轮廓和文字呈现。 */
 .field {
   display: grid;
-  gap: 6px;
+  gap: 5px;
   align-content: start;
   min-width: 0;
 }
@@ -10,13 +10,13 @@
   align-items: baseline;
   gap: 8px;
   color: var(--ink);
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
-  line-height: 1.5;
+  line-height: 1.45;
 }
 .field-optional {
   color: var(--muted);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 400;
 }
 .field > input,
@@ -26,48 +26,68 @@
 .filter-input {
   width: 100%;
   min-width: 0;
-  min-height: 44px;
+  min-height: 40px;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--surface);
   color: var(--ink);
   font: inherit;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 400;
   line-height: 1.45;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease,
+    background-color 0.15s ease;
 }
 .field > input,
 .field > textarea,
 .field-select > select {
-  padding: 10px 13px;
+  padding: 8px 12px;
 }
 .field input::placeholder,
 .field textarea::placeholder,
 .filter-input input::placeholder {
   color: var(--muted);
-  opacity: 1;
+  opacity: 0.85;
 }
 .field > textarea {
-  min-height: 102px;
+  min-height: 96px;
   resize: vertical;
 }
 .field-select {
   position: relative;
   min-width: 0;
+  width: 100%;
 }
 .field-select > select {
   appearance: none;
   display: block;
-  padding-inline-end: 42px;
+  padding-inline-end: 36px;
   text-overflow: ellipsis;
+  cursor: pointer;
+  background-color: var(--surface);
 }
 .field-select > .semi-icon {
   position: absolute;
-  inset-inline-end: 13px;
+  inset-inline-end: 11px;
   top: 50%;
   transform: translateY(-50%);
   color: var(--muted);
+  font-size: 14px;
   pointer-events: none;
+  transition: color 0.15s ease;
+}
+.field-select:hover > .semi-icon,
+.field-select:focus-within > .semi-icon {
+  color: var(--accent);
+}
+/* 独立出现在面板或堆叠容器中的下拉框限制自然宽度，禁止撑满整屏容器。 */
+:is(.panel, .op-stack, .op-view) > .field:has(> .field-select),
+.op-toolbar > .field:has(> .field-select) {
+  width: fit-content;
+  min-width: 11.5rem;
+  max-width: min(100%, 18rem);
 }
 .field .semi-input-wrapper {
   display: flex;
@@ -77,8 +97,8 @@
 .field .semi-input {
   flex: 1;
   width: 0;
-  height: 42px;
-  padding: 0 13px;
+  height: 38px;
+  padding: 0 12px;
   border: 0;
   outline: none;
   background: transparent;
@@ -86,11 +106,11 @@
   font: inherit;
 }
 .field .semi-input-prefix {
-  padding-inline-start: 13px;
+  padding-inline-start: 12px;
   color: var(--muted);
 }
 .field .semi-input-prefix + .semi-input {
-  padding-inline-start: 9px;
+  padding-inline-start: 8px;
 }
 .field .semi-input-suffix {
   margin: 0;
@@ -99,8 +119,8 @@
 .filter-clear {
   display: inline-grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
+  width: 38px;
+  height: 38px;
   margin: 0;
   padding: 0;
   border: 0;
@@ -119,10 +139,11 @@
     :is(input:not(.semi-input), textarea, select):enabled:not(:read-only):hover,
   .field .semi-input-wrapper:not(.semi-input-wrapper-disabled):hover,
   .filter-input:hover {
-    border-color: var(--muted);
+    border-color: #9ba7b8;
   }
   .field-select select:enabled:hover {
-    border-color: var(--muted);
+    border-color: #9ba7b8;
+    background-color: #fafbfd;
   }
   .field-toggle:enabled:hover,
   .filter-clear:hover {
@@ -134,8 +155,8 @@
 .field .semi-input-wrapper:focus-within,
 .filter-input:focus-within {
   border-color: var(--accent);
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  box-shadow: 0 0 0 3px rgb(35 77 204 / 0.14);
+  outline: none;
 }
 .field :is(input:not(.semi-input), select, textarea):disabled,
 .field :is(input:not(.semi-input), textarea)[readonly],
@@ -161,17 +182,17 @@
 .report-filter {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px;
+  gap: 10px;
   align-items: end;
-  max-width: 34rem;
+  max-width: 30rem;
 }
 .filter-input {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   flex: 1;
-  min-height: 46px;
-  padding-inline-start: 13px;
+  min-height: 40px;
+  padding-inline-start: 12px;
 }
 .filter-input > .semi-icon {
   color: var(--muted);
@@ -181,7 +202,7 @@
   flex: 1;
   width: 0;
   min-width: 0;
-  min-height: 44px;
+  min-height: 38px;
   padding: 0 8px 0 0;
   border: 0;
   outline: none;
@@ -194,14 +215,14 @@
   display: none;
 }
 .report-filter > .semi-button {
-  padding-inline: 20px;
-  min-height: 46px;
+  padding-inline: 18px;
+  min-height: 40px;
 }
 .op-form {
   display: grid;
   align-items: start;
-  gap: 16px;
-  max-width: 42rem;
+  gap: 14px;
+  max-width: 28rem;
 }
 .op-form > .semi-button {
   justify-self: start;
@@ -231,7 +252,26 @@
   .field-select > select,
   .field .semi-input-wrapper,
   .filter-input {
+    min-height: 44px;
     font-size: 16px;
+  }
+  .field .semi-input,
+  .filter-input input[type="search"] {
+    min-height: 42px;
+    height: 42px;
+  }
+  .field-toggle,
+  .filter-clear {
+    width: 44px;
+    height: 44px;
+  }
+  .report-filter > .semi-button {
+    min-height: 44px;
+  }
+  :is(.panel, .op-stack, .op-view) > .field:has(> .field-select),
+  .op-toolbar > .field:has(> .field-select) {
+    width: 100%;
+    max-width: none;
   }
   .report-filter {
     max-width: none;

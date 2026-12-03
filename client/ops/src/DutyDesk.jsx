@@ -49,15 +49,17 @@ function DutyQueue({ identity, kind }) {
   }
   const original=action?.row;
   return <>
-    <Tabs label="值班范围" items={scopes} value={scope} onChange={s=>{setScope(s);setPages([null]);}}/>
-    <Action onClick={()=>resource.reload()}>刷新待办</Action>
+    <div className="op-subbar">
+      <Tabs label="值班范围" items={scopes} value={scope} onChange={s=>{setScope(s);setPages([null]);}}/>
+      <Action onClick={()=>resource.reload()}>刷新待办</Action>
+    </div>
     <Load state={resource}>{rows=>{
       const visible=rows.slice(0,25).map(row=>({...row,updated_at:row.lastActivity,duration:row.pendingHours==null||row.pendingHours<0?"时间未知":row.pendingHours+" 小时"}));
       return <><Table title={queues[kind][0]} rows={visible} columns={["id","reference","owner","duration","handoff","lastOperator","updated_at"]}
         labels={{...labels,reference:queues[kind][3]}} empty="当前范围内没有待办。" action={details}/>
         <Pager page={pages.length-1} more={rows.length>25} change={p=>setPages(p<pages.length-1?pages.slice(0,-1):[...pages,visible.at(-1).id])}/></>;
     }}</Load>
-    {action?.mode==="source" && <Dialog title={queues[kind][0]+" · "+original.id} onClose={close}>
+    {action?.mode==="source" && <Dialog wide title={queues[kind][0]+" · "+original.id} onClose={close}>
       {kind==="cases" ? <Tickets identity={identity} initialId={original.id}/> : <>
         <Table title="原业务记录" rows={[{...original,result:outcomes[original.result]||original.result,channel:channels[original.channel]||original.channel}]}
           columns={["id","reference",...columns[kind],"owner","handoff","lastOperator","updated_at"]} labels={{...labels, reference:queues[kind][3]}}/>

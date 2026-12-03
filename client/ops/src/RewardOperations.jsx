@@ -52,15 +52,18 @@ export function Fulfillment({ identity, hideTabs = false }) {
     });
   }
 
-  const fulfillPanel = <Panel title="积分兑换履约" hint="玩家在客户端「积分商城」兑换商品后将生成唯一兑换码，可在此凭码核销或按记录确认交付。">
-    {canFulfill && <Button theme="solid" onClick={() => { setNotice(""); setScan(true); }}>凭兑换码核销</Button>}
+  const fulfillPanel = <Panel
+    title="积分兑换履约"
+    hint="玩家在客户端「积分商城」兑换商品后将生成唯一兑换码，可在此凭码核销或按记录确认交付。"
+    action={canFulfill && <Button theme="solid" onClick={() => { setNotice(""); setScan(true); }}>凭兑换码核销</Button>}
+  >
     {scan && <Dialog title="凭兑换码核销" onClose={() => setScan(false)}>
       <Form fields={[{ name: "code", label: "玩家兑换码", maxLength: 255 }]} submit="核对兑换码"
         close={() => setScan(false)} onSave={fulfillCode} onDone={(receipt) => {
           if (receipt) { setScan(false); received(receipt); }
         }} />
     </Dialog>}
-    <Form fields={lookupFields} initial={{ state: "pending" }} submit="查询兑换记录"
+    <Form inline fields={lookupFields} initial={{ state: "pending" }} submit="查询兑换记录"
       onSave={({ state, uid, code }) => {
         setCursors([null]);
         setFilter({ state, uid: uid || null, code: code?.trim() || null });
@@ -90,9 +93,8 @@ export function Roster({ pool, onBack }) {
   const [cursors, setCursors] = useState([null]);
   const path = "workbench/pools/" + pool.record_id + "/entries";
   const result = useLoad(query(path, { uid, after: cursors.at(-1) }));
-  return <Panel title={pool.title + " · 报名名单"}>
-    <Action onClick={onBack}>返回活动列表</Action>
-    <Form fields={[{ ...uidField, optional: true }]} submit="查询报名"
+  return <Panel title={pool.title + " · 报名名单"} action={<Action onClick={onBack}>返回活动列表</Action>}>
+    <Form inline fields={[{ ...uidField, optional: true }]} submit="查询报名"
       onSave={({ uid: value }) => { setUid(value || null); setCursors([null]); result.reload(); }} />
     <Load state={result}>{({ total, records, more }) => <>
       <div className="split-line">

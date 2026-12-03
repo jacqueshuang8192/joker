@@ -35,18 +35,22 @@ function BatchDetails({ batch, writable, close, open }) {
   const stamp = batch.created_at ? String(batch.created_at).replace("T"," ") : "";
   const reference = "批次 "+batch.id.slice(0,12)+" · "+stamp;
   const resource=useLoad(query(base+"batches/"+batch.id,{page,filter,orderNo}));
-  return <Panel title={batch.business_day+" · "+(channels[batch.channel]||batch.channel)+" 对账明细"}>
-    <p title={batch.id}>{reference}</p>
-    <Action onClick={close}>返回账单批次</Action>
-    {writable && <Action disabled={refresh.busy} onClick={()=>refresh.run(async()=>{
-      if(!window.confirm(reference+"。使用同一份渠道账单重新核对当前订单并生成新批次？")) return;
-      pending.current ??= crypto.randomUUID();
-      const created=await request(base+"batches/"+batch.id+"/recheck",{requestId:pending.current});
-      pending.current=null;
-      open(created);
-    })}>按当前订单重新核对</Action>}
+  return <Panel
+    title={batch.business_day+" · "+(channels[batch.channel]||batch.channel)+" 对账明细"}
+    hint={reference}
+    action={<div className="op-inline">
+      {writable && <Button theme="solid" disabled={refresh.busy} onClick={()=>refresh.run(async()=>{
+        if(!window.confirm(reference+"。使用同一份渠道账单重新核对当前订单并生成新批次？")) return;
+        pending.current ??= crypto.randomUUID();
+        const created=await request(base+"batches/"+batch.id+"/recheck",{requestId:pending.current});
+        pending.current=null;
+        open(created);
+      })}>按当前订单重新核对</Button>}
+      <Action onClick={close}>返回账单批次</Action>
+    </div>}
+  >
     <Message value={refresh.message}/>
-    <Form fields={[
+    <Form inline fields={[
       {name:"filter",label:"核查状态",options:{open:"待处理",resolved:"已处理",issues:"全部差异",all:"全部记录"}},
       {name:"orderNo",label:"商户单号",optional:true,maxLength:255},
     ]} submit="查询" onSave={data=>{setFilter(data.filter);setOrderNo(data.orderNo.trim() ? data.orderNo : "");setPage(0);}}/>
@@ -67,14 +71,14 @@ function UnassignedOrders({ writable }) {
   const [page,setPage]=useState(0), [criteria,setCriteria]=useState({}), [selected,setSelected]=useState(null);
   const resource=useLoad(query(base+"unassigned",{...criteria,page}));
   return <Panel title="已付款待归属订单" hint="此处列出渠道为空的已付订单，包括未记录到账时间的旧单。请凭渠道账单或交易凭据核实。">
-    <Form fields={[
+    <Form inline fields={[
       {name:"orderNo",label:"商户单号",maxLength:255,optional:true},
       {name:"day",label:"到账营业日",type:"date",optional:true},
     ]} submit="查询待归属订单" onSave={data=>{
       setCriteria({orderNo:data.orderNo.trim()?data.orderNo:null,day:data.day||null});setPage(0);
     }}/>
     <Load state={resource}>{data=><>
-      <p>符合条件的待归属订单 {data.total} 笔</p>
+      <p className="op-summary">符合条件的待归属订单 <strong>{data.total}</strong> 笔</p>
       <PageRows rows={data.rows.map(order=>({...order,local_id:order.orderid,local_amount:order.price,
         local_paid_at:order.callback_time ? beijing.format(order.callback_time*1000):null}))}
         columns={["local_id","order_no","player_id","local_amount","local_paid_at"]} title="历史待归属订单" page={page} setPage={setPage}
@@ -95,10 +99,9 @@ export function Reconciliation({ writable }) {
   const [page,setPage]=useState(0), [day,setDay]=useState(""), [batch,setBatch]=useState(null), [upload,setUpload]=useState(false);
   const listing=useLoad(query(base+"batches",{page,day:day||null}));
   if(batch) return <BatchDetails key={batch.id} batch={batch} writable={writable} open={setBatch} close={()=>{setBatch(null);listing.reload();}}/>;
-  return <><Panel title="渠道账单对账">
-    <Form fields={[{name:"day",label:"营业日",type:"date",optional:true}]} initial={{day}} submit="查询"
+  return <><Panel title="渠道账单对账" action={writable && <Button theme="solid" onClick={()=>setUpload(true)}>导入渠道账单</Button>}>
+    <Form inline fields={[{name:"day",label:"营业日",type:"date",optional:true}]} initial={{day}} submit="查询"
       onSave={data=>{setDay(data.day);setPage(0);}}/>
-    {writable && <Button onClick={()=>setUpload(true)}>导入渠道账单</Button>}
     <Load state={listing}>{rows=><PageRows rows={rows.map(row=>({...row,shortBatch:row.id.slice(0,12)}))} title="账单批次" page={page} setPage={setPage}
       columns={["shortBatch","business_day","channel","bill_count","issue_count","created_by","created_at"]}
       action={row=><Action onClick={()=>setBatch(row)}>核查明细</Action>}/>}</Load>
@@ -133,15 +136,18 @@ function Daily({ writable }) {
       source_kind:row.source_kind==="order"?"充值订单":"历史返佣流水",
     }))} page={detailPage} setPage={setDetailPage} columns={["source_kind","source_id","order_no","player_id","direct_orders","paid_amount","commission_cents"]}/>}</Load>
   </Panel>;
-  return <Panel title="代理经营日报" hint="营业日按北京时间计算。直属实收按订单登记的直属代理统计，返佣按分销流水中的实际受益人统计。">
-    <Form fields={[{name:"day",label:"营业日",type:"date",max:yesterday()},{name:"agent",label:"代理编号",optional:true,pattern:"[1-9][0-9]{0,17}"}]}
-      initial={{day,agent}} submit="查看日报" onSave={data=>{setDay(data.day);setAgent(data.agent);setPage(0);}}/>
-    {writable && <Action disabled={task.busy} onClick={()=>task.run(async()=>{
+  return <Panel
+    title="代理经营日报"
+    hint="营业日按北京时间计算。直属实收按订单登记的直属代理统计，返佣按分销流水中的实际受益人统计。"
+    action={writable && <Button theme="outline" disabled={task.busy} onClick={()=>task.run(async()=>{
       await request(base+"agent-days",{day});report.reload();return "已重新生成 "+day+" 的日报。";
-    })}>补算 {day}</Action>}
+    })}>补算 {day}</Button>}
+  >
+    <Form inline fields={[{name:"day",label:"营业日",type:"date",max:yesterday()},{name:"agent",label:"代理编号",optional:true,pattern:"[1-9][0-9]{0,17}"}]}
+      initial={{day,agent}} submit="查看日报" onSave={data=>{setDay(data.day);setAgent(data.agent);setPage(0);}}/>
     <Message value={task.message}/>
     <Load state={report}>{data=><>
-      {data.runs.length>0 && <p>生成时间 {data.runs[0].generated_at} · 经办 {data.runs[0].generated_by}</p>}
+      {data.runs.length>0 && <p className="op-summary">生成时间 <strong>{data.runs[0].generated_at}</strong> · 经办 {data.runs[0].generated_by}</p>}
       <PageRows title="代理日报" rows={data.rows} page={page} setPage={setPage}
         columns={["agent_id","payer_count","order_count","paid_amount","commission_cents"]}
         empty={data.runs.length?"当前范围内没有入账记录。":"该营业日尚未生成日报。"}

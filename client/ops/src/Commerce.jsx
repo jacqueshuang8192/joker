@@ -544,6 +544,22 @@ export function Ledger({ identity }) {
           <FixedQuery
             title="查询账务流水"
             path="ledger"
+            format={(row) => {
+              const out = { ...row };
+              if ("roomcard_num" in row && "to_user_id" in row) {
+                out.type = Number(row.type) === 1 ? "金币(钻石)" : "房卡";
+              }
+              if ("exchange_code" in row && "status" in row) {
+                out.status =
+                  { 0: "待发放", 1: "已发放", 2: "已确认" }[
+                    Number(row.status)
+                  ] ?? "待核实";
+              }
+              if ("wanted" in row && "accepted" in row) {
+                out.accepted = Number(row.accepted) === 1 ? "已到账" : "未执行";
+              }
+              return out;
+            }}
             fields={[
               {
                 name: "kind",

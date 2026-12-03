@@ -15,7 +15,7 @@ const filters = [
 function Receipt({ requestId, close }) {
   const receipt = useLoad(query("audit/card-receipt", { requestId }));
   return (
-    <Dialog title="房卡派发原单" onClose={close}>
+    <Dialog wide title="房卡派发原单" onClose={close}>
       <Load state={receipt}>{row =>
         <Table rows={[cardRow(row)]} title="派发原单"
           columns={["request_id", "kind", "uid", ...(row.kind === "agent" ? ["agent_id"] : []), "cards", "balance_after", "operator_name", "reason", "created_at"]}
@@ -49,8 +49,10 @@ export default function AuditHistory({ identity }) {
               onChange={e => setDraft({ ...draft, [key]: e.target.value })} />
           </Field>
         ))}
-        <Primary>查询</Primary>
-        <Action onClick={() => { setDraft({}); apply({}); }}>清除筛选</Action>
+        <div className="op-actions">
+          <Primary>查询</Primary>
+          <Action onClick={() => { setDraft({}); apply({}); }}>清除筛选</Action>
+        </div>
       </form>
       <Load state={history}>{({ rows, nextBefore }) => (
         <>

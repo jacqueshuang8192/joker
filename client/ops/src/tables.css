@@ -182,11 +182,28 @@ td[data-type="quantity"] .record-value {
   border: 1.5px solid currentColor;
   border-radius: 50%;
 }
-.record-state.is-paid {
-  color: var(--accent);
+.record-state.is-paid,
+.record-state.is-good {
+  color: #157347;
 }
-.record-state.is-paid::before {
+.record-state.is-paid::before,
+.record-state.is-good::before {
   background: currentColor;
+}
+.record-state.is-warn {
+  color: #b45309;
+}
+.record-state.is-warn::before {
+  background: currentColor;
+}
+.record-state.is-bad {
+  color: var(--danger);
+}
+.record-state.is-bad::before {
+  background: currentColor;
+}
+.record-state.is-muted {
+  color: var(--muted);
 }
 
 .table-scroll .record-actions {

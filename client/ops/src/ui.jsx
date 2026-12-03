@@ -538,6 +538,56 @@ function timeValue(value) {
   );
 }
 
+const statusFields = new Set([
+  "display_status",
+  "display_phase",
+  "state",
+  "status",
+  "statusLabel",
+  "delivery",
+  "delivery_state",
+  "review_state",
+  "wechat_bound",
+  "accepted",
+  "accepted_text",
+  "card_receipt",
+  "publication",
+]);
+const goodStates = new Set([
+  "上架",
+  "已发布",
+  "展示中",
+  "开启",
+  "正常",
+  "已绑定",
+  "已支付",
+  "已发放",
+  "已确认",
+  "已批准并到账",
+  "已到账",
+  "已结单",
+  "一致",
+  "已关联发卡流水",
+  "2 · 发布",
+]);
+const warnStates = new Set([
+  "待发放",
+  "待复核",
+  "待处理",
+  "待生效",
+  "待支付",
+  "待核实",
+  "对局中",
+  "等待入座",
+]);
+const badStates = new Set([
+  "已封禁",
+  "已退回",
+  "排期缺失",
+  "未执行",
+  "无关联发卡流水",
+]);
+
 export function recordValue(key, value, type = columnType(key)) {
   if (value == null || value === "")
     return <span className="record-null">—</span>;
@@ -547,10 +597,20 @@ export function recordValue(key, value, type = columnType(key)) {
   ) {
     const paid = String(value) === "1";
     return (
-      <span className={paid ? "record-state is-paid" : "record-state"}>
+      <span className={paid ? "record-state is-paid" : "record-state is-warn"}>
         {paid ? "已支付" : "待支付"}
       </span>
     );
+  }
+  if (statusFields.has(key) && typeof value === "string") {
+    const tone = goodStates.has(value)
+      ? "is-good"
+      : warnStates.has(value)
+        ? "is-warn"
+        : badStates.has(value)
+          ? "is-bad"
+          : "is-muted";
+    return <span className={"record-state " + tone}>{value}</span>;
   }
   if (typeof value === "boolean") return value ? "是" : "否";
   if (typeof value === "object") return JSON.stringify(value);

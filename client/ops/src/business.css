@@ -27,30 +27,36 @@
   max-width: 100%;
   padding: 4px;
   margin: 0 0 16px;
+  border: 1px solid rgb(213 219 227 / 0.75);
   border-radius: 8px;
   background: var(--soft);
 }
 .op-tabs > button {
   appearance: none;
   border: 0;
-  border-radius: 5px;
+  border-radius: 6px;
   background: transparent;
   color: var(--muted);
-  padding: 8px 14px;
-  min-height: 40px;
+  padding: 7px 14px;
+  min-height: 36px;
   cursor: pointer;
   font: inherit;
   font-size: 14px;
   font-weight: 550;
+  transition:
+    color 0.15s ease,
+    background-color 0.15s ease,
+    box-shadow 0.15s ease;
 }
 .op-tabs > button[aria-current] {
   background: var(--surface);
   color: var(--accent);
-  font-weight: 700;
+  font-weight: 650;
+  box-shadow: 0 1px 2px rgb(23 28 37 / 0.08);
 }
 .op-tabs > button:not([aria-current]):hover {
   color: var(--ink);
-  background: var(--canvas);
+  background: rgb(255 255 255 / 0.55);
 }
 .op-tabs > button:focus-visible,
 .op-close:focus-visible {
@@ -59,27 +65,58 @@
 }
 .op-actions,
 .op-inline,
-.op-row {
+.op-row,
+.op-toolbar,
+.toolbar,
+.op-subbar {
   display: flex;
-  gap: 12px;
+  gap: 10px 12px;
   align-items: end;
   flex-wrap: wrap;
 }
-.case-filter {
+.op-toolbar,
+.toolbar {
+  align-items: center;
+  margin-bottom: 14px;
+}
+.op-subbar {
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+.op-subbar > .op-tabs {
+  margin-bottom: 0;
+}
+.case-filter,
+.op-filter {
   display: flex;
   flex-wrap: wrap;
   align-items: end;
-  gap: 12px;
-  max-width: 58rem;
+  gap: 12px 14px;
 }
-.case-filter > .field {
-  flex: 1 1 8rem;
+.case-filter > .field:has(> .field-select),
+.op-filter > .field:has(> .field-select) {
+  flex: 0 1 11.5rem;
+  min-width: 9.5rem;
+  max-width: 14.5rem;
 }
-.case-filter > .field:nth-child(3) {
-  flex: 2 1 12rem;
+.case-filter > .field:not(:has(> .field-select)) {
+  flex: 1 1 13rem;
+  max-width: 18rem;
 }
-.case-filter .op-actions {
-  gap: 4px;
+.op-filter > .field:has(input[type="date"]) {
+  flex: 0 1 11rem;
+  min-width: 10rem;
+  max-width: 12.5rem;
+}
+.op-filter > .field:not(:has(input[type="date"])):not(:has(> .field-select)) {
+  flex: 1 1 11.5rem;
+  min-width: 10rem;
+  max-width: 17rem;
+}
+.case-filter .op-actions,
+.op-filter .op-actions {
+  gap: 6px;
 }
 .op-edit {
   display: grid;
@@ -88,7 +125,7 @@
 .op-edit > fieldset {
   border: 0;
   display: grid;
-  gap: 18px;
+  gap: 16px;
   min-width: 0;
   padding: 0;
   margin: 0;
@@ -96,19 +133,47 @@
 .op-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
-  gap: 16px;
+  gap: 14px 16px;
 }
 .op-edit:not(.op-query) {
-  max-width: 58rem;
-}
-.op-query > fieldset {
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
-  gap: 12px;
   max-width: 52rem;
 }
-.op-query:has(.op-fields > .field:only-child) > fieldset {
-  max-width: 32rem;
+.op-edit:not(.op-query):has(.op-fields > .field:only-child) {
+  max-width: 26rem;
+}
+/* 行内查询表单使用自适应弹性栏：下拉框保持紧凑宽度，输入框占据合理空间，按钮齐平收尾。 */
+.op-query > fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px 14px;
+}
+.op-query .op-fields {
+  display: contents;
+}
+.op-query .field {
+  flex: 1 1 13rem;
+  min-width: 10.5rem;
+  max-width: 21rem;
+}
+.op-query .field:has(> .field-select) {
+  flex: 0 1 13.5rem;
+  min-width: 10.5rem;
+  max-width: 16.5rem;
+}
+.op-query .field:has(input[type="date"]) {
+  flex: 0 1 11.5rem;
+  min-width: 10.5rem;
+  max-width: 13.5rem;
+}
+.op-query .field:has(input[type="datetime-local"]) {
+  flex: 0 1 15.5rem;
+  min-width: 13.5rem;
+  max-width: 17.5rem;
+}
+.op-query .op-actions {
+  flex: none;
+  gap: 6px;
 }
 .op-edit .field:has(textarea) {
   grid-column: 1/-1;
@@ -209,27 +274,34 @@
   color: var(--muted);
 }
 .op-dialog {
-  padding: clamp(19px, 4vw, 32px);
+  padding: clamp(20px, 3vw, 28px);
   background: var(--surface);
   color: var(--ink);
   border: 1px solid var(--line);
-  border-radius: 16px;
-  width: min(660px, calc(100% - 32px));
-  max-height: 86dvh;
-  box-shadow: 0 12px 52px rgb(23 28 37 / 0.16);
+  border-radius: 14px;
+  width: min(680px, calc(100% - 32px));
+  max-height: 88dvh;
+  overflow: auto;
+  box-shadow: 0 18px 54px rgb(23 28 37 / 0.2);
+}
+.op-dialog.is-wide {
+  width: min(1040px, calc(100% - 32px));
 }
 .op-dialog::backdrop {
   background: rgb(23 28 37 / 0.46);
+  backdrop-filter: blur(2px);
 }
 .op-dialog > header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 18px;
+  padding-bottom: 14px;
   margin: 0 0 18px;
+  border-bottom: 1px solid var(--line);
 }
 .op-dialog h2 {
-  font-size: 22px;
+  font-size: 20px;
   line-height: 1.35;
   margin: 0;
 }
@@ -237,15 +309,52 @@
   margin: 0 0 15px;
 }
 .op-close {
+  display: inline-grid;
+  place-items: center;
   border: 0;
   background: var(--soft);
-  color: var(--ink);
-  min-width: 44px;
-  min-height: 44px;
-  border-radius: 9px;
-  font-size: 24px;
+  color: var(--muted);
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  min-height: 38px;
+  border-radius: 8px;
+  font-size: 22px;
   line-height: 1;
   cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+.op-close:hover {
+  background: var(--line);
+  color: var(--ink);
+}
+.asset-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 10px;
+  margin: 14px 0 18px;
+}
+.asset-card {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--canvas);
+}
+.asset-card span {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.asset-card strong {
+  display: block;
+  font-size: 20px;
+  font-weight: 650;
+  line-height: 1.25;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
 }
 .op-checks {
   display: grid;
@@ -301,17 +410,26 @@
   .op-checks {
     grid-template-columns: 1fr;
   }
-  .case-filter {
+  .case-filter,
+  .op-filter {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .case-filter > .field,
+  .op-filter > .field {
+    max-width: none;
+  }
   .case-filter > .field:nth-child(3),
-  .case-filter > .op-actions {
+  .case-filter > .op-actions,
+  .op-filter > .op-actions {
     grid-column: 1 / -1;
   }
   .op-query > fieldset {
     display: grid;
     grid-template-columns: 1fr;
+  }
+  .op-query .field {
+    max-width: none;
   }
   .catalog-tools > .field {
     flex-basis: 100%;
@@ -330,10 +448,11 @@
     padding-inline: 4px;
   }
   .op-tabs > button {
-    min-height: 44px;
+    min-height: 42px;
     padding-inline: 10px;
   }
-  .op-dialog {
+  .op-dialog,
+  .op-dialog.is-wide {
     max-height: 90dvh;
   }
 }

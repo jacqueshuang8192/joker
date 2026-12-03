@@ -75,7 +75,17 @@ export function PlayerProfile({ uid, identity, RoomLookup, Tickets }) {
     });
     return <>
       <Table title="玩家账号" rows={[{...data.player, state: {"0":"已封禁","1":"正常"}[data.player.state] ?? data.player.state}]} columns={["userid","username","wechat_bound","nick_name","state","create_date","last_login"]} />
-      {data.assets && <Table title="玩家资产余额" rows={[data.assets]} columns={assetColumns} labels={assetLabels} />}
+      {data.assets && <>
+        <h3 className="op-subhead">玩家资产余额</h3>
+        <div className="asset-grid" aria-label="玩家资产余额">
+          {assetColumns.map(key => (
+            <div className="asset-card" key={key}>
+              <span>{assetLabels[key]}</span>
+              <strong>{Number(data.assets[key] ?? 0).toLocaleString("zh-CN")}</strong>
+            </div>
+          ))}
+        </div>
+      </>}
       {tab && <>
         <Tabs label="玩家服务记录" items={tabs} value={tab} onChange={setSelected}/>
         <p className="op-note">{tab === "rooms" ? "最近 30 天内活动的好友桌，最多 20 桌。" : "显示最近 20 条记录。"}
@@ -92,7 +102,7 @@ export function PlayerProfile({ uid, identity, RoomLookup, Tickets }) {
         onSave={() => request(base+"/orders/"+dialog.order.orderid+"/case",{})}
         onDone={r => setDialog({ticket:r.id})}/>
     </Dialog>}
-    {dialog?.ticket && <Dialog title={"工单 "+dialog.ticket} onClose={close}><Tickets identity={identity} initialId={dialog.ticket}/></Dialog>}
-    {dialog?.room && <Dialog title={"好友桌 "+dialog.room} onClose={close}><RoomLookup initial={{kind:"friend",code:String(dialog.room)}}/></Dialog>}
+    {dialog?.ticket && <Dialog wide title={"工单 "+dialog.ticket} onClose={close}><Tickets identity={identity} initialId={dialog.ticket}/></Dialog>}
+    {dialog?.room && <Dialog wide title={"好友桌 "+dialog.room} onClose={close}><RoomLookup initial={{kind:"friend",code:String(dialog.room)}}/></Dialog>}
   </>;
 }

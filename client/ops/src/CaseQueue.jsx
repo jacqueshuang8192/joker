@@ -317,7 +317,7 @@ export function CaseQueue({ identity, RoomLookup, roomKinds, initialId }) {
         </Dialog>
       )}
       {dialog?.mode === "history" && (
-        <Dialog title={"工单 " + selected.id + " · 处理记录"} onClose={close}>
+        <Dialog wide title={"工单 " + selected.id + " · 处理记录"} onClose={close}>
           <TicketHistory ticket={selected} />
         </Dialog>
       )}
@@ -401,7 +401,7 @@ export function CaseQueue({ identity, RoomLookup, roomKinds, initialId }) {
         </Dialog>
       )}
       {dialog?.mode === "room" && (
-        <Dialog title={"工单 " + selected.id + " · 牌桌复核"} onClose={close}>
+        <Dialog wide title={"工单 " + selected.id + " · 牌桌复核"} onClose={close}>
           <RoomLookup
             initial={
               selected.room_code

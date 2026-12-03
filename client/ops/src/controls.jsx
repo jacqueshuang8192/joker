@@ -177,7 +177,7 @@ export function Form({
     </form>
   );
 }
-export function Dialog({ title, onClose, children, note }) {
+export function Dialog({ title, onClose, children, note, wide = false }) {
   const ref = useRef(null),
     heading = useId(),
     trigger = useRef(document.activeElement);
@@ -198,7 +198,7 @@ export function Dialog({ title, onClose, children, note }) {
   }
   return (
     <dialog
-      className="op-dialog"
+      className={wide ? "op-dialog is-wide" : "op-dialog"}
       ref={ref}
       onCancel={cancel}
       aria-labelledby={heading}
@@ -389,6 +389,7 @@ export function FixedQuery({
   action,
   columns,
   labels,
+  format,
 }) {
   const [address, setAddress] = useState(null);
   const result = useLoad(address);
@@ -409,7 +410,7 @@ export function FixedQuery({
         <Load state={result}>
           {(rows) => (
             <Table
-              rows={rows}
+              rows={format ? rows.map(format) : rows}
               title={title}
               action={action}
               labels={labels}

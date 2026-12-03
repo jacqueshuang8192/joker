@@ -387,17 +387,19 @@ export function Access() {
             ? "内置管理员、客服和财务凭据由部署环境管理。"
             : "为岗位勾选业务权限。更改后会影响该岗位的全部账号。"
         }
+        action={
+          <Button
+            theme="solid"
+            disabled={tab === "accounts" && !roles.length}
+            onClick={() => setRecord({})}
+          >
+            添加{tab === "roles" ? "岗位" : "账号"}
+          </Button>
+        }
       >
         <Load state={state}>
           {(data) => (
             <>
-              <Button
-                theme="solid"
-                disabled={tab === "accounts" && !roles.length}
-                onClick={() => setRecord({})}
-              >
-                添加{tab === "roles" ? "岗位" : "账号"}
-              </Button>
               {!roles.length && tab === "accounts" && (
                 <p className="op-note">
                   请先在“岗位与权限”中创建岗位，再添加账号。

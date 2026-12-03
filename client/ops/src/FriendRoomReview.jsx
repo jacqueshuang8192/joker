@@ -116,6 +116,7 @@ export function FriendRoomSearch({ uid, open }) {
   return (
     <Panel title="按玩家和时间查好友桌">
       <Form
+        inline
         initial={{ uid }}
         fields={[
           uidField,
