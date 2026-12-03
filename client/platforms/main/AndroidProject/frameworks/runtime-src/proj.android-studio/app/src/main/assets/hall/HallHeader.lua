@@ -107,13 +107,46 @@ function M.apply(hall)
     dot:setTouchEnabled(false)
     dot:setLocalZOrder(2)
 
-    -- 广播和消息沿右边缘排列，窄屏会先缩短广播，始终给玩家资料留出间距。
-    local room = math.min(384, right - 108 - 12 - (left + 436 + 16))
+    -- 顶栏客服按钮与消息按钮同尺寸成对排布，并保留独立红点提醒未读客服回复或工单进展。
+    local mailParent = mail:getParent()
+    local supportBtn = mailParent and mailParent:getChildByName("btnHallSupport")
+    if mailParent and not supportBtn and ccui and ccui.Button and ccui.Button.create then
+        supportBtn = ccui.Button:create()
+        supportBtn:setName("btnHallSupport")
+        skinButton(supportBtn, "support", "support-down", 108, 46)
+        supportBtn:setPosition(right - 172, centerY)
+        supportBtn:setTouchEnabled(true)
+        local sCap = ccui.Text:create()
+        supportBtn:addChild(sCap)
+        styleText(sCap, 20, theme.paper, 53, 23)
+        sCap:setString("客服")
+        local sDot = ccui.ImageView:create(texture("dot"))
+        if sDot then
+            sDot:setName("btnSupportRed")
+            sDot:ignoreContentAdaptWithSize(false)
+            sDot:setContentSize(cc.size(14, 14))
+            sDot:setPosition(95, 37)
+            sDot:setTouchEnabled(false)
+            sDot:setVisible((tonumber(USER_INFO and USER_INFO.supportUnread) or 0) > 0)
+            supportBtn:addChild(sDot, 2)
+            hall.btnSupportRed = sDot
+        end
+        supportBtn:addClickEventListener(function()
+            if hall.gameMenu then hall.gameMenu:setVisible(false) end
+            require("hall.FriendTable").openSupport(hall, "chat")
+        end)
+        mailParent:addChild(supportBtn, mail.getLocalZOrder and mail:getLocalZOrder() or 0)
+        hall.btnHallSupport = supportBtn
+    end
+
+    -- 广播、客服和消息沿右边缘排列，窄屏会先缩短广播，始终给玩家资料留出间距。
+    local rightEdgeForNews = supportBtn and (right - 238) or (right - 120)
+    local room = math.min(320, rightEdgeForNews - (left + 436 + 16))
     local news = hall.braodPlane:getParent()
     news:ignoreContentAdaptWithSize(false)
     news:loadTexture(texture("bulletin"))
     news:setContentSize(cc.size(math.max(1, room), 42))
-    news:setPosition(right-120-room/2, centerY)
+    news:setPosition(rightEdgeForNews - room / 2, centerY)
     local plane = hall.braodPlane
     plane:ignoreContentAdaptWithSize(false)
     plane:setAnchorPoint(cc.p(0, 0.5))

@@ -114,6 +114,7 @@ function Login({ enter, agent, onMode }) {
 }
 const metrics = {
   members: ["注册玩家", "players"],
+  unreadChats: ["待回复客服", "tickets"],
   cases: ["待处理工单", "tickets"],
   orders: ["待支付订单", "orders"],
   clubs: ["俱乐部", "clubs"],

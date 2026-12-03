@@ -26,6 +26,7 @@ local function makeNode(kind, name, text)
 end
 function Node:getName() return self.name end
 function Node:setName(n) self.name = n end
+function Node:getLocalZOrder() return self.z or 0 end
 function Node:addChild(child, z)
     child.parent = self
     child.z = z or 0
@@ -1021,5 +1022,233 @@ assert(recView.userList.x == rList.x and recView.userList.size.width == 1060)
 assert(math.abs((rInvite.x + (-41.1)) - (1180 - 84)) < 0.5 and math.abs((rInvite.y + 2.7) - 588) < 0.5)
 assert(math.abs(rLp.y - rRp.y) < 0.1 and math.abs(rLp.y - rRt.y) < 0.1)
 print("RecordLayer alignment, duplicate frame cleanup and pager baseline checks passed")
+
+-- 21. 验证在线客服与工单中心：顶栏客服按钮、大厅服务入口、在线实时聊天、FAQ、提交工单、我的工单及补充回复
+;(function()
+local supportXhrs = {}
+local scheduledTimers = {}
+local unscheduledTimers = {}
+local nextTimerId = 100
+cc.Director.getInstance = function()
+    return {
+        getOpenGLView = function()
+            return {getDesignResolutionSize = function() return {width = 1280, height = 720} end}
+        end,
+        getScheduler = function()
+            return {
+                scheduleScriptFunc = function(_, fn, interval)
+                    nextTimerId = nextTimerId + 1
+                    scheduledTimers[nextTimerId] = {fn = fn, interval = interval}
+                    return nextTimerId
+                end,
+                unscheduleScriptEntry = function(_, id)
+                    unscheduledTimers[id] = true
+                    scheduledTimers[id] = nil
+                end,
+            }
+        end,
+    }
+end
+cc.XMLHttpRequest = {
+    new = function()
+        local req = {
+            headers = {},
+            open = function(self, method, url) self.method, self.url = method, url end,
+            setRequestHeader = function(self, k, v) self.headers[k] = v end,
+            registerScriptHandler = function(self, cb) self.cb = cb end,
+            unregisterScriptHandler = function(self) self.cb = nil end,
+            send = function(self, body)
+                self.body = body
+                supportXhrs[#supportXhrs + 1] = self
+            end,
+        }
+        return req
+    end,
+}
+cc.FileUtils = {getInstance = function()
+    return {
+        isFileExist = function() return true end,
+        getStringFromFile = function() return "{}" end,
+    }
+end}
+string.urlencode = function(s) return tostring(s) end
+
+-- 校验 HallHeader 顶栏新增「客服」入口及与「消息」、广播条的无重叠排布
+local hdrStage = makeNode("ccui.Layout", "hdrRoot")
+local uNode = makeNode("cc.Node", "userInfoNode")
+uNode:addChild(makeNode("cc.Sprite", "userinfo_bg"))
+uNode:addChild(makeNode("cc.Sprite", "headkuang"))
+local uName = makeNode("ccui.Text", "userName", "测试玩家")
+local uId = makeNode("ccui.Text", "userID", "ID 88")
+local uHead = makeNode("ccui.ImageView", "headImg")
+uNode:addChild(uName); uNode:addChild(uId); uNode:addChild(uHead)
+local gNode = makeNode("cc.Node", "glodNode")
+gNode:addChild(makeNode("cc.Sprite", "glod_bg"))
+local gTxt = makeNode("ccui.Text", "glod", "10")
+local gAdd = makeNode("ccui.Button", "btnAddGlod")
+gNode:addChild(gTxt); gNode:addChild(gAdd)
+local bMail = makeNode("ccui.Button", "btnMsg"); bMail.z = 5
+local bMailRed = makeNode("ccui.ImageView", "btnMsgRed")
+bMail:addChild(bMailRed)
+local bNewsWrap = makeNode("ccui.ImageView", "gongGaoNode")
+local bNewsPlane = makeNode("ccui.Layout", "braodPlane")
+bNewsWrap:addChild(bNewsPlane)
+hdrStage:addChild(uNode); hdrStage:addChild(gNode); hdrStage:addChild(bMail); hdrStage:addChild(bNewsWrap)
+CONFIG_DESIGN_WIDTH = 1280
+USER_INFO = {uid = 88, nick = "测试玩家", token = "tok-support-88", supportUnread = 2}
+token = "tok-support-88"
+HttpAddr = "https://game.example/hbiInterface"
+package.loaded["hall.login.ChannelSettings"] = {base = function() return "https://game.example/hbiInterface" end}
+local HallHeader = require("hall.HallHeader")
+local hdrHall = {
+    userName = uName, userID = uId, headImg = uHead, glod = gTxt,
+    btnMsg = bMail, btnMsgRed = bMailRed, braodPlane = bNewsPlane,
+    _getScaleParam2 = function() return 1 end,
+}
+HallHeader.apply(hdrHall)
+local supHdrBtn = assert(hdrStage:getChildByName("btnHallSupport"), "HallHeader must create btnHallSupport")
+assert(supHdrBtn.x < bMail.x and (bMail.x - bMail.size.width / 2) - (supHdrBtn.x + supHdrBtn.size.width / 2) >= 8, "support button should sit cleanly left of mail button")
+assert(bNewsWrap.x + bNewsWrap.size.width / 2 < supHdrBtn.x - supHdrBtn.size.width / 2, "broadcast bar must not overlap support button")
+assert(hdrHall.btnSupportRed and hdrHall.btnSupportRed.visible == true, "unread badge should reflect USER_INFO.supportUnread")
+
+-- 校验大厅服务页包含「在线客服」和「提交工单」两个入口
+local supTheme = require("hall.Theme")
+local svcHost = makeNode("ccui.Layout", "stage")
+require("hall.HallServices").services(svcHost, {
+    theme = supTheme, gold = supTheme.brass, felt = supTheme.surface, rail = supTheme.ink,
+    box = function(p, w, h, x, y, c)
+        local n = makeNode("ccui.Layout"); n:setContentSize({width = w, height = h}); n:setPosition(x, y); n:setBackGroundColor(c); p:addChild(n); return n
+    end,
+    label = function(p, text, x, y, sz, c)
+        local n = makeNode("ccui.Text", "", text); n:setPosition(x, y); n:setColor(c); p:addChild(n); return n
+    end,
+    button = function(p, title, w, h, x, y, fn)
+        local n = makeNode("ccui.Button", "", title); n:setContentSize({width = w, height = h}); n:setPosition(x, y); n:addClickEventListener(fn); p:addChild(n); return n
+    end,
+})
+local svcRoot = assert(svcHost:getChildByName("hallServices"))
+assert(findText(svcRoot, "在线客服") and findText(svcRoot, "提交工单"), "HallServices must expose Online Customer Service and Submit Ticket cards")
+
+-- 打开客服中心并走通：摘要 -> 在线聊天 -> FAQ 自助问答 -> 发送消息 -> 提交工单 -> 查看工单详情 -> 补充说明 -> 关闭清理轮询
+local supportHost = makeNode("ccui.Layout", "stage")
+local HallSupport = require("hall.HallSupport")
+supportXhrs = {}
+HallSupport.open(supportHost, nil, "chat")
+local supModal = assert(supportHost:getChildByName("hallSupportCenter"), "HallSupport modal must open")
+assert(#supportXhrs == 2, "opening chat tab should request summary and chat messages")
+local sumReq, chatReq = supportXhrs[1], supportXhrs[2]
+assert(sumReq.url:find("/support/summary?", 1, true))
+assert(chatReq.url:find("/support/chat/messages?afterId=0", 1, true))
+
+local function replyXhr(req, payload)
+    req.readyState, req.status = 4, 200
+    req.response = json.encode({returnCode = "0", data = payload})
+    req.cb()
+end
+
+replyXhr(sumReq, {
+    enabled = true, onlineChatEnabled = true, ticketEnabled = true,
+    serviceTitle = "强运客服中心", serviceHours = "09:00 - 24:00",
+    welcomeMessage = "您好，欢迎咨询强运客服！", offlineMessage = "暂忙",
+    contactHint = "官方微信 qy_help", externalUrl = "",
+    quickQuestions = {{question = "兑换码怎么核销？", answer = "在积分商城复制兑换码发给客服即可。"}},
+    chatUnread = 1, ticketUnread = 1, openTickets = 1, totalUnread = 2,
+})
+replyXhr(chatReq, {
+    config = {
+        enabled = true, onlineChatEnabled = true, ticketEnabled = true,
+        serviceTitle = "强运客服中心", serviceHours = "09:00 - 24:00",
+        welcomeMessage = "您好，欢迎咨询强运客服！", offlineMessage = "暂忙",
+        contactHint = "官方微信 qy_help", externalUrl = "",
+        quickQuestions = {{question = "兑换码怎么核销？", answer = "在积分商城复制兑换码发给客服即可。"}},
+    },
+    session = {exists = true, id = 10, status = "open", assignee = "support", unreadForPlayer = 0},
+    messages = {{id = 101, senderType = "staff", senderName = "support", content = "您好，请问有什么可以帮您？", createdAt = "2026-12-04 01:40:00"}},
+    lastId = 101,
+})
+assert(findText(supModal, "您好，请问有什么可以帮您？"), "existing staff message must render in chat")
+assert(findText(supModal, "Q: 兑换码怎么核销？"), "FAQ chip must render in side panel")
+
+-- 查找聊天输入框并发送消息
+local function collectKind(rootNode, targetKind, out)
+    out = out or {}
+    if rootNode.kind == targetKind then out[#out + 1] = rootNode end
+    for _, c in ipairs(rootNode.children or {}) do collectKind(c, targetKind, out) end
+    return out
+end
+local function findNamed(rootNode, targetName)
+    if rootNode.name == targetName then return rootNode end
+    for _, c in ipairs(rootNode.children or {}) do
+        local hit = findNamed(c, targetName)
+        if hit then return hit end
+    end
+end
+
+local chatEdits = collectKind(supModal, "ccui.EditBox")
+assert(#chatEdits == 1, "chat tab should have 1 EditBox composer")
+chatEdits[1]:setText("我的兑换码还没发放")
+local sendBtn = assert(findNamed(supModal, "btnSendChat"))
+sendBtn.click()
+local sendReq = supportXhrs[#supportXhrs]
+assert(sendReq.method == "POST" and sendReq.url:find("/support/chat/send?", 1, true))
+local sendBody = json.decode(sendReq.body)
+assert(sendBody.content == "我的兑换码还没发放" and type(sendBody.clientMsgId) == "string" and #sendBody.clientMsgId >= 8)
+replyXhr(sendReq, {
+    sessionId = 10, duplicate = false,
+    message = {id = 102, senderType = "player", senderName = "测试玩家", content = "我的兑换码还没发放", createdAt = "2026-12-04 01:41:00"},
+})
+assert(findText(supModal, "我的兑换码还没发放"), "sent player message must appear in chat stream")
+
+-- 切换至「提交工单」并提交带类型、标题、房号与描述的新工单
+assert(findNamed(supModal, "tab_submit")).click()
+local cat4 = assert(findNamed(supModal, "cat_4")) -- 兑换核销
+cat4.click()
+local submitEdits = collectKind(supModal, "ccui.EditBox")
+assert(#submitEdits == 4, "submit tab should have title, contact, roomCode, description inputs")
+submitEdits[1]:setText("积分商城兑换核销")
+submitEdits[2]:setText("wx_player88")
+submitEdits[3]:setText("12345678")
+submitEdits[4]:setText("兑换码 ABC12345 申请核销发放")
+assert(findNamed(supModal, "btnSubmitTicket")).click()
+local createReq = supportXhrs[#supportXhrs]
+assert(createReq.method == "POST" and createReq.url:find("/support/tickets/create?", 1, true))
+local createBody = json.decode(createReq.body)
+assert(createBody.category == "兑换核销" and createBody.title == "积分商城兑换核销" and createBody.roomCode == "12345678" and createBody.contact == "wx_player88")
+replyXhr(createReq, {
+    id = 501, title = "积分商城兑换核销", category = "兑换核销", state = "open",
+    roomCode = "12345678", roomKind = "friend", contact = "wx_player88",
+    description = "兑换码 ABC12345 申请核销发放", playerUnread = 0, createdAt = "2026-12-04 01:42:00",
+})
+-- 提交成功后自动请求详情并进入工单详情页
+local detailReq = supportXhrs[#supportXhrs]
+assert(detailReq.url:find("/support/tickets/501?", 1, true))
+replyXhr(detailReq, {
+    ticket = {
+        id = 501, title = "积分商城兑换核销", category = "兑换核销", state = "open",
+        roomCode = "12345678", roomKind = "friend", contact = "wx_player88",
+        description = "兑换码 ABC12345 申请核销发放", resolution = "", playerUnread = 0, createdAt = "2026-12-04 01:42:00",
+    },
+    events = {
+        {id = 1, action = "玩家提交", operatorName = "测试玩家", detail = "【兑换核销】积分商城兑换核销", createdAt = "2026-12-04 01:42:00"},
+        {id = 2, action = "客服回复", operatorName = "support", detail = "已核实兑换码，正在为您发放", createdAt = "2026-12-04 01:43:00"},
+    },
+})
+assert(findText(supModal, "已核实兑换码，正在为您发放"), "staff public ticket reply must render in ticket detail")
+
+-- 玩家在待处理工单内发送补充说明
+local detailEdits = collectKind(supModal, "ccui.EditBox")
+assert(#detailEdits == 1)
+detailEdits[1]:setText("感谢客服，收到后我会确认")
+assert(findNamed(supModal, "btnTicketFollowup")).click()
+local followupReq = supportXhrs[#supportXhrs]
+assert(followupReq.method == "POST" and followupReq.url:find("/support/tickets/501/reply?", 1, true))
+assert(json.decode(followupReq.body).content == "感谢客服，收到后我会确认")
+
+-- 关闭弹窗并确认轮询定时器已释放
+assert(findNamed(supModal, "btnClose")).click()
+assert(supportHost:getChildByName("hallSupportCenter") == nil, "HallSupport modal should close cleanly")
+assert(next(scheduledTimers) == nil, "closing HallSupport must unschedule chat polling timer")
+print("Customer service online chat, FAQ, ticket submission and ticket detail checks passed")
+end)()
 
 print("ALL ANDROID UI POLISH CHECKS PASSED")

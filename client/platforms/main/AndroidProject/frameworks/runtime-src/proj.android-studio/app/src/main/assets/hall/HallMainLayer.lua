@@ -72,6 +72,7 @@ function HallMainLayer:ctor()
     self.btnMsgRed:setVisible((tonumber(USER_INFO.msgCount) or 0)>0)
     if PURE_JAVA_HALL then
         self:refreshPendingMessages()
+        self:refreshSupportUnread()
         self:checkAccountSecurityStatus()
     end
     self.club_more:setVisible(false)
@@ -84,6 +85,19 @@ function HallMainLayer:ctor()
         self.txt_page:setString(getCurrentPageIndex.."/"..self.page)
     end)
     self.item:hide()
+end
+
+-- 刷新在线客服与工单未读红点状态。
+function HallMainLayer:refreshSupportUnread()
+    local okSup, sup = pcall(require, "hall.HallSupport")
+    if not (okSup and sup and sup.fetchSummary) then return end
+    sup.fetchSummary(self, function(data)
+        if not data or (tolua and tolua.isnull and tolua.isnull(self)) then return end
+        local unread = tonumber(data.totalUnread) or 0
+        if self.btnSupportRed and not (tolua and tolua.isnull and tolua.isnull(self.btnSupportRed)) then
+            self.btnSupportRed:setVisible(unread > 0)
+        end
+    end)
 end
 
 -- 同步当前账号的用户名与微信绑定状态；未设置用户名的玩家在每次登录首次进入大厅时引导配置或一键初始化。
@@ -503,6 +517,11 @@ function HallMainLayer:onClickBtnShare(sender, event)
 end
 
 function HallMainLayer:onClickBtnKeFu(sender, event)
+    if PURE_JAVA_HALL then
+        if self.gameMenu then self.gameMenu:setVisible(false) end
+        require("hall.FriendTable").openSupport(self, "chat")
+        return
+    end
     if OPEN_POP800_KeFuURL and #OPEN_POP800_KeFuURL >0  then
         cc.Application:getInstance():openURL(OPEN_POP800_KeFuURL)
     else

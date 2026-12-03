@@ -180,6 +180,100 @@ public class OperationsDeskCheck {
         }
     }
 
+    static Map<?,?> playerJson(HallRoomCheck.Client player,String method,String path,Object body) throws Exception {
+        String sep = path.contains("?") ? "&" : "?";
+        String url = "http://127.0.0.1:8080/hbiInterface" + path + sep
+                + "XYUid=" + player.uid() + "&XYToken=" + java.net.URLEncoder.encode(player.token(), java.nio.charset.StandardCharsets.UTF_8);
+        var builder = java.net.http.HttpRequest.newBuilder(java.net.URI.create(url));
+        if ("POST".equals(method)) {
+            builder.header("Content-Type","application/json")
+                    .POST(java.net.http.HttpRequest.BodyPublishers.ofString(Json.write(body==null?Map.of():body)));
+        } else {
+            builder.GET();
+        }
+        var res = OperationsCheck.client().send(builder.build(), java.net.http.HttpResponse.BodyHandlers.ofString());
+        check(res.statusCode()==200, path + " -> HTTP " + res.statusCode() + " " + res.body());
+        var parsed = Json.parseObject(res.body());
+        check("0".equals(String.valueOf(parsed.get("returnCode"))), path + " -> " + res.body());
+        return (Map<?,?>) parsed.get("data");
+    }
+
+    static void customerService(Connection db,HttpClient support,HttpClient admin,HttpClient finance) throws Exception {
+        // 1. 客服配置保存与公开接口核验
+        var cfg = Json.parseObject(OperationsCheck.call(admin,"ops/support-config",null,200));
+        check(Boolean.TRUE.equals(cfg.get("enabled")) && Boolean.TRUE.equals(cfg.get("onlineChatEnabled")),"默认客服配置未开启");
+        OperationsCheck.call(admin,"ops/support-config",Map.of(
+                "enabled",true,"onlineChatEnabled",true,"ticketEnabled",true,
+                "serviceTitle","强运在线客服","serviceHours","每日 08:00 - 24:00",
+                "welcomeMessage","您好，客服全天为您服务。","offlineMessage","请提交工单留言。",
+                "contactHint","官方微信 qy_service","externalUrl","https://help.example.com/chat",
+                "quickQuestionsRaw","怎么核销？|联系客服即可核销。"),200);
+        var pub = Json.parseObject(OperationsCheck.call(OperationsCheck.client(),"public/support-config",null,200));
+        check("强运在线客服".equals(pub.get("serviceTitle")) && ((List<?>)pub.get("quickQuestions")).size()==1,"公开客服配置未生效");
+        OperationsCheck.call(finance,"ops/support-config",null,403);
+
+        // 2. 玩家注册并登录，发送在线客服消息（含 clientMsgId 幂等）
+        var player = HallRoomCheck.Client.register();
+        var summary0 = playerJson(player,"GET","/support/summary",null);
+        check(((Number)summary0.get("totalUnread")).intValue()==0,"初始未读数应为 0");
+        String msgKey = "msg_" + UUID.randomUUID().toString().replace("-","").substring(0,16);
+        var sent1 = playerJson(player,"POST","/support/chat/send",Map.of("content","请问积分兑换码怎么核销？","clientMsgId",msgKey));
+        var sent2 = playerJson(player,"POST","/support/chat/send",Map.of("content","请问积分兑换码怎么核销？","clientMsgId",msgKey));
+        check(Boolean.TRUE.equals(sent2.get("duplicate")),"重复 clientMsgId 应幂等去重");
+        long sessionId = ((Number)sent1.get("sessionId")).longValue();
+
+        // 3. 客服后台拉取会话队列、阅读清零客服未读、回复玩家（自动认领 + 累加玩家未读）
+        OperationsCheck.call(finance,"ops/workbench/chat/sessions",null,403);
+        var list = Json.parseObject(OperationsCheck.call(support,"ops/workbench/chat/sessions?status=open&scope=unread",null,200));
+        check(list.toString().contains(String.valueOf(player.uid())),"新咨询未出现在待回复客服队列");
+        var thread = Json.parseObject(OperationsCheck.call(support,"ops/workbench/chat/sessions/"+sessionId+"/messages",null,200));
+        check(((List<?>)thread.get("messages")).size()==1,"会话消息数应为 1");
+        OperationsCheck.call(support,"ops/workbench/chat/sessions/"+sessionId+"/reply",Map.of("content","您好，请提供兑换码，我们立即为您核销。"),200);
+        var overview = Json.parseObject(OperationsCheck.call(support,"ops/workbench/overview",null,200));
+        check(overview.containsKey("unreadChats"),"总览应包含待回复客服计数");
+
+        // 4. 玩家端看到未读红点，拉取消息后清零未读
+        var summary1 = playerJson(player,"GET","/support/summary",null);
+        check(((Number)summary1.get("chatUnread")).intValue()==1,"客服回复后玩家端未读应为 1");
+        var playerMsgs = playerJson(player,"GET","/support/chat/messages?afterId=0&markRead=true",null);
+        check(((List<?>)playerMsgs.get("messages")).size()==2,"玩家端应看到双方 2 条对话");
+        var summary2 = playerJson(player,"GET","/support/summary",null);
+        check(((Number)summary2.get("chatUnread")).intValue()==0,"玩家打开聊天后未读应清零");
+
+        // 5. 客服将在线会话一键转为正式工单，并测试结束/重开会话
+        var converted = Json.parseObject(OperationsCheck.call(support,"ops/workbench/chat/sessions/"+sessionId+"/to-case",
+                Map.of("category","兑换核销","title","客服转单测试","description","玩家咨询积分核销"),200));
+        long chatCaseId = ((Number)converted.get("id")).longValue();
+        OperationsCheck.call(support,"ops/workbench/chat/sessions/"+sessionId+"/status",Map.of("status","closed"),200);
+        // 玩家在会话关闭后再次发言应自动重开会话
+        playerJson(player,"POST","/support/chat/send",Map.of("content","谢谢，已收到工单号"));
+        var reopened = Json.parseObject(OperationsCheck.call(support,"ops/workbench/chat/sessions/"+sessionId+"/messages",null,200));
+        check("open".equals(((Map<?,?>)reopened.get("session")).get("status")),"玩家再次发言后已结束的会话应自动重开");
+
+        // 6. 玩家自助提交工单（含 requestId 幂等），测试公开回复与内部跟进的隐私隔离
+        String reqKey = "tkt_" + UUID.randomUUID().toString().replace("-","").substring(0,16);
+        var t1 = playerJson(player,"POST","/support/tickets/create",Map.of(
+                "category","结算争议","title","好友桌积分核对","contact","wx_test",
+                "roomKind","friend","roomCode","12345678","description","请核对第 3 局积分明细是否准确","requestId",reqKey));
+        var t2 = playerJson(player,"POST","/support/tickets/create",Map.of(
+                "category","结算争议","title","好友桌积分核对","contact","wx_test",
+                "roomKind","friend","roomCode","12345678","description","请核对第 3 局积分明细是否准确","requestId",reqKey));
+        long playerCaseId = ((Number)t1.get("id")).longValue();
+        check(playerCaseId == ((Number)t2.get("id")).longValue(),"重复 requestId 提交工单必须幂等");
+        OperationsCheck.call(support,BASE+"/"+playerCaseId+"/notes",Map.of("text","内部风控备注不可对玩家展示"),200);
+        OperationsCheck.call(support,BASE+"/"+playerCaseId+"/reply",Map.of("text","已核对牌谱，确认结算无误，详情如下"),200);
+        var summary3 = playerJson(player,"GET","/support/summary",null);
+        check(((Number)summary3.get("ticketUnread")).intValue()>=1,"客服公开回复工单后玩家端应有未读提示");
+        var detail = playerJson(player,"GET","/support/tickets/"+playerCaseId,null);
+        String eventsText = detail.get("events").toString();
+        check(eventsText.contains("已核对牌谱") && !eventsText.contains("内部风控备注"),"内部跟进不得泄露给玩家，公开回复必须展示");
+        playerJson(player,"POST","/support/tickets/"+playerCaseId+"/reply",Map.of("content","明白了，谢谢核查"));
+        OperationsCheck.call(support,"ops/cases/"+playerCaseId+"/resolve",Map.of("resolution","已与玩家核对完毕"),200);
+        var myTickets = playerJson(player,"GET","/support/tickets?state=all",null);
+        check(myTickets.toString().contains(String.valueOf(playerCaseId)) && myTickets.toString().contains(String.valueOf(chatCaseId)),
+                "玩家工单列表应同时展示自助提交工单与客服转单工单");
+    }
+
     public static void main(String[] args)throws Exception {
         var support=OperationsCheck.login("support");
         var admin=OperationsCheck.login("admin");
@@ -188,7 +282,8 @@ public class OperationsDeskCheck {
             queue(db,support,admin,finance);
             staffChanges(db,admin);
             rooms(db,support,finance);
+            customerService(db,support,admin,finance);
         }
-        System.out.println("已验证工单跨 100 条翻页、并发转单、负责人冲突、处理历史与按时间查桌、已封存牌谱及当前局隔离。");
+        System.out.println("已验证工单跨 100 条翻页、并发转单、负责人冲突、处理历史、在线客服实时对话与玩家自助工单全链路。");
     }
 }

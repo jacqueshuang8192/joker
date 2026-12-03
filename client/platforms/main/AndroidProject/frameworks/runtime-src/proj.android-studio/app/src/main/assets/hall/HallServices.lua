@@ -100,9 +100,9 @@ local function serviceCard(tray, ui, x, y, w, h, title, subtitle, iconName, feat
         end)
     end
 
-    local compact = w < 240
-    local iconSize = compact and 48 or 56
-    local iconX = compact and 38 or 46
+    local compact = w < 240 or h < 82
+    local iconSize = compact and 44 or 56
+    local iconX = compact and 36 or 46
     if ccui and ccui.ImageView and ccui.ImageView.create and iconName then
         local icon = ccui.ImageView:create("hall/res/qiangyun/service/" .. iconName .. ".png")
         if icon then
@@ -283,6 +283,7 @@ function M.assets(parent, ui)
                 desc2 = "兑换商品生成唯一兑换码，联系客服发放",
                 actions = {
                     {"前往积分商城", function() openSceneModule(Marketce_filePath, "showMarketScene") end, "primary"},
+                    {"联系客服", function() openSceneModule(function() require("hall.HallSupport").open(parent, ui, "chat") end) end},
                 },
             },
             {
@@ -408,7 +409,7 @@ function M.assets(parent, ui)
 end
 
 function M.services(parent, ui)
-    local root, stage, w, h = modal(parent, "hallServices", "大厅服务", "账户资产与专属活动", ui, 980, 604)
+    local root, stage, w, h = modal(parent, "hallServices", "大厅服务", "账户资产、活动与在线客服", ui, 980, 648)
     if not root then return end
 
     local groups = {
@@ -416,8 +417,8 @@ function M.services(parent, ui)
             title = "账户与资产",
             tag = "8 项资产与安全服务",
             accent = ui.theme.accent,
-            y = 216,
-            height = 294,
+            y = 270,
+            height = 292,
             cols = 4,
             cardH = 92,
             pages = {
@@ -432,18 +433,20 @@ function M.services(parent, ui)
             },
         },
         {
-            title = "活动与服务",
-            tag = "4 项特色入口",
+            title = "活动与客服",
+            tag = "6 项活动与客服工单入口",
             accent = ui.gold,
-            y = 24,
-            height = 176,
-            cols = 4,
-            cardH = 96,
+            y = 18,
+            height = 238,
+            cols = 3,
+            cardH = 74,
             pages = {
-                {"奖池报名", "在线赛事实时报名", "award", true, function() M.awards(parent, ui) end},
+                {"奖池报名", "在线赛事实时报名", "award", false, function() M.awards(parent, ui) end},
                 {"任务奖励", "活跃任务领房卡礼", "mission", false, MissionScene_filePath, "showScene"},
                 {"好友推荐", "邀约好友绑码领奖", "recommend", false, Recommend_filePath, "showView"},
                 {"代理服务", "代理资格查询登记", "agent", false, "hall.scene.market.AgentEnrollment", "showScene"},
+                {"在线客服", "实时咨询 · 客服在线解答", "support", true, function() require("hall.HallSupport").open(parent, ui, "chat") end},
+                {"提交工单", "问题申诉 · 进度随时查询", "ticket", true, function() require("hall.HallSupport").open(parent, ui, "submit") end},
             },
         },
     }

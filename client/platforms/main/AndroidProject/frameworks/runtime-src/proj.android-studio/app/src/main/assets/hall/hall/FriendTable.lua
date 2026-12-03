@@ -226,6 +226,10 @@ function M.openAssets(parent)
     require("hall.HallServices").assets(parent,ui)
 end
 
+function M.openSupport(parent, tab, opts)
+    require("hall.HallSupport").open(parent,ui,tab,opts)
+end
+
 function M.openWallet(parent)
     require("hall.ChipPurchase").open(parent,ui)
 end

@@ -87,6 +87,10 @@ public class FlywayUpgradeCheck {
                 "升级后微信账号绑定发生变化");
         require(rows(db, "SELECT COUNT(*) FROM joker_wechat_config WHERE id=1 AND mode='official' AND relay_scope='profile'") == 1,
                 "升级后微信登录配置未正确初始化");
+        require(rows(db, "SELECT COUNT(*) FROM joker_support_config WHERE id=1 AND enabled=1 AND online_chat_enabled=1 AND ticket_enabled=1") == 1,
+                "升级后在线客服与工单配置未正确初始化");
+        require(rows(db, "SELECT COUNT(*) FROM joker_ops_case WHERE id=41 AND title='' AND player_unread=0") == 1,
+                "旧工单升级后扩展字段默认值异常");
         require(rows(db, """
                 SELECT COUNT(*) FROM t_exchange_history WHERE user_id=731
                 AND fulfilled_by IS NULL AND fulfilled_at IS NULL

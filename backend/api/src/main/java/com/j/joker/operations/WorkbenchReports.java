@@ -84,7 +84,11 @@ public class WorkbenchReports {
     public Map<String,Object> overview(HttpServletRequest req) {
         var identity=auth.session(req); var data=new LinkedHashMap<String,Object>();
         if(identity.permissions().contains("players")) data.put("members",db.count(QueryWrapper.create().from("t_user")));
-        if(identity.permissions().contains("tickets")) data.put("cases",db.count(QueryWrapper.create().from("joker_ops_case").where(field("state").eq("open"))));
+        if(identity.permissions().contains("tickets")) {
+            data.put("cases",db.count(QueryWrapper.create().from("joker_ops_case").where(field("state").eq("open"))));
+            data.put("unreadChats",db.count(QueryWrapper.create().from("joker_support_session")
+                    .where(field("status").eq("open")).and(field("unread_for_staff").gt(0))));
+        }
         if(identity.permissions().contains("orders")) data.put("orders",db.count(joinVisibleOrders(QueryWrapper.create().from("ims_tporders")).and(field("ordersstatus").eq(0))));
         if(identity.permissions().contains("clubs")) data.put("clubs",db.count(QueryWrapper.create().from("t_group_player")));
         return data;

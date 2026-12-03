@@ -86,8 +86,10 @@ public class OperatorAccounts {
                 }
                 if(previous.contains("tickets") && !granted.contains("tickets")) {
                     var accounts=db.rows(select("joker_ops_account","login").where(field("role_id").eq(change.id())).orderBy(field("id").asc()));
-                    for (var account:accounts)
+                    for (var account:accounts) {
                         SupportCases.handoff(db,account.getString("login"),null,who,"岗位已撤销客服权限");
+                        SupportChatOpsController.handoff(db,account.getString("login"),null);
+                    }
                 }
             }
         } catch(DataIntegrityViolationException e){throw new ResponseStatusException(CONFLICT,"岗位名称已存在");}
@@ -148,6 +150,7 @@ public class OperatorAccounts {
                 String next=a.enabled() && receivesCases ? a.login() : null;
                 String reason=!a.enabled()?"账号已停用":receivesCases?"运营账号改名":"账号已转至无客服权限的岗位";
                 SupportCases.handoff(db,old.login(),next,who,reason);
+                SupportChatOpsController.handoff(db,old.login(),next);
             }
         } catch(DataIntegrityViolationException e){throw new ResponseStatusException(CONFLICT,"账号已被使用");}
         access.audit(who,"保存运营账号",a.login(),String.valueOf(a.roleId()));
@@ -163,6 +166,7 @@ public class OperatorAccounts {
             var old=lockAccountChange(scope,input.id(),null);
             DutyWorkbench.releaseLostAccess(db,input.id(),Set.of());
             SupportCases.handoff(db,old.login(),null,who,"运营账号已删除");
+            SupportChatOpsController.handoff(db,old.login(),null);
         }
         try { db.delete(table,field("id").eq(input.id())); }
         catch(DataIntegrityViolationException e){throw new ResponseStatusException(CONFLICT,"请先给该岗位的账号分配其他岗位");}

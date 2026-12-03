@@ -20,10 +20,26 @@ import {
   uidField,
 } from "./controls";
 import { query, request } from "./api";
+import { OnlineChatDesk } from "./OnlineChatDesk";
 
 const followPath = "workbench/cases";
 const pageSize = 50;
 const statusNames = { open: "待处理", resolved: "已结单", all: "全部状态" };
+const sourceNames = {
+  player: "玩家提交",
+  chat_msg: "客服转单",
+  complaints: "历史投诉",
+  feedback: "历史反馈",
+  order: "充值订单",
+};
+const caseCategories = {
+  账号申诉: "账号申诉",
+  结算争议: "结算争议",
+  充值问题: "充值问题",
+  兑换核销: "兑换核销",
+  玩法建议: "玩法建议",
+  其他问题: "其他问题",
+};
 
 function TicketHistory({ ticket }) {
   const [pages, setPages] = useState([0]);
@@ -34,20 +50,43 @@ function TicketHistory({ ticket }) {
     <Load state={state}>
       {(rows) => (
         <>
-          <p>
-            {statusNames[ticket.state]} · {ticket.assignee || "未分配负责人"}
-          </p>
-          {ticket.source_id && (
-            <p>
-              {({ complaints: "历史投诉", feedback: "历史反馈", order: "充值订单" })[ticket.source_kind] || "原记录"} #
-              {ticket.source_id}
+          <div className="cs-case-meta">
+            <span>
+              <strong>状态：</strong>
+              {statusNames[ticket.state] || ticket.state}
+            </span>
+            <span>
+              <strong>负责人：</strong>
+              {ticket.assignee || "未分配"}
+            </span>
+            <span>
+              <strong>来源：</strong>
+              {sourceNames[ticket.source_kind] || "后台登记"}
+              {ticket.source_id ? " #" + ticket.source_id : ""}
+            </span>
+            {ticket.contact && (
+              <span>
+                <strong>联系方式：</strong>
+                {ticket.contact}
+              </span>
+            )}
+          </div>
+          {ticket.title && (
+            <p className="op-subhead" style={{ marginTop: 0 }}>
+              {ticket.title}
             </p>
           )}
-          <p>{ticket.description}</p>
+          <div className="cs-case-desc">{ticket.description}</div>
           <Table
-            rows={rows.slice(0, pageSize)}
-            columns={["action", "operator_name", "detail", "created_at"]}
-            labels={{ action: "处理动作", detail: "记录" }}
+            rows={rows.slice(0, pageSize).map((r) => ({
+              ...r,
+              visibilityLabel:
+                r.visible_to_player === true || Number(r.visible_to_player) === 1
+                  ? "玩家可见"
+                  : "内部记录",
+            }))}
+            columns={["action", "operator_name", "visibilityLabel", "detail", "created_at"]}
+            labels={{ action: "处理动作", detail: "记录", visibilityLabel: "可见范围" }}
           />
           <Pager
             page={pages.length - 1}
@@ -66,8 +105,15 @@ function TicketHistory({ ticket }) {
   );
 }
 
-export function CaseQueue({ identity, RoomLookup, roomKinds, initialId }) {
-  const [tab, setTab] = useState("cases"),
+export function CaseQueue({
+  identity,
+  RoomLookup,
+  roomKinds,
+  initialId,
+  PlayerProfile,
+  Tickets,
+}) {
+  const [tab, setTab] = useState(initialId ? "cases" : "chat"),
     [status, setStatus] = useState(initialId ? "all" : "open");
   const [filter, setFilter] = useState(initialId ? { id: initialId } : {}),
     [draft, setDraft] = useState(initialId ? String(initialId) : ""),
@@ -111,6 +157,9 @@ export function CaseQueue({ identity, RoomLookup, roomKinds, initialId }) {
   }
   const ticketFields = [
     uidField,
+    { name: "category", label: "工单类别", options: caseCategories },
+    { name: "title", label: "工单标题", optional: true, maxLength: 100, placeholder: "简述问题（选填）" },
+    { name: "contact", label: "玩家联系方式", optional: true, maxLength: 64, placeholder: "微信或手机号（选填）" },
     { name: "roomKind", label: "关联牌桌类型", options: roomKinds },
     {
       name: "room",
@@ -119,27 +168,34 @@ export function CaseQueue({ identity, RoomLookup, roomKinds, initialId }) {
       inputMode: "numeric",
       pattern: "[0-9]{1,18}",
     },
-    {
-      name: "category",
-      label: "工单类别",
-      options: {
-        账号申诉: "账号申诉",
-        结算争议: "结算争议",
-        充值问题: "充值问题",
-      },
-    },
-    { ...noteField("description", "情况说明"), maxLength: 500 },
+    { ...noteField("description", "情况说明"), maxLength: 1000 },
   ];
   return (
     <>
       <Tabs
-        items={{ cases: "工单", complaints: "历史投诉", feedback: "历史反馈" }}
+        items={{
+          chat: "在线客服",
+          cases: "申诉与争议工单",
+          complaints: "历史投诉",
+          feedback: "历史反馈",
+        }}
         value={tab}
         onChange={setTab}
       />
-      {tab === "cases" ? (
+      {tab === "chat" ? (
+        <OnlineChatDesk
+          identity={identity}
+          roomKinds={roomKinds}
+          caseCategories={caseCategories}
+          PlayerProfile={PlayerProfile}
+          RoomLookup={RoomLookup}
+          Tickets={Tickets}
+          onOpenCase={findCase}
+        />
+      ) : tab === "cases" ? (
         <Panel
           title="申诉与争议工单"
+          hint="玩家在客户端自助提交的工单、在线客服转单和后台登记工单统一在此队列流转。「回复玩家」与「结单」将同步显示在玩家客户端。"
           action={
             <Button theme="solid" onClick={() => open("new")}>
               登记工单
@@ -206,14 +262,18 @@ export function CaseQueue({ identity, RoomLookup, roomKinds, initialId }) {
             {(rows) => (
               <>
                 <Table
-                  rows={rows
-                    .slice(0, pageSize)
-                    .map((r) => ({ ...r, statusLabel: statusNames[r.state] }))}
+                  rows={rows.slice(0, pageSize).map((r) => ({
+                    ...r,
+                    statusLabel: statusNames[r.state],
+                    sourceLabel: sourceNames[r.source_kind] || "后台登记",
+                  }))}
                   columns={[
                     "id",
                     "uid",
+                    "sourceLabel",
                     "category",
                     "statusLabel",
+                    "title",
                     "description",
                     "assignee",
                     "room_code",
@@ -221,6 +281,8 @@ export function CaseQueue({ identity, RoomLookup, roomKinds, initialId }) {
                   ]}
                   labels={{
                     id: "工单号",
+                    sourceLabel: "来源",
+                    title: "标题",
                     assignee: "负责人",
                     statusLabel: "状态",
                   }}
@@ -243,7 +305,12 @@ export function CaseQueue({ identity, RoomLookup, roomKinds, initialId }) {
                           >
                             {r.assignee ? "转派" : "认领 / 指派"}
                           </Action>
-                          <Action onClick={() => open("note", r)}>跟进</Action>
+                          <Action onClick={() => open("reply", r)}>
+                            回复玩家
+                          </Action>
+                          <Action onClick={() => open("note", r)}>
+                            内部跟进
+                          </Action>
                           <Action onClick={() => open("resolve", r)}>
                             结单
                           </Action>
@@ -368,12 +435,25 @@ export function CaseQueue({ identity, RoomLookup, roomKinds, initialId }) {
           </Load>
         </Dialog>
       )}
-      {(dialog?.mode === "note" || dialog?.mode === "resolve") && (
+      {(dialog?.mode === "reply" ||
+        dialog?.mode === "note" ||
+        dialog?.mode === "resolve") && (
         <Dialog
           title={
             "工单 " +
             selected.id +
-            (dialog.mode === "note" ? " · 添加跟进" : " · 结单")
+            (dialog.mode === "reply"
+              ? " · 回复玩家"
+              : dialog.mode === "note"
+                ? " · 内部跟进"
+                : " · 结单")
+          }
+          note={
+            dialog.mode === "reply"
+              ? "此回复将直接显示在玩家客户端「我的工单」内，并推送未读红点提醒。"
+              : dialog.mode === "note"
+                ? "内部跟进仅对后台运营与客服可见，不会展示给玩家。"
+                : "处理结论将同步展示给玩家并关闭该工单。"
           }
           onClose={close}
         >
@@ -382,21 +462,39 @@ export function CaseQueue({ identity, RoomLookup, roomKinds, initialId }) {
               {
                 ...noteField(
                   "text",
-                  dialog.mode === "note" ? "跟进说明" : "处理结论",
+                  dialog.mode === "reply"
+                    ? "回复内容（玩家可见）"
+                    : dialog.mode === "note"
+                      ? "内部跟进说明"
+                      : "处理结论（玩家可见）",
                 ),
                 maxLength: 500,
               },
             ]}
             close={close}
-            submit={dialog.mode === "note" ? "保存记录" : "确认结单"}
-            onSave={(d) =>
-              dialog.mode === "note"
-                ? request(followPath + "/" + selected.id + "/notes", d)
-                : request("cases/" + selected.id + "/resolve", {
-                    resolution: d.text,
-                  })
+            submit={
+              dialog.mode === "reply"
+                ? "发送回复"
+                : dialog.mode === "note"
+                  ? "保存记录"
+                  : "确认结单"
             }
-            onDone={() => done("处理记录已保存。")}
+            onSave={(d) =>
+              dialog.mode === "reply"
+                ? request(followPath + "/" + selected.id + "/reply", d)
+                : dialog.mode === "note"
+                  ? request(followPath + "/" + selected.id + "/notes", d)
+                  : request("cases/" + selected.id + "/resolve", {
+                      resolution: d.text,
+                    })
+            }
+            onDone={() =>
+              done(
+                dialog.mode === "reply"
+                  ? "已向玩家发送工单回复。"
+                  : "处理记录已保存。",
+              )
+            }
           />
         </Dialog>
       )}

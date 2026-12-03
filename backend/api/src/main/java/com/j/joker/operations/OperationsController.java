@@ -30,6 +30,7 @@ import com.j.joker.cache.CacheManager;
 public class OperationsController {
     private final Channels channels;
     private final WechatConfigStore wechatConfig;
+    private final SupportConfigStore supportConfig;
     private final PlayerIdentityStore identities;
     private final UsernameService usernames;
     private final FlexStore db;
@@ -37,11 +38,13 @@ public class OperationsController {
     private final TransactionTemplate tx;
 
     public OperationsController(Channels channels, WechatConfigStore wechatConfig,
+                                SupportConfigStore supportConfig,
                                 PlayerIdentityStore identities, UsernameService usernames,
                                 FlexStore db, Environment env,
                                 @Qualifier("transactionManager") PlatformTransactionManager manager) {
         this.channels = channels;
         this.wechatConfig = wechatConfig;
+        this.supportConfig = supportConfig;
         this.identities = identities;
         this.usernames = usernames;
         this.db = db;
@@ -60,6 +63,30 @@ public class OperationsController {
 
     @GetMapping("/public/channels")
     public Map<String,Object> channels() { return channels.publicStatus(); }
+
+    @GetMapping("/public/support-config")
+    public Map<String, Object> publicSupportConfig() {
+        return supportConfig.publicView();
+    }
+
+    @GetMapping("/ops/support-config")
+    public Map<String, Object> readSupportConfig(HttpServletRequest req) {
+        permit(req, "settings");
+        return supportConfig.adminView();
+    }
+
+    @PostMapping(value = "/ops/support-config", consumes = "application/json", headers = "X-Joker-Ops=1")
+    public Map<String, Object> updateSupportConfig(HttpServletRequest req, @RequestBody SupportConfigStore.UpdateRequest input) {
+        String who = permit(req, "settings");
+        tx.executeWithoutResult(status -> {
+            var saved = supportConfig.save(input);
+            String detail = "总开关=" + (saved.enabled() ? "开启" : "关闭")
+                    + "，在线客服=" + (saved.onlineChatEnabled() ? "开启" : "关闭")
+                    + "，工单=" + (saved.ticketEnabled() ? "开启" : "关闭");
+            audit(who, "客服配置", "support", detail);
+        });
+        return supportConfig.adminView();
+    }
 
     @GetMapping("/ops/wechat-config")
     public Map<String, Object> readWechatConfig(HttpServletRequest req) {

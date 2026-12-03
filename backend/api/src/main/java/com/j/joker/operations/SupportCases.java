@@ -29,15 +29,19 @@ public class SupportCases {
     void noCache(HttpServletResponse res) { res.setHeader("Cache-Control","no-store"); }
 
     static void event(FlexStore db, long id, String action, String who, String detail) {
+        event(db, id, action, who, detail, false);
+    }
+
+    static void event(FlexStore db, long id, String action, String who, String detail, boolean visibleToPlayer) {
         db.insert("joker_ops_case_event",Row.of("case_id",id).set("action",action)
-                .set("operator_name",who).set("detail",detail));
+                .set("operator_name",who).set("detail",detail).set("visible_to_player",visibleToPlayer));
     }
 
     @GetMapping("/{id}/history")
     public List<Map<String,Object>> history(HttpServletRequest req,@PathVariable long id,@RequestParam(defaultValue="0") long before) {
         access.permit(req,"tickets");
         if (id<=0 || before<0) throw new ResponseStatusException(BAD_REQUEST);
-        var q=select("joker_ops_case_event","id","action","operator_name","detail","created_at").where(field("case_id").eq(id));
+        var q=select("joker_ops_case_event","id","action","operator_name","detail","visible_to_player","created_at").where(field("case_id").eq(id));
         if (before>0) q.and(field("id").lt(before));
         return db.list(q.orderBy(field("id").desc()).limit(51));
     }
@@ -97,7 +101,7 @@ public class SupportCases {
     }
 
     /** 所有负责人变更都先锁目标岗位和账号，最后锁工单。撤权提交之后不能再指派给旧登录名。 */
-    private boolean lockEligibleOperator(String login) {
+    boolean lockEligibleOperator(String login) {
         if (login == null) return false;
         if (OperatorAccounts.BUILT_INS.contains(login)) {
             return !login.equals("finance") && env.getProperty("JOKER_OPS_"+login.toUpperCase(Locale.ROOT)+"_PASSWORD","").length()>=12;
@@ -148,7 +152,21 @@ public class SupportCases {
         String who=access.permit(req,"tickets");
         if(input.text==null||input.text.isBlank()||input.text.length()>500) throw new ResponseStatusException(BAD_REQUEST,"跟进记录须为 1 至 500 字");
         openCase(id);
-        event(db,id,"跟进",who,input.text.strip());
+        event(db,id,"跟进",who,input.text.strip(),false);
         access.audit(who,"工单跟进",String.valueOf(id),"已添加处理记录");
+    }
+
+    /** 向玩家发送对玩家可见的工单公开回复，并累加玩家端工单未读提醒。 */
+    @Transactional(isolation=Isolation.READ_COMMITTED)
+    @PostMapping(value="/{id}/reply",headers="X-Joker-Ops=1",consumes="application/json")
+    public void replyPlayer(HttpServletRequest req,@PathVariable long id,@RequestBody Note input) {
+        String who=access.permit(req,"tickets");
+        if(input==null||input.text==null||input.text.isBlank()||input.text.length()>500)
+            throw new ResponseStatusException(BAD_REQUEST,"回复内容须为 1 至 500 字");
+        String text=input.text.strip();
+        openCase(id);
+        event(db,id,"客服回复",who,text,true);
+        db.update("joker_ops_case",new Row().setRaw("player_unread",field("player_unread").add(1)),field("id").eq(id));
+        access.audit(who,"工单回复玩家",String.valueOf(id),PlayerSupportController.snippet(text,120));
     }
 }

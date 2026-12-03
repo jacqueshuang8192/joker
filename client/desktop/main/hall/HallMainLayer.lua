@@ -304,6 +304,10 @@ function HallMainLayer:onClickBtnShare(sender, event)
 end
 
 function HallMainLayer:onClickBtnKeFu(sender, event)
+    if PURE_JAVA_HALL then
+        require("hall.FriendTable").openSupport(self, "chat")
+        return
+    end
     if OPEN_POP800_KeFuURL and #OPEN_POP800_KeFuURL >0  then
         cc.Application:getInstance():openURL(OPEN_POP800_KeFuURL)
     else

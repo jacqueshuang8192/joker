@@ -1,0 +1,309 @@
+.cs-workbench {
+  display: grid;
+  grid-template-columns: minmax(290px, 340px) minmax(0, 1fr);
+  gap: 16px;
+  min-height: 620px;
+}
+.cs-sidebar,
+.cs-thread {
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  min-width: 0;
+  overflow: hidden;
+}
+.cs-side-head {
+  padding: 14px 14px 12px;
+  border-bottom: 1px solid var(--line);
+  display: grid;
+  gap: 10px;
+}
+.cs-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+}
+.cs-stat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--soft);
+  color: var(--muted);
+  font-weight: 600;
+}
+.cs-stat-pill.is-alert {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.cs-side-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.cs-side-filters button {
+  appearance: none;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 5px 10px;
+  font-size: 13px;
+  background: var(--soft);
+  color: var(--muted);
+  font-weight: 550;
+}
+.cs-side-filters button[aria-pressed="true"] {
+  background: var(--accent);
+  color: #fff;
+}
+.cs-search-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.cs-search-row input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--canvas);
+  color: var(--ink);
+  font-size: 14px;
+}
+.cs-session-list {
+  flex: 1;
+  overflow-y: auto;
+  max-height: 540px;
+}
+.cs-session-item {
+  width: 100%;
+  text-align: left;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-left: 3px solid transparent;
+  background: transparent;
+  padding: 12px 14px;
+  display: grid;
+  gap: 5px;
+  transition: background-color 0.14s ease;
+}
+.cs-session-item:hover {
+  background: var(--canvas);
+}
+.cs-session-item.is-active {
+  background: var(--accent-soft);
+  border-left-color: var(--accent);
+}
+.cs-session-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cs-session-name {
+  font-weight: 650;
+  font-size: 14px;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cs-unread-badge {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.cs-session-preview {
+  font-size: 13px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cs-session-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.cs-empty {
+  padding: 40px 20px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 14px;
+}
+.cs-thread-head {
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  background: var(--canvas);
+}
+.cs-thread-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cs-thread-title strong {
+  font-size: 16px;
+}
+.cs-thread-title code {
+  font-size: 13px;
+  color: var(--muted);
+}
+.cs-messages {
+  flex: 1;
+  overflow-y: auto;
+  max-height: 430px;
+  min-height: 320px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: #f8f9fc;
+}
+.cs-msg-row {
+  display: flex;
+  flex-direction: column;
+  max-width: 78%;
+}
+.cs-msg-row.is-player {
+  align-self: flex-start;
+}
+.cs-msg-row.is-staff {
+  align-self: flex-end;
+  align-items: flex-end;
+}
+.cs-msg-row.is-system {
+  align-self: center;
+  max-width: 90%;
+}
+.cs-msg-meta {
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.cs-msg-bubble {
+  padding: 10px 14px;
+  border-radius: 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+  font-size: 14px;
+}
+.cs-msg-row.is-player .cs-msg-bubble {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  border-top-left-radius: 3px;
+}
+.cs-msg-row.is-staff .cs-msg-bubble {
+  background: var(--accent);
+  color: #fff;
+  border-top-right-radius: 3px;
+}
+.cs-msg-row.is-system .cs-msg-bubble {
+  background: var(--soft);
+  color: var(--muted);
+  font-size: 12.5px;
+  padding: 6px 12px;
+  border-radius: 999px;
+}
+.cs-quickbar {
+  padding: 10px 14px 0;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cs-quickbar button {
+  appearance: none;
+  border: 1px solid var(--line);
+  background: var(--canvas);
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 12.5px;
+}
+.cs-quickbar button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.cs-composer {
+  padding: 12px 14px 14px;
+  display: grid;
+  gap: 10px;
+}
+.cs-composer textarea {
+  width: 100%;
+  min-height: 76px;
+  max-height: 160px;
+  resize: vertical;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 14px;
+}
+.cs-composer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.cs-composer-hint {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.cs-case-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 10px 14px;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin-bottom: 12px;
+  font-size: 13.5px;
+}
+.cs-case-desc {
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin-bottom: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+@media (max-width: 960px) {
+  .cs-workbench {
+    grid-template-columns: 1fr;
+  }
+  .cs-session-list {
+    max-height: 280px;
+  }
+}

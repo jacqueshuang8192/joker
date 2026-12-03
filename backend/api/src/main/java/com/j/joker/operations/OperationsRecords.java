@@ -289,18 +289,24 @@ public class OperationsRecords {
         });
     }
 
-    public record Ticket(Long uid, String room, String roomKind, String category, String description) {}
+    static final Set<String> CASE_CATEGORIES = Set.of(
+            "账号申诉","结算争议","充值问题","兑换核销","玩法建议","其他问题","充值核查","玩家投诉","玩家反馈");
+    public record Ticket(Long uid, String room, String roomKind, String category, String title, String contact, String description) {}
     public record Resolution(String resolution) {}
     @PostMapping(value="/cases",headers="X-Joker-Ops=1",consumes="application/json")
     public void open(HttpServletRequest req,@RequestBody Ticket ticket) {
         String who=access.permit(req,"tickets");
-        require(ticket.uid()!=null && ticket.uid()>0 && ticket.category()!=null && Set.of("账号申诉","结算争议","充值问题").contains(ticket.category()));
-        require(ticket.description()!=null && !ticket.description().isBlank() && ticket.description().length()<=500);
+        require(ticket.uid()!=null && ticket.uid()>0 && ticket.category()!=null && CASE_CATEGORIES.contains(ticket.category()));
+        require(ticket.description()!=null && !ticket.description().isBlank() && ticket.description().length()<=1000);
+        String title = ticket.title() == null ? "" : ticket.title().strip();
+        String contact = ticket.contact() == null ? "" : ticket.contact().strip();
+        require(title.length() <= 100 && contact.length() <= 64);
         String kind = ticket.roomKind() == null ? "friend" : ticket.roomKind();
         require(ticket.room() == null || OperationsRooms.validReference(kind, ticket.room()));
         tx.executeWithoutResult(s -> {
             var row = Row.ofKey(com.mybatisflex.core.row.RowKey.AUTO).set("uid",ticket.uid()).set("room_code",ticket.room())
                     .set("room_kind",ticket.room()==null?"friend":kind).set("category",ticket.category())
+                    .set("title",title).set("contact",contact)
                     .set("description",ticket.description()).set("opened_by",who);
             db.insert("joker_ops_case",row);
             SupportCases.event(db,row.getLong("id"),"登记",who,ticket.category());
@@ -314,8 +320,8 @@ public class OperationsRecords {
         access.permit(req,"tickets");
         require(Set.of("open","resolved","all").contains(state) && (id==null || id>0) && (uid==null || uid>0)
                 && before>=0 && limit>0 && limit<=100);
-        var q=select("joker_ops_case","id","uid","room_code","room_kind","category","description","state","opened_by",
-                "assignee","source_kind","source_id","created_at","resolved_at","resolved_by","resolution");
+        var q=select("joker_ops_case","id","uid","room_code","room_kind","category","title","contact","description","state","opened_by",
+                "assignee","source_kind","source_id","player_unread","created_at","resolved_at","resolved_by","resolution");
         if (!state.equals("all")) q.and(field("state").eq(state));
         if (id!=null) q.and(field("id").eq(id));
         if (uid!=null) q.and(field("uid").eq(uid));
@@ -327,9 +333,11 @@ public class OperationsRecords {
         String who=access.permit(req,"tickets");
         require(value.resolution()!=null && !value.resolution().isBlank() && value.resolution().length()<=500);
         tx.executeWithoutResult(s -> {
-            if(db.update("joker_ops_case",Row.of("state","resolved").set("resolved_at",LocalDateTime.now()).set("resolved_by",who).set("resolution",value.resolution()),field("id").eq(id).and(field("state").eq("open")))!=1)
+            if(db.update("joker_ops_case",Row.of("state","resolved").set("resolved_at",LocalDateTime.now()).set("resolved_by",who)
+                    .set("resolution",value.resolution()).setRaw("player_unread",field("player_unread").add(1)),
+                    field("id").eq(id).and(field("state").eq("open")))!=1)
                 throw new ResponseStatusException(CONFLICT,"工单已处理或不存在");
-            SupportCases.event(db,id,"结单",who,value.resolution());
+            SupportCases.event(db,id,"结单",who,value.resolution(),true);
             access.audit(who,"处理工单",String.valueOf(id),value.resolution());
         });
     }

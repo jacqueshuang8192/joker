@@ -55,6 +55,8 @@ jobs:
             /client/**/HallNews.lua
             /client/**/announcement/announcement.lua
             /client/**/HallServices.lua
+            /client/**/HallSupport.lua
+            /client/**/HallHeader.lua
             /client/**/HallMainLayer.lua
             /client/**/HundredTable.lua
             /client/**/HALL_PROTOCOL.lua

@@ -99,7 +99,7 @@ export const descriptions = {
   overview: "当前岗位的业务概况与常用操作。",
   players: "查询玩家资料、会员归属与账号状态。",
   rooms: "查看游戏目录，按玩家或房号查桌，复核牌谱与结算。",
-  tickets: "跟进账号申诉、结算争议和历史反馈。",
+  tickets: "在线接待玩家咨询，处理自助工单、账号申诉与结算争议。",
   clubs: "核对俱乐部、联盟和成员归属。",
   agents: "管理代理登记、审核和房卡分佣。",
   promotion: "查询推广关系，分享已发布的运营文章。",
@@ -260,6 +260,9 @@ export const labels = {
   exchange_code: "兑换码",
   fulfilled_by: "核销人",
   fulfilled_at: "发放时间",
+  contact: "联系方式",
+  sourceLabel: "来源",
+  visibilityLabel: "可见范围",
 };
 export function Mark() {
   return (
@@ -552,6 +555,7 @@ const statusFields = new Set([
   "accepted_text",
   "card_receipt",
   "publication",
+  "visibilityLabel",
 ]);
 const goodStates = new Set([
   "上架",
@@ -569,6 +573,7 @@ const goodStates = new Set([
   "一致",
   "已关联发卡流水",
   "2 · 发布",
+  "玩家可见",
 ]);
 const warnStates = new Set([
   "待发放",

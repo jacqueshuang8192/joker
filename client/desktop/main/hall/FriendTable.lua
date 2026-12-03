@@ -89,6 +89,10 @@ function M.openAwards(parent)
     require("hall.HallServices").awards(parent,ui)
 end
 
+function M.openSupport(parent, tab, opts)
+    require("hall.HallSupport").open(parent,ui,tab,opts)
+end
+
 -- 复用大厅游戏栏的卡槽和字号，好友入口与原有联盟入口分别保留。
 function M.addEntries(list,template)
     local row = template:clone()

@@ -411,6 +411,8 @@ export function Tickets({ identity, initialId }) {
       RoomLookup={RoomLookup}
       roomKinds={roomKinds}
       initialId={initialId}
+      PlayerProfile={PlayerProfile}
+      Tickets={Tickets}
     />
   );
 }

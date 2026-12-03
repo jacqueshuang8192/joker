@@ -26,13 +26,19 @@ function M.services(parent, ui)
         {"积分商城",Marketce_filePath,"showMarketScene"},
         {"任务奖励",MissionScene_filePath,"showScene"},
         {"好友推荐",Recommend_filePath,"showView"},
-        {"代理服务","hall.scene.market.AgentEnrollment","showScene"}
+        {"代理服务","hall.scene.market.AgentEnrollment","showScene"},
+        {"在线客服",function() require("hall.HallSupport").open(parent,ui,"chat") end},
+        {"提交工单",function() require("hall.HallSupport").open(parent,ui,"submit") end},
     }
     for i,page in ipairs(pages) do
         ui.button(stage,page[1],225,76,196+((i-1)%3)*284,332-math.floor((i-1)/3)*130,function()
             root:removeFromParent()
-            local view = require(page[2])
-            view[page[3]](view,page[4])
+            if type(page[2]) == "function" then
+                page[2]()
+            else
+                local view = require(page[2])
+                view[page[3]](view,page[4])
+            end
         end)
     end
 end
