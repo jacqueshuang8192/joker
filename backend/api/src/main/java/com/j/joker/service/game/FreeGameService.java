@@ -681,36 +681,30 @@ public class FreeGameService {
 	}
 
 	public List<TFreeGameRound> queryCardActivities2RoundByUserI(Long userId, Long activityId, String inviteCode) throws Exception {
-		ICache cache = null;
-		try {
-			cache = CacheManager.getCache();
-
-			if (!StringUtil.isEmpty(inviteCode) ) {
-				Long ic2activityId = freeGameActivityMapper.queryActivityIdByInviteCode(inviteCode);
-				if (!StringUtil.isEmpty(ic2activityId) ) {
-					activityId = ic2activityId;
-				}
+		if (!StringUtil.isEmpty(inviteCode)) {
+			Long ic2activityId = freeGameActivityMapper.queryActivityIdByInviteCode(inviteCode.trim());
+			if (StringUtil.isEmpty(ic2activityId)) {
+				throw new InfServerException(Constants.RETURN_CODE_FAIL, "未找到该战绩码对应的对局记录");
 			}
+			activityId = ic2activityId;
+		}
 
-			if (StringUtil.isEmpty(activityId) ) {
-				throw new InfServerException(Constants.RETURN_CODE_FAIL, "该战绩不存在...");
-			}
+		if (StringUtil.isEmpty(activityId)) {
+			throw new InfServerException(Constants.RETURN_CODE_FAIL, "该战绩不存在...");
+		}
 
-			List<TFreeGameRound> list = freeGameActivityMapper.queryCardActivities2RoundByUserI(userId, activityId);
+		List<TFreeGameRound> list = freeGameActivityMapper.queryCardActivities2RoundByUserI(userId, activityId);
+		if (list == null) {
+			return Collections.emptyList();
+		}
 
-			for (TFreeGameRound round :
-					list) {
+		for (TFreeGameRound round : list) {
+			if (!StringUtil.isEmpty(round.getReplayUrl())) {
 				round.setReplayUrl(OSSUtil.getFullyHttpUrl(round.getReplayUrl()));
 			}
-
-			return list;
-		} catch (Exception e) {
-			throw e;
-		} finally {
-			if (cache != null) {
-				CacheManager.releaseCache(cache);
-			}
 		}
+
+		return list;
 	}
 
 	public List<TFreeGameResult> queryActivitiesByOwner(Long userId) throws Exception {
@@ -1882,22 +1876,27 @@ public class FreeGameService {
 	}
 
 	public Map<String, Object> queryActivitiesResult(Integer userId, Integer groupId, Integer type, Integer currentPage, Integer pageSize, Integer level, Integer searchId) {
-
-
-		if (!StringUtil.isEmpty(searchId) ) {
+		if (!StringUtil.isEmpty(searchId)) {
 			userId = searchId;
 		}
+		int targetUserId = userId == null ? 0 : userId;
+		int safePage = currentPage == null || currentPage < 1 ? 1 : currentPage;
+		int safeSize = pageSize == null || pageSize < 1 ? 10 : Math.min(pageSize, 50);
 
-		int startPage = (currentPage-1) * pageSize;
-		int l = userId%10;
-		List<TFreeGameResult> list = freeGameResultMapper.queryActivitiesResult(l, userId, groupId, type, startPage, pageSize, level);
-		Integer listCount = freeGameResultMapper.queryActivitiesResultCount(l, userId, groupId, type, level);
+		int startPage = (safePage - 1) * safeSize;
+		int l = Math.floorMod(targetUserId, 10);
+		List<TFreeGameResult> list = freeGameResultMapper.queryActivitiesResult(l, targetUserId, groupId, type, startPage, safeSize, level);
+		if (list == null) {
+			list = Collections.emptyList();
+		}
+		int listCount = (safePage == 1 && list.isEmpty())
+				? 0
+				: Optional.ofNullable(freeGameResultMapper.queryActivitiesResultCount(l, targetUserId, groupId, type, level)).orElse(0);
 
 		HashMap<String, Object> result = new HashMap<String, Object>();
 		result.put("list", list);
 		result.put("listCount", listCount);
 
 		return result;
-
 	}
 }

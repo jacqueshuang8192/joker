@@ -11,15 +11,38 @@ function AnnouncementView:ctor()
     self.pageHeights = {}
     self.originalRootY = self.root:getPositionY()
     self.originalTitleY = self.title:getPositionY()
-    self.tabs:setPositionY(511)
-    -- 阅读容器只承载内容；短公告收起时，容器原来的空白区域也不会拦截上方页签。
+    -- 宽屏设备下标题与 root 保持同中心对齐；背景保持 810x647 稳定尺寸避免切页跳动
+    self.title:setPositionX(self.root:getPositionX())
+    self.wanfaBg:setContentSize(cc.size(810, 647))
+    self.wanfaBg:setPosition(640, -330)
+
+    -- 顶部 46px 页签行置于标题带下方 12px，与下方 780x490 阅读区域保持 12px 间距并严格齐平左右边
+    self.tabs:setPosition(0, 215)
     self.vws:setTouchEnabled(false)
+    self.vws:setContentSize(cc.size(780, 490))
+    self.vws:setPosition(250, -310)
     self.paper = ccui.ImageView:create()
     self.paper:ignoreContentAdaptWithSize(false)
-    self.paper:setContentSize(self.vws:getContentSize())
+    self.paper:setContentSize(cc.size(780, 490))
     self.paper:setAnchorPoint(cc.p(0, 0))
+    self.paper:setPosition(0, 0)
     require("hall.PopupSkin").surface(self.paper, "page")
-    self.vws:addChild(self.paper,-1)
+    self.vws:addChild(self.paper, -1)
+
+    for _, imgPage in ipairs({self.content_1, self.content_2}) do
+        if imgPage then
+            imgPage:ignoreContentAdaptWithSize(false)
+            imgPage:setContentSize(cc.size(776, 486))
+            imgPage:setPosition(390, 245)
+        end
+    end
+    for _, listPage in ipairs({self.content_3, self.content_4}) do
+        if listPage then
+            listPage:setPosition(12, 10)
+            listPage:setContentSize(cc.size(756, 470))
+        end
+    end
+
     self:showText(self.content_3, docs.content or "官方声明暂未加载", nil, "官方声明")
     self:showText(self.content_4, docs.content_1 or "绿色说明暂未加载", nil, "绿色说明")
 
@@ -29,18 +52,24 @@ function AnnouncementView:ctor()
         self.pages[i] = self.vws:getChildByName("content_" .. i)
     end
     if PURE_JAVA_HALL then self:addNewsTab() end
-    -- 页签和阅读纸面共用左右边缘，五栏与四栏模式都保留真正的间隙。
-    local gap=10
-    local width=(self.vws:getContentSize().width-gap*(#self.tabButtons-1))/#self.tabButtons
-    local left=self.vws:getPositionX()
+
+    -- 页签和阅读纸面共用左右边缘，五栏与四栏模式均匀分栏且不遮挡文字
+    local gap = 10
+    local count = #self.tabButtons
+    local width = (self.vws:getContentSize().width - gap * (count - 1)) / count
+    local left = self.vws:getPositionX()
+    local tabFontSize = count >= 5 and 20 or 22
     for i, button in ipairs(self.tabButtons) do
         button:ignoreContentAdaptWithSize(false)
         button:setScale9Enabled(true)
-        button:setContentSize(cc.size(width,50))
-        button:setPositionX(left+(i-1)*(width+gap)+width/2)
-        local label=button:getChildByName("Text_1")
-        label:setFontSize(22)
-        label:setPosition(width/2,25)
+        button:setContentSize(cc.size(width, 46))
+        button:setPosition(left + (i - 1) * (width + gap) + width / 2, 0)
+        local label = button:getChildByName("Text_1")
+        if label then
+            label:setAnchorPoint(cc.p(0.5, 0.5))
+            label:setFontSize(tabFontSize)
+            label:setPosition(width / 2, 23)
+        end
         -- 覆盖 CSB 的通用触摸回调，标签切换后保留当前弹窗。
         button:addTouchEventListener(function(_, event)
             if event == ccui.TouchEventType.ended then self:select(i) end
@@ -60,62 +89,76 @@ function AnnouncementView:addNewsTab()
     self.news = self.content_3:clone()
     self.news:removeAllChildren()
     self.news:setName("systemNewsContent")
+    self.news:setPosition(12, 10)
+    self.news:setContentSize(cc.size(756, 470))
     self.vws:addChild(self.news)
     table.insert(self.pages, 1, self.news)
 end
 
 function AnnouncementView:select(index)
-    if self.selected == index then return end
+    if self.selected == index then
+        if self.pages[index] == self.news and self.newsFailed and not self.loadingNews then
+            self:loadNews()
+        end
+        return
+    end
     self.selected = index
+    local skin = require("hall.PopupSkin")
     for i, button in ipairs(self.tabButtons) do
-        button:setTouchEnabled(i ~= index)
-        require("hall.PopupReader").tab(button, i == index, button:getChildByName("Text_1"))
-        button:setBright(i ~= index)
-        self.pages[i]:setVisible(i == index)
+        local active = (i == index)
+        button:setTouchEnabled(not active)
+        skin.tab(button, active)
+        self.pages[i]:setVisible(active)
     end
     self:fitPage(self.pages[index])
-    if self.pages[index] == self.news and not self.loadingNews then self:loadNews() end
+    if self.pages[index] == self.news and not self.loadingNews and not self.newsLoaded then
+        self:loadNews()
+    end
 end
 
 function AnnouncementView:loadNews()
     self.loadingNews = true
+    self.newsFailed = false
     self:showText(self.news, "正在加载公告…")
-    require("hall.HallNews").fetch(function(articles,message)
+    require("hall.HallNews").fetch(function(articles, message)
         if tolua.isnull(self) then return end
-        self.loadingNews=false
-        self:showText(self.news,message or "",articles,"系统公告")
+        self.loadingNews = false
+        if articles then
+            self.newsLoaded = true
+            self.newsFailed = false
+        else
+            self.newsFailed = true
+        end
+        self:showText(self.news, message or "", articles, "系统公告")
     end)
 end
 
--- 短公告按实际文字高度收起整张弹窗；长文和两张原版图解共用完整阅读区域。
+-- 保持 810x647 稳定面板尺寸与头部/关闭按钮居中，消除切换页签时的整体上下跳动。
 function AnnouncementView:fitPage(page)
-    local height=self.pageHeights[page] or 470
-    local paperHeight=height+20
-    self.vws:setPositionY(179-paperHeight)
-    self.paper:setContentSize(cc.size(780,paperHeight))
-    local panelHeight=317-(179-paperHeight)+15
-    self.wanfaBg:setContentSize(cc.size(810,panelHeight))
-    self.wanfaBg:setPositionY(317-panelHeight)
-    local headerBar=self.wanfaBg:getChildByName("qiangyunPopupHeader")
-    if headerBar then headerBar:setPositionY(panelHeight-7) end
-    local offset=(panelHeight-647)/2
-    self.root:setPositionY(self.originalRootY+offset)
-    self.title:setPositionY(self.originalTitleY+offset)
+    self.vws:setPosition(250, -310)
+    self.vws:setContentSize(cc.size(780, 490))
+    self.paper:setContentSize(cc.size(780, 490))
+    self.wanfaBg:setContentSize(cc.size(810, 647))
+    self.wanfaBg:setPosition(640, -330)
+    local headerBar = self.wanfaBg:getChildByName("qiangyunPopupHeader")
+    if headerBar then headerBar:setPositionY(647 - 7) end
+    self.root:setPositionY(self.originalRootY)
+    self.title:setPositionY(self.originalTitleY)
 end
 
 function AnnouncementView:showText(list, content, articles, heading)
     local actual
-    if list==self.news then
-        actual=require("hall.HallNews").render(list,articles,content)
+    if list == self.news then
+        actual = require("hall.HallNews").render(list, articles, content)
     else
-        actual=require("hall.PopupReader").render(list,{{title=heading or "系统公告",body=content}})
+        actual = require("hall.PopupReader").render(list, {{title = heading or "系统公告", body = content}})
     end
-    local height=math.min(470,math.max(134,actual))
-    list:setContentSize(cc.size(list:getContentSize().width,height))
+    local height = 470
+    list:setContentSize(cc.size(list:getContentSize().width, height))
     list:forceDoLayout()
     list:jumpToTop()
-    self.pageHeights[list]=height
-    if self.selected and self.pages[self.selected]==list then self:fitPage(list) end
+    self.pageHeights[list] = actual or height
+    if self.selected and self.pages[self.selected] == list then self:fitPage(list) end
 end
 
 function AnnouncementView:onClickBtnClose()

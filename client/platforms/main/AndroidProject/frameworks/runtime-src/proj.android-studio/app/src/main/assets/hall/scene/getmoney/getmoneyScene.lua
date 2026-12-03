@@ -122,6 +122,9 @@ function getmoneyScene:showScene()
                     bill_ly:setVisible(false)
 
                     state = 0
+                    local sureBtn = root_ly:getChildByName("sure_bt")
+                    local sureLbl = sureBtn and sureBtn:getChildByName("name_tt")
+                    if sureLbl then sureLbl:setString("提 取") end
 
                 end
 
@@ -153,6 +156,9 @@ function getmoneyScene:showScene()
                     bill_ly:setVisible(true)
 
                     state = 1
+                    local sureBtn = root_ly:getChildByName("sure_bt")
+                    local sureLbl = sureBtn and sureBtn:getChildByName("name_tt")
+                    if sureLbl then sureLbl:setString("关 闭") end
 
                 end
 
@@ -177,10 +183,10 @@ function getmoneyScene:showScene()
             if okSz and type(sz) == "table" and type(sz.height) == "number" and sz.height > 200 then
                 local incomeHint = getmoney_ly:getChildByName("qiangyunIncomeRuleHint")
                 if not incomeHint then
-                    incomeHint = ccui.Text:create("说明：302 牌桌房主返利提取后，将实时转入您的钱包可用金币", theme.font, 16)
+                    incomeHint = ccui.Text:create("说明：302 牌桌房主返利提取后，将实时转入您的钱包可用金币", theme.font, 15)
                     incomeHint:setName("qiangyunIncomeRuleHint")
                     incomeHint:setColor(theme.brass)
-                    incomeHint:setPosition(0, -sz.height / 2 + 24)
+                    incomeHint:setPosition(0, -170)
                     getmoney_ly:addChild(incomeHint, 25)
                 end
             end
@@ -408,7 +414,6 @@ function getmoneyScene:showScene()
             local name_tt = root_ly:getChildByName("name_tt")
             name_tt:setString(v)
             require("hall.PopupSkin").readable(name_tt, require("hall.Theme").paper)
-            require("hall.PopupSkin").readable(name_tt, require("hall.Theme").paper)
 
             --定义一个按钮
             local typeButton = ccui.Button:create()
@@ -451,6 +456,7 @@ function getmoneyScene:showScene()
             local root_ly = DateCell:getChildByName("root_ly")
             local name_tt = root_ly:getChildByName("name_tt")
             name_tt:setString(v)
+            require("hall.PopupSkin").readable(name_tt, require("hall.Theme").paper)
 
             --定义一个按钮
             local typeButton = ccui.Button:create()
@@ -510,6 +516,8 @@ function getmoneyScene:showScene()
         ----------------------------------------------------底部按钮-----------------------------------------------------------
         --确定按钮
         local sure_bt = root_ly:getChildByName("sure_bt")
+        local sureLbl = sure_bt and sure_bt:getChildByName("name_tt")
+        if sureLbl then sureLbl:setString("提 取") end
         sure_bt:setTouchEnabled(true)
         sure_bt:addTouchEventListener(
 
@@ -614,6 +622,8 @@ function getmoneyScene:pickUpGold(playerId, count)
                     if not tolua.isnull(gold_tf) then gold_tf:setString("") end
                     tbNumber = {}
                     numPos = 0
+                    USER_INFO["owerIncome"] = math.max(0, (tonumber(USER_INFO["owerIncome"]) or 0) - amount)
+                    self:updataGold()
 
                 else
                     if responseData.error ~= nil then
@@ -646,20 +656,41 @@ function getmoneyScene:getPlayerCommissionList(playerId, year, month)
     params["year"] = year
     params["month"] = month
 
+    local function showBillStatus(msg)
+        if self.commissionRequest ~= request or panel ~= bill_content_ly or tolua.isnull(panel) then return end
+        bill_content_ly:removeAllChildren()
+        if ccui and ccui.Text and ccui.Text.create then
+            pcall(function()
+                local theme = require("hall.Theme")
+                local lbl = ccui.Text:create(msg, theme.font, 20)
+                lbl:setColor(theme.lightMuted)
+                lbl:setPosition(375, -72)
+                bill_content_ly:addChild(lbl)
+            end)
+        end
+    end
+
     cct.createHttRq({
         url = HttpAddr .. "/gold/getPlayerCommissionList",
         date = params,
         type_= "POST",
         requestMsg = "",
+        isshowfailTip = false,
+        onFailure = function()
+            showBillStatus("返利账单加载失败，请点击查询重试")
+        end,
         callBack = function(data)
 
             if self.commissionRequest ~= request or panel ~= bill_content_ly or tolua.isnull(panel) then return end
-            local responseData = data.netData
+            local responseData = data and data.netData
             if responseData then
 
                 local ok, decoded = pcall(json.decode, responseData)
                 responseData = ok and type(decoded) == "table" and decoded or nil
-                if not responseData then return end
+                if not responseData then
+                    showBillStatus("返利账单加载失败，请点击查询重试")
+                    return
+                end
                 dump(responseData, "-----查询返利返回-----")
 
                 local returnCode = tostring(responseData.returnCode or "")
@@ -673,6 +704,10 @@ function getmoneyScene:getPlayerCommissionList(playerId, year, month)
 
                     local everyDay = type(backdata.everyDay) == "table" and backdata.everyDay or {}
                     dump(everyDay, "-----everyDay-----")
+                    if #everyDay == 0 then
+                        showBillStatus("本月暂无返利记录")
+                        return
+                    end
                     local popupSkin = require("hall.PopupSkin")
                     local theme = require("hall.Theme")
                     for k,v in ipairs(everyDay) do
@@ -699,6 +734,7 @@ function getmoneyScene:getPlayerCommissionList(playerId, year, month)
                     end
 
                 else
+                    showBillStatus(responseData.error or "返利账单加载失败，请点击查询重试")
                     if responseData.error ~= nil then
                         require(CommonTips_filePath):showTips({type=3,title="提示",content=responseData.error})
                     else
@@ -707,6 +743,8 @@ function getmoneyScene:getPlayerCommissionList(playerId, year, month)
 
                 end
 
+            else
+                showBillStatus("返利账单加载失败，请点击查询重试")
             end
 
         end
@@ -735,6 +773,7 @@ end
 
 function getmoneyScene:removeScene()
     self.commissionRequest = nil
+    self.submitting = false
 
 	local s = SCENENOW["scene"]:getChildByName("getmoneyScene")
     if s then

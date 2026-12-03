@@ -4,6 +4,9 @@ local NetworkLoadingView = class("NetworkLoadingView")
 function NetworkLoadingView:showLoading(msg)
 
 	if SCENENOW["scene"] then
+        if type(msg) ~= "string" or msg == "" or msg == "..." then
+            msg = "正在加载"
+        end
 
 		--释放之前的
         local s = SCENENOW["scene"]:getChildByName("loading")
@@ -15,45 +18,66 @@ function NetworkLoadingView:showLoading(msg)
         self:_initUIView(s)
         s:setName("loading")
 
-        -- if cc.Director:getInstance():getOpenGLView():getDesignResolutionSize().width == 1920 then
-        --     s:setScale(1920/1280)
-        -- end
+        local root = s:getChildByName("root")
+        local load_iv = root and root:getChildByName("load_iv")
+        local load_tt = root and root:getChildByName("load_tt")
 
-        local load_iv = s:getChildByName("root"):getChildByName("load_iv")
-        load_iv:loadTexture("hall/NetworkLoadingView/image/loading.png")
-        local actionBy = cc.RotateBy:create(2 , 360)
-	    load_iv:runAction(cc.RepeatForever:create(actionBy))
+        if root and ccui and ccui.ImageView and ccui.ImageView.create then
+            pcall(function()
+                local skin = require("hall.PopupSkin")
+                local theme = require("hall.Theme")
+                local card = ccui.ImageView:create()
+                card:setName("qiangyunLoadingCard")
+                card:setContentSize(cc.size(240, 160))
+                skin.surface(card, "panel")
+                local lx = load_iv and load_iv.getPositionX and load_iv:getPositionX() or 640
+                local ly = load_iv and load_iv.getPositionY and load_iv:getPositionY() or 360
+                card:setPosition(lx, ly - 30)
+                root:addChild(card, -1)
+                if load_tt and theme then
+                    if load_tt.setFontName then load_tt:setFontName(theme.font) end
+                    if load_tt.setFontSize then load_tt:setFontSize(22) end
+                    if skin.readable then skin.readable(load_tt, theme.paper) end
+                end
+            end)
+        end
 
-        local load_tt = s:getChildByName("root"):getChildByName("load_tt")
-        load_tt:setString(msg)
-        local x = 1
-        load_tt:runAction(cc.RepeatForever:create(
+        if load_iv then
+            load_iv:loadTexture("hall/NetworkLoadingView/image/loading.png")
+            local actionBy = cc.RotateBy:create(2 , 360)
+            load_iv:runAction(cc.RepeatForever:create(actionBy))
+        end
 
-        	cc.Sequence:create(cc.DelayTime:create(0.5),cc.CallFunc:create(function()
+        if load_tt then
+            load_tt:setString(msg)
+            local x = 1
+            load_tt:runAction(cc.RepeatForever:create(
+                cc.Sequence:create(cc.DelayTime:create(0.5),cc.CallFunc:create(function()
+                    local cur = SCENENOW["scene"] and SCENENOW["scene"]:getChildByName("loading")
+                    if cur and cur:getChildByName("root") then
+                        local lbl = cur:getChildByName("root"):getChildByName("load_tt")
+                        if lbl then
+                            if x == 1 then
+                                lbl:setString(msg)
+                            elseif x == 2 then
+                                lbl:setString(msg .. ".")
+                            elseif x == 3 then
+                                lbl:setString(msg .. "..")
+                            elseif x == 4 then
+                                lbl:setString(msg .. "...")
+                            end
+                        end
+                    end
+                    x = x + 1
+                    if x == 5 then x = 1 end
+                end))
+            ))
+        end
 
-	        	local s = SCENENOW["scene"]:getChildByName("loading")
-	        	if s then
-	        		local load_tt = s:getChildByName("root"):getChildByName("load_tt")
-		        	if x == 1 then
-		        		load_tt:setString(msg)
-		        	elseif x == 2 then
-		        		load_tt:setString(msg .. ".")
-		        	elseif x == 3 then
-		        		load_tt:setString(msg .. "..")
-		        	elseif x == 4 then
-		        		load_tt:setString(msg .. "...")
-		        	end
-	        	end
-
-	        	x = x + 1
-
-	        	if x == 5 then
-	        		x = 1
-	        	end
-
-	        end))
-
-        ))
+        -- 22 秒兜底自动清理，杜绝极端异常下加载层永久锁屏
+        pcall(function()
+            s:runAction(cc.Sequence:create(cc.DelayTime:create(22), cc.RemoveSelf:create()))
+        end)
 
         SCENENOW["scene"]:addChild(s,99999)
 

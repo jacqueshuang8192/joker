@@ -129,10 +129,10 @@ end
 function gameScene:queryRoomCardCount(afterRefresh)
     if PURE_JAVA_HALL then
         local scene, uid = SCENENOW["scene"], USER_INFO.uid
-        cct.createHttRq({url=HttpAddr .. "/wallet/summary", type_="POST", callBack=function(reply)
+        cct.createHttRq({url=HttpAddr .. "/wallet/summary", type_="POST", isshowfailTip = false, onFailure = function() end, callBack=function(reply)
             if USER_INFO.uid ~= uid or SCENENOW["scene"] ~= scene or tolua.isnull(scene) then return end
-            local body = json.decode(reply.netData)
-            if not body or tonumber(body.returnCode) ~= 0 or type(body.data) ~= "table" then return end
+            local ok, body = pcall(json.decode, reply and reply.netData)
+            if not ok or type(body) ~= "table" or tonumber(body.returnCode) ~= 0 or type(body.data) ~= "table" then return end
             for _,key in ipairs({"cardCount","gold","repositoryMony","chips","owerIncome","goldCount","points","yaoqingRoomcards"}) do
                 USER_INFO[key] = tonumber(body.data[key]) or 0
             end

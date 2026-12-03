@@ -510,7 +510,7 @@ end
 
 
 function SettingLayer:getVersion()
-    return "版本 1.2.10"
+    return "版本 1.2.11"
 end
 
 function SettingLayer:onClickBtnQuitGame(sender, event)

@@ -66,15 +66,61 @@ function RecordLayerInfo:ctor(activityId, level, inviteCode, roleType)
 end
 
 function RecordLayerInfo:initUI()
-    self.table_size = cc.size(1186, 550)
+    local theme = require("hall.Theme")
+    local popupSkin = require("hall.PopupSkin")
+    self.table_size = cc.size(1120, 506)
     self.item_small:setVisible(false)
     self.item_big:setVisible(false)
     self.member_small:setVisible(false)
     self.userInfo_big:setVisible(false)
     self.Image_banner1:setVisible(false)
     self.Image_banner2:setVisible(false)
-    self.item_small:setPosition(self.table_size.width / 2, 63)
-    self.item_big:setPosition(self.table_size.width / 2, 183.5)
+
+    -- 统一将表头栏、列表框与 ScrollView 严格对齐至主底板 (1160x650 @ 640,360) 内部居中区域
+    if self.Image_banner1 then
+        self.Image_banner1:setAnchorPoint(cc.p(0.5, 0.5))
+        self.Image_banner1:setContentSize(cc.size(1120, 46))
+        self.Image_banner1:setPosition(640, 594)
+        for _, child in ipairs(self.Image_banner1:getChildren()) do
+            if child.setPositionY then child:setPositionY(23) end
+            if child.setFontSize then child:setFontSize(20) end
+        end
+    end
+    if self.Image_banner2 then
+        self.Image_banner2:setAnchorPoint(cc.p(0.5, 0.5))
+        self.Image_banner2:setContentSize(cc.size(1120, 46))
+        self.Image_banner2:setPosition(640, 594)
+        for _, child in ipairs(self.Image_banner2:getChildren()) do
+            if child.setPositionY then child:setPositionY(23) end
+            if child.setFontSize then child:setFontSize(20) end
+        end
+    end
+    if self.Image_bg2 then
+        self.Image_bg2:setAnchorPoint(cc.p(0.5, 0.5))
+        self.Image_bg2:setContentSize(cc.size(1120, 506))
+        self.Image_bg2:setPosition(640, 312)
+    end
+    if self.ScrollView_1 then
+        self.ScrollView_1:setAnchorPoint(cc.p(0, 0))
+        self.ScrollView_1:setContentSize(cc.size(1120, 506))
+        self.ScrollView_1:setPosition(80, 59)
+    end
+    self.item_small:setContentSize(cc.size(1120, 122))
+    self.item_small:setPosition(560, 63)
+    self.item_big:setContentSize(cc.size(1120, 390))
+    self.item_big:setPosition(560, 200)
+
+    if self.root and ccui and ccui.Text and ccui.Text.create then
+        self.detailStatusLabel = self.root:getChildByName("qiangyunDetailStatus")
+        if not self.detailStatusLabel then
+            self.detailStatusLabel = ccui.Text:create("正在加载战绩详情…", theme.font, 24)
+            self.detailStatusLabel:setName("qiangyunDetailStatus")
+            self.root:addChild(self.detailStatusLabel, 20)
+        end
+        self.detailStatusLabel:setPosition(640, 312)
+        popupSkin.readable(self.detailStatusLabel, theme.lightMuted)
+        self.detailStatusLabel:setVisible(true)
+    end
 end
 
 function RecordLayerInfo:createTableView()
@@ -132,52 +178,51 @@ end
 
 -- self:cloneItemBig(infoNode,self.table_data[i],i)
 function RecordLayerInfo:cloneItemBig(itemNode,data,index)
-    -- local item = self.item_big:clone()
-    -- item:setVisible(true)
-    -- item:setName('TabelCellNodeView')
     GameUtils.setNodeNameBindObj(itemNode)
-    local content = json.decode(data['content'])
-    -- dump(content)
-    itemNode.indexStr:setString(data.roundIndex)
-    local time_str = os.date('%Y-%m-%d\n%H:%M:%S', data.endTime / 1000)
+    itemNode:setContentSize(cc.size(1120, 390))
+    itemNode:setPositionX(560)
+    local ok, content = pcall(json.decode, data and data['content'] or '{}')
+    content = (ok and type(content) == 'table') and content or {}
+    itemNode.indexStr:setString(tostring(data.roundIndex or index or ''))
+    local endMs = tonumber(data.endTime)
+    local time_str = (endMs and endMs > 0) and os.date('%Y-%m-%d\n%H:%M:%S', math.floor(endMs / 1000)) or '--'
     itemNode.timeStr:setString(time_str)
-    itemNode.nameStr:setString(content.gameName)
-    itemNode.fanghaoStr:setString(content.roomNumb)
+    itemNode.nameStr:setString(tostring(content.gameName or ''))
+    itemNode.fanghaoStr:setString(tostring(content.roomNumb or ''))
 
     local scoreColor, userItem, score
-    for idx, userInfo in ipairs(content.userinfos) do
+    for idx, userInfo in ipairs(content.userinfos or {}) do
         userItem = self.userInfo_big:clone()
         userItem:setVisible(true)
-        local x = 20 + ((idx - 1) % 5) * 200
-        local y = 203 - math.floor((idx - 1) / 5) * 195
+        local x = 16 + ((idx - 1) % 5) * 188
+        local y = 200 - math.floor((idx - 1) / 5) * 192
         userItem:setPosition(x, y)
         itemNode.PanelUsers:addChild(userItem)
         GameUtils.setNodeNameBindObj(userItem)
 
-        if userInfo.score >= 0 then
-            scoreColor = cc.c3b(0xff, 0xff, 0x0)
+        local rawScore = tonumber(userInfo.score) or 0
+        if rawScore >= 0 then
+            scoreColor = cc.c3b(0xff, 0xd9, 0x70)
             if self.level == 325 then
-                score = '+' .. userInfo.score
+                score = '+' .. rawScore
             else
-                score = '+' .. userInfo.score / 100
+                score = '+' .. rawScore / 100
             end
         else
-            scoreColor = cc.c3b(0x0, 0xff, 0x0)
+            scoreColor = cc.c3b(120, 224, 152)
             if self.level == 325 then
-                score = userInfo.score
+                score = rawScore
             else
-                score = userInfo.score / 100
+                score = rawScore / 100
             end
         end
 
         local nickname = require('hall.GameCommon'):formatNick(userInfo.nickName, 3)
-        userItem.nameStr:setString(userInfo.uid)
+        userItem.nameStr:setString(tostring(userInfo.uid or ''))
         userItem.nameId:setString(nickname)
         userItem.scoreStr:setString(score)
         userItem.scoreStr:setTextColor(scoreColor)
 
-        -- userItem.infoStr:setString("抢x88")
-        -- userItem.betStr:setString("58")
         userItem.Image_banker:setVisible(false)
         userItem.Image_bet:setVisible(false)
         userItem.infoStr:setVisible(false)
@@ -195,26 +240,35 @@ function RecordLayerInfo:cloneItemBig(itemNode,data,index)
         else
             userItem.betStr_0:setVisible(false)
         end
-        
 
         if idx >= 10 then
             break
         end
     end
-
-    -- return item
 end
 
 function RecordLayerInfo:cloneItemSmall(itemNode,data,index)
-    local content = json.decode(data['content'])
+    local ok, content = pcall(json.decode, data and data['content'] or '{}')
+    content = (ok and type(content) == 'table') and content or {}
     GameUtils.setNodeNameBindObj(itemNode)
+    itemNode:setContentSize(cc.size(1120, 122))
+    itemNode:setPositionX(560)
+    if itemNode.playBtn then itemNode.playBtn:setPosition(1076, 61) end
+    -- 修复旧 CSB 中 Panel_members 坐标 (1556.2, -35.6) 严重飞出面板右外侧的问题
+    if itemNode.Panel_members then
+        itemNode.Panel_members:setAnchorPoint(cc.p(0, 0))
+        itemNode.Panel_members:setPosition(595, 11)
+        itemNode.Panel_members:setContentSize(cc.size(440, 100))
+        itemNode.Panel_members:removeAllChildren()
+    end
 
-    itemNode.indexStr:setString(data.roundIndex)
-    local time_str = os.date('%Y-%m-%d\n%H:%M:%S', data.endTime / 1000)
+    itemNode.indexStr:setString(tostring(data.roundIndex or index or ''))
+    local endMs = tonumber(data.endTime)
+    local time_str = (endMs and endMs > 0) and os.date('%Y-%m-%d\n%H:%M:%S', math.floor(endMs / 1000)) or '--'
     itemNode.timeStr:setString(time_str)
 
-    itemNode.nameStr:setString(content.gameName)
-    itemNode.fanghaoStr:setString(content.roomNumb)
+    itemNode.nameStr:setString(tostring(content.gameName or ''))
+    itemNode.fanghaoStr:setString(tostring(content.roomNumb or ''))
 
     if DOWN_LOAD_RECORD[self.level] then
         itemNode.playBtn._initData = data
@@ -223,38 +277,48 @@ function RecordLayerInfo:cloneItemSmall(itemNode,data,index)
         itemNode.playBtn:setVisible(false)
     end
 
+    local theme = require('hall.Theme')
     local scoreColor, memberItem, score
-    for idx, userInfo in ipairs(content.userinfos) do
+    for idx, userInfo in ipairs(content.userinfos or {}) do
         memberItem = self.member_small:clone()
         memberItem:setVisible(true)
+        memberItem:setContentSize(cc.size(430, 24))
         GameUtils.setNodeNameBindObj(memberItem)
 
-        if userInfo.score >= 0 then
-            scoreColor = cc.c3b(0xa9, 0x5f, 0x24)
-            score = '+' .. userInfo.score / 100
+        local rawScore = tonumber(userInfo.score) or 0
+        if rawScore >= 0 then
+            scoreColor = cc.c4b(theme.brass.r, theme.brass.g, theme.brass.b, 255)
+            score = '+' .. rawScore / 100
         else
-            scoreColor = cc.c3b(0x64, 0xb8, 0x77)
-            score = userInfo.score / 100
+            scoreColor = cc.c4b(120, 224, 152, 255)
+            score = rawScore / 100
         end
 
-        -- local nickname = require("hall.GameCommon"):formatNick(userInfo.nickName, 3)
-        memberItem.chengyuanName:setString(userInfo.uid)
-        memberItem.chengyuanScore1:setString(score)
-        memberItem.chengyuanScore1:setTextColor(scoreColor)
-
-        if appmsg_showinscore and userInfo.beginScore and userInfo.beginScore ~= nil then
-            local showinscore = userInfo.beginScore/100
-            memberItem.chengyuanScore1:setString(score .. "(" .. showinscore .. ")")
+        local nick = (type(userInfo.nickName) == 'string' and userInfo.nickName ~= '') and (require('hall.GameCommon'):formatNick(userInfo.nickName, 4) .. ' ') or ''
+        if memberItem.chengyuanName then
+            memberItem.chengyuanName:setAnchorPoint(cc.p(0, 0.5))
+            memberItem.chengyuanName:setPosition(10, 12)
+            memberItem.chengyuanName:setString(nick .. tostring(userInfo.uid or ''))
+            if memberItem.chengyuanName.setTextColor then
+                memberItem.chengyuanName:setTextColor(cc.c4b(theme.paper.r, theme.paper.g, theme.paper.b, 255))
+            end
         end
-
-        -- memberItem.chengyuanScore2:setString(score)
-        -- memberItem.chengyuanScore2:setTextColor(scoreColor)
-        memberItem.chengyuanScore2:setVisible(false)
+        if memberItem.chengyuanScore1 then
+            memberItem.chengyuanScore1:setAnchorPoint(cc.p(1, 0.5))
+            memberItem.chengyuanScore1:setPosition(415, 12)
+            memberItem.chengyuanScore1:setString(score)
+            memberItem.chengyuanScore1:setTextColor(scoreColor)
+            if appmsg_showinscore and userInfo.beginScore and userInfo.beginScore ~= nil then
+                local showinscore = userInfo.beginScore/100
+                memberItem.chengyuanScore1:setString(score .. "(" .. showinscore .. ")")
+            end
+        end
+        if memberItem.chengyuanScore2 then
+            memberItem.chengyuanScore2:setVisible(false)
+        end
         itemNode.Panel_members:addChild(memberItem)
     end
     itemNode.Panel_members:setLayoutType(1)
-    -- item.Panel_members:doLayout()
-    -- return item
 end
 
 function RecordLayerInfo:updateTableView(recordData)
@@ -310,8 +374,8 @@ function RecordLayerInfo:refreshList()
     end
 
     local allInnerContH = self.itemH*self.allNum
-    if allInnerContH < 550 then
-        allInnerContH = 550
+    if allInnerContH < self.contH then
+        allInnerContH = self.contH
     end
 
 
@@ -330,13 +394,11 @@ function RecordLayerInfo:refreshList()
             self:cloneItemBig(infoNode,self.table_data[i],i)
         else
             infoNode:setPositionY(allInnerContH - i*self.itemH + 63)
-            dump(allInnerContH - i*self.itemH + 200)
-
             self:cloneItemSmall(infoNode,self.table_data[i],i)
         end
         self.itemList[i] = infoNode
     end
-    self.ScrollView_1:setInnerContainerSize(cc.size(1208,allInnerContH))
+    self.ScrollView_1:setInnerContainerSize(cc.size(1120,allInnerContH))
 end
 
 
@@ -362,8 +424,8 @@ function RecordLayerInfo:addEventListenerScrollView(target, selector)
     self.lastToIndex = toItemIndex
 
     local allInnerContH = self.itemH*self.allNum
-    if allInnerContH < 550 then
-        allInnerContH = 550
+    if allInnerContH < self.contH then
+        allInnerContH = self.contH
     end
     -- -- 展示  passItemNum - self.cacheItemNum 到  passItemNum + self.cacheItemNum + self.numPerPage
     for i = fromItemIndex, toItemIndex do
@@ -404,12 +466,15 @@ function RecordLayerInfo:initEvent()
 end
 
 function RecordLayerInfo:resultZJ(event)
-    local netData = event.netData
+    local netData = event and event.netData or {}
+    if self.detailStatusLabel and not tolua.isnull(self.detailStatusLabel) then
+        self.detailStatusLabel:setVisible(false)
+    end
 
     if netData.returnCode == 0 then
         dump(netData.data, '===成功返回战绩详情===')
         local sData = netData.data
-        if sData == nil or #sData <= 0 then
+        if type(sData) ~= 'table' or #sData <= 0 then
             viewMgr:showTip({text = '战绩不存在...'})
             self:onClickBtnReturn()
             return
@@ -425,7 +490,8 @@ function RecordLayerInfo:resultZJ(event)
             self:updateTableView(sData)
         end
     else
-        viewMgr:showTip({text = '战绩不存在...'})
+        local msg = (type(netData.error) == 'string' and netData.error ~= '') and netData.error or '战绩不存在...'
+        viewMgr:showTip({text = msg})
         self:onClickBtnReturn()
     end
 end

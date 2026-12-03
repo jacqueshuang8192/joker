@@ -608,7 +608,7 @@ function missionScene:initTaskTable(data)
         end
 
         if  gold then
-            taskDescribe = taskDescribe .. "  钻石x" .. gold.."   " 
+            taskDescribe = taskDescribe .. "  金币x" .. gold.."   " 
         end
 
         local theme = require("hall.Theme")
@@ -673,11 +673,14 @@ function missionScene:initTaskTable(data)
 
         changeButtonState(status)
 
+        local claimBusy = false
         _itemW["get_ly"]:addTouchEventListener(
             function(sender,event)
                 --触摸结束
                 if event == TOUCH_EVENT_ENDED then
                     sender:setScale(1.0)
+                    if claimBusy then return end
+                    claimBusy = true
 
                     local params = {}
                     params["userId"] = USER_INFO["uid"]
@@ -688,12 +691,19 @@ function missionScene:initTaskTable(data)
                         url=HttpAddr .. "/task/playerApplyTask",
                         date= params,
                         type_="POST",
+                        requestMsg = "正在领取奖励",
+                        isshowfailTip = false,
+                        onFailure = function()
+                            claimBusy = false
+                            require(CommonTips_filePath):showTips({type=3,title="提示",content="网络异常，请稍后重试"})
+                        end,
                         callBack = function(data)
-                            
-                            data_netData = json.decode(data["netData"])
+                            claimBusy = false
+                            local ok, data_netData = pcall(json.decode, data and data["netData"])
+                            data_netData = (ok and type(data_netData) == "table") and data_netData or {}
                             dump(data_netData,"----完成任务返回数据----")
 
-                            if data_netData.returnCode == "0" then
+                            if tostring(data_netData.returnCode) == "0" then
 
                                 if  data_netData.data == "升级代理成功!!"  then
                                     local officialAccountQRcode = require("hall.GameCommon"):downloadNetworkPic(v["gift"])
@@ -739,13 +749,14 @@ function missionScene:initTaskTable(data)
                                 v["status"] = "1"
                                 -- self:getMissionData()
 
-                            elseif data_netData.returnCode == "2" then
+                            elseif tostring(data_netData.returnCode) == "2" then
 
                                 local msg = data_netData.data
                                 if type(msg) == "string" then
                                     require(CommonTips_filePath):showTips({type=3,title="消息",content=msg})
                                 end
-                                
+                            else
+                                require(CommonTips_filePath):showTips({type=3,title="提示",content=data_netData.error or "领取失败，请重试"})
                             end   
 
                         end

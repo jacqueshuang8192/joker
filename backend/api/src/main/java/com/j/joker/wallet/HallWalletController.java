@@ -1,14 +1,15 @@
 package com.j.joker.wallet;
 
 import com.j.joker.interceptor.PlayerSessionRequired;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.j.joker.core.util.ConfigUtil;
-import com.j.joker.game.transport.DataRequest;
+import com.j.joker.utils.InfServerException;
 import com.j.joker.vo.response.Response;
 import java.io.*;
-import java.nio.charset.StandardCharsets;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 @RestController
 @ConditionalOnProperty(name="JOKER_PURE_JAVA",havingValue="true")
@@ -19,6 +20,31 @@ public class HallWalletController {
     public HallWalletController(HallWalletClient wallet, RoomCardAccounts accounts) {
         this.wallet = wallet;
         this.accounts = accounts;
+    }
+
+    @ExceptionHandler(InfServerException.class)
+    public Response businessError(InfServerException e) {
+        var r = new Response();
+        r.setReturnCode(e.getErrorCode() != null ? e.getErrorCode() : "1");
+        r.setError(e.getErrorMsg());
+        return r;
+    }
+
+    @ExceptionHandler({IllegalArgumentException.class, MethodArgumentTypeMismatchException.class, MissingServletRequestParameterException.class})
+    public Response badRequest() {
+        var r = new Response();
+        r.setReturnCode("1");
+        r.setError("请求参数无效");
+        return r;
+    }
+
+    // 通信不确定态返回 HTTP 503 + 非 "1" 码，确保客户端保留幂等 requestId 而不误清除后重复扣款。
+    @ExceptionHandler(IOException.class)
+    public ResponseEntity<Response> upstreamUnavailable() {
+        var r = new Response();
+        r.setReturnCode("503");
+        r.setError("钱包服务暂时繁忙，请稍后重试");
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(r);
     }
 
     @PostMapping("/wallet/summary")

@@ -306,7 +306,7 @@ local function findByName(node, target)
 end
 setting:setUserInfo()
 local card = assert(setting.root:getChildByName("qiangyunAccountCard"))
-assert(findText(card, "阿满") and findText(card, "版本 1.2.10"))
+assert(findText(card, "阿满") and findText(card, "版本 1.2.11"))
 assert(assert(findByName(card, "btnAccountSecurity")).titleText == "配置用户名")
 USER_INFO.hasUsername, USER_INFO.username, USER_INFO.wechatBound = true, "aman001", false
 setting:setUserInfo()
@@ -818,5 +818,208 @@ end
 marketReqs[HttpAddr .. "/goods/queryGoods"].callBack({netData = {returnCode = "0", data = eightGoods}})
 assert(#mPoint.children == 8, "expected all 8 exchange items rendered without 6-item cap")
 print("Unified Asset Center, dual-mode Gift and unlimited Market goods checks passed")
+
+-- 17. 验证 Gift 输入框坐标不再与受赠人/数量标签互换
+assert(gP.y == 256 and gK.y == 109, "gift_p and gift_k positions must align with recipient and amount labels")
+print("Gift input field alignment check passed")
+
+-- 18. 验证 Request + TTLuaHelps 在 HTTP 200 及异常失败时都会清理转圈加载层，且 ReqMgr 失败回调不会卡死
+local loadingEvents, sentXhrs = {}, {}
+NetworkLoadingView_filePath = "test.loadingTrack"
+package.loaded[NetworkLoadingView_filePath] = {
+    showLoading = function(_, msg) loadingEvents[#loadingEvents + 1] = "show:" .. tostring(msg) end,
+    removeView = function() loadingEvents[#loadingEvents + 1] = "remove" end,
+}
+package.loaded["hall.WalletRequests"] = {wrap = function(fn) return fn end}
+package.loaded["hall.GameCommon"] = {landLoading = noop}
+package.loaded["framework.scheduler"] = {}
+cc.PACKAGE_NAME = "framework"
+cc.XMLHTTPREQUEST_RESPONSE_STRING = 0
+cc.XMLHTTPREQUEST_RESPONSE_JSON = 1
+cc.XMLHttpRequest = {new = function()
+    local x = {
+        open = function(self, m, u) self.method, self.url = m, u end,
+        setRequestHeader = noop,
+        registerScriptHandler = function(self, fn) self.cb = fn end,
+        unregisterScriptHandler = function(self) self.cb = nil end,
+        send = function(self, b) self.body = b; sentXhrs[#sentXhrs + 1] = self end,
+    }
+    return x
+end}
+package.loaded["cocos.framework.extends.UIWidget"] = {}
+ccui.Widget = ccui.Widget or {}
+ccui.ListView = ccui.ListView or {}
+cc.Node = cc.Node or {}
+GameState = GameState or {}
+crypto = crypto or {md5 = function(s) return tostring(s) end}
+cc.UserDefault = {getInstance = function()
+    return {
+        getIntegerForKey = function(_, k, d) return prefsData[k] or d or 0 end,
+        setIntegerForKey = function(_, k, v) prefsData[k] = v end,
+        getStringForKey = function(_, k, d) return prefsData[k] or d or "" end,
+        setStringForKey = function(_, k, v) prefsData[k] = v end,
+        flush = noop,
+    }
+end}
+package.loaded["hall.Tool"] = nil
+dofile(assets .. "TTLuaHelps.lua")
+package.loaded["hall.network.Request"] = nil
+local ReqClass = require("hall.network.Request")
+json = {
+    encode = function(v) return v end,
+    decode = function(s)
+        if type(s) == "table" then return s end
+        if type(s) ~= "string" or s == "" or s:sub(1, 1) ~= "{" then return nil end
+        local tbl = {}
+        local rc = s:match('"returnCode"%s*:%s*"([^"]*)"') or s:match('"returnCode"%s*:%s*(-?%d+)')
+        if rc then tbl.returnCode = rc end
+        local err = s:match('"error"%s*:%s*"([^"]*)"')
+        if err then tbl.error = err end
+        return tbl
+    end,
+}
+token = "trk-tok"
+USER_INFO = {uid = 88}
+ReqClass:ctor()
+local pickCbCount = 0
+cct.createHttRq({
+    url = HttpAddr .. "/gold/pickUpGold",
+    date = {playerId = 88, count = 50},
+    requestMsg = "正在提取金币",
+    callBack = function() pickCbCount = pickCbCount + 1 end,
+})
+assert(loadingEvents[1] == "show:正在提取金币" and #sentXhrs == 1)
+local xhrOk = table.remove(sentXhrs, 1)
+xhrOk.readyState, xhrOk.status, xhrOk.response = 4, 200, '{"returnCode":"0","data":{"msg":"ok"}}'
+xhrOk.cb()
+assert(pickCbCount == 1 and loadingEvents[#loadingEvents] == "remove", "loading spinner must close on HTTP 200 response")
+
+-- HTTP 503 无 onFailure 时也必须清理转圈加载层
+loadingEvents = {}
+cct.createHttRq({
+    url = HttpAddr .. "/gold/pickUpGold",
+    date = {playerId = 88, count = 50},
+    requestMsg = "正在提取金币",
+    isshowfailTip = false,
+    callBack = noop,
+})
+local xhrFail = table.remove(sentXhrs, 1)
+xhrFail.readyState, xhrFail.status, xhrFail.response = 4, 503, ""
+xhrFail.cb()
+assert(loadingEvents[1] == "show:正在提取金币" and loadingEvents[#loadingEvents] == "remove", "loading spinner must close on HTTP error")
+
+-- ReqMgr 失败时通知调用方 returnCode = -1 并清理加载层
+string.split = string.split or function(s, sep)
+    local out = {}
+    for part in (s .. sep):gmatch("(.-)" .. sep) do out[#out + 1] = part end
+    return out
+end
+cc.Node = cc.Node or {}
+package.loaded["components.behavior.EventProtocol"] = {}
+cc.EventProtocol = nil
+local reqMgrClass = require("hall.RequestMgr")
+local dispatched = {}
+local mgr = setmetatable({
+    addComponent = function(self) return {exportMethods = function() return self end} end,
+    dispatchEvent = function(_, ev) dispatched[#dispatched + 1] = ev; if ev.callback then ev.callback(ev) end end,
+}, reqMgrClass)
+loadingEvents = {}
+local mgrErr
+mgr:request("/freeGame/queryActivitiesResult", {XYUid = 88}, function(ev) mgrErr = ev.netData end)
+assert(loadingEvents[1] == "show:正在加载" and #sentXhrs == 1)
+local mgrXhr = table.remove(sentXhrs, 1)
+mgrXhr.readyState, mgrXhr.status, mgrXhr.response = 4, 502, "bad gateway"
+mgrXhr.cb()
+assert(loadingEvents[#loadingEvents] == "remove" and mgrErr and mgrErr.returnCode == -1)
+print("Spinner cleanup on HTTP 200, HTTP 5xx, and ReqMgr failure passed")
+
+-- 19. 验证 AnnouncementView 在 20:9 宽屏下居中稳定且切页不跳动
+local annRoot = makeNode("cc.Node", "Layer")
+local annPanelRoot = makeNode("ccui.Layout", "root"); annPanelRoot:setPosition(800, 0)
+local annContent = makeNode("cc.Node", "content"); annContent:setPosition(0, 360)
+local annBg = makeNode("ccui.ImageView", "wanfaBg"); annBg:setPosition(640, -330); annBg:setContentSize({width = 810, height = 647}); annBg:setAnchorPoint({x = 0.5, y = 0})
+local annTabs = makeNode("cc.Node", "tabs"); annTabs:setPosition(0, 0)
+local function cloneMock(self)
+    local copy = makeNode(self.kind, self.name, self.text)
+    copy.size = {width = self.size.width, height = self.size.height}
+    copy.x, copy.y = self.x, self.y
+    copy.clone = cloneMock
+    for _, c in ipairs(self.children) do copy:addChild(cloneMock(c)) end
+    return copy
+end
+for i = 1, 4 do
+    local tb = makeNode("ccui.Button", "btn_tab_" .. i)
+    tb.clone = cloneMock
+    tb:addChild(makeNode("ccui.Text", "Text_1", "页签" .. i))
+    annTabs:addChild(tb)
+end
+local annVws = makeNode("ccui.Layout", "vws"); annVws:setContentSize({width = 780, height = 490}); annVws:setPosition(247, -248)
+for i = 1, 2 do
+    local img = makeNode("ccui.ImageView", "content_" .. i); annVws:addChild(img)
+end
+for i = 3, 4 do
+    local lv = makeNode("ccui.ListView", "content_" .. i); lv:setContentSize({width = 755, height = 470}); lv.clone = cloneMock; annVws:addChild(lv)
+end
+local annClose = makeNode("ccui.Button", "btnClose")
+local annTitle = makeNode("ccui.Text", "title", "公告")
+annContent:addChild(annBg); annContent:addChild(annTabs); annContent:addChild(annVws); annContent:addChild(annClose)
+annPanelRoot:addChild(annContent)
+annRoot:addChild(annPanelRoot); annRoot:addChild(annTitle)
+cc.FileUtils = {getInstance = function() return {getStringFromFile = function() return '{"content":"声明正文","content_1":"绿色说明"}' end} end}
+package.loaded["hall.NewViewBaseLayer"] = {
+    ctor = function(self)
+        self.enableMask, self.setClickMaskClose = noop, noop
+        self.root, self.wanfaBg, self.tabs, self.vws, self.btnClose, self.title = annPanelRoot, annBg, annTabs, annVws, annClose, annTitle
+        for i = 1, 4 do self["content_" .. i] = annVws:getChildByName("content_" .. i) end
+        PopupSkin.apply(annRoot, "hall/res/announcement/announcement.csb")
+    end,
+}
+package.loaded["hall.PopupReader"] = {render = function() return 160 end}
+package.loaded["hall.HallNews"] = {fetch = function() end, render = function() return 160 end}
+local AnnView = require("hall.announcement.announcement")
+local annView = AnnView.new()
+assert(annTitle.x == 800, "announcement title should stay horizontally centered on 20:9 root")
+assert(annTabs.y == 215 and annVws.x == 250 and annVws.y == -310 and annBg.size.height == 647)
+annView:select(2)
+assert(annBg.size.height == 647 and annRoot.y == 0, "announcement height should not jump between tabs")
+print("AnnouncementView stable layout and wide-screen centering checks passed")
+
+-- 20. 验证 RecordLayer 独立弹窗模式下隐藏重复内框、战绩码回看移出标题栏且 userList 对齐内框不右溢
+local recRoot = makeNode("ccui.Layout", "root")
+local recPanel = makeNode("ccui.ImageView", "Image_12"); recPanel:setPosition(640, 360); recPanel:setContentSize({width = 1130, height = 680})
+local dupInner = makeNode("ccui.ImageView", "Image_1"); recPanel:addChild(dupInner)
+local fileNode = makeNode("cc.Node", "FileNode_1"); fileNode:setPosition(-41.1, 2.7)
+local nodeContainer = makeNode("ccui.Layout", "root")
+local innerBox = makeNode("ccui.ImageView", "Image_1")
+local rList = makeNode("ccui.ListView", "listView")
+local rItem = makeNode("ccui.ImageView", "item")
+local rInvite = makeNode("ccui.Button", "img_by_invitecode"); rInvite:addChild(makeNode("ccui.Text", "txt_dec", "战绩码"))
+local rMsg = makeNode("ccui.Text", "txt_message")
+local rLp, rRp, rRt = makeNode("ccui.Button", "l_page"), makeNode("ccui.Button", "r_page"), makeNode("ccui.Text", "r_text")
+local rB1, rB2, rB3 = makeNode("ccui.Button", "btn_1"), makeNode("ccui.Button", "btn_2"), makeNode("ccui.Button", "btn_3")
+for _, n in ipairs({innerBox, rList, rItem, rInvite, rMsg, rLp, rRp, rRt, rB1, rB2, rB3}) do nodeContainer:addChild(n) end
+fileNode:addChild(nodeContainer)
+recRoot:addChild(recPanel); recRoot:addChild(fileNode)
+cc.SCROLLVIEW_DIRECTION_VERTICAL, cc.TABLEVIEW_FILL_TOPDOWN = 1, 0
+cc.TABLECELL_SIZE_AT_INDEX, cc.TABLECELL_TOUCHED, cc.TABLECELL_SIZE_FOR_INDEX, cc.NUMBER_OF_CELLS_IN_TABLEVIEW = 0, 1, 2, 3
+cc.TableView = {create = function(_, sz)
+    local tv = makeNode("cc.TableView", "userList"); tv.size = sz
+    tv.setDirection, tv.setVerticalFillOrder, tv.setDelegate, tv.registerScriptHandler, tv.reloadData = noop, noop, noop, noop, noop
+    return tv
+end}
+isShowBaiRen = false
+local recView = setmetatable({
+    root = recRoot, Image_12 = recPanel, FileNode_1 = fileNode, Image_1 = innerBox,
+    listView = rList, item = rItem, img_by_invitecode = rInvite, txt_message = rMsg,
+    l_page = rLp, r_page = rRp, r_text = rRt, btn_1 = rB1, btn_2 = rB2, btn_3 = rB3,
+    curPage = 1, tatolPage = 1,
+}, RecordLayer)
+recView:initUI()
+assert(dupInner.visible == false, "duplicate Image_1 in recordLayer.csb must be hidden")
+assert(recView.userList.parent == nodeContainer, "userList must share parent with listView so FileNode offset does not overflow right")
+assert(recView.userList.x == rList.x and recView.userList.size.width == 1060)
+assert(math.abs((rInvite.x + (-41.1)) - (1180 - 84)) < 0.5 and math.abs((rInvite.y + 2.7) - 588) < 0.5)
+assert(math.abs(rLp.y - rRp.y) < 0.1 and math.abs(rLp.y - rRt.y) < 0.1)
+print("RecordLayer alignment, duplicate frame cleanup and pager baseline checks passed")
 
 print("ALL ANDROID UI POLISH CHECKS PASSED")

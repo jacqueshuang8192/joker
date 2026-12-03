@@ -51,12 +51,21 @@ function Request:ctor()
             isshowfailTip = false
         end
 
-        if requestMsg and requestMsg ~= ""  then
+        local showedLoading = (type(requestMsg) == "string" and requestMsg ~= "")
+        local function clearLoading()
+            if showedLoading then
+                showedLoading = false
+                require(NetworkLoadingView_filePath):removeView(11)
+            end
+        end
+
+        if showedLoading then
             require(NetworkLoadingView_filePath):showLoading(requestMsg)
         end
 
         local function onResp(resp)
             print("[Request] onResp called")
+            clearLoading()
             arg.net = resp.net
             arg.netData = resp.netData
 
@@ -74,10 +83,11 @@ function Request:ctor()
                 return
             end
             print("[Request] calling final callBack")
-            callBack(arg)
+            if callBack then callBack(arg) end
         end
 
         local function onFail()
+            clearLoading()
             if parm.onFailure then parm.onFailure(); return end
             require("hall.GameCommon"):landLoading(false)
             print("-----failed-----")
@@ -99,7 +109,8 @@ function Request:ctor()
         end
 
         local function onError(code)
-            if parm.onFailure then parm.onFailure(); return end
+            clearLoading()
+            if parm.onFailure then parm.onFailure(code); return end
             print(code, "-----ResponseStatusCode-----")
             if interfaceName == "getUserInfo4GameServer" then
                 local data = {type = 1, title = "提示", content = "请求数据失败 " .. code .. "..."}
@@ -133,7 +144,19 @@ function Request:ctor()
                     onFail()
                 end
             end,
-            onError = parm.onFailure or (diamondGift and PURE_JAVA_HALL and onFail or nil),
+            onError = function(code)
+                clearLoading()
+                if parm.onFailure then
+                    parm.onFailure(code)
+                elseif diamondGift and PURE_JAVA_HALL then
+                    onFail()
+                elseif code == 0 or code == nil then
+                    onFail()
+                else
+                    onError(code)
+                end
+            end,
+            timeout = parm.timeout,
             encodeForm = diamondGift or parm.encodeForm,
             oldapi = true,
             arg = arg,
@@ -156,24 +179,35 @@ function Request:ctor()
             isshowfailTip = false
         end
 
-        if requestMsg and requestMsg ~= ""  then
+        local showedLoading = (type(requestMsg) == "string" and requestMsg ~= "")
+        local function clearLoading()
+            if showedLoading then
+                showedLoading = false
+                require(NetworkLoadingView_filePath):removeView(11)
+            end
+        end
+
+        if showedLoading then
             require(NetworkLoadingView_filePath):showLoading(requestMsg)
         end
 
         local function onResp(resp)
             requireNum = 0
+            clearLoading()
             arg.net = resp.net
             arg.netData = resp.netData
-            local jres = json.decode(resp.netData) or {}
+            local ok, jres = pcall(json.decode, resp.netData)
+            jres = (ok and type(jres) == "table") and jres or {}
             if tonumber(jres.returnCode) == 106 then
                 require(NetworkLoadingView_filePath):removeView(11)
                 require(LoginScene_filePath):show()
                 return
             end
-            callBack(arg)
+            if callBack then callBack(arg) end
         end
 
         local function onFail()
+            clearLoading()
             require("hall.GameCommon"):landLoading(false)
             print("-----failed-----")
             if interfaceName == "getUserInfo4GameServer" then
@@ -190,6 +224,7 @@ function Request:ctor()
         end
 
         local function onError(code)
+            clearLoading()
             print(code, "-----ResponseStatusCode-----")
             if interfaceName == "getUserInfo4GameServer" then
                 local data = {type = 1, title = "提示", content = "请求数据失败 " .. code .. "..."}
@@ -218,6 +253,15 @@ function Request:ctor()
                     onFail()
                 end
             end,
+            onError = function(code)
+                clearLoading()
+                if code == 0 or code == nil then
+                    onFail()
+                else
+                    onError(code)
+                end
+            end,
+            timeout = parm.timeout,
             oldapi = true,
             arg = arg,
         })
@@ -237,11 +281,12 @@ function Request:ctor()
 
         local function onResp(resp)
             arg.net = resp.net
-            local data = json.decode(resp.netData)
+            local ok, data = pcall(json.decode, resp.netData)
+            data = ok and data or nil
             if data ~= nil then
                 hallUpdateRequireNum = 0
                 arg.data = data.data
-                callBack(arg)
+                if callBack then callBack(arg) end
             else
                 if hallUpdateRequireNum >= 1 then
                     hallUpdateRequireNum = 0
@@ -273,6 +318,10 @@ function Request:ctor()
                     onFail()
                 end
             end,
+            onError = function()
+                onFail()
+            end,
+            timeout = parm.timeout,
             oldapi = true,
             arg = arg,
         })

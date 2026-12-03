@@ -142,14 +142,21 @@ function MarketScene:showMarketScene()
             url = HttpAddr .. "/goods/queryExchangeHistory",
             date = {userId = USER_INFO["uid"], interfaceType = "J"},
             type_ = "POST",
+            requestMsg = "正在读取兑换记录",
+            isshowfailTip = false,
+            onFailure = function()
+                if request ~= lastHistoryRequest or not isShow or self.sene_ ~= MarketSceneCsb
+                    or tolua.isnull(MarketSceneCsb) then return end
+                require(CommonTips_filePath):showTips({type=3, content="网络异常，读取兑换记录失败"})
+            end,
             callBack = function(data)
                 if request ~= lastHistoryRequest or not isShow or self.sene_ ~= MarketSceneCsb
                     or tolua.isnull(MarketSceneCsb) then return end
                 local parsed, result = pcall(json.decode, data and data.netData)
-                if parsed and type(result) == "table" and result.returnCode == "0" then
+                if parsed and type(result) == "table" and tostring(result.returnCode) == "0" then
                     self:intergra(type(result.data) == "table" and result.data or {})
                 else
-                    require(CommonTips_filePath):showTips({type=3, content="读取兑换记录失败，请重试"})
+                    require(CommonTips_filePath):showTips({type=3, content=(parsed and type(result) == "table" and result.error) or "读取兑换记录失败，请重试"})
                 end
             end
         })
@@ -224,6 +231,8 @@ function MarketScene:MarketPoint(histories)
         prices:setTouchEnabled(true)
         prices:addTouchEventListener(function(sender, event)
             if event == TOUCH_EVENT_ENDED then
+                if self.exchanging then return end
+                self.exchanging = true
                 local params = {}
                 params["userId"] = USER_INFO["uid"]
                 params["goodsId"] = v["goodsId"]
@@ -232,12 +241,21 @@ function MarketScene:MarketPoint(histories)
                     url = HttpAddr .. "/goods/exchange",
                     date = params,
                     type_ = "POST",
+                    requestMsg = "正在兑换商品",
+                    isshowfailTip = false,
+                    onFailure = function()
+                        self.exchanging = false
+                        if not isShow or self.sene_ ~= sourcePanel or tolua.isnull(sourcePanel) then return end
+                        require(CommonTips_filePath):showTips({type=3, content="网络异常，兑换请求未完成"})
+                    end,
                     callBack = function(res)
+                        self.exchanging = false
                         if not isShow or self.sene_ ~= sourcePanel or tolua.isnull(sourcePanel) then
                             return
                         end
-                        local data_netData = json.decode(res["netData"])
-                        local returnCode = data_netData["returnCode"]
+                        local ok, data_netData = pcall(json.decode, res and res["netData"])
+                        data_netData = (ok and type(data_netData) == "table") and data_netData or {}
+                        local returnCode = tostring(data_netData["returnCode"] or "")
                         local errorjf = data_netData["error"]
                         local data_result = data_netData["data"]
                         self:Exchanger(returnCode, errorjf, data_result)
@@ -252,9 +270,11 @@ end
 function MarketScene:refreshPoints()
     local panel = self.sene_
     cct.createHttRq({url=HttpAddr .. (PURE_JAVA_HALL and "/wallet/summary" or "/roomCard/queryRoomCardCount"),
-        date={userId=USER_INFO.uid}, type_="POST", callBack=function(reply)
+        date={userId=USER_INFO.uid}, type_="POST", isshowfailTip = false, onFailure = function() end,
+        callBack=function(reply)
             if not isShow or self.sene_ ~= panel or tolua.isnull(panel) then return end
-            local body = json.decode(reply.netData)
+            local ok, body = pcall(json.decode, reply and reply.netData)
+            body = ok and type(body) == "table" and body or nil
             local points = body and tonumber(body.returnCode) == 0 and body.data and tonumber(body.data.points)
             if points then panel:getChildByName("market_integral"):getChildByName("market_text"):setString(tostring(points)) end
         end})
@@ -272,6 +292,14 @@ function MarketScene:Exchanger(returnCode,errorjf,data_result)
         local bg_changer = ChangerCsb:getChildByName("bg_changer")
         local success = ChangerCsb:getChildByName("success")
         local code = success:getChildByName("code")
+        local okSkin, popupSkin = pcall(require, "hall.PopupSkin")
+        local okTheme, theme = pcall(require, "hall.Theme")
+        if okSkin and popupSkin and exchanger then
+            pcall(function() popupSkin.surface(exchanger, "panel") end)
+        end
+        if okSkin and popupSkin and okTheme and theme and extext then
+            pcall(function() popupSkin.readable(extext, theme.brass) end)
+        end
         success:setVisible(false)
        --触摸
         local function touchButtonEvent(sender, event)
@@ -309,10 +337,30 @@ function MarketScene:Exppain ()
 	  SCENENOW["scene"]:addChild(ExppainCsb, 1210)
 	--获取兑换说明bg
     local bg_exppain = ExppainCsb:getChildByName("bg_exppain")
+    local exppain_bg = ExppainCsb:getChildByName("exppain_bg")
     --获取兑换记录确定按钮
     local buttn_certain = ExppainCsb:getChildByName("buttn_certain")
     --规则说明文本（默认兜底说明，若后台配置了服务与积分说明公告则自动覆盖）
     local text = ExppainCsb:getChildByName("text")
+    local okSkin, popupSkin = pcall(require, "hall.PopupSkin")
+    local okTheme, theme = pcall(require, "hall.Theme")
+    if okSkin and popupSkin and okTheme and theme then
+        pcall(function()
+            if exppain_bg then
+                popupSkin.surface(exppain_bg, "panel")
+                if popupSkin.attachHeader then popupSkin.attachHeader(exppain_bg, 56) end
+                local hTxt = exppain_bg:getChildByName("Text_6")
+                if hTxt and popupSkin.styleTitle then
+                    popupSkin.styleTitle(hTxt, 26)
+                    hTxt:setPosition(400, 515 - 7 - 28)
+                end
+            end
+            if buttn_certain then
+                popupSkin.button(buttn_certain, "accent", "pressed", "disabled", "确 定")
+            end
+            if text then popupSkin.readable(text, theme.paper) end
+        end)
+    end
     if text then
         text:setString("1. 参与日常牌局对局可自动累积商城积分；\n2. 选择上架商品消耗对应积分即可兑换，生成唯一兑换码；\n3. 请凭兑换码联系客服核销发放，可在「兑换记录」实时查看待发放 / 已发放进度。")
     end
@@ -374,7 +422,9 @@ function MarketScene:intergra(intergras)
 	  SCENENOW["scene"]:addChild(IntergralCsb, 1210)
 	--获取兑换记录bg
     local bg_intergra = IntergralCsb:getChildByName("bg_intergra")
-    IntergralCsb:getChildByName("top_integral"):getChildByName("palyer2"):setString("发放状态")
+    local integral_bg = IntergralCsb:getChildByName("integral_bg")
+    local top_integral = IntergralCsb:getChildByName("top_integral")
+    top_integral:getChildByName("palyer2"):setString("发放状态")
     --获取兑换记录确定按钮
     local Button_integral = IntergralCsb:getChildByName("Button_integral")
     --获取兑换滚动容器
@@ -384,6 +434,27 @@ function MarketScene:intergra(intergras)
      --没有兑换记录
     local no_intergara = IntergralCsb:getChildByName("no_intergara")
      no_intergara:setVisible(false)
+    local okSkin, popupSkin = pcall(require, "hall.PopupSkin")
+    local okTheme, theme = pcall(require, "hall.Theme")
+    if okSkin and popupSkin and okTheme and theme then
+        pcall(function()
+            if integral_bg then
+                popupSkin.surface(integral_bg, "panel")
+                if popupSkin.attachHeader then popupSkin.attachHeader(integral_bg, 56) end
+                local hTxt = integral_bg:getChildByName("Text_1")
+                if hTxt and popupSkin.styleTitle then
+                    popupSkin.styleTitle(hTxt, 26)
+                    hTxt:setPosition(400, 515 - 7 - 28)
+                end
+            end
+            if Button_integral then
+                popupSkin.button(Button_integral, "accent", "pressed", "disabled", "确 定")
+            end
+            for _, hdr in ipairs(top_integral:getChildren()) do
+                popupSkin.readable(hdr, theme.brass)
+            end
+        end)
+    end
 
      --触摸                             
      local function touchButtonEvent(sender, event)

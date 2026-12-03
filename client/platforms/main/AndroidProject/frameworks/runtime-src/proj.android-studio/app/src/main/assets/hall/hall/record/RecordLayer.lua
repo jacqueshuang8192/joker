@@ -62,19 +62,122 @@ function RecordLayer:initEvent()
 end
 --add by zzy 2019-6-27
 function RecordLayer:initUI(  )
-    self.listView:removeAllItems()
-    self.listView:hide()
-    self.item:hide()
-    self.listView:setScrollBarEnabled(false)
-    self:createTableView()
-    self.txt_message:setString("暂无战绩，快去约上好友切磋一局吧")
-    self.btn_1:hide()
-    if isShowBaiRen then
-        self.btn_1:show()
-    else
-        self.btn_1:hide()
+    local theme = require("hall.Theme")
+    local popupSkin = require("hall.PopupSkin")
+    local container = (self.listView and self.listView:getParent()) or self.root
+    local ox, oy = 0, 0
+    if self.FileNode_1 and self.FileNode_1.getPosition then
+        ox, oy = self.FileNode_1:getPosition()
+        ox = tonumber(ox) or 0
+        oy = tonumber(oy) or 0
     end
-    require("hall.PopupSkin").pager(self.l_page, self.r_page, self.curPage, self.tatolPage)
+    local function toLocal(rx, ry)
+        return rx - ox, ry - oy
+    end
+    local centerX = self.FileNode_1 and 640 or 680
+    local leftEdge = centerX - 540
+    local rightEdge = centerX + 540
+
+    -- 消除 recordLayer.csb 主底板自带的冗余内框 Image_1，避免与 recordNode 内框双层重影错位
+    if self.FileNode_1 and self.Image_12 then
+        local innerBox = container and container:getChildByName("Image_1")
+        local dupFrame = self.Image_12:getChildByName("Image_1")
+        if dupFrame and dupFrame ~= innerBox then
+            dupFrame:setVisible(false)
+        end
+    end
+
+    -- 统一规范内衬底框与列表区域，确保 TableView 与列表卡片四周留白对称且绝不溢出边框
+    local panelFrame = (container and container:getChildByName("Image_1")) or self.Image_1
+    if panelFrame then
+        panelFrame:setAnchorPoint(cc.p(0.5, 1.0))
+        panelFrame:setContentSize(cc.size(1080, 464))
+        panelFrame:setPosition(toLocal(centerX, 550))
+    end
+
+    if self.listView then
+        self.listView:removeAllItems()
+        self.listView:hide()
+        self.listView:setScrollBarEnabled(false)
+        self.listView:setAnchorPoint(cc.p(0, 0))
+        self.listView:setContentSize(cc.size(1060, 444))
+        self.listView:setPosition(toLocal(leftEdge + 10, 96))
+    end
+    if self.item then
+        self.item:setContentSize(cc.size(1060, 92))
+        self.item:hide()
+    end
+
+    -- 工具栏行 (Y = 588)：左侧显示类型页签（积分场 / 房卡场 / 可选百人场），右侧「战绩码回看」对齐右缘
+    self.btn_1:hide()
+    local visibleTabs = {}
+    if self.btn_2 then visibleTabs[#visibleTabs + 1] = self.btn_2 end
+    if self.btn_3 then visibleTabs[#visibleTabs + 1] = self.btn_3 end
+    if isShowBaiRen and self.btn_1 then
+        self.btn_1:show()
+        visibleTabs[#visibleTabs + 1] = self.btn_1
+    end
+    local tabW, tabH, tabGap = 148, 46, 12
+    for idx, btn in ipairs(visibleTabs) do
+        pcall(function() btn:ignoreContentAdaptWithSize(false) end)
+        btn:setScale9Enabled(true)
+        btn:setContentSize(cc.size(tabW, tabH))
+        btn:setAnchorPoint(cc.p(0.5, 0.5))
+        btn:setPosition(toLocal(leftEdge + (idx - 1) * (tabW + tabGap) + tabW / 2, 588))
+        btn:setTitleFontName(theme.font)
+        btn:setTitleFontSize(21)
+    end
+
+    if self.img_by_invitecode then
+        pcall(function() self.img_by_invitecode:ignoreContentAdaptWithSize(false) end)
+        self.img_by_invitecode:setScale9Enabled(true)
+        self.img_by_invitecode:setContentSize(cc.size(168, 46))
+        self.img_by_invitecode:setAnchorPoint(cc.p(0.5, 0.5))
+        self.img_by_invitecode:setPosition(toLocal(rightEdge - 84, 588))
+        if self.img_by_invitecode.txt_dec then
+            self.img_by_invitecode.txt_dec:setVisible(false)
+        else
+            local dec = self.img_by_invitecode:getChildByName("txt_dec")
+            if dec then dec:setVisible(false) end
+        end
+        popupSkin.button(self.img_by_invitecode, "accent", "pressed", "disabled", "战绩码回看")
+        self.img_by_invitecode:setTitleFontSize(20)
+    end
+
+    -- 底部分页栏 (Y = 53)：左侧提示语 + 右侧上一页/页码/下一页统一基线
+    if container and ccui and ccui.Text and ccui.Text.create then
+        local hint = container:getChildByName("qiangyunRecordHint")
+        if not hint then
+            hint = ccui.Text:create("提示：点击单条战绩可查看每局详情", theme.font, 16)
+            hint:setName("qiangyunRecordHint")
+            container:addChild(hint, 20)
+        end
+        hint:setAnchorPoint(cc.p(0, 0.5))
+        hint:setPosition(toLocal(leftEdge + 4, 53))
+        popupSkin.readable(hint, theme.lightMuted)
+    end
+    if self.r_page then
+        self.r_page:setPosition(toLocal(rightEdge - 21, 53))
+    end
+    if self.r_text then
+        self.r_text:setPosition(toLocal(rightEdge - 86, 53))
+        if self.r_text.setFontSize then self.r_text:setFontSize(22) end
+        popupSkin.readable(self.r_text, theme.paper)
+    end
+    if self.l_page then
+        self.l_page:setPosition(toLocal(rightEdge - 151, 53))
+    end
+
+    if self.txt_message then
+        self.txt_message:setAnchorPoint(cc.p(0.5, 0.5))
+        self.txt_message:setPosition(toLocal(centerX, 318))
+        if self.txt_message.setFontSize then self.txt_message:setFontSize(24) end
+        popupSkin.readable(self.txt_message, theme.lightMuted)
+        self.txt_message:setString("暂无战绩，快去约上好友切磋一局吧")
+    end
+
+    self:createTableView()
+    popupSkin.pager(self.l_page, self.r_page, self.curPage, self.tatolPage)
 end
 
 function RecordLayer:setBtns( isInit )
@@ -166,15 +269,15 @@ function RecordLayer:createTableView()
     local size = listView:getContentSize()
     local pos = listView:getPosition()
     local anchor = listView:getAnchorPoint()
+    local parent = listView:getParent() or self.root
 
     self.userList = cc.TableView:create(size)
     self.userList:setDirection(cc.SCROLLVIEW_DIRECTION_VERTICAL)
     self.userList:setVerticalFillOrder(cc.TABLEVIEW_FILL_TOPDOWN)
-    -- self.userList:setPosition(cc.p(105, 102))
     self.userList:setAnchorPoint(anchor)
     self.userList:setPosition(pos)
     self.userList:setDelegate()
-    self.userList:addTo(self.root,99)
+    self.userList:addTo(parent, 99)
     self.userList:registerScriptHandler(handler(self, self.tableCellAtIndex), cc.TABLECELL_SIZE_AT_INDEX)
     self.userList:registerScriptHandler(handler(self, self.tableCellTouched), cc.TABLECELL_TOUCHED)
     self.userList:registerScriptHandler(handler(self, self.cellSizeForTable), cc.TABLECELL_SIZE_FOR_INDEX)
@@ -190,7 +293,7 @@ function RecordLayer:tableCellAtIndex(view, idx)
         cell = cc.TableViewCell:new()
         local node = self:createUser(self.AllHeHuoRenList[idx+1], idx + 1)
         node.item:setAnchorPoint(cc.p(0, 0))
-        node.item:setPosition(cc.p(0, 0))
+        node.item:setPosition(cc.p(0, 4))
         cell:addChild(node)
     else
         local node = cell:getChildByName("ly")
@@ -200,24 +303,63 @@ function RecordLayer:tableCellAtIndex(view, idx)
     return cell
 end
 
+local function formatRecordTimestamp(ms)
+    local n = tonumber(ms)
+    if not n or n <= 0 then return "--" end
+    return os.date("%Y-%m-%d %H:%M", math.floor(n / 1000))
+end
+
 function RecordLayer:initCellInfo(ly, data, index)
     local item = ly.item
+    data = type(data) == "table" and data or {}
     local state = false
-    local time_str = ""
+    local time_str = "--"
     local score = 0
     local theme = require("hall.Theme")
     local scoreColor = theme.paper
+
+    -- 统一行高 92px 内各列坐标与字号，避免战绩码、游戏名与时间戳挤叠
+    item:setContentSize(cc.size(1060, 92))
+    if item.state then
+        item.state:setPosition(52, 46)
+        item.state:setScale(0.56)
+    end
+    if item.txt_score then
+        item.txt_score:setAnchorPoint(cc.p(0.5, 0.5))
+        item.txt_score:setPosition(174, 46)
+        if item.txt_score.setFontSize then item.txt_score:setFontSize(28) end
+    end
+    if item.gameTypeStr then
+        item.gameTypeStr:setAnchorPoint(cc.p(0, 0.5))
+        item.gameTypeStr:setPosition(272, 46)
+        if item.gameTypeStr.setFontSize then item.gameTypeStr:setFontSize(23) end
+        item.gameTypeStr:setScale(1)
+    end
+    if item.roomIdStr then
+        item.roomIdStr:setAnchorPoint(cc.p(0.5, 0.5))
+        item.roomIdStr:setPosition(585, 46)
+        if item.roomIdStr.setFontSize then item.roomIdStr:setFontSize(20) end
+    end
+    if item.tiemStr then
+        item.tiemStr:setAnchorPoint(cc.p(0, 0.5))
+        item.tiemStr:setPosition(742, 46)
+        if item.tiemStr.setFontSize then item.tiemStr:setFontSize(20) end
+    end
+    if item.state_0 then
+        item.state_0:setPosition(1024, 46)
+        item.state_0:setScale(0.85)
+    end
 
     if self.type == type_bairen then
         item.roomIdStr:hide()
         item.state_0:hide()
         score = (tonumber(data.changePoint) or 0) / 100
-        time_str = os.date("%Y-%m-%d %H:%M:%S", (tonumber(data.changeTime) or 0)/1000)
+        time_str = formatRecordTimestamp(data.changeTime)
         local ok, remarkInfo = pcall(json.decode, data["remarkInfo"] or "{}")
         remarkInfo = ok and type(remarkInfo) == "table" and remarkInfo or {}
         item.gameTypeStr:setString(remarkInfo.gameName or "百人场")
     else
-        time_str = os.date("%Y-%m-%d %H:%M:%S", (tonumber(data.endDate) or 0)/1000)
+        time_str = formatRecordTimestamp(data.endDate)
         item.id = data.activityId
         item.level = data.level
         local ok, content = pcall(json.decode, data["content"] or "{}")
@@ -242,10 +384,19 @@ function RecordLayer:initCellInfo(ly, data, index)
         end
     end
 
+    if item.gameTypeStr and item.gameTypeStr.getContentSize then
+        local gw = item.gameTypeStr:getContentSize().width
+        if type(gw) == "number" and gw > 190 then
+            item.gameTypeStr:setScale(190 / gw)
+        end
+    end
+
     if score >= 0 then
         scoreColor = theme.brass
         score = "+"..score
         state = true
+    else
+        scoreColor = cc.c3b(120, 224, 152)
     end
     item.tiemStr:setString(time_str)
     item.txt_score:setString(score)
@@ -262,6 +413,7 @@ function RecordLayer:createUser(userItem, index)
     local item = self.item:clone()
     item:show()
     item:setName("item")
+    item:setContentSize(cc.size(1060, 92))
    
     local width, height = self:cellSizeForTable()
     local ly = ccui.Layout:create()
@@ -272,9 +424,6 @@ function RecordLayer:createUser(userItem, index)
     GameUtils.setNodeNameBindObj(ly)
     self:initCellInfo(ly, userItem, index)
     return ly
-    -- GameUtils.setNodeNameBindObj(item)
-    -- self:initCellInfo(item, userItem, index)
-    -- return item
 end
 
 function RecordLayer:tableCellTouched(view, cell)
@@ -290,8 +439,7 @@ function RecordLayer:tableCellTouched(view, cell)
 end
 
 function RecordLayer:cellSizeForTable()
-    local itemSize = self.item:getContentSize()
-    return itemSize.width, itemSize.height + 5
+    return 1060, 100
 end
 
 function RecordLayer:numberOfCellsInTableView()

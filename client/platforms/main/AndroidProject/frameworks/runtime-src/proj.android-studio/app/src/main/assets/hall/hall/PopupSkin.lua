@@ -228,18 +228,18 @@ function M.tab(node, selected)
         button(node, "button", "selected", "disabled")
         node:setTitleColor(theme.paper)
     end
+    local size = node:getContentSize()
     local mark = node:getChildByName("tabAccentMark")
     if not mark then
-        local size = node:getContentSize()
         mark = ccui.Layout:create()
         mark:setName("tabAccentMark")
         mark:setTouchEnabled(false)
         mark:setBackGroundColorType(1)
         mark:setBackGroundColor(theme.accent)
-        mark:setContentSize(cc.size(math.max(24, size.width - 28), 3))
-        mark:setPosition(14, 4)
         node:addChild(mark, 2)
     end
+    mark:setContentSize(cc.size(math.max(24, size.width - 28), 3))
+    mark:setPosition(14, 4)
     mark:setVisible(selected == true)
     for _, child in ipairs(node:getChildren()) do
         if tolua.type(child) == "ccui.Text" then
@@ -398,7 +398,7 @@ local function alignSceneHeader(root, scene)
     local centerX = left + effW / 2
 
     local headerH = cfg.headerH or 62
-    local headerInsetTop = 5
+    local headerInsetTop = 7
     local headerCenterWorldY = top - headerInsetTop - headerH / 2
     local headerCenterLocalY = h - (headerInsetTop + headerH / 2) / sy
 
@@ -427,7 +427,14 @@ local function alignSceneHeader(root, scene)
         if tParent == panel then
             titleNode:setPosition(w / 2, headerCenterLocalY)
         elseif cfg.titleParentOffsetY then
-            titleNode:setPosition(centerX, headerCenterWorldY + cfg.titleParentOffsetY)
+            local titleX = centerX
+            if tParent == root then
+                local layoutRoot = root:getChildByName("root")
+                if layoutRoot and layoutRoot.getPositionX then
+                    titleX = safeNum(function() return layoutRoot:getPositionX() end, centerX)
+                end
+            end
+            titleNode:setPosition(titleX, headerCenterWorldY + cfg.titleParentOffsetY)
         elseif cfg.rootOffsetY then
             titleNode:setPosition(centerX, headerCenterWorldY - cfg.rootOffsetY)
         else

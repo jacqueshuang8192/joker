@@ -289,6 +289,20 @@ function cct.httpReq(parm)
     local xhr = cc.XMLHttpRequest:new()
     -- 使用 STRING 类型，避免 Android 端 JSON 解析异常导致回调丢失
     xhr.responseType = cc.XMLHTTPREQUEST_RESPONSE_STRING
+    local settled = false
+    local timeoutSec = tonumber(parm.timeout) or 15
+    local timerId = nil
+    local function stopTimer()
+        if timerId then
+            pcall(function()
+                if cc and cc.Director and cc.Director.getInstance then
+                    cc.Director:getInstance():getScheduler():unscheduleScriptEntry(timerId)
+                end
+            end)
+            timerId = nil
+        end
+    end
+    pcall(function() xhr.timeout = timeoutSec end)
 
     if type_ == "GET" then
         url=url.."?"
@@ -303,6 +317,9 @@ function cct.httpReq(parm)
     local function onReadyStateChanged()
         print("[httpReq] onReadyStateChanged readyState=", xhr.readyState, "status=", xhr.status)
         if xhr.readyState == 4 then
+            stopTimer()
+            if settled then return end
+            settled = true
             if xhr.status >= 200 and xhr.status < 207 then
                 -- if timeOut then
                 --     --todo
@@ -316,7 +333,7 @@ function cct.httpReq(parm)
                     arg.net=xhr
                     arg.netData=response
                     print("[httpReq] calling oldapi callBack, netData type=", type(arg.netData), "netData=", arg.netData ~= nil and string.sub(arg.netData,1,100) or "nil")
-                    callBack(arg)
+                    if callBack then callBack(arg) end
                     print("[httpReq] oldapi callBack finished")
                 else
                     if requType==cc.XMLHTTPREQUEST_RESPONSE_JSON then
@@ -324,7 +341,7 @@ function cct.httpReq(parm)
                         output = json.decode(response,1)
                     end
                     print("[httpReq] calling newapi callBack, output type=", type(output))
-                    callBack(output,parm)
+                    if callBack then callBack(output,parm) end
                     print("[httpReq] newapi callBack finished")
                 end
             else
@@ -332,11 +349,32 @@ function cct.httpReq(parm)
                 if parm.onError then parm.onError(xhr.status) end
             end
             -- 只在 readyState==4 时解除注册，避免中间状态提前取消回调
-            xhr:unregisterScriptHandler()
+            pcall(function() xhr:unregisterScriptHandler() end)
         end
     end
 
     xhr:registerScriptHandler(onReadyStateChanged)
+    pcall(function()
+        if cc and cc.Director and cc.Director.getInstance then
+            local dir = cc.Director:getInstance()
+            if dir and dir.getScheduler then
+                local sched = dir:getScheduler()
+                if sched and sched.scheduleScriptFunc then
+                    timerId = sched:scheduleScriptFunc(function()
+                        stopTimer()
+                        if settled then return end
+                        settled = true
+                        print("[httpReq] timeout after", timeoutSec + 2, "s:", url)
+                        pcall(function()
+                            xhr:unregisterScriptHandler()
+                            if xhr.abort then xhr:abort() end
+                        end)
+                        if parm.onError then parm.onError(0) end
+                    end, timeoutSec + 2, false)
+                end
+            end
+        end
+    end)
     print("[httpReq] scriptHandler registered for", url)
 
     if type_ == "POST" then

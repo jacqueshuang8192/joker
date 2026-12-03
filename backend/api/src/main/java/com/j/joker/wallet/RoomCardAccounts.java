@@ -51,10 +51,15 @@ public class RoomCardAccounts {
     }
 
     public Map<String, Object> summary(long uid) {
-        int cards = balance(uid);
+        var userRows = db.rows(select("t_user", "card_count", "joker_card_sql")
+                .where(field("userid").eq(uid)).limit(1));
+        if (userRows.isEmpty()) throw new InfServerException("1", "玩家不存在");
+        int cards = userRows.getFirst().getBoolean("joker_card_sql", false)
+                ? userRows.getFirst().getInt("card_count", 0)
+                : balance(uid);
         // 分表名称由 UID 取模确定。一次查询读取同一玩家的游戏账户、赠金与积分。
         String shard = "bullfight_gameinfo" + Math.floorMod(uid, 10);
-        var wallet = db.list(QueryWrapper.create().select(
+        var walletRows = db.list(QueryWrapper.create().select(
                         balanceField(shard + ".money", "gold"), balanceField(shard + ".money_repository", "repositoryMony"),
                         balanceField(shard + ".chip", "chips"),
                         balanceField("t_user.gift_gold", "owerIncome"), balanceField("t_user.gift_gold_count", "goldCount"),
@@ -62,7 +67,9 @@ public class RoomCardAccounts {
                         balanceField("t_free_game_total.total", "points"))
                 .from("t_user").leftJoin(shard).on(field(shard + ".mid").eq(field("t_user.userid")))
                 .leftJoin("t_free_game_total").on(field("t_free_game_total.user_id").eq(field("t_user.userid")))
-                .where(field("t_user.userid").eq(uid)).limit(1)).getFirst();
+                .where(field("t_user.userid").eq(uid)).limit(1));
+        if (walletRows.isEmpty()) throw new InfServerException("1", "玩家不存在");
+        var wallet = walletRows.getFirst();
         wallet.put("cardCount", cards);
         var promoter = db.list(QueryWrapper.create().select(
                         field("t_yaoqing_bangding.promoter_id").as("promoterId"),

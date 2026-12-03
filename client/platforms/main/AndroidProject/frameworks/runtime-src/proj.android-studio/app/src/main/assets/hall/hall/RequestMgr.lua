@@ -50,13 +50,14 @@ function ReqMgr:handleEvent(event) --接收事件
 end
 
 function ReqMgr:dispatchHandle(name, sData, callback, param) --发送事件
-
-    local netData = json.decode(sData.netData)
-    local net = sData.net
-    netData.returnCode = tonumber(netData.returnCode)
+    local ok, netData = pcall(json.decode, sData and sData.netData)
+    if not ok or type(netData) ~= "table" then
+        netData = { returnCode = -1, error = "服务响应异常，请稍后重试" }
+    end
+    local net = sData and sData.net
+    netData.returnCode = tonumber(netData.returnCode) or -1
     param = param or {}
     self:dispatchEvent({ name = name, netData = netData, callback = callback , param = param , net = net })
-
 end
 
 function ReqMgr:request(interfaceName, data, callback, param, httpType, isLoading, http)
@@ -69,7 +70,7 @@ function ReqMgr:request(interfaceName, data, callback, param, httpType, isLoadin
     local this = self
     if not httpType then httpType = "POST" end
     if isLoading == true then
-        require(NetworkLoadingView_filePath):showLoading("...")
+        require(NetworkLoadingView_filePath):showLoading("正在加载")
     end
     local interfaceName1 = string.split(interfaceName, "__")
     interfaceName1 = interfaceName1[1]
@@ -77,11 +78,23 @@ function ReqMgr:request(interfaceName, data, callback, param, httpType, isLoadin
         url = http .. interfaceName1,
         date = data,
         type_= httpType,
-        callBack = function(data)
+        isshowfailTip = false,
+        onFailure = function()
             if isLoading == true then
                 require(NetworkLoadingView_filePath):removeView(11)
             end
-            this:dispatchHandle(interfaceName, data, callback, param)
+            this:dispatchEvent({
+                name = interfaceName,
+                netData = { returnCode = -1, error = "网络异常，请稍后重试" },
+                callback = callback,
+                param = param or {},
+            })
+        end,
+        callBack = function(res)
+            if isLoading == true then
+                require(NetworkLoadingView_filePath):removeView(11)
+            end
+            this:dispatchHandle(interfaceName, res, callback, param)
         end 
     })
 end

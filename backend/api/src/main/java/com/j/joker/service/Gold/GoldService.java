@@ -27,6 +27,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
+import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -479,9 +480,15 @@ public class GoldService {
     public JSONObject getPlayerCommissionList(Long playerId, Long year, Long month) throws Exception {
         var monthRequested = java.time.YearMonth.of(Math.toIntExact(year), Math.toIntExact(month));
         List<pickUpGoldVo> days = goldMapper.getPlayerCommissionList(playerId, monthRequested.toString());
+        if (days == null) {
+            days = Collections.emptyList();
+        }
+        long sum = days.stream()
+                .mapToLong(v -> v.getGoldCount() == null ? 0L : v.getGoldCount())
+                .sum();
         JSONObject result = new JSONObject();
         result.put("everyDay", days);
-        result.put("count", days.stream().mapToLong(pickUpGoldVo::getGoldCount).sum());
+        result.put("count", sum);
         return result;
     }
 

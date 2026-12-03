@@ -34,7 +34,7 @@ public class BaseDataController extends BaseController {
     private BaseDataService baseDataService;
 
     @ResponseBody
-    @RequestMapping(value = "baseData/queryAnnouncements", method = RequestMethod.POST, produces = "text/xml; charset=utf-8")
+    @RequestMapping(value = "baseData/queryAnnouncements", method = RequestMethod.POST, produces = "application/json; charset=utf-8")
     @Operation(summary = "查询公告", method = "POST", responses = @ApiResponse(responseCode = "200", content = @Content(schema = @Schema(implementation = Response.class))), description = "查询公告")
     public String queryVersion(
             @Parameter(required = true, name = "XYUid", description = "XYUid") @RequestParam(value = "XYUid") String XYUid,
@@ -54,7 +54,7 @@ public class BaseDataController extends BaseController {
 
 
     @ResponseBody
-    @RequestMapping(value = "baseData/queryConfig", method = RequestMethod.POST, produces = "text/xml; charset=utf-8")
+    @RequestMapping(value = "baseData/queryConfig", method = RequestMethod.POST, produces = "application/json; charset=utf-8")
     @Operation(summary = "查询配置", method = "POST", responses = @ApiResponse(responseCode = "200", content = @Content(schema = @Schema(implementation = Response.class))), description = "查询公告")
     public String queryConfig(
             @Parameter(required = true, name = "XYUid", description = "XYUid") @RequestParam(value = "XYUid") String XYUid,

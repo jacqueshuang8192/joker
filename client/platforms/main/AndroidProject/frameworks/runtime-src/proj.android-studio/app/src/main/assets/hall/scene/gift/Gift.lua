@@ -46,12 +46,14 @@ function Gift:showGiftScene(typ)
     local btn_sure = GiftSceneCsb:getChildByName("btn_sure") 
 
     local box_content = GiftSceneCsb:getChildByName("box_content")
-    --受赠人 ID（gift_p 对应 txt_title_p「受赠人ID」）
+    -- 修复旧 CSB 中 gift_p 与 gift_k 垂直坐标互换的问题：gift_p 对齐受赠人框 (y=256)，gift_k 对齐数量框 (y=109)
     local recipientInput = box_content:getChildByName("gift_p")
+    recipientInput:setPosition(660, 256)
     recipientInput:setTextHorizontalAlignment(cc.TEXT_ALIGNMENT_CENTER)
     recipientInput:setPlaceHolder("请输入受赠人 ID")
-    --赠送房卡数（gift_k 对应 txt_title_k「房卡数」）
+    --赠送房卡或金币数量输入框
     local amountInput = box_content:getChildByName("gift_k")
+    amountInput:setPosition(660, 109)
     amountInput:setTextHorizontalAlignment(cc.TEXT_ALIGNMENT_CENTER)
     amountInput:setPlaceHolder("请输入赠送数量")
 
@@ -74,12 +76,13 @@ function Gift:showGiftScene(typ)
             bw, bh = sz.width, sz.height
         end
     end
+    if btn_sure then btn_sure:setPositionX(bx) end
 
     if okTheme and ccui and ccui.Text and ccui.Text.create then
         balanceLabel = ccui.Text:create("", theme.font, 24)
         balanceLabel:setName("qiangyunGiftBalance")
         balanceLabel:setColor(theme.brass)
-        balanceLabel:setPosition(bx, by - bh / 2 + 178)
+        balanceLabel:setPosition(bx, by - bh / 2 + 190)
         GiftSceneCsb:addChild(balanceLabel, 25)
     end
 
@@ -186,6 +189,7 @@ function Gift:showGiftScene(typ)
             url= _url,
             date= params,
             type_="POST",
+            requestMsg = "正在处理赠送",
             isshowfailTip = false,
             onFailure = function()
                 sending = false
