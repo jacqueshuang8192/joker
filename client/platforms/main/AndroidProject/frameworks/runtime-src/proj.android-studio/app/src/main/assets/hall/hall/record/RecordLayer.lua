@@ -60,38 +60,104 @@ function RecordLayer:initEvent()
         btn:onClick(handler(self, self.onClickType))
     end
 end
+local function readNodePos(node)
+    if not node then return 0, 0 end
+    if node.getPositionX and node.getPositionY then
+        local okX, x = pcall(function() return node:getPositionX() end)
+        local okY, y = pcall(function() return node:getPositionY() end)
+        if okX and okY and type(x) == "number" and type(y) == "number" then
+            return x, y
+        end
+    end
+    if node.getPosition then
+        local ok, a, b = pcall(function() return node:getPosition() end)
+        if ok then
+            if type(a) == "table" then
+                return tonumber(a.x) or 0, tonumber(a.y) or 0
+            elseif type(a) == "number" then
+                return a, tonumber(b) or 0
+            end
+        end
+    end
+    return 0, 0
+end
+
+local function offsetBetween(node, ancestor)
+    local ox, oy = 0, 0
+    local cur = node
+    local guard = 0
+    while cur and cur ~= ancestor and guard < 16 do
+        local x, y = readNodePos(cur)
+        ox = ox + x
+        oy = oy + y
+        if not cur.getParent then break end
+        cur = cur:getParent()
+        guard = guard + 1
+    end
+    if cur == ancestor then
+        return ox, oy
+    end
+    return nil, nil
+end
+
 --add by zzy 2019-6-27
 function RecordLayer:initUI(  )
     local theme = require("hall.Theme")
     local popupSkin = require("hall.PopupSkin")
+    local outerRoot = (self._csbNode and self._csbNode.getChildByName and self._csbNode:getChildByName("root")) or nil
+    local outerPanel = (outerRoot and outerRoot.getChildByName and outerRoot:getChildByName("Image_12")) or self.Image_12
     local container = (self.listView and self.listView:getParent()) or self.root
     local ox, oy = 0, 0
-    if self.FileNode_1 and self.FileNode_1.getPosition then
-        ox, oy = self.FileNode_1:getPosition()
-        ox = tonumber(ox) or 0
-        oy = tonumber(oy) or 0
+    if self.FileNode_1 then
+        -- TTLuaHelps 覆写 Node:getPosition() 返回 {x, y} 表而非双值；优先用 getPositionX/Y 沿父链累加偏移。
+        local fileParent = (self.FileNode_1.getParent and self.FileNode_1:getParent()) or outerRoot
+        local chainX, chainY = offsetBetween(container, fileParent)
+        if chainX ~= nil then
+            ox, oy = chainX, chainY
+        else
+            ox, oy = readNodePos(self.FileNode_1)
+        end
     end
     local function toLocal(rx, ry)
         return rx - ox, ry - oy
     end
-    local centerX = self.FileNode_1 and 640 or 680
-    local leftEdge = centerX - 540
-    local rightEdge = centerX + 540
 
-    -- 消除 recordLayer.csb 主底板自带的冗余内框 Image_1，避免与 recordNode 内框双层重影错位
-    if self.FileNode_1 and self.Image_12 then
-        local innerBox = container and container:getChildByName("Image_1")
-        local dupFrame = self.Image_12:getChildByName("Image_1")
-        if dupFrame and dupFrame ~= innerBox then
-            dupFrame:setVisible(false)
+    local centerX = self.FileNode_1 and 640 or 680
+    local panelHalfW = 540
+    if self.FileNode_1 and outerPanel and outerPanel.getContentSize then
+        local pw = outerPanel:getContentSize().width or 0
+        if pw >= 600 then
+            local px = readNodePos(outerPanel)
+            local anc = outerPanel.getAnchorPoint and outerPanel:getAnchorPoint() or {x = 0.5, y = 0.5}
+            local panelLeft = px - (anc.x or 0.5) * pw
+            centerX = panelLeft + pw / 2
+            panelHalfW = math.min(540, math.floor((pw - 50) / 2))
+        end
+    end
+    local leftEdge = centerX - panelHalfW
+    local rightEdge = centerX + panelHalfW
+    local frameW = panelHalfW * 2
+    local listW = frameW - 20
+
+    -- 消除 recordLayer.csb 主底板自带的冗余内框 Image_1，避免与 recordNode 内框双层重影错位；
+    -- 注意 _toGetObj 会被 recordNode 内隐藏的 Image_12 覆盖 self.Image_12，故优先从外层 outerPanel 查找。
+    local innerBox = container and container:getChildByName("Image_1")
+    if self.FileNode_1 then
+        for _, candidate in ipairs({outerPanel, self.Image_12}) do
+            if candidate and candidate.getChildByName then
+                local dupFrame = candidate:getChildByName("Image_1")
+                if dupFrame and dupFrame ~= innerBox then
+                    dupFrame:setVisible(false)
+                end
+            end
         end
     end
 
     -- 统一规范内衬底框与列表区域，确保 TableView 与列表卡片四周留白对称且绝不溢出边框
-    local panelFrame = (container and container:getChildByName("Image_1")) or self.Image_1
+    local panelFrame = innerBox or self.Image_1
     if panelFrame then
         panelFrame:setAnchorPoint(cc.p(0.5, 1.0))
-        panelFrame:setContentSize(cc.size(1080, 464))
+        panelFrame:setContentSize(cc.size(frameW, 464))
         panelFrame:setPosition(toLocal(centerX, 550))
     end
 
@@ -100,11 +166,11 @@ function RecordLayer:initUI(  )
         self.listView:hide()
         self.listView:setScrollBarEnabled(false)
         self.listView:setAnchorPoint(cc.p(0, 0))
-        self.listView:setContentSize(cc.size(1060, 444))
+        self.listView:setContentSize(cc.size(listW, 444))
         self.listView:setPosition(toLocal(leftEdge + 10, 96))
     end
     if self.item then
-        self.item:setContentSize(cc.size(1060, 92))
+        self.item:setContentSize(cc.size(listW, 92))
         self.item:hide()
     end
 
@@ -117,7 +183,7 @@ function RecordLayer:initUI(  )
         self.btn_1:show()
         visibleTabs[#visibleTabs + 1] = self.btn_1
     end
-    local tabW, tabH, tabGap = 148, 46, 12
+    local tabW, tabH, tabGap = 148, 48, 12
     for idx, btn in ipairs(visibleTabs) do
         pcall(function() btn:ignoreContentAdaptWithSize(false) end)
         btn:setScale9Enabled(true)
@@ -131,7 +197,7 @@ function RecordLayer:initUI(  )
     if self.img_by_invitecode then
         pcall(function() self.img_by_invitecode:ignoreContentAdaptWithSize(false) end)
         self.img_by_invitecode:setScale9Enabled(true)
-        self.img_by_invitecode:setContentSize(cc.size(168, 46))
+        self.img_by_invitecode:setContentSize(cc.size(168, 48))
         self.img_by_invitecode:setAnchorPoint(cc.p(0.5, 0.5))
         self.img_by_invitecode:setPosition(toLocal(rightEdge - 84, 588))
         if self.img_by_invitecode.txt_dec then
@@ -267,7 +333,7 @@ end
 function RecordLayer:createTableView()
     local listView = self.listView
     local size = listView:getContentSize()
-    local pos = listView:getPosition()
+    local lx, ly = readNodePos(listView)
     local anchor = listView:getAnchorPoint()
     local parent = listView:getParent() or self.root
 
@@ -275,7 +341,7 @@ function RecordLayer:createTableView()
     self.userList:setDirection(cc.SCROLLVIEW_DIRECTION_VERTICAL)
     self.userList:setVerticalFillOrder(cc.TABLEVIEW_FILL_TOPDOWN)
     self.userList:setAnchorPoint(anchor)
-    self.userList:setPosition(pos)
+    self.userList:setPosition(lx, ly)
     self.userList:setDelegate()
     self.userList:addTo(parent, 99)
     self.userList:registerScriptHandler(handler(self, self.tableCellAtIndex), cc.TABLECELL_SIZE_AT_INDEX)

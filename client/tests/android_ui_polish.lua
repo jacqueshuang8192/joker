@@ -74,7 +74,13 @@ function Node:setBackGroundImageCapInsets(r) self.bgCapInsets = r end
 function Node:setContentSize(sz) self.size = sz end
 function Node:getContentSize() return self.size end
 function Node:getSize() return self.size end
-function Node:setPosition(x, y) self.x, self.y = x, y end
+function Node:setPosition(x, y)
+    if type(x) == "table" then
+        self.x, self.y = x.x or 0, x.y or 0
+    else
+        self.x, self.y = x, y
+    end
+end
 function Node:setPositionX(x) self.x = x end
 function Node:setPositionY(y) self.y = y end
 function Node:getPosition() return self.x, self.y end
@@ -307,7 +313,7 @@ local function findByName(node, target)
 end
 setting:setUserInfo()
 local card = assert(setting.root:getChildByName("qiangyunAccountCard"))
-assert(findText(card, "阿满") and findText(card, "版本 1.2.12"))
+assert(findText(card, "阿满") and findText(card, "版本 1.2.13"))
 assert(assert(findByName(card, "btnAccountSecurity")).titleText == "配置用户名")
 USER_INFO.hasUsername, USER_INFO.username, USER_INFO.wechatBound = true, "aman001", false
 setting:setUserInfo()
@@ -985,22 +991,31 @@ annView:select(2)
 assert(annBg.size.height == 647 and annRoot.y == 0, "announcement height should not jump between tabs")
 print("AnnouncementView stable layout and wide-screen centering checks passed")
 
--- 20. 验证 RecordLayer 独立弹窗模式下隐藏重复内框、战绩码回看移出标题栏且 userList 对齐内框不右溢
+-- 20. 验证 RecordLayer 独立弹窗模式下兼容 TTLuaHelps 表格式 getPosition()、隐藏外层重复内框、按钮与列表严格位于主容器内不溢出
+local recCsb = makeNode("cc.Node", "Layer")
 local recRoot = makeNode("ccui.Layout", "root")
 local recPanel = makeNode("ccui.ImageView", "Image_12"); recPanel:setPosition(640, 360); recPanel:setContentSize({width = 1130, height = 680})
 local dupInner = makeNode("ccui.ImageView", "Image_1"); recPanel:addChild(dupInner)
 local fileNode = makeNode("cc.Node", "FileNode_1"); fileNode:setPosition(-41.1, 2.7)
-local nodeContainer = makeNode("ccui.Layout", "root")
+-- 模拟 TTLuaHelps.lua:48 覆写 Node:getPosition() 返回 {x, y} 表
+fileNode.getPosition = function(self) return {x = self.x, y = self.y} end
+local nodeWrap = makeNode("cc.Node", "Node"); nodeWrap:setPosition(0, 0)
+local nodeContainer = makeNode("ccui.Layout", "root"); nodeContainer:setPosition(0, 0)
+local hiddenPanel = makeNode("ccui.ImageView", "Image_12"); hiddenPanel:setVisible(false)
 local innerBox = makeNode("ccui.ImageView", "Image_1")
 local rList = makeNode("ccui.ListView", "listView")
+rList.getPosition = function(self) return {x = self.x, y = self.y} end
 local rItem = makeNode("ccui.ImageView", "item")
 local rInvite = makeNode("ccui.Button", "img_by_invitecode"); rInvite:addChild(makeNode("ccui.Text", "txt_dec", "战绩码"))
 local rMsg = makeNode("ccui.Text", "txt_message")
 local rLp, rRp, rRt = makeNode("ccui.Button", "l_page"), makeNode("ccui.Button", "r_page"), makeNode("ccui.Text", "r_text")
+rLp:setContentSize({width = 42, height = 42}); rRp:setContentSize({width = 42, height = 42})
 local rB1, rB2, rB3 = makeNode("ccui.Button", "btn_1"), makeNode("ccui.Button", "btn_2"), makeNode("ccui.Button", "btn_3")
-for _, n in ipairs({innerBox, rList, rItem, rInvite, rMsg, rLp, rRp, rRt, rB1, rB2, rB3}) do nodeContainer:addChild(n) end
-fileNode:addChild(nodeContainer)
+for _, n in ipairs({hiddenPanel, innerBox, rList, rItem, rInvite, rMsg, rLp, rRp, rRt, rB1, rB2, rB3}) do nodeContainer:addChild(n) end
+nodeWrap:addChild(nodeContainer)
+fileNode:addChild(nodeWrap)
 recRoot:addChild(recPanel); recRoot:addChild(fileNode)
+recCsb:addChild(recRoot)
 cc.SCROLLVIEW_DIRECTION_VERTICAL, cc.TABLEVIEW_FILL_TOPDOWN = 1, 0
 cc.TABLECELL_SIZE_AT_INDEX, cc.TABLECELL_TOUCHED, cc.TABLECELL_SIZE_FOR_INDEX, cc.NUMBER_OF_CELLS_IN_TABLEVIEW = 0, 1, 2, 3
 cc.TableView = {create = function(_, sz)
@@ -1009,19 +1024,39 @@ cc.TableView = {create = function(_, sz)
     return tv
 end}
 isShowBaiRen = false
+-- 模拟 NewViewBaseLayer:_toGetObj 后 self.root 与 self.Image_12 被 recordNode 同名子节点覆盖
 local recView = setmetatable({
-    root = recRoot, Image_12 = recPanel, FileNode_1 = fileNode, Image_1 = innerBox,
+    _csbNode = recCsb,
+    root = nodeContainer, Image_12 = hiddenPanel, FileNode_1 = fileNode, Image_1 = innerBox,
     listView = rList, item = rItem, img_by_invitecode = rInvite, txt_message = rMsg,
     l_page = rLp, r_page = rRp, r_text = rRt, btn_1 = rB1, btn_2 = rB2, btn_3 = rB3,
     curPage = 1, tatolPage = 1,
 }, RecordLayer)
 recView:initUI()
-assert(dupInner.visible == false, "duplicate Image_1 in recordLayer.csb must be hidden")
+assert(dupInner.visible == false, "duplicate Image_1 in outer recordLayer.csb Image_12 must be hidden even when self.Image_12 is shadowed")
 assert(recView.userList.parent == nodeContainer, "userList must share parent with listView so FileNode offset does not overflow right")
-assert(recView.userList.x == rList.x and recView.userList.size.width == 1060)
+assert(recView.userList.x == rList.x and recView.userList.y == rList.y and recView.userList.size.width == 1060)
+local panelLeft, panelRight = 640 - 1130 / 2, 640 + 1130 / 2
+local panelBottom, panelTop = 360 - 680 / 2, 360 + 680 / 2
+local function assertInsideRecordPanel(widget, label)
+    local wx, wy = widget.x + (-41.1), widget.y + 2.7
+    local ax, ay = (widget.anchor and widget.anchor.x) or 0.5, (widget.anchor and widget.anchor.y) or 0.5
+    local w, h = widget.size.width, widget.size.height
+    local l, r, b, t = wx - ax * w, wx + (1 - ax) * w, wy - ay * h, wy + (1 - ay) * h
+    assert(l >= panelLeft + 16 and r <= panelRight - 16 and b >= panelBottom + 8 and t <= panelTop - 60,
+        string.format("%s overflows record container: [%.1f, %.1f] x [%.1f, %.1f]", label, l, r, b, t))
+end
+assertInsideRecordPanel(rB2, "btn_2")
+assertInsideRecordPanel(rB3, "btn_3")
+assertInsideRecordPanel(rInvite, "img_by_invitecode")
+assertInsideRecordPanel(innerBox, "panelFrame")
+assertInsideRecordPanel(recView.userList, "userList")
+assertInsideRecordPanel(rLp, "l_page")
+assertInsideRecordPanel(rRp, "r_page")
+assert(math.abs((rB2.x + (-41.1) - rB2.size.width / 2) - 100) < 0.5, "btn_2 left edge must align flush with inner frame (x=100)")
 assert(math.abs((rInvite.x + (-41.1)) - (1180 - 84)) < 0.5 and math.abs((rInvite.y + 2.7) - 588) < 0.5)
 assert(math.abs(rLp.y - rRp.y) < 0.1 and math.abs(rLp.y - rRt.y) < 0.1)
-print("RecordLayer alignment, duplicate frame cleanup and pager baseline checks passed")
+print("RecordLayer alignment, TTLuaHelps offset, duplicate frame cleanup and button containment checks passed")
 
 -- 21. 验证在线客服与工单中心：顶栏客服按钮、大厅服务入口、在线实时聊天、FAQ、提交工单、我的工单及补充回复
 ;(function()
@@ -1169,7 +1204,7 @@ replyXhr(chatReq, {
 assert(findText(supModal, "您好，请问有什么可以帮您？"), "existing staff message must render in chat")
 assert(findText(supModal, "Q: 兑换码怎么核销？"), "FAQ chip must render in side panel")
 
--- 查找聊天输入框并发送消息
+-- 查找聊天输入框并验证：先点 FAQ 自助问答，再发送真实消息时，新消息必须追加在最底部（Y 坐标更低），且滚动条贴底
 local function collectKind(rootNode, targetKind, out)
     out = out or {}
     if rootNode.kind == targetKind then out[#out + 1] = rootNode end
@@ -1183,7 +1218,36 @@ local function findNamed(rootNode, targetName)
         if hit then return hit end
     end
 end
+local function findNodeWithText(rootNode, target)
+    if rootNode.text == target then return rootNode end
+    for _, c in ipairs(rootNode.children or {}) do
+        local hit = findNodeWithText(c, target)
+        if hit then return hit end
+    end
+end
 
+-- 为聊天 ScrollView 补齐 innerContainer 跟踪，验证每次发消息都会滚动至最底部 (y == 0)
+local chatScrolls = collectKind(supModal, "ccui.ScrollView")
+local chatSv = chatScrolls[1]
+assert(chatSv, "chat scrollView must exist")
+local svInner = {x = 0, y = -999}
+function svInner:setPositionY(y) self.y = y end
+function chatSv:setInnerContainerSize(sz)
+    self.innerSize = sz
+    -- 模拟 Cocos2d-x ScrollView::setInnerContainerSize 默认重置到顶部 (sh - innerH)
+    svInner.y = (self.size and self.size.height or 0) - (sz.height or 0)
+end
+function chatSv:setInnerContainerPosition(p) svInner.x, svInner.y = p.x, p.y end
+function chatSv:getInnerContainer() return svInner end
+function chatSv:jumpToBottom() self.jumpedBottom = (self.jumpedBottom or 0) + 1 end
+
+-- 先点右侧 FAQ 快捷提问，生成 2 条自助问答气泡
+local faqTextNode = assert(findNodeWithText(supModal, "Q: 兑换码怎么核销？"))
+assert(faqTextNode.parent and faqTextNode.parent.touch, "FAQ card must be clickable")
+faqTextNode.parent.touch(faqTextNode.parent, ccui.TouchEventType.ended)
+assert(findText(supModal, "在积分商城复制兑换码发给客服即可。"), "FAQ answer must appear in chat")
+
+-- 再发送玩家真实消息，验证其追加在 FAQ 下方（绝不会插到 FAQ 上面）
 local chatEdits = collectKind(supModal, "ccui.EditBox")
 assert(#chatEdits == 1, "chat tab should have 1 EditBox composer")
 chatEdits[1]:setText("我的兑换码还没发放")
@@ -1197,7 +1261,27 @@ replyXhr(sendReq, {
     sessionId = 10, duplicate = false,
     message = {id = 102, senderType = "player", senderName = "测试玩家", content = "我的兑换码还没发放", createdAt = "2026-12-04 01:41:00"},
 })
-assert(findText(supModal, "我的兑换码还没发放"), "sent player message must appear in chat stream")
+local staffBubble = assert(findNodeWithText(supModal, "您好，请问有什么可以帮您？")).parent
+local faqQBubble = assert(findNodeWithText(supModal, "兑换码怎么核销？")).parent
+local faqABubble = assert(findNodeWithText(supModal, "在积分商城复制兑换码发给客服即可。")).parent
+local playerBubble = assert(findNodeWithText(supModal, "我的兑换码还没发放")).parent
+assert(staffBubble.y > faqQBubble.y and faqQBubble.y > faqABubble.y and faqABubble.y > playerBubble.y,
+    string.format("chat messages must stay strictly chronological top->bottom: staff=%.1f faqQ=%.1f faqA=%.1f player=%.1f",
+        staffBubble.y, faqQBubble.y, faqABubble.y, playerBubble.y))
+assert(svInner.y == 0 and (chatSv.jumpedBottom or 0) >= 2, "chat scrollView must snap innerContainer to bottom (y=0)")
+assert(playerBubble.size.width < chatSv.size.width - 124, "short chat bubble should size compactly to text width")
+
+-- 继续发送第二条消息，验证继续追加在更底部
+chatEdits[1]:setText("你好")
+sendBtn.click()
+replyXhr(supportXhrs[#supportXhrs], {
+    sessionId = 10, duplicate = false,
+    message = {id = 103, senderType = "player", senderName = "测试玩家", content = "你好", createdAt = "2026-12-04 01:41:30"},
+})
+local firstSentBubble = assert(findNodeWithText(supModal, "我的兑换码还没发放")).parent
+local secondSentBubble = assert(findNodeWithText(supModal, "你好")).parent
+assert(firstSentBubble.y > secondSentBubble.y, "newest sent message must be appended below previous messages")
+assert(svInner.y == 0, "chat scrollView must remain pinned at bottom after multiple messages")
 
 -- 切换至「提交工单」并提交带类型、标题、房号与描述的新工单
 assert(findNamed(supModal, "tab_submit")).click()

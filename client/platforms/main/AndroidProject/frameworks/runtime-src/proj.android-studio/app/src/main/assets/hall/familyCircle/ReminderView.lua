@@ -35,7 +35,8 @@ end
 function ReminderView:createEmptyState()
     local theme = require("hall.Theme")
     local list = self.ListView_1
-    local posX, posY = list:getPosition()
+    local posX = list.getPositionX and list:getPositionX() or 0
+    local posY = list.getPositionY and list:getPositionY() or 0
     local size = list:getContentSize()
     local anchor = list:getAnchorPoint()
     local centerX = posX + (0.5 - anchor.x) * size.width

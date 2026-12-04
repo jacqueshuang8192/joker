@@ -136,26 +136,55 @@ local function wrapText(text, maxWidth, fontSize)
     local raw = tostring(text or ""):gsub("\r\n", "\n"):gsub("\r", "\n")
     local lines = {}
     local limit = math.max(80, maxWidth)
+    local maxUsedW = 0
     for paragraph in (raw .. "\n"):gmatch("(.-)\n") do
         if paragraph == "" then
             lines[#lines + 1] = ""
         else
             local cur, curW = "", 0
             for ch in paragraph:gmatch("[^\128-\191][\128-\191]*") do
-                local cw = (#ch > 1) and fontSize or (fontSize * 0.56)
+                local cw = (#ch > 1) and (fontSize * 1.02) or (fontSize * 0.60)
                 if cur ~= "" and curW + cw > limit then
                     lines[#lines + 1] = cur
+                    if curW > maxUsedW then maxUsedW = curW end
                     cur, curW = ch, cw
                 else
                     cur = cur .. ch
                     curW = curW + cw
                 end
             end
-            if cur ~= "" then lines[#lines + 1] = cur end
+            if cur ~= "" then
+                lines[#lines + 1] = cur
+                if curW > maxUsedW then maxUsedW = curW end
+            end
         end
     end
     if #lines == 0 then lines[1] = "" end
-    return table.concat(lines, "\n"), #lines
+    return table.concat(lines, "\n"), #lines, maxUsedW
+end
+
+local function pinScrollBottom(sv, aliveCheck)
+    local function apply()
+        if aliveCheck and not aliveCheck() then return end
+        if not sv or (tolua and tolua.isnull and tolua.isnull(sv)) then return end
+        if sv.forceDoLayout then pcall(function() sv:forceDoLayout() end) end
+        if sv.jumpToBottom then pcall(function() sv:jumpToBottom() end) end
+        if sv.setInnerContainerPosition then
+            pcall(function() sv:setInnerContainerPosition(cc.p(0, 0)) end)
+        end
+        if sv.getInnerContainer then
+            pcall(function()
+                local inner = sv:getInnerContainer()
+                if inner and inner.setPositionY then inner:setPositionY(0) end
+            end)
+        end
+    end
+    apply()
+    if sv and sv.runAction and cc and cc.Sequence and cc.DelayTime and cc.CallFunc then
+        pcall(function()
+            sv:runAction(cc.Sequence:create(cc.DelayTime:create(0), cc.CallFunc:create(apply)))
+        end)
+    end
 end
 
 local function makeEditBox(parent, ui, x, y, w, h, placeholder, maxLen, numeric)
@@ -417,8 +446,9 @@ function M.open(parent, ui, initialTab, opts)
         },
         chatUnread = 0,
         ticketUnread = 0,
-        messages = {},
-        localFaqReplies = {},
+        timeline = {},
+        seenMsgIds = {},
+        initialHistoryLoaded = false,
         lastMsgId = 0,
         chatLoading = false,
         chatSending = false,
@@ -428,6 +458,7 @@ function M.open(parent, ui, initialTab, opts)
         ticketLoading = false,
         selectedTicket = nil,
         selectedEvents = {},
+        scrollTicketBottom = false,
         submitCategory = opts.category or CATEGORIES[1],
         submitRoomKind = "friend",
         submitBusy = false,
@@ -496,23 +527,77 @@ function M.open(parent, ui, initialTab, opts)
     end
 
     -- ==================== Tab 1: 在线客服 ====================
-    local renderChatMessages, chatScroll, chatStatusLbl
+    local renderChatMessages, renderFaqPanel, chatScroll, chatStatusLbl
+
+    local function appendTimelineMessage(msg)
+        if type(msg) ~= "table" then return false end
+        local id = msg.id
+        if id ~= nil then
+            local existing = state.seenMsgIds[id]
+            if existing then
+                existing.senderType = msg.senderType or existing.senderType
+                existing.senderName = msg.senderName or existing.senderName
+                existing.content = msg.content or existing.content
+                existing.createdAt = msg.createdAt or existing.createdAt
+                return false
+            end
+            state.seenMsgIds[id] = msg
+        end
+        state.timeline[#state.timeline + 1] = msg
+        return true
+    end
+
+    local function mergeServerMessages(incoming, isFullLoad)
+        local sorted = {}
+        for _, m in ipairs(incoming or {}) do
+            if type(m) == "table" then sorted[#sorted + 1] = m end
+        end
+        table.sort(sorted, function(a, b)
+            return (tonumber(a.id) or 0) < (tonumber(b.id) or 0)
+        end)
+        local added = false
+        if isFullLoad and not state.initialHistoryLoaded then
+            local prefix = {}
+            for _, m in ipairs(sorted) do
+                if m.id == nil or not state.seenMsgIds[m.id] then
+                    if m.id ~= nil then state.seenMsgIds[m.id] = m end
+                    prefix[#prefix + 1] = m
+                    added = true
+                else
+                    appendTimelineMessage(m)
+                end
+            end
+            if #prefix > 0 then
+                for _, item in ipairs(state.timeline) do
+                    prefix[#prefix + 1] = item
+                end
+                state.timeline = prefix
+            end
+            state.initialHistoryLoaded = true
+            return added
+        end
+        state.initialHistoryLoaded = true
+        for _, m in ipairs(sorted) do
+            if appendTimelineMessage(m) then added = true end
+        end
+        return added
+    end
 
     local function appendLocalFaq(faq)
-        state.localFaqReplies[#state.localFaqReplies + 1] = {
-            id = -(#state.localFaqReplies * 2 + 1),
+        appendTimelineMessage({
             senderType = "player",
             senderName = "我",
             content = faq.question,
             createdAt = "快捷提问",
-        }
-        state.localFaqReplies[#state.localFaqReplies + 1] = {
-            id = -(#state.localFaqReplies * 2 + 2),
+            _local = true,
+        })
+        appendTimelineMessage({
             senderType = "staff",
             senderName = "自助问答",
             content = faq.answer,
             createdAt = "即时解答",
-        }
+            _local = true,
+        })
         if renderChatMessages then renderChatMessages() end
     end
 
@@ -522,16 +607,15 @@ function M.open(parent, ui, initialTab, opts)
         local sw = chatScroll:getContentSize().width
         local sh = chatScroll:getContentSize().height
 
+        -- 统一时间线：欢迎语置顶，后续所有真实聊天与快捷问答严格按产生先后顺次追加在最底部。
         local combined = {}
-        -- 欢迎语置顶展示
         combined[#combined + 1] = {
             senderType = "system",
             senderName = "在线客服",
             content = state.config.onlineChatEnabled and state.config.welcomeMessage or state.config.offlineMessage,
             createdAt = "",
         }
-        for _, m in ipairs(state.messages) do combined[#combined + 1] = m end
-        for _, m in ipairs(state.localFaqReplies) do combined[#combined + 1] = m end
+        for _, m in ipairs(state.timeline) do combined[#combined + 1] = m end
 
         local blocks = {}
         local totalH = 16
@@ -539,22 +623,33 @@ function M.open(parent, ui, initialTab, opts)
         for _, m in ipairs(combined) do
             local isSystem = m.senderType == "system"
             local fontSize = isSystem and 15 or 17
-            local wrapped, lineCount = wrapText(m.content, isSystem and (sw - 68) or (bubbleMaxW - 28), fontSize)
-            local textH = math.max(22, lineCount * (fontSize + 6))
-            local bh = isSystem and (textH + 18) or (textH + 22)
-            local blockH = isSystem and (bh + 12) or (bh + 32)
-            blocks[#blocks + 1] = {msg = m, wrapped = wrapped, bh = bh, blockH = blockH, fontSize = fontSize, isSystem = isSystem}
+            local wrapMaxW = isSystem and (sw - 64) or (bubbleMaxW - 36)
+            local wrapped, lineCount, maxLineW = wrapText(m.content, wrapMaxW, fontSize)
+            local textH = math.max(24, lineCount * (fontSize + 7))
+            local bh = isSystem and (textH + 20) or (textH + 22)
+            local blockH = isSystem and (bh + 14) or (bh + 34)
+            local bubbleW = isSystem and (sw - 36) or math.max(96, math.min(bubbleMaxW, math.ceil(maxLineW) + 44))
+            blocks[#blocks + 1] = {
+                msg = m,
+                wrapped = wrapped,
+                lineCount = lineCount,
+                bubbleW = bubbleW,
+                bh = bh,
+                blockH = blockH,
+                fontSize = fontSize,
+                isSystem = isSystem,
+            }
             totalH = totalH + blockH
         end
 
-        local innerH = math.max(sh, totalH + 8)
+        local innerH = math.max(sh, totalH + 12)
         chatScroll:setInnerContainerSize(cc.size(sw, innerH))
         local cursorY = innerH - 12
 
         for _, b in ipairs(blocks) do
             local m = b.msg
             if b.isSystem then
-                local cardW = sw - 36
+                local cardW = b.bubbleW
                 local cardY = cursorY - b.bh
                 local card = createSurface(chatScroll, "inset", cardW, b.bh, 18, cardY, cc.p(0, 0), 2)
                 if not card then card = ui.box(chatScroll, cardW, b.bh, 18, cardY, ui.rail) end
@@ -562,7 +657,7 @@ function M.open(parent, ui, initialTab, opts)
                 if lbl.setTextHorizontalAlignment and cc.TEXT_ALIGNMENT_CENTER then
                     lbl:setTextHorizontalAlignment(cc.TEXT_ALIGNMENT_CENTER)
                 end
-                cursorY = cardY - 12
+                cursorY = cardY - 14
             else
                 local isPlayer = m.senderType == "player"
                 local metaY = cursorY - 10
@@ -571,20 +666,22 @@ function M.open(parent, ui, initialTab, opts)
                 local meta = ui.label(chatScroll, metaText, isPlayer and (sw - 18) or 18, metaY, 13, isPlayer and ui.gold or ui.theme.lightMuted)
                 meta:setAnchorPoint(cc.p(isPlayer and 1 or 0, 0.5))
 
-                local bubbleW = bubbleMaxW
+                local bubbleW = b.bubbleW
                 local bubbleX = isPlayer and (sw - 18 - bubbleW) or 18
                 local bubbleY = cursorY - 22 - b.bh
                 local card = createSurface(chatScroll, isPlayer and "card-featured" or "card-dark", bubbleW, b.bh, bubbleX, bubbleY, cc.p(0, 0), 2)
                 if not card then
                     card = ui.box(chatScroll, bubbleW, b.bh, bubbleX, bubbleY, isPlayer and ui.theme.accent or ui.theme.surface)
                 end
-                local textLbl = ui.label(card, b.wrapped, 14, b.bh / 2, b.fontSize, ui.theme.paper)
+                local textLbl = ui.label(card, b.wrapped, 18, b.bh / 2, b.fontSize, ui.theme.paper)
                 textLbl:setAnchorPoint(cc.p(0, 0.5))
-                if textLbl.setTextAreaSize then textLbl:setTextAreaSize(cc.size(bubbleW - 28, 0)) end
-                cursorY = bubbleY - 10
+                if b.lineCount > 1 and textLbl.setTextAreaSize then
+                    textLbl:setTextAreaSize(cc.size(bubbleW - 32, 0))
+                end
+                cursorY = bubbleY - 12
             end
         end
-        if chatScroll.jumpToBottom then pcall(function() chatScroll:jumpToBottom() end) end
+        pinScrollBottom(chatScroll, function() return alive end)
     end
 
     loadChat = function(incremental)
@@ -609,24 +706,19 @@ function M.open(parent, ui, initialTab, opts)
             state.chatUnread = 0
             updateTabCaptions()
             local incoming = type(data.messages) == "table" and data.messages or {}
-            if incremental then
-                if #incoming > 0 then
-                    local seen = {}
-                    for _, m in ipairs(state.messages) do seen[m.id] = true end
-                    local added = false
-                    for _, m in ipairs(incoming) do
-                        if not seen[m.id] then
-                            state.messages[#state.messages + 1] = m
-                            added = true
-                        end
+            local added = mergeServerMessages(incoming, not incremental)
+            state.lastMsgId = math.max(state.lastMsgId, tonumber(data.lastId) or state.lastMsgId)
+            if state.tab == "chat" then
+                if not incremental then
+                    if chatScroll and not (tolua and tolua.isnull and tolua.isnull(chatScroll)) then
+                        if renderFaqPanel then renderFaqPanel() end
+                        renderChatMessages()
+                    else
+                        renderCurrentTab()
                     end
-                    state.lastMsgId = math.max(state.lastMsgId, tonumber(data.lastId) or state.lastMsgId)
-                    if added and state.tab == "chat" then renderChatMessages() end
+                elseif added then
+                    renderChatMessages()
                 end
-            else
-                state.messages = incoming
-                state.lastMsgId = tonumber(data.lastId) or 0
-                if state.tab == "chat" then renderCurrentTab() end
             end
             setGlobalStatus("在线客服已连接")
         end)
@@ -679,13 +771,8 @@ function M.open(parent, ui, initialTab, opts)
                 end
                 setInputText("")
                 if type(res.message) == "table" then
-                    local seen = false
-                    for _, m in ipairs(state.messages) do
-                        if m.id == res.message.id then seen = true; break end
-                    end
-                    if not seen then
-                        state.messages[#state.messages + 1] = res.message
-                    end
+                    state.initialHistoryLoaded = true
+                    appendTimelineMessage(res.message)
                     state.lastMsgId = math.max(state.lastMsgId, tonumber(res.message.id) or state.lastMsgId)
                 end
                 setGlobalStatus("已发送，等待客服回复")
@@ -696,67 +783,72 @@ function M.open(parent, ui, initialTab, opts)
         local sendBtn = ui.button(bodyHost, "发送", 116, 50, leftW - 58, 31, doSend, "primary")
         sendBtn:setName("btnSendChat")
 
-        -- 右侧信息与常见问题面板
+        -- 右侧信息与常见问题面板（支持配置拉取后原地刷新，不重置左侧输入框）
         local side = createSurface(bodyHost, "inset", rightW, bh - 6, rightX, 6, cc.p(0, 0), 1)
         if not side then side = ui.box(bodyHost, rightW, bh - 6, rightX, 6, ui.rail) end
 
-        ui.box(side, 4, 18, 16, bh - 36, ui.gold):setTouchEnabled(false)
-        local faqTitle = ui.label(side, "自助问答 & 通道", 28, bh - 27, 19, ui.gold)
-        faqTitle:setAnchorPoint(cc.p(0, 0.5))
-        ui.box(side, rightW - 32, 1, 16, bh - 48, ui.theme.darkEdge):setTouchEnabled(false)
+        renderFaqPanel = function()
+            if not side or (tolua and tolua.isnull and tolua.isnull(side)) then return end
+            side:removeAllChildren()
+            ui.box(side, 4, 18, 16, bh - 36, ui.gold):setTouchEnabled(false)
+            local faqTitle = ui.label(side, "自助问答 & 通道", 28, bh - 27, 19, ui.gold)
+            faqTitle:setAnchorPoint(cc.p(0, 0.5))
+            ui.box(side, rightW - 32, 1, 16, bh - 48, ui.theme.darkEdge):setTouchEnabled(false)
 
-        local yTop = bh - 64
-        if state.config.contactHint and state.config.contactHint ~= "" then
-            local hintWrapped, hl = wrapText("联系方式：" .. state.config.contactHint, rightW - 36, 14)
-            local ch = math.max(36, hl * 20 + 14)
-            local boxCard = createSurface(side, "card-dark", rightW - 24, ch, 12, yTop - ch, cc.p(0, 0), 2)
-            if not boxCard then boxCard = ui.box(side, rightW - 24, ch, 12, yTop - ch, ui.felt) end
-            local cl = ui.label(boxCard, hintWrapped, 12, ch / 2, 14, ui.theme.paper)
-            cl:setAnchorPoint(cc.p(0, 0.5))
-            yTop = yTop - ch - 10
-        end
-
-        -- 常见问题列表
-        local faqs = type(state.config.quickQuestions) == "table" and state.config.quickQuestions or {}
-        local bottomReserve = (state.config.externalUrl and state.config.externalUrl ~= "") and 118 or 66
-        local faqAreaH = math.max(120, yTop - bottomReserve)
-        local faqScroll = makeScroll(side, 10, bottomReserve, rightW - 20, faqAreaH, 3)
-        if #faqs == 0 then
-            ui.label(faqScroll, "点击下方可直接提交正式工单", (rightW - 20) / 2, faqAreaH / 2, 14, ui.theme.lightMuted)
-        else
-            local itemH, gap = 52, 8
-            local innerH = math.max(faqAreaH, #faqs * (itemH + gap) + 6)
-            faqScroll:setInnerContainerSize(cc.size(rightW - 20, innerH))
-            for i, faq in ipairs(faqs) do
-                local iy = innerH - i * (itemH + gap) + 4
-                local qBtn = createSurface(faqScroll, "card-dark", rightW - 24, itemH, 2, iy, cc.p(0, 0), 2)
-                if not qBtn then qBtn = ui.box(faqScroll, rightW - 24, itemH, 2, iy, ui.felt) end
-                qBtn:setTouchEnabled(true)
-                local ql = ui.label(qBtn, "Q: " .. tostring(faq.question or ""), 12, itemH / 2, 14, ui.theme.paper)
-                ql:setAnchorPoint(cc.p(0, 0.5))
-                fitLabelWidth(ql, rightW - 54)
-                ui.label(qBtn, "›", rightW - 38, itemH / 2, 18, ui.gold)
-                qBtn:addTouchEventListener(function(_, event)
-                    if event == ccui.TouchEventType.ended then appendLocalFaq(faq) end
-                end)
+            local yTop = bh - 64
+            if state.config.contactHint and state.config.contactHint ~= "" then
+                local hintWrapped, hl = wrapText("联系方式：" .. state.config.contactHint, rightW - 36, 14)
+                local ch = math.max(36, hl * 20 + 14)
+                local boxCard = createSurface(side, "card-dark", rightW - 24, ch, 12, yTop - ch, cc.p(0, 0), 2)
+                if not boxCard then boxCard = ui.box(side, rightW - 24, ch, 12, yTop - ch, ui.felt) end
+                local cl = ui.label(boxCard, hintWrapped, 12, ch / 2, 14, ui.theme.paper)
+                cl:setAnchorPoint(cc.p(0, 0.5))
+                yTop = yTop - ch - 10
             end
-        end
 
-        if state.config.externalUrl and state.config.externalUrl ~= "" then
-            local extBtn = ui.button(side, "打开外部客服", rightW - 28, 42, rightW / 2, 84, function()
-                if cc.Application and cc.Application.getInstance then
-                    cc.Application:getInstance():openURL(state.config.externalUrl)
-                    setGlobalStatus("已调用系统打开外部客服链接")
+            -- 常见问题列表
+            local faqs = type(state.config.quickQuestions) == "table" and state.config.quickQuestions or {}
+            local bottomReserve = (state.config.externalUrl and state.config.externalUrl ~= "") and 118 or 66
+            local faqAreaH = math.max(120, yTop - bottomReserve)
+            local faqScroll = makeScroll(side, 10, bottomReserve, rightW - 20, faqAreaH, 3)
+            if #faqs == 0 then
+                ui.label(faqScroll, "点击下方可直接提交正式工单", (rightW - 20) / 2, faqAreaH / 2, 14, ui.theme.lightMuted)
+            else
+                local itemH, gap = 52, 8
+                local innerH = math.max(faqAreaH, #faqs * (itemH + gap) + 6)
+                faqScroll:setInnerContainerSize(cc.size(rightW - 20, innerH))
+                for i, faq in ipairs(faqs) do
+                    local iy = innerH - i * (itemH + gap) + 4
+                    local qBtn = createSurface(faqScroll, "card-dark", rightW - 24, itemH, 2, iy, cc.p(0, 0), 2)
+                    if not qBtn then qBtn = ui.box(faqScroll, rightW - 24, itemH, 2, iy, ui.felt) end
+                    qBtn:setTouchEnabled(true)
+                    local ql = ui.label(qBtn, "Q: " .. tostring(faq.question or ""), 12, itemH / 2, 14, ui.theme.paper)
+                    ql:setAnchorPoint(cc.p(0, 0.5))
+                    fitLabelWidth(ql, rightW - 54)
+                    ui.label(qBtn, "›", rightW - 38, itemH / 2, 18, ui.gold)
+                    qBtn:addTouchEventListener(function(_, event)
+                        if event == ccui.TouchEventType.ended then appendLocalFaq(faq) end
+                    end)
                 end
-            end)
-            extBtn:setName("btnExternalSupport")
+            end
+
+            if state.config.externalUrl and state.config.externalUrl ~= "" then
+                local extBtn = ui.button(side, "打开外部客服", rightW - 28, 42, rightW / 2, 84, function()
+                    if cc.Application and cc.Application.getInstance then
+                        cc.Application:getInstance():openURL(state.config.externalUrl)
+                        setGlobalStatus("已调用系统打开外部客服链接")
+                    end
+                end)
+                extBtn:setName("btnExternalSupport")
+            end
+
+            local toTicketBtn = ui.button(side, "提交正式工单 ›", rightW - 28, 44, rightW / 2, 34, function()
+                switchTab("submit")
+            end, "primary")
+            toTicketBtn:setName("btnGoSubmitTicket")
         end
 
-        local toTicketBtn = ui.button(side, "提交正式工单 ›", rightW - 28, 44, rightW / 2, 34, function()
-            switchTab("submit")
-        end, "primary")
-        toTicketBtn:setName("btnGoSubmitTicket")
-
+        renderFaqPanel()
         renderChatMessages()
     end
 
@@ -970,6 +1062,10 @@ function M.open(parent, ui, initialTab, opts)
             if bl.setTextAreaSize then bl:setTextAreaSize(cc.size(sw - 52, 0)) end
             cy = cy - 10
         end
+        if state.scrollTicketBottom then
+            state.scrollTicketBottom = false
+            pinScrollBottom(sv, function() return alive end)
+        end
 
         if not isResolved then
             local replyField, setReplyText = makeEditBox(tray, ui, 16, 12, bw - 178, 48, "继续补充说明或回复客服…", 500, false)
@@ -992,6 +1088,7 @@ function M.open(parent, ui, initialTab, opts)
                     end
                     setReplyText("")
                     setGlobalStatus("补充说明已发送")
+                    state.scrollTicketBottom = true
                     loadTicketDetail(t.id)
                 end)
             end, "primary")
