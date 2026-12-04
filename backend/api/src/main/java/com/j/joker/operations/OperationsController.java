@@ -26,6 +26,10 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import com.j.joker.cache.CacheManager;
 
+/**
+ * 运营后台核心入口与配置控制器：
+ * 负责运营登录鉴权、权限校验、审计日志写入、渠道/微信/客服/分享配置管理及玩家基础封禁操作。
+ */
 @RestController
 public class OperationsController {
     private final Channels channels;
@@ -61,20 +65,24 @@ public class OperationsController {
         return new ClassPathResource("static/ops/index.html").getContentAsByteArray();
     }
 
+    /** 公开接口：返回大厅功能渠道开关状态。 */
     @GetMapping("/public/channels")
     public Map<String,Object> channels() { return channels.publicStatus(); }
 
+    /** 公开接口：返回客户端可见的客服中心配置（总开关、服务时间、欢迎语与常见问答）。 */
     @GetMapping("/public/support-config")
     public Map<String, Object> publicSupportConfig() {
         return supportConfig.publicView();
     }
 
+    /** 运营端读取在线客服完整配置（需 settings 权限）。 */
     @GetMapping("/ops/support-config")
     public Map<String, Object> readSupportConfig(HttpServletRequest req) {
         permit(req, "settings");
         return supportConfig.adminView();
     }
 
+    /** 运营端保存在线客服与工单配置，并在同一事务内记录审计日志。 */
     @PostMapping(value = "/ops/support-config", consumes = "application/json", headers = "X-Joker-Ops=1")
     public Map<String, Object> updateSupportConfig(HttpServletRequest req, @RequestBody SupportConfigStore.UpdateRequest input) {
         String who = permit(req, "settings");

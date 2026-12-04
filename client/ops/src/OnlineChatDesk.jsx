@@ -1,26 +1,16 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Action, Button, Load, Message, useLoad, useTask } from "./ui";
-import { allowed, Dialog, Form, noteField } from "./controls";
+import { Load, useLoad, useTask } from "./ui";
+import { Dialog, Form, noteField } from "./controls";
 import { query, request } from "./api";
+import { ChatSessionSidebar } from "./ChatSessionSidebar";
+import { ChatThreadView } from "./ChatThreadView";
+import { CASE_PATH, CHAT_PATH, CHAT_SCOPE_FILTERS } from "./supportConstants";
 import "./support.css";
 
-const chatPath = "workbench/chat";
-const casePath = "workbench/cases";
-const quickReplies = [
-  "您好，请问有什么可以帮您？",
-  "收到，正在为您核查相关记录，请稍候片刻。",
-  "麻烦提供下具体房号、充值单号或兑换码，方便快速核实。",
-  "您反馈的问题已处理完成，请重新刷新客户端确认。",
-];
-const scopeFilters = [
-  { id: "unread", status: "open", scope: "unread", label: "待回复" },
-  { id: "open", status: "open", scope: "all", label: "接待中" },
-  { id: "mine", status: "open", scope: "mine", label: "我认领的" },
-  { id: "unclaimed", status: "open", scope: "unclaimed", label: "待认领" },
-  { id: "closed", status: "closed", scope: "all", label: "已结束" },
-  { id: "all", status: "all", scope: "all", label: "全部" },
-];
-
+/**
+ * 运营后台「在线客服」主工作台：
+ * 协调左侧会话队列定时刷新、右侧单会话增量轮询，以及转派、转工单与玩家档案三个业务弹窗。
+ */
 export function OnlineChatDesk({
   identity,
   roomKinds,
@@ -49,16 +39,19 @@ export function OnlineChatDesk({
   const [notice, setNotice] = useState("");
   const sendTask = useTask();
   const listEndRef = useRef(null);
+  // 使用 ref 持有最新 lastMsgId，避免定时轮询闭包读到旧值
   const lastMsgIdRef = useRef(0);
   lastMsgIdRef.current = lastMsgId;
 
-  const currentFilter = scopeFilters.find((f) => f.id === filterId) || scopeFilters[1];
+  const currentFilter =
+    CHAT_SCOPE_FILTERS.find((f) => f.id === filterId) || CHAT_SCOPE_FILTERS[1];
 
+  /** 拉取客服会话列表与未读统计（silent=true 时后台静默轮询，不闪烁 loading）。 */
   async function loadSessions(silent = false, signal) {
     if (!silent) setLoadingList(true);
     try {
       const data = await request(
-        query(chatPath + "/sessions", {
+        query(CHAT_PATH + "/sessions", {
           status: currentFilter.status,
           scope: currentFilter.scope,
           key: searchKey,
@@ -82,6 +75,7 @@ export function OnlineChatDesk({
     }
   }
 
+  // 会话队列每 4 秒后台轮询，切后台标签页自动暂停以节省带宽
   useEffect(() => {
     const c = new AbortController();
     loadSessions(false, c.signal);
@@ -94,12 +88,13 @@ export function OnlineChatDesk({
     };
   }, [filterId, searchKey]);
 
+  /** 拉取选中会话的全量或增量消息，并同步清零左侧对应会话的未读角标。 */
   async function loadThread(sessionId, incremental = false, signal) {
     if (!sessionId) return;
     if (!incremental) setLoadingThread(true);
     try {
       const data = await request(
-        query(chatPath + "/sessions/" + sessionId + "/messages", {
+        query(CHAT_PATH + "/sessions/" + sessionId + "/messages", {
           afterId: incremental ? lastMsgIdRef.current : 0,
           markRead: true,
         }),
@@ -123,7 +118,14 @@ export function OnlineChatDesk({
       }
       setSessions((prev) =>
         prev.map((s) =>
-          s.id === sessionId ? { ...s, unread_for_staff: 0, status: data.session.status, assignee: data.session.assignee } : s,
+          s.id === sessionId
+            ? {
+                ...s,
+                unread_for_staff: 0,
+                status: data.session.status,
+                assignee: data.session.assignee,
+              }
+            : s,
         ),
       );
     } catch (e) {
@@ -133,6 +135,7 @@ export function OnlineChatDesk({
     }
   }
 
+  // 当前选中会话每 3 秒按 afterId 增量拉取新消息
   useEffect(() => {
     if (!selectedId) {
       setThread(null);
@@ -151,42 +154,54 @@ export function OnlineChatDesk({
     };
   }, [selectedId]);
 
+  // 有新消息到达或切换会话时平滑滚动至最底部
   useEffect(() => {
     listEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages.length, selectedId]);
 
-  const staff = useLoad(dialog === "assign" ? casePath + "/operators" : null);
+  const staff = useLoad(dialog === "assign" ? CASE_PATH + "/operators" : null);
 
+  /** 发送客服回复，并立即回填至消息列表与会话预览。 */
   function submitReply(e) {
     e?.preventDefault();
     if (!selectedId || !draft.trim()) return;
     const text = draft.trim();
     sendTask.run(async () => {
-      const sent = await request(chatPath + "/sessions/" + selectedId + "/reply", { content: text });
+      const sent = await request(CHAT_PATH + "/sessions/" + selectedId + "/reply", {
+        content: text,
+      });
       setDraft("");
       setMessages((prev) => (prev.some((m) => m.id === sent.id) ? prev : [...prev, sent]));
       setLastMsgId((prev) => Math.max(prev, sent.id || 0));
-      setThread((prev) => (prev ? { ...prev, status: "open", assignee: sent.assignee || prev.assignee } : prev));
+      setThread((prev) =>
+        prev ? { ...prev, status: "open", assignee: sent.assignee || prev.assignee } : prev,
+      );
       loadSessions(true);
     });
   }
 
+  /** 结束或重新开启当前客服会话。 */
   async function toggleStatus() {
     if (!thread) return;
     const next = thread.status === "closed" ? "open" : "closed";
-    if (next === "closed" && !window.confirm("确认结束本次客服接待？（玩家再次发送消息时会自动重开）")) return;
+    if (
+      next === "closed" &&
+      !window.confirm("确认结束本次客服接待？（玩家再次发送消息时会自动重开）")
+    )
+      return;
     await sendTask.run(async () => {
-      await request(chatPath + "/sessions/" + thread.id + "/status", { status: next });
+      await request(CHAT_PATH + "/sessions/" + thread.id + "/status", { status: next });
       await loadThread(thread.id, false);
       await loadSessions(true);
       return next === "closed" ? "已结束本次接待。" : "已重新开启会话。";
     });
   }
 
+  /** 认领当前未分配的客服会话。 */
   async function claimSelf() {
     if (!thread) return;
     await sendTask.run(async () => {
-      await request(chatPath + "/sessions/" + thread.id + "/assignment", {
+      await request(CHAT_PATH + "/sessions/" + thread.id + "/assignment", {
         previous: thread.assignee ?? null,
         next: identity.username,
       });
@@ -196,6 +211,7 @@ export function OnlineChatDesk({
     });
   }
 
+  // 截取玩家最近 4 条发言，作为“一键转工单”时的默认问题描述
   const recentSnippet = messages
     .filter((m) => m.sender_type === "player")
     .slice(-4)
@@ -206,191 +222,44 @@ export function OnlineChatDesk({
   return (
     <div className="op-stack">
       <div className="cs-workbench">
-        <aside className="cs-sidebar" aria-label="在线客服会话列表">
-          <div className="cs-side-head">
-            <div className="cs-stats">
-              <span className={"cs-stat-pill" + (stats.unread > 0 ? " is-alert" : "")}>
-                待回复 {stats.unread}
-              </span>
-              <span className="cs-stat-pill">接待中 {stats.open}</span>
-              <span className="cs-stat-pill">待认领 {stats.unclaimed}</span>
-            </div>
-            <div className="cs-side-filters">
-              {scopeFilters.map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  aria-pressed={filterId === f.id}
-                  onClick={() => setFilterId(f.id)}
-                >
-                  {f.label}
-                </button>
-              ))}
-            </div>
-            <form
-              className="cs-search-row"
-              onSubmit={(e) => {
-                e.preventDefault();
-                setSearchKey(searchDraft.trim());
-              }}
-            >
-              <input
-                value={searchDraft}
-                onChange={(e) => setSearchDraft(e.target.value)}
-                placeholder="玩家 UID 或昵称"
-                maxLength={64}
-              />
-              <Button htmlType="submit" size="small">
-                搜
-              </Button>
-              <Button
-                htmlType="button"
-                size="small"
-                theme="borderless"
-                onClick={() => {
-                  setSearchDraft("");
-                  setSearchKey("");
-                  loadSessions(false);
-                }}
-              >
-                刷新
-              </Button>
-            </form>
-          </div>
-          <div className="cs-session-list">
-            {listError && <p className="cs-empty" role="alert">{listError}</p>}
-            {loadingList && sessions.length === 0 ? (
-              <div className="cs-empty">正在加载客服会话…</div>
-            ) : sessions.length === 0 ? (
-              <div className="cs-empty">当前筛选下暂无玩家咨询。</div>
-            ) : (
-              sessions.map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  className={"cs-session-item" + (selectedId === s.id ? " is-active" : "")}
-                  onClick={() => setSelectedId(s.id)}
-                >
-                  <div className="cs-session-top">
-                    <span className="cs-session-name">
-                      {s.nick_name || "玩家" + s.uid} · #{s.uid}
-                    </span>
-                    {Number(s.unread_for_staff) > 0 && (
-                      <span className="cs-unread-badge">{s.unread_for_staff}</span>
-                    )}
-                  </div>
-                  <div className="cs-session-preview">{s.last_message || "（暂无消息）"}</div>
-                  <div className="cs-session-meta">
-                    <span>
-                      {s.status === "closed" ? "已结束" : s.assignee ? "接待：" + s.assignee : "待认领"}
-                    </span>
-                    <span>{s.last_message_at || ""}</span>
-                  </div>
-                </button>
-              ))
-            )}
-          </div>
-        </aside>
+        <ChatSessionSidebar
+          stats={stats}
+          filterId={filterId}
+          onFilterChange={setFilterId}
+          searchDraft={searchDraft}
+          onSearchDraftChange={setSearchDraft}
+          onSearchSubmit={() => setSearchKey(searchDraft.trim())}
+          onResetAndRefresh={() => {
+            setSearchDraft("");
+            setSearchKey("");
+            loadSessions(false);
+          }}
+          sessions={sessions}
+          loadingList={loadingList}
+          listError={listError}
+          selectedId={selectedId}
+          onSelect={setSelectedId}
+        />
 
-        <section className="cs-thread" aria-label="实时对话窗">
-          {!thread ? (
-            <div className="cs-empty" style={{ margin: "auto" }}>
-              {loadingThread ? "正在打开会话…" : "请在左侧选择一个玩家会话开始接待。"}
-            </div>
-          ) : (
-            <>
-              <header className="cs-thread-head">
-                <div className="cs-thread-title">
-                  <strong>{thread.nick_name || "玩家" + thread.uid}</strong>
-                  <code>UID {thread.uid}</code>
-                  <span className={"record-state " + (thread.status === "closed" ? "is-muted" : "is-warn")}>
-                    {thread.status === "closed" ? "已结束" : "接待中"}
-                  </span>
-                  <span className="cs-stat-pill">
-                    {thread.assignee ? "负责人：" + thread.assignee : "未分配负责人"}
-                  </span>
-                </div>
-                <div className="op-inline">
-                  {!thread.assignee && (
-                    <Action onClick={claimSelf} disabled={sendTask.busy}>
-                      我来接待
-                    </Action>
-                  )}
-                  <Action onClick={() => setDialog("assign")}>转派</Action>
-                  {allowed(identity, "players") && PlayerProfile && (
-                    <Action onClick={() => setDialog("profile")}>玩家档案</Action>
-                  )}
-                  <Action onClick={() => setDialog("toCase")}>转为工单</Action>
-                  <Action onClick={toggleStatus} disabled={sendTask.busy}>
-                    {thread.status === "closed" ? "重开会话" : "结束接待"}
-                  </Action>
-                </div>
-              </header>
-
-              <div className="cs-messages">
-                {messages.length === 0 ? (
-                  <div className="cs-empty">暂无对话记录。</div>
-                ) : (
-                  messages.map((m) => (
-                    <div
-                      key={m.id}
-                      className={"cs-msg-row is-" + (m.sender_type || "system")}
-                    >
-                      {m.sender_type !== "system" && (
-                        <span className="cs-msg-meta">
-                          {m.sender_type === "staff" ? "客服 " + m.sender_name : m.sender_name} · {m.created_at}
-                        </span>
-                      )}
-                      <div className="cs-msg-bubble">{m.content}</div>
-                    </div>
-                  ))
-                )}
-                <div ref={listEndRef} />
-              </div>
-
-              <div className="cs-quickbar" aria-label="快捷回复">
-                {quickReplies.map((text, idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => setDraft((prev) => (prev ? prev + "\n" + text : text))}
-                  >
-                    {text.slice(0, 16)}…
-                  </button>
-                ))}
-              </div>
-
-              <form className="cs-composer" onSubmit={submitReply}>
-                <textarea
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  maxLength={1000}
-                  placeholder="输入客服回复内容，玩家客户端将实时收到并弹出红点提醒…"
-                  onKeyDown={(e) => {
-                    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-                      submitReply(e);
-                    }
-                  }}
-                />
-                <div className="cs-composer-bar">
-                  <span className="cs-composer-hint">
-                    按 Ctrl/⌘ + Enter 快速发送 · 回复未分配会话将自动认领
-                  </span>
-                  <Button
-                    theme="solid"
-                    htmlType="submit"
-                    disabled={sendTask.busy || !draft.trim()}
-                  >
-                    {sendTask.busy ? "发送中…" : "发送回复"}
-                  </Button>
-                </div>
-                <Message value={sendTask.message || (notice && { text: notice })} />
-              </form>
-            </>
-          )}
-        </section>
+        <ChatThreadView
+          identity={identity}
+          thread={thread}
+          loadingThread={loadingThread}
+          messages={messages}
+          listEndRef={listEndRef}
+          draft={draft}
+          onDraftChange={setDraft}
+          onSubmitReply={submitReply}
+          onClaimSelf={claimSelf}
+          onToggleStatus={toggleStatus}
+          onOpenDialog={setDialog}
+          hasPlayerProfile={Boolean(PlayerProfile)}
+          sendTask={sendTask}
+          notice={notice}
+        />
       </div>
 
+      {/* 转派客服会话弹窗 */}
       {dialog === "assign" && thread && (
         <Dialog title={"转派客服会话 · 玩家 " + thread.uid} onClose={() => setDialog(null)}>
           <Load state={staff}>
@@ -407,7 +276,7 @@ export function OnlineChatDesk({
                 submit="确认转派"
                 close={() => setDialog(null)}
                 onSave={(d) =>
-                  request(chatPath + "/sessions/" + thread.id + "/assignment", {
+                  request(CHAT_PATH + "/sessions/" + thread.id + "/assignment", {
                     previous: thread.assignee ?? null,
                     next: d.next,
                   })
@@ -424,6 +293,7 @@ export function OnlineChatDesk({
         </Dialog>
       )}
 
+      {/* 会话一键转正式工单弹窗 */}
       {dialog === "toCase" && thread && (
         <Dialog
           title={"在线会话转为工单 · 玩家 " + thread.uid}
@@ -453,7 +323,7 @@ export function OnlineChatDesk({
             submit="创建工单"
             close={() => setDialog(null)}
             onSave={(d) =>
-              request(chatPath + "/sessions/" + thread.id + "/to-case", {
+              request(CHAT_PATH + "/sessions/" + thread.id + "/to-case", {
                 category: d.category,
                 title: d.title,
                 description: d.description,
@@ -472,6 +342,7 @@ export function OnlineChatDesk({
         </Dialog>
       )}
 
+      {/* 玩家服务档案抽屉弹窗 */}
       {dialog === "profile" && thread && PlayerProfile && (
         <Dialog wide title={"玩家服务档案 · " + thread.uid} onClose={() => setDialog(null)}>
           <PlayerProfile

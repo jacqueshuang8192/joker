@@ -31,8 +31,10 @@ public class SupportConfigStore {
         this.db = db;
     }
 
+    /** 单条常见问题快捷问答项（问题 | 回答）。 */
     public record FaqItem(String question, String answer) {}
 
+    /** 当前生效的客服中心配置快照。 */
     public record Snapshot(
             boolean enabled,
             boolean onlineChatEnabled,
@@ -46,6 +48,7 @@ public class SupportConfigStore {
             String quickQuestionsRaw,
             List<FaqItem> quickQuestions) {}
 
+    /** 运营后台保存客服配置时的入参结构。 */
     public record UpdateRequest(
             Boolean enabled,
             Boolean onlineChatEnabled,
@@ -58,6 +61,7 @@ public class SupportConfigStore {
             String externalUrl,
             String quickQuestionsRaw) {}
 
+    /** 读取数据库中的全局客服配置（若未初始化则回退至默认文案与常见问答）。 */
     public Snapshot current() {
         var rows = db.rows(select(TABLE,
                 "enabled", "online_chat_enabled", "ticket_enabled",
@@ -84,6 +88,7 @@ public class SupportConfigStore {
                 parseFaq(faqRaw));
     }
 
+    /** 构建面向玩家客户端的公开配置视图（自动联动总开关与分项开关）。 */
     public Map<String, Object> publicView() {
         Snapshot s = current();
         Map<String, Object> out = new LinkedHashMap<>();
@@ -104,6 +109,7 @@ public class SupportConfigStore {
         return out;
     }
 
+    /** 构建面向运营后台配置页的完整管理视图（保留原始多行 FAQ 文本便于编辑）。 */
     public Map<String, Object> adminView() {
         Snapshot s = current();
         Map<String, Object> out = new LinkedHashMap<>();
@@ -120,6 +126,7 @@ public class SupportConfigStore {
         return out;
     }
 
+    /** 校验并持久化运营后台提交的客服配置，返回保存后的最新快照。 */
     public Snapshot save(UpdateRequest input) {
         if (input == null) throw new ResponseStatusException(BAD_REQUEST, "缺少客服配置参数");
         boolean enabled = input.enabled() == null || input.enabled();
@@ -153,6 +160,7 @@ public class SupportConfigStore {
         return current();
     }
 
+    /** 解析“问题|回答”多行文本为结构化常见问答列表，最多保留 12 条。 */
     public static List<FaqItem> parseFaq(String raw) {
         if (raw == null || raw.isBlank()) return List.of();
         List<FaqItem> result = new ArrayList<>();

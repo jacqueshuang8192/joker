@@ -3,7 +3,6 @@ import React, { useState } from "react";
 import {
   Action,
   Button,
-  Field,
   Load,
   Message,
   names,
@@ -13,9 +12,12 @@ import {
   useTask,
 } from "./ui";
 import { request } from "./api";
-import { Dialog, Form, FormFields, numberField, Tabs } from "./controls";
+import { Dialog, Form, numberField, Tabs } from "./controls";
+import { WechatSettingsPanel } from "./WechatSettingsPanel";
+import { SupportSettingsPanel } from "./SupportSettingsPanel";
 import "./settings.css";
 
+/** 新注册玩家初始资产字段标签（仅对后续新注册账号生效）。 */
 const assetNames = {
   roomCards: "初始房卡（用于创建牌桌、转赠好友）",
   coins: "初始金币（原钻石，用于兑百人筹码、存保险柜、转赠）",
@@ -24,133 +26,21 @@ const assetNames = {
   totalIncome: "初始累计收益统计",
   referralCards: "初始累计推荐房卡统计",
 };
+
+/** 平台核心业务渠道开关说明。 */
 const channels = {
-  wechatLogin: ["微信登录", "控制玩家是否可使用微信授权登录或绑定微信（支持官方 SDK 与第三方无限回调 API）。"],
+  wechatLogin: [
+    "微信登录",
+    "控制玩家是否可使用微信授权登录或绑定微信（支持官方 SDK 与第三方无限回调 API）。",
+  ],
   recharge: ["充值", "关闭后，已下单的支付仍可接收渠道通知。"],
 };
-const wechatModes = {
-  official: "仅官方微信 SDK",
-  relay: "仅第三方回调 API",
-  both: "官方及第三方（玩家可选）",
-};
-const wechatScopes = {
-  profile: "昵称与头像（profile）",
-  login: "仅获取应用内标识（login）",
-};
-function WechatConfigPanel({ onUpdated }) {
-  const state = useLoad("wechat-config");
-  const [copied, setCopied] = useState("");
-  const [saved, setSaved] = useState("");
-  return (
-    <Panel
-      title="微信登录方式与接口配置"
-      hint="开启上方的微信登录开关后，玩家即可使用所选方式。"
-    >
-      <Load state={state}>
-        {(data) => {
-          const fullCallback = window.location.origin +
-            (data.callbackPath || "/hbiInterface/playerUser/wechat/relay/callback");
-          const initial = {
-            ...data,
-            mode: data.mode || "official",
-            relayScope: data.relayScope || "profile",
-            officialAppSecret: "",
-            relayClientSecret: "",
-          };
-          return (
-            <Form
-              initial={initial}
-              fields={[{ name: "mode", label: "微信登录方式", options: wechatModes }]}
-              submit="保存微信配置"
-              onSave={async (form) => {
-                setSaved("");
-                await request("wechat-config", form);
-                setSaved("微信登录配置已保存。");
-                state.reload();
-                onUpdated();
-              }}
-            >
-              <fieldset className="settings-group">
-                <legend>官方移动应用 SDK</legend>
-                <p className="settings-hint">
-                  {data.officialReady ? "已就绪。" : "尚未配置。"}
-                  {data.envOfficialConfigured && !data.officialAppId ? "当前使用部署环境变量。" : "AppID 留空时沿用部署环境变量。"}
-                  {data.officialSecretConfigured ? "已保存密钥，留空可保留原值。" : "AppSecret 留空时沿用部署环境变量。"}
-                </p>
-                <FormFields
-                  initial={initial}
-                  fields={[
-                    {
-                      name: "officialAppId", label: "AppID", optional: true,
-                      maxLength: 64, placeholder: "wx 开头的移动应用 AppID",
-                    },
-                    {
-                      name: "officialAppSecret", label: "AppSecret", type: "password",
-                      optional: true, maxLength: 128,
-                      placeholder: data.officialSecretConfigured ? "已配置，输入新值可覆盖" : "移动应用 AppSecret",
-                    },
-                  ]}
-                />
-              </fieldset>
-              <fieldset className="settings-group">
-                <legend>第三方无限回调系统</legend>
-                <p className="settings-hint">
-                  {data.relayReady ? "已就绪。" : "尚未配置。"}
-                  {data.relaySecretConfigured && "已保存密钥，留空可保留原值。"}
-                  未开通昵称与头像权限时，系统会自动切换至 login。
-                </p>
-                <FormFields
-                  initial={initial}
-                  fields={[
-                    {
-                      name: "relayApiBase", label: "系统根地址", optional: true,
-                      type: "url", maxLength: 256, placeholder: "https://callback.example.com（不含 /api）",
-                    },
-                    { name: "relayScope", label: "授权范围", options: wechatScopes },
-                    {
-                      name: "relayClientId", label: "Client ID", optional: true,
-                      maxLength: 128, placeholder: "登录应用签发的 Client ID",
-                    },
-                    {
-                      name: "relayClientSecret", label: "Client Secret", type: "password",
-                      optional: true, maxLength: 256,
-                      placeholder: data.relaySecretConfigured ? "已配置，输入新值可覆盖" : "登录应用签发的 Client Secret",
-                    },
-                  ]}
-                />
-                <div className="settings-callback">
-                  <div>
-                    <strong>业务回调地址（redirect_uri）</strong>
-                    <code>{fullCallback}</code>
-                    <small>请填写到第三方回调系统的「登录应用」中。</small>
-                  </div>
-                  <Button
-                    theme="outline" htmlType="button"
-                    onClick={async () => {
-                      try {
-                        await navigator.clipboard.writeText(fullCallback);
-                        setCopied("回调地址已复制。");
-                      } catch {
-                        setCopied("请选择上方的完整回调地址并手动复制。");
-                      }
-                    }}
-                  >
-                    复制回调地址
-                  </Button>
-                </div>
-                <Message value={copied && { text: copied }} />
-              </fieldset>
-            </Form>
-          );
-        }}
-      </Load>
-      <Message value={saved && { text: saved }} />
-    </Panel>
-  );
-}
+
+/** 渠道开关与微信登录接口组合设置视图。 */
 function ChannelSettings() {
-  const state = useLoad("../public/channels"),
-    task = useTask();
+  const state = useLoad("../public/channels");
+  const task = useTask();
+
   return (
     <div className="op-stack">
       <Panel title="渠道开关">
@@ -163,9 +53,7 @@ function ChannelSettings() {
                   <small>{hint}</small>
                 </div>
                 <Button
-                  aria-label={
-                    title + (data[id] ? "已开启，点击关闭" : "已关闭，点击开启")
-                  }
+                  aria-label={title + (data[id] ? "已开启，点击关闭" : "已关闭，点击开启")}
                   aria-pressed={data[id]}
                   theme={data[id] ? "solid" : "outline"}
                   disabled={task.busy}
@@ -191,10 +79,12 @@ function ChannelSettings() {
         </Load>
         <Message value={task.message} />
       </Panel>
-      <WechatConfigPanel onUpdated={state.reload} />
+      <WechatSettingsPanel onUpdated={state.reload} />
     </div>
   );
 }
+
+/** 大厅分享标题、正文与邀请链接设置面板。 */
 function HallShareSettings() {
   const state = useLoad("../public/hall-share");
   return (
@@ -206,7 +96,13 @@ function HallShareSettings() {
             fields={[
               { name: "title", label: "分享标题", maxLength: 64 },
               { name: "description", label: "分享正文", type: "textarea", maxLength: 256 },
-              { name: "url", label: "邀请链接", type: "url", pattern: "https://.+", maxLength: 1024 },
+              {
+                name: "url",
+                label: "邀请链接",
+                type: "url",
+                pattern: "https://.+",
+                maxLength: 1024,
+              },
             ]}
             onSave={async (content) => {
               await request("hall-share", content);
@@ -219,78 +115,16 @@ function HallShareSettings() {
   );
 }
 
-function SupportConfigSettings() {
-  const state = useLoad("support-config");
-  return (
-    <Panel
-      title="在线客服与工单配置"
-      hint="配置客户端客服中心开关、人工服务时间、欢迎语、外部客服链接与常见问题快捷回复。保存后立即对客户端生效。"
-    >
-      <Load state={state}>
-        {(data) => (
-          <Form
-            initial={{
-              ...data,
-              enabled: String(Boolean(data.enabled)),
-              onlineChatEnabled: String(Boolean(data.onlineChatEnabled)),
-              ticketEnabled: String(Boolean(data.ticketEnabled)),
-            }}
-            fields={[
-              { name: "enabled", label: "客服中心总开关", options: { true: "开启", false: "关闭" } },
-              { name: "onlineChatEnabled", label: "在线客服实时对话", options: { true: "开启", false: "关闭" } },
-              { name: "ticketEnabled", label: "玩家自助提交工单", options: { true: "开启", false: "关闭" } },
-              { name: "serviceTitle", label: "客服中心标题", maxLength: 64 },
-              { name: "serviceHours", label: "人工服务时间", maxLength: 120, placeholder: "如：每日 09:00 - 24:00" },
-              {
-                name: "externalUrl",
-                label: "外部客服链接（HTTPS）",
-                type: "url",
-                optional: true,
-                pattern: "https://.+",
-                maxLength: 512,
-                placeholder: "选填，如第三方客服网页或企业微信客服链接",
-              },
-              {
-                name: "contactHint",
-                label: "备用联系方式提示",
-                optional: true,
-                maxLength: 255,
-                placeholder: "选填，如：官方客服微信 qy_kefu01",
-              },
-              { name: "welcomeMessage", label: "自动欢迎语", type: "textarea", maxLength: 500 },
-              { name: "offlineMessage", label: "客服关闭 / 暂忙提示语", type: "textarea", maxLength: 500 },
-              {
-                name: "quickQuestionsRaw",
-                label: "常见问题快捷回复（每行一条，格式：问题|回答，最多 12 条）",
-                type: "textarea",
-                optional: true,
-                maxLength: 4000,
-                placeholder: "兑换码怎么领奖？|请在积分商城复制兑换码并联系客服核销。",
-              },
-            ]}
-            submit="保存客服配置"
-            onSave={async (form) => {
-              await request("support-config", {
-                ...form,
-                enabled: form.enabled === "true",
-                onlineChatEnabled: form.onlineChatEnabled === "true",
-                ticketEnabled: form.ticketEnabled === "true",
-              });
-              state.reload();
-              return "客服配置已保存。";
-            }}
-          />
-        )}
-      </Load>
-    </Panel>
-  );
-}
-
+/**
+ * 运营设置总入口：
+ * 按页签组织渠道开关、在线客服配置、大厅分享、注册初始资产、房主收益与房卡复核策略。
+ */
 export function Settings() {
   const [tab, setTab] = useState("channels");
   const configPath =
     tab === "assets" ? "registration-assets" : "room-owner-rebate";
   const state = useLoad(["assets", "rebate"].includes(tab) ? configPath : null);
+
   return (
     <div className={"settings-page settings-" + tab}>
       <Tabs
@@ -308,7 +142,7 @@ export function Settings() {
       {tab === "channels" ? (
         <ChannelSettings />
       ) : tab === "support" ? (
-        <SupportConfigSettings />
+        <SupportSettingsPanel />
       ) : tab === "share" ? (
         <HallShareSettings />
       ) : tab === "cardPolicy" ? (
@@ -332,14 +166,7 @@ export function Settings() {
                     ? Object.entries(assetNames).map(([name, text]) =>
                         numberField(name, text, 0),
                       )
-                    : [
-                        numberField(
-                          "ratePercent",
-                          "手续费返利比例（%）",
-                          0,
-                          100,
-                        ),
-                      ]
+                    : [numberField("ratePercent", "手续费返利比例（%）", 0, 100)]
                 }
                 onSave={async (d) => {
                   await request(
@@ -359,11 +186,16 @@ export function Settings() {
   );
 }
 
+/** 岗位权限项映射（自动排除不可撤销的概览首页，并包含订单写/财务写细粒度权限）。 */
 const grantNames = Object.fromEntries(
-  Object.entries({ ...names, orderWrite: "添加及更正订单", financeWrite: "导入对账、处理差异与补算日报" }).filter(
-    ([k]) => k !== "overview",
-  ),
+  Object.entries({
+    ...names,
+    orderWrite: "添加及更正订单",
+    financeWrite: "导入对账、处理差异与补算日报",
+  }).filter(([k]) => k !== "overview"),
 );
+
+/** 自定义岗位编辑表单：处理读写权限联动勾选（勾选写权限自动携带对应查看权限）。 */
 function RoleForm({ record, onClose, onDone }) {
   const [perms, setPerms] = useState(
     () =>
@@ -418,18 +250,25 @@ function RoleForm({ record, onClose, onDone }) {
     </Form>
   );
 }
+
+/**
+ * 运营权限管理总入口：
+ * 管理自定义运营账号（登录名、密码、绑定岗位、启停状态）及自定义岗位权限集。
+ */
 export function Access() {
-  const [tab, setTab] = useState("accounts"),
-    [record, setRecord] = useState(null),
-    [notice, setNotice] = useState("");
-  const state = useLoad("access"),
-    task = useTask(),
-    roles = state.data?.roles ?? [];
+  const [tab, setTab] = useState("accounts");
+  const [record, setRecord] = useState(null);
+  const [notice, setNotice] = useState("");
+  const state = useLoad("access");
+  const task = useTask();
+  const roles = state.data?.roles ?? [];
+
   function finish(message) {
     setRecord(null);
     state.reload();
     setNotice(message);
   }
+
   function remove(row) {
     if (window.confirm("删除" + (row.login || row.title) + "？"))
       task.run(async () => {
@@ -438,7 +277,9 @@ export function Access() {
         return "已删除。";
       });
   }
+
   const roleOptions = Object.fromEntries(roles.map((r) => [r.id, r.title]));
+
   return (
     <>
       <Tabs

@@ -17,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
+/** 运营后台工单处理控制器：负责工单流转记录查询、反馈转单、认领指派、内部跟进与玩家公开回复。 */
 @RestController
 @RequestMapping("/ops/workbench/cases")
 @RequiredArgsConstructor
@@ -28,15 +29,18 @@ public class SupportCases {
     @ModelAttribute
     void noCache(HttpServletResponse res) { res.setHeader("Cache-Control","no-store"); }
 
+    /** 写入默认仅后台内部可见的工单流转事件。 */
     static void event(FlexStore db, long id, String action, String who, String detail) {
         event(db, id, action, who, detail, false);
     }
 
+    /** 写入工单流转事件，通过 visibleToPlayer 控制是否同步展示在玩家客户端「我的工单」详情中。 */
     static void event(FlexStore db, long id, String action, String who, String detail, boolean visibleToPlayer) {
         db.insert("joker_ops_case_event",Row.of("case_id",id).set("action",action)
                 .set("operator_name",who).set("detail",detail).set("visible_to_player",visibleToPlayer));
     }
 
+    /** 分页查询单条工单的全部流转历史（包含内部记录与玩家可见回复）。 */
     @GetMapping("/{id}/history")
     public List<Map<String,Object>> history(HttpServletRequest req,@PathVariable long id,@RequestParam(defaultValue="0") long before) {
         access.permit(req,"tickets");
@@ -167,6 +171,6 @@ public class SupportCases {
         openCase(id);
         event(db,id,"客服回复",who,text,true);
         db.update("joker_ops_case",new Row().setRaw("player_unread",field("player_unread").add(1)),field("id").eq(id));
-        access.audit(who,"工单回复玩家",String.valueOf(id),PlayerSupportController.snippet(text,120));
+        access.audit(who,"工单回复玩家",String.valueOf(id),SupportText.snippet(text,120));
     }
 }

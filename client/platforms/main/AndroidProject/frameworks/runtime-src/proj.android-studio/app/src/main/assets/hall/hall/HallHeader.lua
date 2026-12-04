@@ -4,6 +4,7 @@ local theme = require("hall.Theme")
 local art = "hall/res/hallMain/image/qiangyun/"
 local function texture(name) return art .. "header-" .. name .. ".png" end
 
+-- 按目标尺寸缩放放置装饰图元
 local function sprite(parent, path, x, y, w, h, order)
     local node = cc.Sprite:create(path)
     local size = node:getContentSize()
@@ -14,6 +15,7 @@ local function sprite(parent, path, x, y, w, h, order)
     return node
 end
 
+-- 统一设置顶栏文字的字体、字号、纯白乘法底色与真实文本颜色
 local function styleText(label, points, color, x, y)
     label:ignoreContentAdaptWithSize(true)
     label:setFontName(theme.font)
@@ -35,6 +37,7 @@ local function skinButton(node, face, down, w, h)
     node.setHallPressed = function() end
 end
 
+-- 重构大厅顶栏视觉与布局：左侧玩家名片+钱包概览，右侧消息/客服成对按钮与自适应广播条
 function M.apply(hall)
     local user = hall.userName:getParent()
     local width = CONFIG_DESIGN_WIDTH * hall:_getScaleParam2()
@@ -171,6 +174,7 @@ local function fitName(label, value)
     label:setString(prefix .. "…")
 end
 
+-- 刷新顶栏玩家昵称、数字 ID 与头像缓存展示
 function M.updateProfile(hall, info)
     fitName(hall.userName, tostring(info.nick or ""))
     hall.userID:setString("ID  " .. tostring(info.uid or ""))

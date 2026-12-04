@@ -1,12 +1,22 @@
-// 所有运营请求走同源会话。账号过期只由当前会话的请求触发退出。
+/**
+ * 运营后台统一请求客户端：
+ * 所有请求均附带同源 Cookie、禁缓存标记与 X-Joker-Ops 防 CSRF 请求头，
+ * 并通过 generation 代次隔离登录/登出切换时的在途请求，防止旧会话 401 误踢新会话。
+ */
 let generation = 0;
 let expire = () => {};
+
+/** 注册会话失效（401）全局回调。 */
 export function setExpiryHandler(fn) {
   expire = fn;
 }
+
+/** 登录切换或退出时推进请求代次，丢弃尚未返回的旧会话请求。 */
 export function resetRequests() {
   generation++;
 }
+
+/** 发送运营接口请求：body 为 undefined 时走 GET，传入对象时自动以 JSON POST 提交。 */
 export async function request(path, body, signal) {
   const started = generation;
   const options = {
@@ -59,6 +69,7 @@ export async function request(path, body, signal) {
     ? response.json()
     : null;
 }
+/** 拼接 URL 查询参数，自动过滤值为 undefined / null 的字段。 */
 export function query(path, values) {
   return (
     path +

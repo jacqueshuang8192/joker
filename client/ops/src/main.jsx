@@ -28,6 +28,7 @@ import "./style.css";
 import "./forms.css";
 import "./tables.css";
 
+/** 运营后台与代理工作台共用的登录页面（支持双向切换登录入口）。 */
 function Login({ enter, agent, onMode }) {
   const [name, setName] = useState(""),
     [password, setPassword] = useState("");
@@ -112,6 +113,7 @@ function Login({ enter, agent, onMode }) {
     </main>
   );
 }
+/** 运营总览顶部关键指标卡定义：[中文标题, 点击跳转目标页签]。 */
 const metrics = {
   members: ["注册玩家", "players"],
   unreadChats: ["待回复客服", "tickets"],
@@ -119,6 +121,8 @@ const metrics = {
   orders: ["待支付订单", "orders"],
   clubs: ["俱乐部", "clubs"],
 };
+
+/** 运营工作台总览首页：展示核心业务指标卡、值班待办、近期审计操作与高频快捷入口。 */
 function Overview({ identity, navigate }) {
   const stats = useLoad("workbench/overview");
   const audit = useLoad(

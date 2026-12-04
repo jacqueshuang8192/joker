@@ -1,6 +1,7 @@
 -- 纯 Java 大厅的玩家服务与奖池活动界面：统一圆角漆面弹窗、双分组质感卡片与精致徽章图标。
 local M = {}
 
+-- 创建九宫格弹窗/卡片质感底板
 local function createSurface(parent, texName, w, h, x, y, anchor, zOrder)
     if ccui and ccui.ImageView and ccui.ImageView.create then
         local img = ccui.ImageView:create("hall/res/qiangyun/popup/" .. texName .. ".png")
@@ -18,6 +19,7 @@ local function createSurface(parent, texName, w, h, x, y, anchor, zOrder)
     return nil
 end
 
+-- 构建统一弹窗外壳（含半透明遮罩、自适应缩放主底板、漆面标题带与关闭按钮）
 local function modal(parent, name, title, subtitle, ui, panelW, panelH)
     if not parent or parent:getChildByName(name) then return end
     local skin = require("hall.PopupSkin")
@@ -72,6 +74,7 @@ local function modal(parent, name, title, subtitle, ui, panelW, panelH)
     return root, stage, w, h, headerY, dismiss
 end
 
+-- 构建单个服务入口卡片（图标 + 主标题 + 副标题 + 右侧指示箭头）
 local function serviceCard(tray, ui, x, y, w, h, title, subtitle, iconName, featured, action)
     local skin = require("hall.PopupSkin")
     local card
@@ -157,6 +160,7 @@ local function fitLabelWidth(lbl, maxW)
     end
 end
 
+-- 打开「我的资产」弹窗：汇总房卡、钱包金币、保险柜、百人筹码、商城积分与可领收益并支持实时刷新
 function M.assets(parent, ui)
     local root, stage, w, h, headerY, dismiss = modal(parent, "assetCenter", "我的资产", "全部账户余额与用途说明", ui, 980, 612)
     if not root then return end
@@ -408,6 +412,7 @@ function M.assets(parent, ui)
     if PURE_JAVA_HALL then fetchLatest() end
 end
 
+-- 打开「大厅服务」聚合入口弹窗：分为「账户与资产」与「活动与客服」两大分组
 function M.services(parent, ui)
     local root, stage, w, h = modal(parent, "hallServices", "大厅服务", "账户资产、活动与在线客服", ui, 980, 648)
     if not root then return end
@@ -490,6 +495,7 @@ function M.services(parent, ui)
     end
 end
 
+-- 打开「奖池活动」弹窗：支持分页浏览在线赛事并实时报名
 function M.awards(parent, ui)
     local root, stage, w, h, headerY = modal(parent, "awardPools", "奖池活动", "在线赛事与实时报名", ui, 960, 560)
     if not root then return end

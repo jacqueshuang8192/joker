@@ -60,6 +60,7 @@ function RecordLayer:initEvent()
         btn:onClick(handler(self, self.onClickType))
     end
 end
+-- 安全读取节点位置：兼容 TTLuaHelps 覆写 getPosition() 返回 {x, y} 表与原生双值返回
 local function readNodePos(node)
     if not node then return 0, 0 end
     if node.getPositionX and node.getPositionY then
@@ -82,6 +83,7 @@ local function readNodePos(node)
     return 0, 0
 end
 
+-- 沿父链累加子节点相对指定祖先节点的累计偏移（用于抵消 ProjectNode / FileNode_1 的坐标系偏移）
 local function offsetBetween(node, ancestor)
     local ox, oy = 0, 0
     local cur = node
@@ -100,7 +102,7 @@ local function offsetBetween(node, ancestor)
     return nil, nil
 end
 
---add by zzy 2019-6-27
+-- 初始化战绩弹窗界面：计算外层容器边界、对齐页签/列表/分页栏并隐藏冗余双层底框
 function RecordLayer:initUI(  )
     local theme = require("hall.Theme")
     local popupSkin = require("hall.PopupSkin")
