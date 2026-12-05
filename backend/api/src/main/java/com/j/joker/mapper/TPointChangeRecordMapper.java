@@ -16,7 +16,7 @@ public interface TPointChangeRecordMapper extends EntityMapper<TPointChangeRecor
                    @Param("operator") Integer operator, @Param("activityId") Integer activityId,
                    @Param("index") Integer index, @Param("remarkInfo") String remarkInfo, @Param("changeTime") String changeTime);
 
-    List<TPointChangeRecord> selectChangeRecord(@Param("tab") int tab, @Param("clubId") Integer clubId, @Param("uid") Integer uid, @Param("typesStr") String typesStr, @Param("startInex") int startInex, @Param("pageSize") Integer pageSize);
+    List<TPointChangeRecord> selectChangeRecord(@Param("tab") int tab, @Param("clubId") Integer clubId, @Param("uid") Integer uid, @Param("types") List<Integer> types, @Param("startInex") int startInex, @Param("pageSize") Integer pageSize);
 
-    Integer selectChangeRecordCount(@Param("tab") int tab, @Param("clubId") Integer clubId, @Param("uid") Integer uid, @Param("typesStr") String typesStr);
+    Integer selectChangeRecordCount(@Param("tab") int tab, @Param("clubId") Integer clubId, @Param("uid") Integer uid, @Param("types") List<Integer> types);
 }

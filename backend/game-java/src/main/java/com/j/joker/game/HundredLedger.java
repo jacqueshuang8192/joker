@@ -29,6 +29,8 @@ final class HundredLedger {
     private static final String ORDER = "joker_hundred_order";
     private static final String HOLD = "joker_douniu_side_hold";
     private static final String MAPPER = "com.j.joker.game.HundredLedger.";
+    /** 无玩家排队上庄时使用的虚拟系统庄家标识（不占用真实玩家钱包与 hold 表）。 */
+    static final int SYSTEM_BANKER_UID = 999_999_999;
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final SecureRandom RANDOM = new SecureRandom();
     private final GameSettings.Database database;
@@ -120,7 +122,14 @@ final class HundredLedger {
         String id=UUID.randomUUID().toString();
         var bankers=new ArrayList<Banker>();
         for (var entry:queue(db,room.tid)) {
-            int chips=available(db,redis,entry.uid,id);
+            int chips;
+            try {
+                chips = available(db, redis, entry.uid, id);
+            } catch (SQLException drift) {
+                org.slf4j.LoggerFactory.getLogger(HundredLedger.class)
+                        .warn("百人桌 {} 跳过筹码缓存异常的排队庄家 {}", room.tid, entry.uid, drift);
+                continue;
+            }
             if (chips<room.minimum || entry.served>=room.maxRounds || entry.retiring) {
                 GameSql.delete(db, BANKER, field("tid").eq(room.tid).and(field("uid").eq(entry.uid)));
                 continue;
@@ -129,7 +138,11 @@ final class HundredLedger {
             bankers.add(new Banker(entry.uid,chips));
             if (bankers.size()==room.seats) break;
         }
-        if (bankers.isEmpty()) return null;
+        if (bankers.isEmpty()) {
+            // 无人上庄时启用系统兜底庄家，保证单人进桌即可下注与正常结算；有玩家申请上庄后下一局自动切回玩家坐庄。
+            int systemCapital = (int) Math.min(500_000_000L, Math.max((long) room.minimum * 10L, (long) room.limit * 2L));
+            bankers.add(new Banker(SYSTEM_BANKER_UID, Math.max(systemCapital, room.minimum)));
+        }
         var deck=new ArrayList<Integer>(52);
         for(int suit=0;suit<4;suit++) for(int pip=1;pip<=13;pip++) deck.add(suit*16+pip);
         Collections.shuffle(deck,RANDOM);
@@ -158,6 +171,10 @@ final class HundredLedger {
         var receipts=new ArrayList<Receipt>();
         for (var entry:new TreeMap<>(net).entrySet()) {
             int uid=entry.getKey();
+            if (uid == SYSTEM_BANKER_UID) {
+                receipts.add(new Receipt(uid, 0, entry.getValue()));
+                continue;
+            }
             var h=hold(db,uid);
             if (h==null || !h.round.equals(r.id)) throw new SQLException("百人场筹码占用记录缺失 "+uid);
             int after=Math.toIntExact(h.before+entry.getValue());
@@ -168,6 +185,7 @@ final class HundredLedger {
         GameSql.update(db, ROUND, Row.of("receipt", encode(receipts)).set("closed_at", now), field("id").eq(r.id));
         GameSql.delete(db, HOLD, field("round_id").eq(r.id));
         for (var b:r.bankers) {
+            if (b.uid() == SYSTEM_BANKER_UID) continue;
             try (var advance = GameSql.mapped(db, MAPPER + "advanceBanker", Map.of("tid", room.tid, "uid", b.uid()))) {
                 advance.executeUpdate();
             }

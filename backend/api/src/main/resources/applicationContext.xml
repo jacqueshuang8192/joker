@@ -92,6 +92,7 @@
 
 	<tx:advice id="txAdvice" transaction-manager="transactionManager">
 		<tx:attributes>
+			<tx:method name="schedule*" propagation="NOT_SUPPORTED" />
 			<tx:method name="select*" read-only="true" />
 			<tx:method name="find*" read-only="true" />
 
@@ -107,9 +108,9 @@
 	<bean id="springApplicationContext" class="com.j.joker.core.util.ApplicationContextHelper"></bean>
 
 	<bean id="jedisPoolConfig" class="redis.clients.jedis.JedisPoolConfig">
-		<property name="maxTotal" value="100000" />
-		<property name="maxIdle" value="20000" />
-		<property name="maxWaitMillis" value="100000" />
+		<property name="maxTotal" value="200" />
+		<property name="maxIdle" value="50" />
+		<property name="maxWaitMillis" value="5000" />
 	</bean>
 
 	<bean id="jedis" class="com.j.joker.core.util.GameRedisPool" factory-method="applicationPool" destroy-method="close">

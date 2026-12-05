@@ -51,12 +51,12 @@ public class GroupUnionService {
             cache = CacheManager.getCache();
 
             // 不能添加自己
-            if(playerId1 == playerId2){
+            if (java.util.Objects.equals(playerId1, playerId2)) {
                 throw new InfServerException(Constants.RETURN_CODE_FAIL, "不能添加自己");
             }
             // 盟主才能添加副盟主
             Integer playerType1 = groupUnionMemberMapper.getPlayerTypeByPlayerIdAndUnionId(playerId1, unionId);
-            if(playerType1 != PlayerTypeEnum.MASTER){
+            if (playerType1 == null || playerType1 != PlayerTypeEnum.MASTER) {
                 throw new InfServerException(Constants.RETURN_CODE_FAIL, "盟主才有权限添加副盟主");
             }
             Integer playerType2 = groupUnionMemberMapper.getPlayerTypeByPlayerIdAndUnionId(playerId2, unionId);
@@ -97,7 +97,7 @@ public class GroupUnionService {
         Integer playerType = groupUnionMemberMapper.getPlayerTypeByPlayerIdAndUnionId(playerId, unionId);
         if(playerType == null){
             throw new InfServerException(Constants.RETURN_CODE_FAIL, "操作错误：玩家没有权限添加联盟，请联系盟主申请!!");
-        }else if(playerType != 0 && playerId != 1){
+        }else if(playerType != PlayerTypeEnum.MASTER && playerType != PlayerTypeEnum.MANAGER){
             throw new InfServerException(Constants.RETURN_CODE_FAIL, "玩家没有权限添加联盟，请联系盟主申请!!");
         }
         // 添加联盟成员到联盟
@@ -109,7 +109,7 @@ public class GroupUnionService {
         Integer playerType = groupUnionMemberMapper.getPlayerTypeByPlayerIdAndUnionId(playerId, unionId);
         if(playerType == null){
             throw new InfServerException(Constants.RETURN_CODE_FAIL, "操作错误：玩家没有权限设置联盟分红!!");
-        }else if(playerType != 0 && playerId != 1){
+        }else if(playerType != PlayerTypeEnum.MASTER && playerType != PlayerTypeEnum.MANAGER){
             throw new InfServerException(Constants.RETURN_CODE_FAIL, "玩家没有权限设置联盟分红!!");
         }
         // 给原群群主设置分红
@@ -121,7 +121,7 @@ public class GroupUnionService {
         Integer playerType = groupUnionMemberMapper.getPlayerTypeByPlayerIdAndUnionId(playerId, unionId);
         if(playerType == null){
             throw new InfServerException(Constants.RETURN_CODE_FAIL, "操作错误：玩家没有权限设置联盟抽水!!");
-        }else if(playerType != 0 && playerId != 1){
+        }else if(playerType != PlayerTypeEnum.MASTER && playerType != PlayerTypeEnum.MANAGER){
             throw new InfServerException(Constants.RETURN_CODE_FAIL, "玩家没有权限设置联盟抽水!!");
         }
         groupUnionMapper.setCost(unionId, costPattern, commission, costUserType);

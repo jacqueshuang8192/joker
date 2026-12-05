@@ -105,6 +105,7 @@ public class GameApplication {
                     }, 0, 5, java.util.concurrent.TimeUnit.SECONDS);
                     initializer = new ChannelInitializer<>() {
                         protected void initChannel(SocketChannel ch) {
+                            ch.pipeline().addLast(new ReadTimeoutHandler(180));
                             ch.pipeline().addLast(new LengthFieldBasedFrameDecoder(DataClient.MAX_FRAME_BYTES, 0, 4, 0, 0));
                             ch.pipeline().addLast(dataExecutor, new DataProtocol(data));
                         }

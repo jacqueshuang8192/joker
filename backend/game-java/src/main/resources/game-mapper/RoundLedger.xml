@@ -7,6 +7,9 @@
         SELECT #{uid},#{round},#{before} WHERE NOT EXISTS(
             SELECT 1 FROM joker_douniu_settlement WHERE round_id=#{round})
     </insert>
+    <update id="markDeducted">
+        UPDATE t_activity SET is_deduct = 1 WHERE activity_id = #{activity} AND is_deduct = 0
+    </update>
     <insert id="recordRound">
         INSERT INTO t_free_game_round(activity_id,level,group_id,round_index,content,end_time,douniu_round_id)
         VALUES(#{activity},#{level},#{club},#{index},#{json},NOW(),#{round})

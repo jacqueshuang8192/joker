@@ -110,7 +110,13 @@ local function shortcuts(hall)
             if slot.setHallPressed then
                 slot.setHallPressed(event.name=="began" or (event.name=="moved" and slot:isHighlighted()))
             end
-            if event.name=="ended" then hall:openClubGame(slot.level) end
+            if event.name=="ended" then
+                if PURE_JAVA_HALL then
+                    require("hall.FriendTable").open(hall, slot.level)
+                else
+                    hall:openClubGame(slot.level)
+                end
+            end
         end,false)
     end
 end

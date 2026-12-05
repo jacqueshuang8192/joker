@@ -1371,11 +1371,12 @@ function FamilyMainLayer:CreateGameTable(flag, data, total_data, isWatch, isGeng
         end
 
         if data.config and data.config.juLi then
+            local cfg = data.config1 or data.config
             local juLi = 0
-            if type(data.config1.juLi) == "table" then
-                juLi = data.config1.juLi.optionValue
-            elseif type(data.config1.juLi) == "number" then
-                juLi = data.config1.juLi
+            if type(cfg.juLi) == "table" then
+                juLi = cfg.juLi.optionValue or 0
+            elseif type(cfg.juLi) == "number" then
+                juLi = cfg.juLi
             end
             if juLi > 0 then
                 if USER_INFO["Latitude"] and USER_INFO["Latitude"] ~= 0 and USER_INFO["Longitude"] and USER_INFO["Longitude"] ~= 0 then
@@ -1426,11 +1427,12 @@ function FamilyMainLayer:CreateGameTable(flag, data, total_data, isWatch, isGeng
                 self:initSpeedjoinTxt()
                 local juLi = 0
 
-                if data.config1.juLi then
-                    if type(data.config1.juLi) == "table" then
-                        juLi = data.config1.juLi.optionValue
-                    elseif type(data.config1.juLi) == "number" then
-                        juLi = data.config1.juLi
+                local cfg1 = data.config1 or data.config or {}
+                if cfg1.juLi then
+                    if type(cfg1.juLi) == "table" then
+                        juLi = cfg1.juLi.optionValue or 0
+                    elseif type(cfg1.juLi) == "number" then
+                        juLi = cfg1.juLi
                     end
                 end
                 dump(juLi, "ggggggggggggg---")

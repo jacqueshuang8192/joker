@@ -418,7 +418,10 @@ public class FreeGameController {
 			HttpServletRequest request) {
 		Response response = new Response();
 		try {
-
+			String remote = request == null ? null : request.getRemoteAddr();
+			if (!"127.0.0.1".equals(remote) && !"::1".equals(remote) && !"0:0:0:0:0:0:0:1".equals(remote)) {
+				throw new InfServerException(Constants.RETURN_CODE_FAIL, "仅限内部游戏服务调用");
+			}
 			response.setData(freeGameService.A2IcreateFreeGame(clubId, level));
 			response.setReturnCode(Constants.RETURN_CODE_SUCCESS);
 		} catch (InfServerException ie) {

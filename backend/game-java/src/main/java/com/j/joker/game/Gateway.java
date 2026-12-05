@@ -154,6 +154,8 @@ final class Gateway extends SimpleChannelInboundHandler<FullHttpRequest> {
             if (front.pipeline().get(GameTraffic.class) != null) {
                 front.writeAndFlush(new CloseWebSocketFrame(1001, "Game connection closed"))
                         .addListener(ChannelFutureListener.CLOSE);
+            } else if (front.isActive()) {
+                front.close();
             }
         }
         @Override public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) { ctx.close(); }

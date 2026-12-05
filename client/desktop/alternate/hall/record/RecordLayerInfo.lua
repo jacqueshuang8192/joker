@@ -115,18 +115,20 @@ end
 
 function RecordLayerInfo:showGrabAndBetScore(userItem, userInfo, level)
     -- dump(userInfo, "userInfo == ")
-    if userInfo.grabTimes and userInfo.grabTimes > 0 then
+    local grabTimes = tonumber(userInfo.grabTimes or userInfo.grab) or 0
+    local betScore = tonumber(userInfo.betScore or userInfo.xiazhu) or 0
+    if grabTimes > 0 then
         userItem.Image_banker:setVisible(true)
         if level == 302 or level == 395 then
             userItem.infoStr:setVisible(true)
-            userItem.infoStr:setString("抢 X"..userInfo.grabTimes)
+            userItem.infoStr:setString("抢 X"..grabTimes)
         end
     end
 
-    if userInfo.grabTimes and userInfo.betScore > 0 then
+    if betScore > 0 then
         userItem.Image_bet:setVisible(true)
         userItem.betStr:setVisible(true)
-        userItem.betStr:setString(userInfo.betScore)
+        userItem.betStr:setString(betScore)
     end
 end
 

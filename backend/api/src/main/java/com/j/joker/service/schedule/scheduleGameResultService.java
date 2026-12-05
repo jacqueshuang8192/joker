@@ -53,23 +53,27 @@ public class scheduleGameResultService {
     private TGroupPlayerMapper groupPlayerMapper;
     @Autowired
     private GroupPlayerCacheController groupPlayerCacheController;
+    @Autowired
+    private org.springframework.transaction.PlatformTransactionManager transactionManager;
 
     @Scheduled(cron="0/3 * * * * ?")
     public void scheduleJisuan() {
 
         RedisUtil3 ru3 = RedisUtil3.getRu();
-        long times = ru3.incr(GAME_RESULT_QUEUE_LOCK);
-        if (times <= 1 ) {
+        if (ru3.tryLock(GAME_RESULT_QUEUE_LOCK, 120)) {
 
             int i = 0;  //防止死循环
+            var tx = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+            tx.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
 
             try {
-                while (true) {
+                while (i < 50) {
 
                     String gameString = ru3.lindex(GAME_RESULT_QUEUE,0);
                     if (!StringUtil.isEmpty(gameString)) {
+                        i++;
                         long a = System.currentTimeMillis();
-                        boolean result = uploadGameResult(gameString,ru3);
+                        boolean result = Boolean.TRUE.equals(tx.execute(status -> uploadGameResult(gameString, ru3)));
                         long b = System.currentTimeMillis();
                         info.info("result--> " + result + (b-a));
                         if (result) {
@@ -80,10 +84,6 @@ public class scheduleGameResultService {
                         }
 
                     }else {
-                        break;
-                    }
-
-                    if (i >= 50) {
                         break;
                     }
                 }

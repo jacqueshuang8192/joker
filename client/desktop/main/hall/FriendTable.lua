@@ -385,7 +385,7 @@ function M.open(parent,level)
                 for i,h in ipairs(board.hands) do
                     if level==365 then
                         local lanes={}
-                        for seat,group in ipairs(h) do lanes[#lanes+1]=seat.."座 "..faces(group,level) end
+                        local laneNames={"头道","中道","尾道"}; for seat,group in ipairs(h) do lanes[#lanes+1]=(laneNames[seat] or (seat.."道")).." "..faces(group,level) end
                         cards[#cards+1]=table.concat(lanes,"   ")
                     else cards[#cards+1]=i.."座 "..faces(h,level) end
                 end

@@ -11,17 +11,23 @@
     <select id="selectChangeRecord" resultType="com.j.joker.model.TPointChangeRecord">
         select * from t_point_change_record${tab}
         where club_id = #{clubId} and uid = #{uid}
-        <if test="typesStr != null">
-            and type in(${typesStr})
+        <if test="types != null and types.size() > 0">
+            and type in
+            <foreach collection="types" item="item" open="(" separator="," close=")">
+                #{item}
+            </foreach>
         </if>
           order by change_time desc
-            limit ${startInex},${pageSize}
+            limit #{startInex},#{pageSize}
     </select>
     <select id="selectChangeRecordCount" resultType="java.lang.Integer">
-        select count(1)from t_point_change_record${tab}
+        select count(1) from t_point_change_record${tab}
         where club_id = #{clubId} and uid = #{uid}
-        <if test="typesStr != null">
-            and type in(${typesStr})
+        <if test="types != null and types.size() > 0">
+            and type in
+            <foreach collection="types" item="item" open="(" separator="," close=")">
+                #{item}
+            </foreach>
         </if>
     </select>
 </mapper>

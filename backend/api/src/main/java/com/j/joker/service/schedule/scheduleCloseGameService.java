@@ -48,41 +48,43 @@ public class scheduleCloseGameService {
     private TActivityMapper activityMapper;
     @Autowired
     private TFreeGameActivityMapper freeGameActivityMapper;
+    @Autowired
+    private org.springframework.transaction.PlatformTransactionManager transactionManager;
 
     @Scheduled(cron="0/2 * * * * ?")
     public void scheduleJisuan() {
 
         RedisUtil ru = RedisUtil.getRu();
-        long lock = ru.incr(WAIT_CLOSE_GROUP_LOCK);
-        if (lock <= 1 ) {
+        if (ru.tryLock(WAIT_CLOSE_GROUP_LOCK, 120)) {
 
             try {
 
                 Map<String, String> closeGroup = ru.hgetall(WAIT_CLOSE_GROUP);
                 if (!closeGroup.isEmpty()) {
+                    var tx = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+                    tx.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
 
                     String[] strs;
                     for (String key : closeGroup.keySet()) {
                         String value = closeGroup.get(key);
                         strs = value.split("_");
-                        if (StringUtil.isEmpty(strs[0]) || StringUtil.isEmpty(strs[1]) || StringUtil.isEmpty(strs[2]) ) {
+                        if (strs.length != 3 || StringUtil.isEmpty(strs[0]) || StringUtil.isEmpty(strs[1]) || StringUtil.isEmpty(strs[2])) {
                             ru.hset(WAIT_CLOSE_GROUP_EXCEPTION,key,closeGroup.get(key));
                             ru.hdel(WAIT_CLOSE_GROUP,key);
+                            continue;
                         }
 
-                        if (strs.length == 3) {
+                        long a = System.currentTimeMillis();
+                        final String invite = strs[0], actId = strs[1], roundStr = strs[2];
+                        boolean result = Boolean.TRUE.equals(tx.execute(status -> closeGame(invite, actId, roundStr, ru)));
+                        long b = System.currentTimeMillis();
+                        info.info("result-->" + result + (b-a));
 
-                            long a = System.currentTimeMillis();
-                            boolean result = closeGame(strs[0],strs[1],strs[2],ru);
-                            long b = System.currentTimeMillis();
-                            info.info("result-->" + result + (b-a));
-
-                            if (!result) {
-                                ru.hset(WAIT_CLOSE_GROUP_EXCEPTION,key,closeGroup.get(key));
-                                ru.hdel(WAIT_CLOSE_GROUP,key);
-                            }else {
-                                ru.hdel(WAIT_CLOSE_GROUP,key);
-                            }
+                        if (!result) {
+                            ru.hset(WAIT_CLOSE_GROUP_EXCEPTION,key,closeGroup.get(key));
+                            ru.hdel(WAIT_CLOSE_GROUP,key);
+                        }else {
+                            ru.hdel(WAIT_CLOSE_GROUP,key);
                         }
                     }
 
@@ -147,18 +149,28 @@ public class scheduleCloseGameService {
                 }
             }
 
-            TActivity activity =  activityMapper.findById(Long.parseLong(gameActivityId));
-            if (!StringUtil.isEmpty(activity) && activity.getIsDeduct() == 0 ) {
-                int cards = activity.getCards();
-                long owner_id = activity.getOwnerId();
-                if (cards > 0 ) {
-                    String groupOwerId = cache.hget("USERPLAY_ROUND_" + gameActivityId, "groupOwerId");
-                    String curGroupMasterRoomCard = ConfigUtil.get("curGroupMasterRoomCard");
-                    //如果有联盟群主的ID并且配置了群主扣卡,则证明扣除扣的是群主的卡
-                    if (StringUtil.isNotEmpty(groupOwerId) && "1".equals(curGroupMasterRoomCard)) {
-                        baseCacheController.updateRoomCard(Long.parseLong(groupOwerId),cards);
-                    }else {
-                        baseCacheController.updateRoomCard(owner_id,cards);
+            int playedRounds = 0;
+            try {
+                playedRounds = Integer.parseInt(rounds);
+            } catch (NumberFormatException ignored) {
+            }
+            TActivity activity = activityMapper.findById(Long.parseLong(gameActivityId));
+            if (!StringUtil.isEmpty(activity) && activity.getIsDeduct() == 0) {
+                if (playedRounds > 0) {
+                    // 只要实际打过局数就不允许退房卡，补标已扣卡状态
+                    activityMapper.updateIsdeduct(Long.parseLong(gameActivityId));
+                } else {
+                    int cards = activity.getCards();
+                    long owner_id = activity.getOwnerId();
+                    if (cards > 0) {
+                        String groupOwerId = cache.hget("USERPLAY_ROUND_" + gameActivityId, "groupOwerId");
+                        String curGroupMasterRoomCard = ConfigUtil.get("curGroupMasterRoomCard");
+                        //如果有联盟群主的ID并且配置了群主扣卡,则证明扣除扣的是群主的卡
+                        if (StringUtil.isNotEmpty(groupOwerId) && "1".equals(curGroupMasterRoomCard)) {
+                            baseCacheController.updateRoomCard(Long.parseLong(groupOwerId), cards);
+                        } else {
+                            baseCacheController.updateRoomCard(owner_id, cards);
+                        }
                     }
                 }
             }

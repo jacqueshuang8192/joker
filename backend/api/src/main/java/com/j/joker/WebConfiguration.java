@@ -30,10 +30,10 @@ class WebConfiguration implements WebMvcConfigurer {
                 "/ops/rooms", "/ops/rooms/round", "/ops/registration-assets", "/ops/room-owner-rebate", "/ops/ledger", "/ops/audit", "/ops/audit/search", "/ops/audit/card-receipt",
                 "/ops/activity-days", "/ops/promotion/articles/*/channels", "/ops/content/**", "/ops/cases", "/ops/cases/*/resolve", "/public/channels", "/public/hall-share", "/ops/hall-share", "/public/support-config", "/ops/support-config",
                 "/playerUser/wechat/login", "/playerUser/wechat/relay/start", "/playerUser/wechat/relay/poll", "/playerUser/wechat/relay/callback", "/playerUser/wechat/relay/qr/*",
-                "/playerUser/phone/requestCode", "/playerUser/phone/resetPassword", "/playerUser/phone/changePassword", "/playerUser/OAuthCheck", "/playerUser/quickRegister", "/playerUser/quickRegisterByPhone",
+                "/playerUser/phone/requestCode", "/playerUser/phone/resetPassword", "/playerUser/phone/changePassword", "/playerUser/quickRegister", "/playerUser/quickRegisterByPhone",
                 "/playerUser/username/register", "/playerUser/username/login",
                 "/playerUser/username/changePassword", "/playerUser/username/resetPassword",
-                "/playerUser/uploadPhoto", "/userLogin", "/sfPay/*Callback*", "/sfPay/rongZhouPayOrder",
+                "/userLogin", "/sfPay/*Callback*", "/sfPay/rongZhouPayOrder",
                 "/payOrderCallback", "/version/queryVersion", "/roomCard/deductCard", "/freeGame/A2IcreateFreeGame");
     }
 

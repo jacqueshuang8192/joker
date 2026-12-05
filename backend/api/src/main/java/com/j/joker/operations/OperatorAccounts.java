@@ -145,6 +145,9 @@ public class OperatorAccounts {
                 db.insert("joker_ops_account",values.set("operator_key",newOperatorKey()));
             } else {
                 var old=lockAccountChange(scope,a.id(),a.roleId());
+                if (who.equals(old.login()) && (!a.enabled() || !old.newPermissions().contains("access"))) {
+                    throw new ResponseStatusException(CONFLICT, "不能停用当前登录账号或移除自身权限管理权限");
+                }
                 values.setRaw("revision",field("revision").add(1));
                 db.update("joker_ops_account",values,field("id").eq(a.id()));
                 DutyWorkbench.releaseLostAccess(db,a.id(),a.enabled()?old.newPermissions():Set.of());
@@ -166,6 +169,9 @@ public class OperatorAccounts {
         if(kind.equals("roles")) checkRole(scope,input.id());
         else {
             var old=lockAccountChange(scope,input.id(),null);
+            if (who.equals(old.login())) {
+                throw new ResponseStatusException(CONFLICT, "不能删除当前登录账号");
+            }
             DutyWorkbench.releaseLostAccess(db,input.id(),Set.of());
             SupportCases.handoff(db,old.login(),null,who,"运营账号已删除");
             SupportChatOpsController.handoff(db,old.login(),null);

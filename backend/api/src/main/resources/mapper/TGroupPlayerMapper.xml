@@ -32,18 +32,18 @@
         from player_result_activityid${l} pra RIGHT JOIN t_free_game_result tfgr on  pra.activity_id = tfgr.activity_id
 	    WHERE 1 = 1
 	    <if test="playerId != null">
-            and player_id = #{playerId}
+            and pra.player_id = #{playerId}
         </if>
 	    <if test="groupId != null">
-            and group_id = #{groupId}
+            and pra.group_id = #{groupId}
         </if>
         <if test=" groupId == null">
-            and group_id is null
+            and pra.group_id is null
         </if>
         <if test="dateStr != null">
-            and DATE_FORMAT(create_time,'%Y-%m-%d') = #{dateStr}
+            and DATE_FORMAT(pra.create_time,'%Y-%m-%d') = #{dateStr}
         </if>
-	     order by create_time desc LIMIT ${pageIndex},${pageSize}
+	     order by pra.create_time desc LIMIT #{pageIndex},#{pageSize}
     </select>
     <select id="selectByInviteCode" resultType="com.j.joker.model.TPlayerGroup">
         select * from t_player_group where invite_code = #{inviteCode}
@@ -63,7 +63,7 @@
         WHERE
             group_id=#{groupId}
         AND
-            player_id=#{ower_id}
+            ower_id=#{playerId}
     </update>
     <update id="updateChoushuiCount">
         update
@@ -84,10 +84,13 @@
     <update id="updateCluProfitCount">
         update t_group_player
         set
-            profit_count = profit_count +${profitCount},
-            profit_club_count = profit_club_count + ${profitClubCount},
-            point_pool = point_pool + ${pointPool}
+            profit_count = profit_count + #{profitCount},
+            profit_club_count = profit_club_count + #{profitClubCount},
+            point_pool = point_pool + #{pointPool}
         where group_id = #{groupId}
+        <if test="profitClubCount != null and profitClubCount &lt; 0">
+            and profit_club_count + #{profitClubCount} &gt;= 0
+        </if>
     </update>
     <update id="updateClubOwnerId">
         update t_group_player set

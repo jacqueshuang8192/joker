@@ -316,7 +316,7 @@ public class PayBy980Service extends BaseChargeService{
         //sigin
         StringBuilder sb = new StringBuilder();
         sb.append("parter=").append(parter).append("&type=").append(type).append("&value=").append(value).append("&orderid=").
-                append(orderid).append("&callbackurl=").append(callbackurl);
+                append(orderid).append("&callbackurl=").append(callbackurl).append(key == null ? "" : key);
         String sign = Md5.getMd5ofStr(sb.toString()).toLowerCase();
 
 
@@ -723,13 +723,7 @@ public class PayBy980Service extends BaseChargeService{
         Map<String , String> mapKeySort = sortMapByKey(paramsSign);
         //获取处理后的url参数
         String httpParam = mapToHttpParam(mapKeySort) + "&" + paramMap.get("secretKey");
-        String sign = "";
-        try {
-            //url解码->md5加密->转大写
-            sign = MD5(URLDecoder.decode(httpParam,"UTF-8")).toUpperCase();
-        } catch (UnsupportedEncodingException e) {
-            throw new IllegalStateException("支付签名编码不可用", e);
-        }
+        String sign = MD5(httpParam).toUpperCase();
 
         //放入paramMap中，然后返回
         paramMap.remove("secretKey");
@@ -866,7 +860,9 @@ public class PayBy980Service extends BaseChargeService{
             String supplied = hmap.get("sign");
             Map<String, String> paramMap = getParamString(hmap);
 
-            if (paramMap.get("sign").equalsIgnoreCase(supplied) && hmap.get("order_id")!=null) {
+            String payState = hmap.get("status");
+            boolean stateOk = payState == null || "1".equals(payState) || "2".equals(payState) || "SUCCESS".equalsIgnoreCase(payState);
+            if (stateOk && paramMap.get("sign").equalsIgnoreCase(supplied) && hmap.get("order_id")!=null) {
 
                 settleOrder(hmap.get("order_id"),"shanyun",hmap.get("amount"));
                 return true;
@@ -966,7 +962,10 @@ public class PayBy980Service extends BaseChargeService{
             }
         }
         String mySign=MD5(prestr+key);
-        if(mySign.equalsIgnoreCase(sign) && request.getParameter("pay_no")!=null){
+        String payNo = request.getParameter("pay_no");
+        String status = request.getParameter("status");
+        boolean stateOk = status == null || "0".equals(status) || "1".equals(status) || "SUCCESS".equalsIgnoreCase(status);
+        if(stateOk && mySign.equalsIgnoreCase(sign) && payNo!=null && !payNo.isBlank()){
             settleOrder(request.getParameter("pay_id"),"mazhifu",request.getParameter("money"));
             return "ok";
         }else{

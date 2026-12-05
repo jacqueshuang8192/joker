@@ -154,28 +154,31 @@ public class TPlayerGroupService {
         try {
             cache = CacheManager.getCache();
 
-            if(playerId1 == playerId2){
+            if (java.util.Objects.equals(playerId1, playerId2)) {
                 throw new InfServerException(Constants.RETURN_CODE_FAIL, "不能把自己移除群！");
             }
             Integer playerType1 = playerGroupMapper.getPlayTypeByGroupIdAndPlayerId(groupId, playerId1);
-            if(playerType1 != PlayerTypeEnum.MASTER && playerType1 != PlayerTypeEnum.PARTNER){
+            if (playerType1 == null || (playerType1 != PlayerTypeEnum.MASTER && playerType1 != PlayerTypeEnum.PARTNER)) {
                 throw new InfServerException(Constants.RETURN_CODE_FAIL, "没有移除玩家的权限！");
             }
             TPlayerGroup tPlayerGroup = playerGroupMapper.selectByPlayerIdAndGroupId(playerId2, groupId);
+            if (tPlayerGroup == null) {
+                throw new InfServerException(Constants.RETURN_CODE_FAIL, "该玩家不在本联盟中！");
+            }
             // 只要还有积分就不能踢
             Double playerPoint = groupPlayerCacheController.queryClubPoint(groupId, playerId2, null);
-            if(playerPoint >= 100){
+            if (playerPoint != null && playerPoint >= 100) {
                 throw new InfServerException(Constants.RETURN_CODE_FAIL, "玩家还有积分未结算！");
             }
-            if (tPlayerGroup.getRepositoryPoint() >= 100) {
+            if (tPlayerGroup.getRepositoryPoint() != null && tPlayerGroup.getRepositoryPoint() >= 100) {
                 throw new InfServerException(Constants.RETURN_CODE_FAIL,"该玩家仓库还有积分,不允许删除");
             }
 
-            if(playerType1 == PlayerTypeEnum.MASTER){ // 踢人者是群主
+            if (playerType1 == PlayerTypeEnum.MASTER) { // 踢人者是群主
 
-            }else{ // 踢人者是合伙人
+            } else { // 踢人者是合伙人
                 // 如果不是自己邀请进来的，不能踢
-                if(tPlayerGroup.getUpPlayerId() != playerId1){
+                if (!java.util.Objects.equals(tPlayerGroup.getUpPlayerId(), playerId1)) {
                     throw new InfServerException(Constants.RETURN_CODE_FAIL, "没有移除这个玩家的权限！");
                 }
             }
@@ -470,14 +473,12 @@ public class TPlayerGroupService {
                 //我的名片
                 if (tpg.getPlayerType() != PlayerTypeEnum.MEMBER) {
                     if ( StringUtil.isEmpty(tpg.getInviteIcon())) {
-                        //生成二维码
+                        //生成二维码（仅允许读取可信 OSS 域名的头像，防止 SSRF）
                         String photoUrl = cache.hget(Constants.PLAYER_ + playerId, "photoUrl");
-                        InputStream is = null;
-                        if (!StringUtil.isEmpty(photoUrl)) {
-                            URL url1 = new URL(photoUrl);
-                            is = new DataInputStream(url1.openStream());
+                        String inviteIcon;
+                        try (InputStream is = openTrustedPhotoStream(photoUrl)) {
+                            inviteIcon = QrCodeUtil.drawLogoQRCode(is, ConfigUtil.get("mlink") + "?inviteCode=" + tpg.getInviteCode(), null, Long.parseLong(playerId + ""));
                         }
-                        String inviteIcon = QrCodeUtil.drawLogoQRCode(is, ConfigUtil.get("mlink") + "?inviteCode=" + tpg.getInviteCode(), null, Long.parseLong(playerId + ""));
                         playerGroupMapper.updateIDCard(playerId,groupId, tpg.getWxchat(),tpg.getQq(),tpg.getXianliao(),inviteIcon);
                         tpg.setInviteIcon(inviteIcon);
                     }
@@ -497,13 +498,11 @@ public class TPlayerGroupService {
                         if ( StringUtil.isEmpty(upTpg.getInviteIcon())) {
                             //生成二维码
                             String photoUrl = cache.hget(Constants.PLAYER_ + upTpg.getPlayerId(), "photoUrl");
-                            InputStream is = null;
-                            if (!StringUtil.isEmpty(photoUrl)) {
-                                URL url1 = new URL(photoUrl);
-                                is = new DataInputStream(url1.openStream());
+                            String inviteIcon;
+                            try (InputStream is = openTrustedPhotoStream(photoUrl)) {
+                                inviteIcon = QrCodeUtil.drawLogoQRCode(is, ConfigUtil.get("mlink") + "?inviteCode=" + upTpg.getInviteCode(), null, Long.parseLong(upTpg.getPlayerId() + ""));
                             }
-                            String inviteIcon = QrCodeUtil.drawLogoQRCode(is, ConfigUtil.get("mlink") + "?inviteCode=" + upTpg.getInviteCode(), null, Long.parseLong(upTpg.getPlayerId() + ""));
-                            playerGroupMapper.updateIDCard(playerId,groupId, upTpg.getWxchat(),upTpg.getQq(),upTpg.getXianliao(),inviteIcon);
+                            playerGroupMapper.updateIDCard(upTpg.getPlayerId(), groupId, upTpg.getWxchat(), upTpg.getQq(), upTpg.getXianliao(), inviteIcon);
                             upTpg.setInviteIcon(inviteIcon);
                         }
                         HashMap<String, String> upIDCard = new HashMap<String, String>();
@@ -546,5 +545,36 @@ public class TPlayerGroupService {
             playerGroupMapper.updateIDCard(playerId,groupId,tpg.getWxchat(),tpg.getQq(),tpg.getXianliao(),tpg.getInviteIcon());
         }
 
+    }
+
+    /** 仅允许读取可信 OSS 域名的头像流，拒绝内网与非 HTTP(S) 协议以防 SSRF。 */
+    private static InputStream openTrustedPhotoStream(String photoUrl) {
+        if (StringUtil.isEmpty(photoUrl)) return null;
+        try {
+            java.net.URI uri = java.net.URI.create(photoUrl.trim());
+            String scheme = uri.getScheme();
+            String host = uri.getHost();
+            if (host == null || (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme))) {
+                return null;
+            }
+            String ossDomain = ConfigUtil.get("oss.domain");
+            if (ossDomain != null && !ossDomain.isBlank()) {
+                java.net.URI allowed = java.net.URI.create(ossDomain.trim());
+                if (allowed.getHost() != null && !allowed.getHost().equalsIgnoreCase(host)) {
+                    return null;
+                }
+            }
+            java.net.InetAddress addr = java.net.InetAddress.getByName(host);
+            if (addr.isAnyLocalAddress() || addr.isLoopbackAddress() || addr.isLinkLocalAddress()
+                    || addr.isSiteLocalAddress() || addr.isMulticastAddress()) {
+                return null;
+            }
+            java.net.URLConnection conn = uri.toURL().openConnection();
+            conn.setConnectTimeout(2000);
+            conn.setReadTimeout(3000);
+            return new DataInputStream(conn.getInputStream());
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 }

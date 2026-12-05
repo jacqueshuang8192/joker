@@ -706,7 +706,7 @@ public class PlayerService {
         if (!CollectionUtils.isEmpty(list)) {
             OAuthVo vo = new OAuthVo();
             vo.setPhone(list.get(0).getAccount());
-            vo.setPassword(list.get(0).getPassword());
+            // 禁止在未校验凭据的响应中返回密码哈希或明文
             return vo;
         } else {
             throw new InfServerException(Constants.RETURN_CODE_FAIL, "第三方账号不存在！");
@@ -1302,7 +1302,7 @@ public class PlayerService {
             throw new InfServerException(Constants.RETURN_CODE_FAIL, "上传图片异常1...");
         }
 
-        if (!StringUtil.isEmpty(userPhotoUrl) ) {
+        if (StringUtil.isEmpty(userPhotoUrl)) {
             throw new InfServerException(Constants.RETURN_CODE_FAIL, "上传图片异常2...");
         }
 

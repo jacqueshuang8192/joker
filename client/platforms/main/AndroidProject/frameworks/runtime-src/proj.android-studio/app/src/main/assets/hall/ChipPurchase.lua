@@ -245,7 +245,7 @@ function M.open(parent,ui)
                     field:setText(tostring(nextVal))
                 end)
             end
-            ui.button(panel,"核对金额",165,50,480,152,function()
+            ui.button(panel,"核对金额",165,50,curChips>0 and 380 or 480,152,function()
                 local value=field:getText()
                 local n=tonumber(value)
                 if not n or not value:match("^%d+$") or n<1 or n>2147483647 then
@@ -253,6 +253,35 @@ function M.open(parent,ui)
                 end
                 amount=n; notice=""; render(); quote(nil)
             end,"primary")
+            if curChips>0 then
+                ui.button(panel,"筹码兑回金币",185,50,580,152,function()
+                    if busy or not current() then return end
+                    busy=true; notice="正在将可用筹码兑回金币…"; render()
+                    cct.createHttRq({url=HttpAddr.."/wallet/redeemChips",date={},type_="POST",encodeForm=true,isshowfailTip=false,
+                        onFailure=function()
+                            if current() then busy=false; notice="网络异常，请稍后重试"; render() end
+                        end,
+                        callBack=function(reply)
+                            if not current() then return end
+                            busy=false
+                            local ok,res=pcall(json.decode,reply.netData)
+                            res=ok and type(res)=="table" and res or {}
+                            if tostring(res.returnCode)=="0" and type(res.data)=="table" then
+                                if USER_INFO then
+                                    USER_INFO.chips=tonumber(res.data.chipsAfter) or 0
+                                    if tonumber(res.data.goldAfter) then USER_INFO.gold=tonumber(res.data.goldAfter) end
+                                end
+                                if PURE_JAVA_HALL and GameScene_filePath and SCENENOW and SCENENOW["scene"] then
+                                    pcall(function() require(GameScene_filePath):queryRoomCardCount() end)
+                                end
+                                notice="已将全部可用筹码按 1:1 兑回钱包金币"
+                            else
+                                notice=res.error or "当前无法兑回，请确认未在牌局或百人场中"
+                            end
+                            render()
+                        end})
+                end)
+            end
         end
         ui.label(panel,notice,480,54,19,ui.gold)
     end

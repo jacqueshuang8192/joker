@@ -93,7 +93,9 @@ services:
   # 一个游戏进程承载大厅 4700、牛牛 13600，以及仅回环可达的内部通知 4701、分桌 11603 和在线查询 7500。
   rooms:
     <<: *game
-    depends_on: {data: {condition: service_healthy}}
+    depends_on:
+      api: {condition: service_healthy, restart: true}
+      data: {condition: service_healthy, restart: true}
     environment:
       GAME_ROLE: rooms
       # WSS 网关启用 PROXY 协议时才填写其固定内网 IP，多个用逗号分隔。
@@ -107,7 +109,9 @@ services:
   gold:
     <<: *game
     profiles: [gold]
-    depends_on: {data: {condition: service_healthy}}
+    depends_on:
+      api: {condition: service_healthy, restart: true}
+      data: {condition: service_healthy, restart: true}
     environment: {GAME_ROLE: gold, GAME_BIND_ADDRESS: 127.0.0.1, JOKER_REDIS_CONFIG: /srv/redis.json}
     volumes:
       - *redis-settings

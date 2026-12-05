@@ -144,7 +144,7 @@ final class MaintenanceMysql {
                         "mysqldump",
                         List.of(
                                 "--opt",
-                                "--lock-tables",
+                                "--single-transaction",
                                 "--quick",
                                 "--hex-blob",
                                 "--no-tablespaces",

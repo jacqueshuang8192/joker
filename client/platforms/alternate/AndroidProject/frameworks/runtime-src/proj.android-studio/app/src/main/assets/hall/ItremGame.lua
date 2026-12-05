@@ -48,7 +48,7 @@ function ItremGame:initGame()
     for i, v in ipairs( child or {} ) do
         v:setVisible(false)
     end
-    if PURE_JAVA_HALL then require("hall.FriendTable").addEntries(self.listView,self.item) end
+    if PURE_JAVA_HALL then require("hall.FriendTable").addEntries(self.listView,self.item); self.showSortGameId={302} end
     for k, v in ipairs(  self.showSortGameId or {} ) do
         if ((k-1) % 4) == 0 then
             tempValue = 1
@@ -92,7 +92,7 @@ end
 function ItremGame:enterRoom(level)
     if g_hallMainLayer then
         local HallMainLayer = g_hallMainLayer
-        local data = HallMainLayer:getCurData()
+        local data = HallMainLayer:getCurData() or (HallMainLayer.datas and HallMainLayer.datas[math.max(1, (HallMainLayer.PageView_1 and HallMainLayer.PageView_1:getCurrentPageIndex() or 0) + 1)])
         if data then
             dump(data.roleType,"data.roleType--")
             HallMainLayer.familyMainlayer = FamilyMainLayer.new(data, HallMainLayer, level):addTo(HallMainLayer)

@@ -110,6 +110,10 @@ public final class RunFastRound implements FriendRound {
             return;
         }
         if (winner >= 0 || turn != m.seat()) throw new IllegalStateException("尚未轮到此玩家");
+        if (m.action().equals("auto")) {
+            apply(automatic(turn));
+            return;
+        }
         if (m.action().equals("pass")) {
             if (previous == null || !automatic(turn).action().equals("pass")) throw new IllegalArgumentException("有牌可出，不能过牌");
             turn = (turn+1)%seats;

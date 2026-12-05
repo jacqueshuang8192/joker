@@ -61,7 +61,7 @@ public final class PanelSettings {
     private static String escape(String value, boolean xml) {
         if (value.codePoints().anyMatch(c -> c < 32)) throw new IllegalArgumentException("配置含控制字符");
         return xml ? value.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;").replace("'","&apos;")
-                : value.replace("\\","\\\\").replace(" ", "\\ ");
+                : value.replace("\\","\\\\").replace(" ", "\\ ").replace("#","\\#").replace("!","\\!").replace("=","\\=").replace(":","\\:");
     }
 
     public static void main(String[] args) throws Exception {

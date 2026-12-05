@@ -1,6 +1,7 @@
 package com.j.joker.game;
 
 import com.j.joker.game.wallet.RoomOwnerRebate;
+import com.j.joker.game.rooms.infrastructure.RedisRoomAssignments;
 
 import lombok.RequiredArgsConstructor;
 import io.netty.buffer.ByteBuf;
@@ -101,7 +102,7 @@ final class DataProtocol extends SimpleChannelInboundHandler<ByteBuf> {
                     input.readInt();
                     string(input);
                     int uid = input.readInt();
-                    yield new DataPacket(0x2003).ints(uid, !game.rounds.held(uid) && game.delete(redis, uid) ? 0 : 1);
+                    yield new DataPacket(0x2003).ints(uid, !chipsLocked(redis, uid) && game.delete(redis, uid) ? 0 : 1);
                 }
                 case 0x1004 -> get(redis, input, 0x2004);
                 case 0x1011 -> get(redis, input, 0x2011); // 宣告支持整局结算的筹码查询
@@ -150,6 +151,13 @@ final class DataProtocol extends SimpleChannelInboundHandler<ByteBuf> {
                 .ints(player.exp(), player.score(), player.wins(), player.losses(), player.chips());
     }
 
+    /** 玩家在牛牛外围占用、百人场占用或正处于活动牌桌内时，禁止中途变更筹码防止结算校验冲突。 */
+    private boolean chipsLocked(Jedis redis, int uid) throws SQLException {
+        if (game.rounds.held(uid)) return true;
+        if (game.hundred != null && game.hundred.holds(uid)) return true;
+        return RedisRoomAssignments.read(redis, uid) != null;
+    }
+
     private DataPacket change(Jedis redis, ByteBuf in, boolean moneyOnly) throws SQLException {
         int source = in.readInt();
         String reason = string(in);
@@ -165,7 +173,7 @@ final class DataProtocol extends SimpleChannelInboundHandler<ByteBuf> {
         if (before == null) return null;
         boolean shortfall = before.money() + money < 0;
         var out = new DataPacket(0x2002).ints(uid);
-        if (chips != 0 && game.rounds.held(uid)) return out.ints(2);
+        if (chips != 0 && chipsLocked(redis, uid)) return out.ints(2);
         if (moneyOnly && shortfall) return out.ints(2);
         if (shortfall) money = (int) -before.money();
         else if (before.score() + score < 0) { score = -before.score(); shortfall = true; }
@@ -195,7 +203,7 @@ final class DataProtocol extends SimpleChannelInboundHandler<ByteBuf> {
                 key = "legacy:" + activity + ":" + wanted + ":" + bring;
             }
             var receipt = game.balances.buy(uid, activity, wanted, bring, key, rebate,
-                    game.rounds.held(uid), game.find(redis, uid));
+                    chipsLocked(redis, uid), game.find(redis, uid));
             game.balances.recover(game, redis);
             if (receipt.newlyApplied()) game.logBalance(uid,game.find(redis,uid),false,0,"","");
             return new DataPacket(0x301a).ints(receipt.accepted() ? 1 : 0, receipt.chips(), (int)receipt.money(), wanted);
@@ -204,7 +212,7 @@ final class DataProtocol extends SimpleChannelInboundHandler<ByteBuf> {
         if (p == null) return null;
         int cost = (int) ((float) wanted * 1200 / 1000);
         if (wanted < 0 || cost < 0) throw new IllegalArgumentException("Invalid chip purchase");
-        boolean allowed = cost <= p.money() && !game.rounds.held(uid);
+        boolean allowed = cost <= p.money() && !chipsLocked(redis, uid);
         if (allowed) {
             var next = p.balance(p.money() - cost, Math.addExact(p.chips(), wanted));
             allowed = game.save(redis, uid, next, p, false, 0, "", "",
@@ -218,11 +226,12 @@ final class DataProtocol extends SimpleChannelInboundHandler<ByteBuf> {
         int uid = in.readInt(), rate = in.readInt();
         var p = game.find(redis, uid);
         if (p == null) return null;
-        if (rate != 0) in.skipBytes(8); // Bring and activity have no persistent effect here.
-        if (rate < 0) throw new IllegalArgumentException("Invalid exchange rate");
-        // DChip2MoneyProcess divides the integer rate before applying it to the chips.
-        if (game.rounds.held(uid)) return new DataPacket(0x301d).ints(1, (int)p.money());
-        int credit = rate == 0 ? p.chips() : (int) (p.chips() * (float) (rate / 1000));
+        if (rate != 0 && in.readableBytes() >= 8) in.skipBytes(8); // Bring and activity have no persistent effect here.
+        if (rate < 0 || rate > 10000) throw new IllegalArgumentException("Invalid exchange rate");
+        if (p.chips() <= 0 || chipsLocked(redis, uid)) return new DataPacket(0x301d).ints(1, (int)p.money());
+        // 使用精确长整型先乘后除，避免 rate < 1000 时整数除法截断为 0。
+        long credit = rate == 0 ? p.chips() : Math.multiplyExact((long) p.chips(), (long) rate) / 1000L;
+        if (credit <= 0) return new DataPacket(0x301d).ints(1, (int) p.money());
         var next = p.balance(Math.addExact(p.money(), credit), 0);
         if (!game.save(redis, uid, next, p, false, 0, "", "", null, false))
             return new DataPacket(0x301d).ints(1, (int)p.money());

@@ -612,9 +612,9 @@ function NiuNiuReceiveHandle:SVR_LOGIN_ROOM(pack)
     end
 
     if GAME_STATE == GAME_STATUS_OUTCARD then
-        local pack = {}
-        pack.time = pack.less_time
-        self:SVR_PLAY_CARD_BROADCAST(pack) --广播
+        local outPack = {}
+        outPack.time = pack.less_time
+        self:SVR_PLAY_CARD_BROADCAST(outPack) --广播
     end
 
     --用户已准备
@@ -674,7 +674,7 @@ function NiuNiuReceiveHandle:SVR_LOGIN_ROOM(pack)
             local pack_tmp = {}
             pack_tmp.uid = USER_INFO['uid']
             pack_tmp.base = pack.user_base_calltime
-            pack_tmp.tuizhu = pack.tuizhu
+            pack_tmp.tuizhu = data.tuizhu
             NiuNiuReceiveHandle:SVR_USER_BASES_RESULT_BROADCAST(pack_tmp)
         end
     elseif pack.user_status == 7 or pack.user_status == 8 then
@@ -691,7 +691,7 @@ function NiuNiuReceiveHandle:SVR_LOGIN_ROOM(pack)
                 local pack_tmp = {}
                 pack_tmp.uid = USER_INFO['uid']
                 pack_tmp.base = pack.user_base_waitplay
-                pack_tmp.tuizhu = pack.tuizhu
+                pack_tmp.tuizhu = data.tuizhu
                 NiuNiuReceiveHandle:SVR_USER_BASES_RESULT_BROADCAST(pack_tmp)
             end
             GamePlaneOperator:showControlButtons(5)
@@ -710,7 +710,7 @@ function NiuNiuReceiveHandle:SVR_LOGIN_ROOM(pack)
                 local pack_tmp = {}
                 pack_tmp.uid = USER_INFO['uid']
                 pack_tmp.base = pack.user_base_out
-                pack_tmp.tuizhu = pack.tuizhu
+                pack_tmp.tuizhu = data.tuizhu
 
                 NiuNiuReceiveHandle:SVR_USER_BASES_RESULT_BROADCAST(pack_tmp)
             end
@@ -753,7 +753,7 @@ function NiuNiuReceiveHandle:SVR_LOGIN_ROOM(pack)
                 local pack_tmp = {}
                 pack_tmp.uid = data.uid
                 pack_tmp.base = data.user_base_calltime
-                pack_tmp.tuizhu = pack.tuizhu
+                pack_tmp.tuizhu = data.tuizhu
 
                 NiuNiuReceiveHandle:SVR_USER_BASES_RESULT_BROADCAST(pack_tmp)
             elseif data['user_status'] == 7 then
@@ -762,7 +762,7 @@ function NiuNiuReceiveHandle:SVR_LOGIN_ROOM(pack)
                     local pack_tmp = {}
                     pack_tmp.uid = data.uid
                     pack_tmp.base = data.user_base_waitplay
-                    pack_tmp.tuizhu = pack.tuizhu
+                    pack_tmp.tuizhu = data.tuizhu
                     NiuNiuReceiveHandle:SVR_USER_BASES_RESULT_BROADCAST(pack_tmp)
                 end
             elseif data['user_status'] == 8 then
@@ -770,7 +770,7 @@ function NiuNiuReceiveHandle:SVR_LOGIN_ROOM(pack)
                     local pack_tmp = {}
                     pack_tmp.uid = data.uid
                     pack_tmp.base = data.user_base_waitplay
-                    pack_tmp.tuizhu = pack.tuizhu
+                    pack_tmp.tuizhu = data.tuizhu
                     NiuNiuReceiveHandle:SVR_USER_BASES_RESULT_BROADCAST(pack_tmp)
                 end
 
@@ -972,17 +972,16 @@ function NiuNiuReceiveHandle:BROADCAST_USER_QUIT_ROOM(pack)
     end
 
     local playerType = NIUNIU_PLAYERTYPE_TABLE[pack.uid]
+    local seat_id = NIUNIU_SEAT_TABLE[pack.uid]
     -- NiuNiuUtils:returnPlayerType(NIUNIU_PLAYERTYPE_TABLE[pack.uid])
 
     if playerType then
         GamePlaneOperator:initPlayerView(playerType)
-        Lottery:showPlaneItemChange(seat_id, 'leaveRoom')
+        if seat_id and seat_id >= 0 then Lottery:showPlaneItemChange(seat_id, 'leaveRoom') end
         GamePlaneOperator:showHeadSymbol(playerType, 'disconnect', false)
     end
 
     NIUNIU_PLAYERTYPE_TABLE[pack.uid] = nil
-
-    local seat_id = NIUNIU_SEAT_TABLE[pack.uid]
     if seat_id and seat_id >= 0 then
         NIUNIU_UID_TABLE[seat_id] = 0
     end
@@ -1092,7 +1091,7 @@ end
 --获取筹码返回
 function NiuNiuReceiveHandle:SVR_GET_CHIP(pack)
     dump(pack, '-----获取筹码返回906-----')
-    GamePlaneOperator:setCoin(CARD_NiuNiuReceiveHandle_MY, pack.chip)
+    GamePlaneOperator:setCoin(CARD_PLAYERTYPE_MY, pack.chip)
 end
 
 --5101

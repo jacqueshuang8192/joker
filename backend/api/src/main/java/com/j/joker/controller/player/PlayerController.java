@@ -378,13 +378,7 @@ public class PlayerController extends BaseController {
             HttpServletRequest request) {
         Response vo = new Response();
         try {
-			if (code == null || code.isBlank() || (!"qq".equalsIgnoreCase(type) && !"weibo".equalsIgnoreCase(type)))
-                throw new InfServerException(Constants.RETURN_CODE_FAIL,"请使用新版第三方登录");
-            OAuthVo check = playerService.OAuthCheck(type, code);
-            vo.setData(check);
-            vo.setReturnCode(Constants.RETURN_CODE_SUCCESS);
-
-            return JSON.toJSONString(vo);
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "请使用新版微信或账号密码登录");
         } catch (InfServerException ie) {
 			log.error("检测第三方账号是否有注册：", ie);
             vo.setReturnCode(ie.getErrorCode());
@@ -1120,7 +1114,7 @@ public class PlayerController extends BaseController {
 			@Parameter(required = true, name = "phone", description = "电话号码") @RequestParam(value = "phone") String phone,
 			@Parameter(required = false, name = "interfaceType", description = "接口类型，JSON传J，JSONP传P") @RequestParam(required = false, value = "interfaceType") String interfaceType,
 			HttpServletRequest request) {
-		Response response = null;
+		Response response = new Response();
 		try {
 			response =  playerService.sendSMS4bindPhone(XYUid,phone);
 		} catch (InfServerException ie) {

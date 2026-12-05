@@ -49,22 +49,26 @@ public class scheduleJifenProfitService {
     private TGroupXiaoHaoHistoryService groupXiaoHaoHistoryService;
     @Autowired
     private TGroupXiaoHaoDayHistoryService groupXiaoHaoDayHistoryService;
+    @Autowired
+    private org.springframework.transaction.PlatformTransactionManager transactionManager;
 
     @Scheduled(cron="0/3 * * * * ?")
     public void scheduleJisuan() {
         RedisUtil ru = RedisUtil.getRu();
-        long times = ru.incr(JIFENPROFIT_LOCK);
-        if (times <= 1 ) {
+        if (ru.tryLock(JIFENPROFIT_LOCK, 120)) {
 
             int i = 0;  //防止死循环
+            var tx = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+            tx.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
 
             try {
-                while (true) {
+                while (i < 50) {
 
                     String profitString = ru.lindex(JIFEN_PROFIT,0);
                     if (!StringUtil.isEmpty(profitString)) {
+                        i++;
                         long a = System.currentTimeMillis();
-                        boolean result = jisuanJifenProfit(profitString);
+                        boolean result = Boolean.TRUE.equals(tx.execute(status -> jisuanJifenProfit(profitString)));
                         long b = System.currentTimeMillis();
                         info.info("result--> " + result + (b-a));
                         if (result) {
@@ -75,10 +79,6 @@ public class scheduleJifenProfitService {
                         }
 
                     }else {
-                        break;
-                    }
-
-                    if (i >= 50) {
                         break;
                     }
                 }
@@ -183,12 +183,11 @@ public class scheduleJifenProfitService {
                             if (shangjiList != null && shangjiList.size() > 0 && shengyuMoney > 0 && shangjiId > 0) {
                                 ru.hincrby(ScheduleConstants.STT_CLUB_PLAYER_CONTRI_TODAY_ + groupId, shangjiId + "", (long) shengyuMoney);
                             }
-                            //群主的收入
+                            //群主的收入（日汇总记盟主实际净留存 shengyuMoney 而非总抽水 profit）
                             if (shengyuMoney > 0 ) {
-//                            playerGroupMapper.updateJifenInfo(shengyuMoney,0,groupId,ownerId);
                                 shengyuCount += shengyuMoney;
                                 groupXiaoHaoHistoryService.insertOne(groupId,ownerId,uid,profit,shengyuMoney,level,activityId);
-                                groupXiaoHaoDayHistoryService.update(groupId,ownerId,profit,1);
+                                groupXiaoHaoDayHistoryService.update(groupId,ownerId,shengyuMoney,1);
                             }
 
                             //统计玩家的大赢家次数
@@ -256,15 +255,16 @@ public class scheduleJifenProfitService {
         List<TPlayerGroup> list = playerGroupMapper.selectAll();
 
         for (TPlayerGroup tpg : list) {
-            Integer playCountYesterday = tpg.getPlayCountYesterday();
+            int playCountYesterday = tpg.getPlayCountYesterday() == null ? 0 : tpg.getPlayCountYesterday();
             Integer playerType = tpg.getPlayerType();
             Integer groupId = tpg.getGroupId();
             Integer playerId = tpg.getPlayerId();
+            if (playerType == null || groupId == null || playerId == null) continue;
 
-            Integer teamPlayerCount = 0;
+            int teamPlayerCount = 0;
             if (playerType == PlayerTypeEnum.MASTER) {
                 for (TPlayerGroup tpg2: list) {
-                    if (tpg2.getGroupId().equals(groupId)) {
+                    if (groupId.equals(tpg2.getGroupId()) && tpg2.getPlayCountYesterday() != null) {
                         teamPlayerCount += tpg2.getPlayCountYesterday();
                     }
                 }
@@ -274,7 +274,7 @@ public class scheduleJifenProfitService {
             }else if (playerType == PlayerTypeEnum.PARTNER) {
                 teamPlayerCount += playCountYesterday;
                 for (TPlayerGroup tpg2: list) {
-                    if (tpg2.getGroupId().equals(groupId) && playerId.equals(tpg2.getUpPlayerId())) {
+                    if (groupId.equals(tpg2.getGroupId()) && playerId.equals(tpg2.getUpPlayerId()) && tpg2.getPlayCountYesterday() != null) {
                         teamPlayerCount += tpg2.getPlayCountYesterday();
                     }
                 }

@@ -45,23 +45,27 @@ public class schedulePointService {
 
     @Autowired
     private BaseCacheController baseCacheController;
+    @Autowired
+    private org.springframework.transaction.PlatformTransactionManager transactionManager;
 
     @Scheduled(cron="0/3 * * * * ?")
     public void schedulePoint() {
 
         RedisUtil ru2 = RedisUtil.getRu();
-        long times = ru2.incr(USER_POINT_CHANGE_LOCK);
-        if (times <= 1 ) {
+        if (ru2.tryLock(USER_POINT_CHANGE_LOCK, 120)) {
 
             int i = 0;  //防止死循环
+            var tx = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+            tx.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
 
             try {
-                while (true) {
+                while (i < 50) {
 
                     String pointChangeStr = ru2.lindex(USER_POINT_CHANGE,0);
                     if (!StringUtil.isEmpty(pointChangeStr)) {
+                        i++;
                         long a = System.currentTimeMillis();
-                        boolean result = procPointChange(pointChangeStr,ru2);
+                        boolean result = Boolean.TRUE.equals(tx.execute(status -> procPointChange(pointChangeStr, ru2)));
                         long b = System.currentTimeMillis();
                         info.info("result--> " + result + (b-a));
                         if (result) {
@@ -72,10 +76,6 @@ public class schedulePointService {
                         }
 
                     }else {
-                        break;
-                    }
-
-                    if (i >= 50) {
                         break;
                     }
                 }

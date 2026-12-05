@@ -161,18 +161,20 @@ end
 
 function RecordLayerInfo:showGrabAndBetScore(userItem, userInfo, level)
     -- dump(userInfo, "userInfo == ")
-    if userInfo.grabTimes and userInfo.grabTimes > 0 then
+    local grabTimes = tonumber(userInfo.grabTimes or userInfo.grab) or 0
+    local betScore = tonumber(userInfo.betScore or userInfo.xiazhu) or 0
+    if grabTimes > 0 then
         userItem.Image_banker:setVisible(true)
         if level == 302 or level == 395 then
             userItem.infoStr:setVisible(true)
-            userItem.infoStr:setString("抢 X"..userInfo.grabTimes)
+            userItem.infoStr:setString("抢 X"..grabTimes)
         end
     end
 
-    if userInfo.grabTimes and userInfo.betScore > 0 then
+    if betScore > 0 then
         userItem.Image_bet:setVisible(true)
         userItem.betStr:setVisible(true)
-        userItem.betStr:setString(userInfo.betScore)
+        userItem.betStr:setString(betScore)
     end
 end
 
@@ -187,8 +189,8 @@ function RecordLayerInfo:cloneItemBig(itemNode,data,index)
     local endMs = tonumber(data.endTime)
     local time_str = (endMs and endMs > 0) and os.date('%Y-%m-%d\n%H:%M:%S', math.floor(endMs / 1000)) or '--'
     itemNode.timeStr:setString(time_str)
-    itemNode.nameStr:setString(tostring(content.gameName or ''))
-    itemNode.fanghaoStr:setString(tostring(content.roomNumb or ''))
+    itemNode.nameStr:setString(tostring(content.gameName or (data.level == 302 and '牛牛' or '')))
+    itemNode.fanghaoStr:setString(tostring(content.roomNumb or data.activityId or ''))
 
     local scoreColor, userItem, score
     for idx, userInfo in ipairs(content.userinfos or {}) do

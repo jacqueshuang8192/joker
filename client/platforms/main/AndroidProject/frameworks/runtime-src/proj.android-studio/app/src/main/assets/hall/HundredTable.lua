@@ -108,7 +108,7 @@ function M.open(parent,level,kind,ui)
             send(queued and "withdraw" or "apply")
         end)
         local bankerNames={}
-        for _,b in ipairs(state.bankers or {}) do bankerNames[#bankerNames+1]=tostring(b.uid) end
+        for _,b in ipairs(state.bankers or {}) do bankerNames[#bankerNames+1]=(tonumber(b.uid)==999999999 and "系统坐庄" or tostring(b.uid)) end
         ui.label(panel,"本局庄家  "..(#bankerNames>0 and table.concat(bankerNames,"、") or "待定").."    上庄队列  "..#(state.queue or {}),468,276,16)
         if state.phase=="OPEN" then
             for i,name in ipairs(names) do

@@ -92,6 +92,8 @@ public class FreeGameService {
 
 	@Autowired
 	private TFreeGameTotalMapper freeGameTotalMapper;
+	@Autowired
+	private TGameConfigMapper gameConfigMapper;
 
 	private static String createLock = "creatLock";
 	private static String FREE_GAME_ROUND_ = "FREE_GAME_ROUND_";
@@ -127,6 +129,42 @@ public class FreeGameService {
             if (value != null) rules.put(field, value);
         }
 
+    }
+
+    /** 按服务端 t_game_config 查找对应场次、局数与付费方式的房卡配置，防止客户端篡改房卡数量。 */
+    private Integer resolveConfiguredCardCount(Integer level, Integer round, String payType) {
+        if (level == null || round == null || gameConfigMapper == null) return null;
+        try {
+            String content = gameConfigMapper.qureyCountlByLevel(level.longValue());
+            if (StringUtil.isEmpty(content)) return null;
+            JSONObject root = JSONObject.parseObject(content);
+            if (root == null) return null;
+            JSONArray groups = root.getJSONArray("gameConfig");
+            if (groups == null) return null;
+            boolean isAA = "AA".equalsIgnoreCase(payType);
+            for (int i = 0; i < groups.size(); i++) {
+                JSONObject section = groups.getJSONObject(i);
+                JSONArray configGroups = section == null ? null : section.getJSONArray("configGroup");
+                if (configGroups == null) continue;
+                for (int j = 0; j < configGroups.size(); j++) {
+                    JSONObject item = configGroups.getJSONObject(j);
+                    if (item == null || !"round".equals(item.getString("config"))) continue;
+                    JSONArray options = item.getJSONArray("configOption");
+                    if (options == null) continue;
+                    for (int k = 0; k < options.size(); k++) {
+                        JSONObject opt = options.getJSONObject(k);
+                        if (opt != null && round.equals(opt.getInteger("optionValue"))) {
+                            Integer cards = isAA ? opt.getInteger("aa_cardCount") : opt.getInteger("cardCount");
+                            if (cards == null) cards = opt.getInteger("cardCount");
+                            return cards;
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.warn("读取服务端房卡配置失败: level=" + level + ", round=" + round, e);
+        }
+        return null;
     }
 
 	/**
@@ -1270,8 +1308,16 @@ public class FreeGameService {
 			}
 
 			Integer cardCount = JSONObject.parseObject(json).getInteger("cardCount");
-			if (StringUtil.isEmpty(cardCount) ) {
+			if (StringUtil.isEmpty(cardCount)) {
 				cardCount = 0;
+			}
+			if (cardCount < 0) {
+				throw new InfServerException(Constants.RETURN_CODE_PARAM_ERROR, "房卡参数无效");
+			}
+			// 服务端校验并按游戏配置表校准房卡消耗，防止客户端篡改 0 卡或负卡刷卡
+			Integer configuredCards = resolveConfiguredCardCount(level, round, pay_type);
+			if (configuredCards != null && configuredCards > 0) {
+				cardCount = configuredCards;
 			}
 
 			String hget = cache.hget(Constants.GAME_CATEGORY_LIST, gameId);
@@ -1296,15 +1342,22 @@ public class FreeGameService {
 			if(StringUtil.isEmpty(roomType) || roomType==1) {
 				//房卡场不走接口创建房间
 			}else {
+				if (cardCount <= 0) {
+					throw new InfServerException(Constants.RETURN_CODE_PARAM_ERROR, "您好,游戏配置异常,请联系我们处理!!");
+				}
+				// 校验俱乐部成员身份，防止非本群成员盗扣其他俱乐部群主房卡
+				if (StringUtil.isNotEmpty(groupId)) {
+					TPlayerGroup callerMember = groupPlayerCacheController.queryPlayerClubInfo(groupId, Long.parseLong(userId));
+					if (callerMember == null) {
+						throw new InfServerException(Constants.RETURN_CODE_FAIL, "您不是该联盟成员，无法创建联盟房间");
+					}
+				}
 				//采用同步
 				synchronized (log) {
 					//  1 : 自开   0 : 代开
 					//扣卡机制在成功创建房间的时候才正式扣卡,预防redis不可回滚
 					if (others == 1 ) {
 						//检测房卡
-						if (StringUtil.isEmpty(cardCount)) {
-							throw new InfServerException(Constants.RETURN_CODE_PARAM_ERROR,"您好,游戏配置异常,请联系我们处理!!");
-						}
 						long uid = Long.parseLong(userId);
 						if ( baseCacheController.queryPlayerRoomCard(uid) < cardCount) {
 							throw new InfServerException(Constants.RETURN_CODE_FAIL, "房卡不足");
@@ -1317,7 +1370,7 @@ public class FreeGameService {
 							//开房扣群主的房间
 							if (StringUtil.isNotEmpty(groupId) && "1".equals(baseCacheController.queryConfig(Constants.curGroupMasterRoomCard,cache)) ) {
 								groupOwerId = groupPlayerService.queryGroupOwerId(groupId,cache);
-								if ( baseCacheController.queryPlayerRoomCard(groupOwerId) < cardCount) {
+								if (groupOwerId == null || baseCacheController.queryPlayerRoomCard(groupOwerId) < cardCount) {
 
 									throw new InfServerException(Constants.RETURN_CODE_FAIL, "房卡不足");
 								}

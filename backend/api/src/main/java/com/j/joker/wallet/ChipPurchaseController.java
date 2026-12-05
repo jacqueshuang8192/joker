@@ -86,4 +86,33 @@ public class ChipPurchaseController {
             return response;
         }
     }
+
+    /** 将玩家当前可用筹码按 1:1 比例全额兑回钱包金币（在桌或百人占用期间拒绝执行）。 */
+    @PostMapping("/wallet/redeemChips")
+    public Response redeem(@RequestParam("XYUid") int uid) throws IOException {
+        var response = new Response();
+        try (var socket = new Socket()) {
+            socket.connect(new InetSocketAddress(ConfigUtil.get("game.ip"), Integer.parseInt(ConfigUtil.get("game.port"))), 2000);
+            socket.setSoTimeout(5000);
+            var out = new DataOutputStream(socket.getOutputStream());
+            // 协议 0x301d: 包头 14 字节 + uid(4) + rate(4, 1000 表示 1:1 兑回金币)
+            out.writeInt(22); out.writeShort(0x4259); out.writeShort(0);
+            out.writeInt(0x301d); out.writeInt(0); out.writeShort(0);
+            out.writeInt(uid); out.writeInt(1000);
+            out.flush();
+            var in = new DataInputStream(socket.getInputStream());
+            if (in.readInt() != 22 || in.readUnsignedShort() != 0x4259) throw new IOException("筹码兑回回执长度错误");
+            in.readShort();
+            if (in.readInt() != 0x301d) throw new IOException("筹码兑回回执命令错误");
+            in.skipNBytes(6);
+            int status = in.readInt(), goldAfter = in.readInt();
+            if (status == 0) {
+                response.setData(Map.of("chipsAfter", 0, "goldAfter", goldAfter));
+            } else {
+                response.setReturnCode("1");
+                response.setError("暂无可兑回筹码，或当前正处于对局/百人场占用中");
+            }
+            return response;
+        }
+    }
 }

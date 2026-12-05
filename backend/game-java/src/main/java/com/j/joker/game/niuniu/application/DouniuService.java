@@ -356,7 +356,17 @@ public final class DouniuService implements AutoCloseable, RoomAllocation.Rooms,
         Room room = rooms.get(tid);
         if (room == null || room.activity != activity) return;
         synchronized (room.table) {
-            if (rooms.get(tid) != room || room.failed) return;
+            if (rooms.get(tid) != room) return;
+            if (room.failed) {
+                rooms.remove(tid, room);
+                room.clearVote();
+                room.table.stopTimers();
+                room.sessions.forEach((uid, s) -> { memberships.remove(uid, room); s.close(); });
+                room.table.players().forEach(p -> memberships.remove(p.uid(), room));
+                room.table.side().outsideBalances().keySet().forEach(uid -> memberships.remove(uid, room));
+                room.spectators.keySet().forEach(uid -> memberships.remove(uid, room));
+                return;
+            }
             room.closing = true;
             room.clearVote();
             if (room.table.inRound()) room.save();
@@ -441,14 +451,31 @@ public final class DouniuService implements AutoCloseable, RoomAllocation.Rooms,
         }
         if (room.playerClosed) broadcast(room, Cmd.SERVER_BROADCAST_DISSOLVE_GROUP, Map.of());
         room.table.stopTimers();
-        room.sessions.forEach((uid, session) -> {
-            memberships.remove(uid, room);
-            session.send(Cmd.SVR_QUIT_ROOM, Map.of("uid", uid));
-            session.close();
-        });
+        boolean showBillboard = end.rounds() > 0 && !room.sessions.isEmpty();
+        var closingSessions = new java.util.ArrayList<>(room.sessions.entrySet());
+        for (var entry : closingSessions) {
+            memberships.remove(entry.getKey(), room);
+        }
         room.table.players().forEach(p -> memberships.remove(p.uid(), room));
         room.table.side().outsideBalances().keySet().forEach(uid -> memberships.remove(uid, room));
         room.spectators.keySet().forEach(uid -> memberships.remove(uid, room));
+        if (showBillboard) {
+            // 给客户端预留 5 秒完成 3 秒终局动画并展示总战绩弹窗，避免立刻断线导致重连销毁结算界面。
+            votes.schedule(() -> {
+                for (var entry : closingSessions) {
+                    try {
+                        entry.getValue().send(Cmd.SVR_QUIT_ROOM, Map.of("uid", entry.getKey()));
+                        entry.getValue().close();
+                    } catch (Exception ignored) {
+                    }
+                }
+            }, 5, TimeUnit.SECONDS);
+        } else {
+            for (var entry : closingSessions) {
+                entry.getValue().send(Cmd.SVR_QUIT_ROOM, Map.of("uid", entry.getKey()));
+                entry.getValue().close();
+            }
+        }
         if (allocator != null) allocator.closed(end);
     }
 

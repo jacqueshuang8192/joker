@@ -555,14 +555,13 @@ public class TGroupPlayerService {
             if (org.springframework.util.CollectionUtils.isEmpty(result)) {
                 List<TPlayerGroup> lists = playerGroupMapper.selectByPlayerId(playerId);
 //              循环插入联盟和玩家
-                if (!StringUtil.isEmpty(result)) {
-                    System.out.println(lists.size() + "......");
+                if (lists != null && !lists.isEmpty()) {
                     for (TPlayerGroup playerGroup : lists) {
                         String hget = cache.hget(Constants.PLAYER_GROUP_ + playerGroup.getPlayerId(), String.valueOf (playerGroup.getGroupId ()));
-                        System.out.println(hget);
                         if (StringUtil.isEmpty(hget)) {
 //                        如果为空,表示没有,则往redis中存
                             JSONObject groupInfoByGroupId = groupPlayerCacheController.getGroupInfoByGroupId(cache, playerGroup.getGroupId());
+                            if (groupInfoByGroupId == null || groupInfoByGroupId.getInteger("owerId") == null) continue;
                             JSONObject playerinfo = new JSONObject();
                             playerinfo.put("config", groupInfoByGroupId.getString("config"));
                             playerinfo.put("groupName", groupInfoByGroupId.getString("groupName"));
@@ -572,7 +571,6 @@ public class TGroupPlayerService {
                             if (StringUtil.isNotEmpty(tUser)) {
                                 playerinfo.put("owerUrl", tUser.getSmallIcon());
                             }
-                            System.out.println(playerGroup.getPlayerId());
                             cache.hset(Constants.PLAYER_GROUP_ + playerGroup.getPlayerId(), String.valueOf (playerGroup.getGroupId ()), playerinfo.toJSONString());
                         }
                     }
@@ -1140,47 +1138,41 @@ public class TGroupPlayerService {
         try {
             cache = CacheManager.getCache();
 
+            TMsgPlayerGroup msg = msgPlayerGroupMapper.findById(msgId);
+            if (StringUtil.isEmpty(msg)) {
+                return;
+            }
+            TGroupPlayer groupPlayer = groupPlayerMapper.findById(msg.getGroupId());
+            if (groupPlayer == null) {
+                return;
+            }
+            boolean isOwner = String.valueOf(playerId).equals(String.valueOf(groupPlayer.getOwerId()));
+            boolean isApplicant = String.valueOf(playerId).equals(String.valueOf(msg.getPlayerId()));
+            if (!isOwner && !(isApplicant && (status == 4 || status == 6 || status == 7))) {
+                throw new InfServerException(Constants.RETURN_CODE_FAIL, "您无权处理该信息...");
+            }
+
             //status=1 通过加入
             if (status == 1) {
-                TMsgPlayerGroup msg = msgPlayerGroupMapper.findById(msgId);
-
-                if (StringUtil.isEmpty(msg)) {
-                    return;
+                if (!isOwner) {
+                    throw new InfServerException(Constants.RETURN_CODE_FAIL, "您无权处理该信息...");
                 }
-
                 TPlayerGroup invitePlayer = playerGroupMapper.selectByPlayerIdAndGroupId(msg.getInviterUid(), msg.getGroupId());
-
                 if (StringUtil.isEmpty(invitePlayer)) {
                     return;
                 }
                 Integer groupId = invitePlayer.getGroupId();
-
-                //String group = cache.hget(Constants.GROUP_PLAYER, groupId.toString());
-                TGroupPlayer groupPlayer = groupPlayerMapper.findById(groupId);
-                if (groupPlayer == null) {
-                    return;
-                }
-                if (!(String.valueOf (playerId)).equals(String.valueOf (groupPlayer.getOwerId ()))) {
-                    throw new InfServerException(Constants.RETURN_CODE_FAIL, "您无权处理该信息...");
-                }
-
                 TPlayerGroup playerGroup = playerGroupMapper.selectByPlayerIdAndGroupId(msg.getPlayerId(), groupId);
-                if (playerGroup != null) {
-                    return;
+                if (playerGroup == null) {
+                    addOne2Club(cache, msg.getPlayerId(), invitePlayer, groupPlayer, true);
                 }
-
-                //直接加入
-                addOne2Club(cache, msg.getPlayerId(), invitePlayer, groupPlayer, true);
             }
-            if (status == 3) {
-                //通知游戏服,固定格式
-            }
+            msgPlayerGroupMapper.updateStatusById(msgId, status);
 
         } catch (Exception e) {
-            log.error("获取群列表:" + e.getMessage());
+            log.error("处理联盟申请失败:" + e.getMessage());
             throw e;
         } finally {
-            msgPlayerGroupMapper.updateStatusById(msgId, status);
             if (cache != null) {
                 CacheManager.releaseCache(cache);
             }
@@ -1735,6 +1727,11 @@ public class TGroupPlayerService {
             boolean isOwner = ownerInfo.getPlayerType() == PlayerTypeEnum.MASTER;
 
             boolean isManager = groupPlayerCacheController.isManager(cache, groupId, ownerId);
+            // 管理员禁止对盟主执行下分，且管理员上下分统一走联盟奖池，禁止把成员积分转入管理员个人账户
+            if (isManager && !isOwner && type == Constants.Coins_sub && playerInfo.getPlayerType() == PlayerTypeEnum.MASTER) {
+                return Constants.Limit_Err;
+            }
+            boolean useClubPool = isOwner || isManager;
             //管理员可以直接上下分
             if (!isManager) {
                 if (1 == useType) {
@@ -1777,11 +1774,15 @@ public class TGroupPlayerService {
 
             //加
             if (type == Constants.Coins_add) {
-                if (isOwner) {
+                if (useClubPool) {
                     synchronized (Lock_Add_A) {
-                        Integer maxPoint = clubInfo.getMaxPoint();
-                        Integer pointPool = clubInfo.getPointPool();
-                        Integer profitCount = clubInfo.getProfitCount();
+                        TGroupPlayer latestClub = groupPlayerMapper.findById(groupId);
+                        if (latestClub == null) {
+                            return Constants.Limit_Err;
+                        }
+                        Integer maxPoint = latestClub.getMaxPoint();
+                        Integer pointPool = latestClub.getPointPool();
+                        Integer profitCount = latestClub.getProfitCount();
                         if (coins > (maxPoint - pointPool - profitCount)) {
                             return Constants.MareThat_maxpoint;
                         }
@@ -1820,7 +1821,7 @@ public class TGroupPlayerService {
             }
             //减
             if (type == Constants.Coins_sub) {
-                if (isOwner) {
+                if (useClubPool) {
                     synchronized (Lock_Cub_A) {
                         Double playerPoint = groupPlayerCacheController.queryClubPoint(groupId, playerId, null);
                         if (playerPoint < coins) {
@@ -2103,13 +2104,10 @@ public class TGroupPlayerService {
             }
 
             if (tpg.getPlayerType() == PlayerTypeEnum.MASTER) {
-                //群主的提现是直接扣减收益,变相增加奖池
-                TGroupPlayer groupPlayer = groupPlayerMapper.findById(groupId);
-                if (!StringUtil.isEmpty(groupPlayer)) {
-                    if (tixianCount > groupPlayer.getProfitClubCount()) {
-                        throw new InfServerException(Constants.RETURN_CODE_FAIL, "积分不足以本次提取...");
-                    }
-                    groupPlayerMapper.updateCluProfitCount(groupId, -tixianCount, -tixianCount, 0);
+                //群主的提现是直接扣减收益,变相增加奖池（通过原子 WHERE 守卫防并发双提）
+                Integer updated = groupPlayerMapper.updateCluProfitCount(groupId, -tixianCount, -tixianCount, 0);
+                if (updated == null || updated <= 0) {
+                    throw new InfServerException(Constants.RETURN_CODE_FAIL, "积分不足以本次提取...");
                 }
             } else {
                 int subPoint = tpg.getRepositoryPoint();
@@ -2157,17 +2155,19 @@ public class TGroupPlayerService {
                 throw new InfServerException(Constants.RETURN_CODE_FAIL, "只允许盟主操作...");
             }
 
-            Integer clubBaiRenPool = groupPlayerCacheController.getClubBaiRenPool(groupId, cache);
+            synchronized (Lock_Cub_A) {
+                Integer clubBaiRenPool = groupPlayerCacheController.getClubBaiRenPool(groupId, cache);
 
-            if (tixianCount > clubBaiRenPool) {
-                throw new InfServerException(Constants.RETURN_CODE_FAIL, "池子不足以本次提取...");
+                if (clubBaiRenPool == null || tixianCount > clubBaiRenPool) {
+                    throw new InfServerException(Constants.RETURN_CODE_FAIL, "池子不足以本次提取...");
+                }
+
+                groupPlayerMapper.updateCluPointPool(groupId, -tixianCount);
+
+                cluRepositoryHandleHistoryService.addOne(playerId, groupId, 2, tixianCount);
+
+                groupPlayerCacheController.hinClubBaiRenPool(groupId, Long.parseLong(String.valueOf(tixianCount)));
             }
-
-            groupPlayerMapper.updateCluPointPool(groupId, -tixianCount);
-
-            cluRepositoryHandleHistoryService.addOne(playerId, groupId, 2, tixianCount);
-
-            groupPlayerCacheController.hinClubBaiRenPool(groupId, Long.parseLong(String.valueOf (tixianCount)));
 
         } catch (Exception e) {
             throw e;
@@ -2283,12 +2283,33 @@ public class TGroupPlayerService {
     }
 
     public Map<String, Object> selectPointChangeHistory(Integer groupId, Integer xyUid, String type, String startTime, String endTime, Integer pageSize, Integer currentPage, Integer searchId) {
-
-        if (!StringUtil.isEmpty(searchId)) {
-            xyUid = searchId;
+        TPlayerGroup caller = playerGroupMapper.selectByPlayerIdAndGroupId(xyUid, groupId);
+        if (caller == null) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "您不是该联盟成员");
+        }
+        Integer targetUid = xyUid;
+        if (!StringUtil.isEmpty(searchId) && !searchId.equals(xyUid)) {
+            boolean canInspect = caller.getPlayerType() == PlayerTypeEnum.MASTER;
+            if (!canInspect) {
+                ICache cache = null;
+                try {
+                    cache = CacheManager.getCache();
+                    canInspect = groupPlayerCacheController.isManager(cache, groupId, xyUid);
+                } finally {
+                    CacheManager.releaseCache(cache);
+                }
+            }
+            if (!canInspect && caller.getPlayerType() == PlayerTypeEnum.PARTNER) {
+                TPlayerGroup target = playerGroupMapper.selectByPlayerIdAndGroupId(searchId, groupId);
+                canInspect = target != null && xyUid.equals(target.getUpPlayerId());
+            }
+            if (!canInspect) {
+                throw new InfServerException(Constants.RETURN_CODE_FAIL, "无权查看其他成员的积分流水");
+            }
+            targetUid = searchId;
         }
 
-        return pointChangeRecordService.selectChangeRecord(groupId, xyUid, type, currentPage, pageSize);
+        return pointChangeRecordService.selectChangeRecord(groupId, targetUid, type, currentPage, pageSize);
 
     }
 

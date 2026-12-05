@@ -201,6 +201,9 @@ final class RoundLedger {
     }
 
     private static void saveRecord(java.sql.Connection db, String id, RoundRecord record) throws SQLException {
+        try (var write = GameSql.mapped(db, MAPPER + "markDeducted", Map.of("activity", record.activity()))) {
+            write.executeUpdate();
+        }
         try (var write = GameSql.mapped(db, MAPPER + "recordRound", Map.of("round", id, "activity", record.activity(),
                 "level", record.level(), "club", record.club(), "index", record.index(), "json", record.json()))) {
             write.executeUpdate();
@@ -208,6 +211,111 @@ final class RoundLedger {
         try (var write = GameSql.mapped(db, MAPPER + "recordSeats", Map.of("activity", record.activity(),
                 "level", record.level(), "seats", record.userinfos()))) {
             write.executeUpdate();
+        }
+        upsertActivityResult(db, record);
+    }
+
+    /** 同步写入大厅与亲友圈战绩汇总表（t_free_game_result 与 player_result_activityid0..9）。 */
+    private static void upsertActivityResult(java.sql.Connection db, RoundRecord record) throws SQLException {
+        String roomNum = Integer.toString(record.activity());
+        Integer groupId = record.club() > 0 ? record.club() : null;
+        String gameName = "牛牛";
+        int roomType = 2;
+        try (var q = db.prepareStatement(
+                "SELECT a.invite_code, a.group_id, COALESCE(g.name, '牛牛'), COALESCE(g.is_gold, 2) "
+                        + "FROM t_activity a LEFT JOIN t_game g ON g.level = a.level WHERE a.activity_id = ? LIMIT 1")) {
+            q.setInt(1, record.activity());
+            try (var r = q.executeQuery()) {
+                if (r.next()) {
+                    if (r.getString(1) != null && !r.getString(1).isBlank()) roomNum = r.getString(1);
+                    if (groupId == null && r.getObject(2) != null && r.getInt(2) > 0) groupId = r.getInt(2);
+                    if (r.getString(3) != null && !r.getString(3).isBlank()) gameName = r.getString(3);
+                    roomType = r.getInt(4);
+                }
+            }
+        }
+        record Summary(int uid, String nickName, String photoUrl, long score) {}
+        var totals = new java.util.LinkedHashMap<Integer, Summary>();
+        try (var q = db.prepareStatement(
+                "SELECT content FROM t_free_game_round WHERE activity_id = ? AND douniu_round_id IS NOT NULL ORDER BY round_index ASC")) {
+            q.setInt(1, record.activity());
+            try (var r = q.executeQuery()) {
+                while (r.next()) {
+                    var parsed = RoundRecord.parse(r.getString(1));
+                    for (var s : parsed.userinfos()) {
+                        var prev = totals.get(s.uid());
+                        totals.put(s.uid(), new Summary(s.uid(), s.nickName(), s.photo_url(),
+                                (prev == null ? 0L : prev.score) + s.score()));
+                    }
+                }
+            }
+        }
+        if (totals.isEmpty()) return;
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var userList = new ArrayList<Map<String, Object>>(totals.size());
+        for (var s : totals.values()) {
+            var item = new java.util.LinkedHashMap<String, Object>();
+            item.put("uid", s.uid);
+            item.put("nickName", s.nickName);
+            item.put("photo_url", s.photoUrl);
+            item.put("score", s.score);
+            userList.add(item);
+        }
+        var payload = new java.util.LinkedHashMap<String, Object>();
+        payload.put("gameName", gameName);
+        payload.put("roomNum", roomNum);
+        payload.put("userinfos", userList);
+        String json;
+        try {
+            json = mapper.writeValueAsString(payload);
+            if (json.length() > 1950) {
+                for (var item : userList) item.put("photo_url", "");
+                json = mapper.writeValueAsString(payload);
+            }
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new SQLException("战绩汇总编码失败", e);
+        }
+        int updated;
+        try (var u = db.prepareStatement(
+                "UPDATE t_free_game_result SET content = ?, round_index = ?, end_date = NOW(), group_id = ? WHERE activity_id = ?")) {
+            u.setString(1, json);
+            u.setInt(2, record.index());
+            if (groupId == null) u.setNull(3, java.sql.Types.INTEGER); else u.setInt(3, groupId);
+            u.setInt(4, record.activity());
+            updated = u.executeUpdate();
+        }
+        if (updated == 0) {
+            try (var ins = db.prepareStatement(
+                    "INSERT INTO t_free_game_result(activity_id, content, level, end_date, round_index, group_id) VALUES(?, ?, ?, NOW(), ?, ?)")) {
+                ins.setInt(1, record.activity());
+                ins.setString(2, json);
+                ins.setInt(3, record.level());
+                ins.setInt(4, record.index());
+                if (groupId == null) ins.setNull(5, java.sql.Types.INTEGER); else ins.setInt(5, groupId);
+                ins.executeUpdate();
+            }
+        }
+        for (var uid : totals.keySet()) {
+            String shardTable = "player_result_activityid" + Math.floorMod(uid, 10);
+            int pUpdated;
+            try (var pu = db.prepareStatement(
+                    "UPDATE " + shardTable + " SET round_index = ?, create_time = NOW() WHERE player_id = ? AND activity_id = ?")) {
+                pu.setString(1, Integer.toString(record.index()));
+                pu.setInt(2, uid);
+                pu.setInt(3, record.activity());
+                pUpdated = pu.executeUpdate();
+            }
+            if (pUpdated == 0) {
+                try (var pi = db.prepareStatement(
+                        "INSERT INTO " + shardTable + "(player_id, activity_id, round_index, type, create_time, group_id) VALUES(?, ?, ?, ?, NOW(), ?)")) {
+                    pi.setInt(1, uid);
+                    pi.setInt(2, record.activity());
+                    pi.setString(3, Integer.toString(record.index()));
+                    pi.setString(4, Integer.toString(roomType));
+                    if (groupId == null) pi.setNull(5, java.sql.Types.INTEGER); else pi.setInt(5, groupId);
+                    pi.executeUpdate();
+                }
+            }
         }
     }
 

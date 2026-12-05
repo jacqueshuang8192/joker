@@ -59,6 +59,10 @@ public class RoomCardController {
         @RequestParam(required = false, value = "interfaceType") String interfaceType) {
         Response response = new Response();
         try {
+            String remote = request == null ? null : request.getRemoteAddr();
+            if (!"127.0.0.1".equals(remote) && !"::1".equals(remote) && !"0:0:0:0:0:0:0:1".equals(remote)) {
+                throw new InfServerException(Constants.RETURN_CODE_FAIL, "仅限内部游戏服务调用");
+            }
             roomCardService.deductCard(userId, level, round,activityId);
             response.setReturnCode(Constants.RETURN_CODE_SUCCESS);
         } catch (Exception e) {

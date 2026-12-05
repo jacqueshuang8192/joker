@@ -97,6 +97,7 @@ end
 
 function HallMainLayer:onClickBtn(event)
     local level = event.target.level
+    if PURE_JAVA_HALL then require("hall.FriendTable").open(self, level); return end
     local idx = self.PageView_1:getCurrentPageIndex() + 1
     if idx < 1 then
         idx = 1
@@ -233,6 +234,7 @@ function HallMainLayer:loadSubGame()
     self.GameListView:removeAllChildren()
     self.GameListView:setScrollBarEnabled(false)
     ItremGame.new(self.GameListView,self.gameItem)
+    if PURE_JAVA_HALL and self.GameListView then self.GameListView:setVisible(true) end
 
     --self.subGameLayer = require("hall.HallGameLayer").new(self)
     --if self.subGameLayer then

@@ -39,12 +39,13 @@ final class GiftLedger {
                             if (!rs.next()) return 3;
                             var player = game.find(redis,uid);
                             if (player == null) return 3;
+                            long dbMoney = rs.getLong(1);
                             var column = rs.getMetaData();
                             // 旧库的 money 为 INT，也兼容已有业务库加宽后的 BIGINT。
                             long limit = column.getColumnType(1)==Types.INTEGER
                                     ? (column.isSigned(1) ? Integer.MAX_VALUE : 0xffffffffL) : Long.MAX_VALUE;
-                            if (uid==sender) { from=player.money(); maxFrom=limit; }
-                            else { to=player.money(); maxTo=limit; }
+                            if (uid==sender) { from=dbMoney; maxFrom=limit; }
+                            else { to=dbMoney; maxTo=limit; }
                         }
                     }
                 }

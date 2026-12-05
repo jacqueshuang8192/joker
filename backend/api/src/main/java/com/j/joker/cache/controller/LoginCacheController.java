@@ -95,14 +95,23 @@ public class LoginCacheController {
         }
     }
     
+    private static final java.security.SecureRandom TOKEN_RANDOM = new java.security.SecureRandom();
+    private static final int TOKEN_TTL_SECONDS = 14 * 24 * 3600;
+
     public String updateToken(String XYUid, ICache cache) {
         String key = TOKEN_KEY + XYUid;
-        Long timestamp = System.currentTimeMillis();
-        String temp = XYUid + timestamp;
-//        Long expireTime = Long.parseLong(ConfigUtil.get("tokenExpireTime", "10800"));
-        String token = EncryptUtils.encodeMD5String(temp);
+        long timestamp = System.currentTimeMillis();
+        byte[] bytes = new byte[16];
+        TOKEN_RANDOM.nextBytes(bytes);
+        StringBuilder sb = new StringBuilder(32);
+        for (byte b : bytes) {
+            sb.append(Character.forDigit((b >> 4) & 0xf, 16));
+            sb.append(Character.forDigit(b & 0xf, 16));
+        }
+        String token = sb.toString();
         cache.hset(key, "token", token);
-        cache.hset(key, "timestamp", String.valueOf(timestamp + 1000 * 60 * 60 * 24 * 14 ));
+        cache.hset(key, "timestamp", String.valueOf(timestamp + (long) TOKEN_TTL_SECONDS * 1000L));
+        cache.expire(key, TOKEN_TTL_SECONDS);
         return token;
     }
 

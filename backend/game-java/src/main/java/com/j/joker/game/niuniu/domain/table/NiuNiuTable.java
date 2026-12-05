@@ -165,7 +165,7 @@ public final class NiuNiuTable {
         endTenure();
         pot = new Pot(p.uid(), cfg.openingPot(), pot.number() + 1, 0, 0, 0);
         long amount = (long)cfg.clubFee().upRate() * pot.points();
-        if (amount > 0) charge("UP", p.uid(), p.chips(), p.chips() - pot.points() <= amount ? p.chips() : amount);
+        if (amount > 0) charge("UP", p.uid(), p.chips(), Math.min(p.chips(), amount));
         bankerBalance = p.chips();
     }
 
@@ -708,24 +708,23 @@ public final class NiuNiuTable {
 
     // ---------------------------------------------------------------- 定时器
 
-    public synchronized void startTimers() {
-        running = true;
-        if (scheduler == null) {
-            scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
-                Thread t = new Thread(r, "niuniu-table-" + tableId);
+    private static final ScheduledExecutorService SHARED_TIMER = Executors.newScheduledThreadPool(
+            Math.max(2, Math.min(8, Runtime.getRuntime().availableProcessors())),
+            r -> {
+                Thread t = new Thread(r, "niuniu-timer");
                 t.setDaemon(true);
                 return t;
             });
-        }
+
+    public synchronized void startTimers() {
+        running = true;
+        scheduler = SHARED_TIMER;
     }
 
     public synchronized void stopTimers() {
         running = false;
         cancelTimer();
-        if (scheduler != null) {
-            scheduler.shutdownNow();
-            scheduler = null;
-        }
+        scheduler = null;
     }
 
     private void schedule(long ms, Runnable task) {
@@ -733,8 +732,12 @@ public final class NiuNiuTable {
             UUID scheduledRound = roundId;
             GameState scheduledState = state;
             phaseTimer = scheduler.schedule(() -> {
-                synchronized (this) {
-                    if (running && scheduledState == state && scheduledRound.equals(roundId)) task.run();
+                try {
+                    synchronized (this) {
+                        if (running && scheduledState == state && scheduledRound.equals(roundId)) task.run();
+                    }
+                } catch (Throwable ex) {
+                    System.err.println("NiuNiuTable timer error tid=" + tableId + " state=" + scheduledState + ": " + ex);
                 }
             }, ms, TimeUnit.MILLISECONDS);
         }

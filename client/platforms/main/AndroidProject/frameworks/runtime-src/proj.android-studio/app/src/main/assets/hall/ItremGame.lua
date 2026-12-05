@@ -51,9 +51,9 @@ function ItremGame:initGame()
     if PURE_JAVA_HALL then
         local directory=require("hall.FriendTable")
         directory.addEntries(self.listView,self.item)
-        directory.addClubEntries(self.listView,self.item,self.showSortGameId,function(level) self:enterRoom(level) end)
+        local clubLevels={302}; directory.addClubEntries(self.listView,self.item,clubLevels,function(level) self:enterRoom(level) end)
         if g_hallMainLayer then
-            g_hallMainLayer._clubGameIds = self.showSortGameId
+            g_hallMainLayer._clubGameIds = clubLevels
             g_hallMainLayer._clubGameEnter = function(level) self:enterRoom(level) end
         end
         self.listView:forceDoLayout()

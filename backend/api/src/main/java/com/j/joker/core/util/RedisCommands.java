@@ -19,9 +19,9 @@ public abstract class RedisCommands {
 
     RedisCommands(String port) {
         var config = new JedisPoolConfig();
-        config.setMaxTotal(100000);
-        config.setMaxIdle(20000);
-        config.setMaxWait(Duration.ofSeconds(100));
+        config.setMaxTotal(200);
+        config.setMaxIdle(50);
+        config.setMaxWait(Duration.ofSeconds(5));
         config.setTestOnBorrow(true);
         String host = ConfigUtil.get("redis.ip");
         int redisPort = Integer.parseInt(port);
@@ -65,6 +65,13 @@ public abstract class RedisCommands {
 
     public Long setnx(String key, String value) {
         return execute(jedis -> jedis.setnx(key, value), 0L);
+    }
+
+    /** 原子获取带自动过期时间的轻量分布式锁，防止进程崩溃后死锁。 */
+    public boolean tryLock(String key, int ttlSeconds) {
+        return Boolean.TRUE.equals(execute(
+                jedis -> "OK".equals(jedis.set(key, "1", redis.clients.jedis.params.SetParams.setParams().nx().ex((long) ttlSeconds))),
+                false));
     }
 
     public String setex(String key, String value, int seconds) {

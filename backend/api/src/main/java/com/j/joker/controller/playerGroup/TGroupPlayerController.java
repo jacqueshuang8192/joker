@@ -589,6 +589,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
     @RequestMapping(value = "updateApplyForStatusByInvite", method = {RequestMethod.POST, RequestMethod.GET}, produces = "application/json; charset=utf-8")
     @Operation(summary = "群主处理玩家的申请信息  0:待审核 1:通过 2:忽略 3:拒绝 4:已读 5:邀请 6:同意 7:拒绝 ", responses = @ApiResponse(responseCode = "200", content = @Content(schema = @Schema(implementation = Response.class))))
     public String updateApplyForStatusByInvite(
+            @Parameter(required = true, name = "XYUid", description = "当前操作者UID") @RequestParam(value = "XYUid") Integer xyUid,
             @Parameter(required = false, name = "playerId1", description = "邀请人") @RequestParam(value = "playerId1", required = false) Integer playerId1,
             @Parameter(required = false, name = "playerId", description = "被邀请人") @RequestParam(value = "playerId", required = false) Integer playerId,
             @Parameter(required = false, name = "owerId", description = "群主ID") @RequestParam(value = "owerId", required = false) Integer owerId,
@@ -599,7 +600,17 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
             HttpServletRequest request) {
         Response response = new Response();
         try {
-
+            if (status == 6 || status == 7) {
+                if (playerId != null && !xyUid.equals(playerId)) {
+                    throw new InfServerException(Constants.RETURN_CODE_FAIL, "只能操作本人收到的邀请");
+                }
+                playerId = xyUid;
+            } else {
+                if (owerId != null && !xyUid.equals(owerId)) {
+                    throw new InfServerException(Constants.RETURN_CODE_FAIL, "无权代替其他群主审核申请");
+                }
+                owerId = xyUid;
+            }
             groupPlayerService.updateApplyForStatusByInvite(playerId,owerId,groupId,status,playerId1,inviteCode);
 
             response.setReturnCode(Constants.RETURN_CODE_SUCCESS);
