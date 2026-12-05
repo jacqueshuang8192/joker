@@ -35,14 +35,15 @@ def export(variant, destination):
             else:
                 shutil.copy2(path, target)
 
-        # Historical copies can still be addressed by name from scripts or downloaded assets.
+        # Optional historical copies can still be exported if present.
         archive = source / "archive" / "lua"
-        for path in archive.rglob("*.lua"):
-            target = stage / path.relative_to(archive)
-            if target.exists():
-                raise ValueError(f"Archive overlaps active source: {target.relative_to(stage)}")
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(path, target)
+        if archive.is_dir():
+            for path in archive.rglob("*.lua"):
+                target = stage / path.relative_to(archive)
+                if target.exists():
+                    raise ValueError(f"Archive overlaps active source: {target.relative_to(stage)}")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(path, target)
         stage.rename(destination)
 
 

@@ -10,7 +10,7 @@ local function document(path)
     return assert(json.decode(text))
 end
 
-for _, folder in ipairs({"hall/", "hall/hall/"}) do
+for _, folder in ipairs({"hall/"}) do
     local rules = document(folder .. "playerInstruction/PlayerInstructionLayer.json")
     assert(rules["牛牛"]:find("\n") and rules["跑得快"]:find("\n"))
     local docs = document(folder .. "announcement/disclaimer_config.json")

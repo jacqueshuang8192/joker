@@ -1,4 +1,4 @@
--- 对七份安装资源执行同一份排版测试，保留跨行文字与局部加粗。
+-- 对五份安装资源执行同一份排版测试，保留跨行文字与局部加粗。
 local hall=assert(arg[1])
 local news=assert(loadfile(hall.."/HallNews.lua"))()
 cc={size=function(w,h)return {width=w,height=h} end,p=function(x,y)return {x=x,y=y} end,c3b=function() return {} end}

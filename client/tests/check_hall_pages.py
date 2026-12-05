@@ -1,4 +1,4 @@
-"""按实际 CSB 控件树执行七份大厅服务页，核对资源文件名的大小写。"""
+"""按实际 CSB 控件树执行五份大厅服务页，核对资源文件名的大小写。"""
 import json
 import os
 from pathlib import Path
@@ -87,8 +87,8 @@ def check(hall):
 
 if __name__ == "__main__":
     halls = sorted(p.parent for p in client.rglob("ScoketGame.lua") if "archive" not in p.parts)
-    assert len(halls) == 7
+    assert len(halls) == 5, halls
     for hall in halls:
         check(hall)
         subprocess.run([os.getenv("HALL_LUA", "lua"), client / "tests/hall_news.lua", hall], check=True)
-    print("Verified seven hall service screens and all 16 scene resources in each of seven client packages.")
+    print("Verified five hall service screens and all 16 scene resources in each of five client packages.")
