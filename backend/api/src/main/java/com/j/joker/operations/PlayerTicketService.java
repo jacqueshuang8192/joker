@@ -52,11 +52,13 @@ public class PlayerTicketService {
             String contact,
             String requestId) {}
 
-    /** 玩家可见工单范围：玩家自助提交、客服对话转单，或 opened_by 归属该玩家的工单。 */
+    /** 玩家可见工单范围：玩家自助提交、客服对话转单、归属该玩家提交，或已产生玩家可见回复/结单结论的工单。 */
     static QueryCondition playerVisibleCases(long uid) {
         return field("uid").eq(uid).and(
                 field("source_kind").in("player", "chat_msg")
-                        .or(field("opened_by").eq("player:" + uid)));
+                        .or(field("opened_by").eq("player:" + uid))
+                        .or(new com.mybatisflex.core.query.RawQueryCondition(
+                                "EXISTS (SELECT 1 FROM joker_ops_case_event e WHERE e.case_id = joker_ops_case.id AND e.visible_to_player = 1)")));
     }
 
     /** 汇总客服中心公开配置、常见问题与未读红点计数（供大厅顶栏红点与客服中心首屏复用）。 */
@@ -205,16 +207,18 @@ public class PlayerTicketService {
             var rows = db.rows(select("joker_ops_case",
                     "id", "uid", "title", "category", "state", "room_code", "room_kind",
                     "description", "resolution", "contact", "player_unread", "created_at", "resolved_at")
-                    .where(field("id").eq(id)).and(playerVisibleCases(uid)));
+                    .where(field("id").eq(id)).and(playerVisibleCases(uid)).forUpdate());
             if (rows.isEmpty()) return SupportChatService.PlayerResult.fail("未找到该工单");
             Row ticket = rows.getFirst();
             if (SupportText.nonNegativeInt(ticket.get("player_unread")) > 0) {
                 db.update("joker_ops_case", Row.of("player_unread", 0), field("id").eq(id));
             }
-            var eventRows = db.rows(select("joker_ops_case_event",
+            // 按最新 100 条玩家可见事件倒序截取再翻转为时间正序，避免长工单丢弃最新客服回复
+            List<Row> eventRows = new ArrayList<>(db.rows(select("joker_ops_case_event",
                     "id", "action", "operator_name", "detail", "created_at")
                     .where(field("case_id").eq(id)).and(field("visible_to_player").eq(true))
-                    .orderBy(field("id").asc()).limit(100));
+                    .orderBy(field("id").desc()).limit(100)));
+            Collections.reverse(eventRows);
             List<Map<String, Object>> events = new ArrayList<>(eventRows.size());
             for (Row e : eventRows) {
                 Map<String, Object> item = new LinkedHashMap<>();
@@ -256,7 +260,8 @@ public class PlayerTicketService {
     /** 按玩家 UID + 客户端幂等号检索已提交工单。 */
     private Row findByRequestId(long uid, String requestId) {
         var existing = db.rows(select("joker_ops_case",
-                "id", "title", "category", "state", "room_code", "room_kind", "description", "contact", "created_at")
+                "id", "title", "category", "state", "room_code", "room_kind",
+                "description", "resolution", "contact", "player_unread", "created_at", "resolved_at")
                 .where(field("uid").eq(uid)).and(field("request_id").eq(requestId)));
         return existing.isEmpty() ? null : existing.getFirst();
     }

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Action,
   Brand,
@@ -17,6 +17,7 @@ import {
 import { cardRow, receiptText, reviewLabels } from "./CardReviews";
 import { Tabs, checkedRequest } from "./controls";
 import { request } from "./api";
+import { confirmAction, notify } from "./feedback";
 
 const views = {
   members: "我的会员",
@@ -34,9 +35,14 @@ const recordHeaders = {
 };
 function Records({ kind, refresh }) {
   const [page, setPage] = useState(0);
-  const records = useLoad(
-    "agency/lists/" + kind + "?page=" + page + "&refresh=" + refresh,
-  );
+  const records = useLoad("agency/lists/" + kind + "?page=" + page);
+  const initialRefresh = useRef(refresh);
+  useEffect(() => {
+    if (initialRefresh.current !== refresh) {
+      initialRefresh.current = refresh;
+      records.reload();
+    }
+  }, [refresh]);
   return (
     <Load state={records}>
       {(rows) => (
@@ -108,7 +114,14 @@ function Recharge({ uid }) {
 export default function Agency({ identity, logout }) {
   const [view, setView] = useState("members"),
     [refresh, setRefresh] = useState(0);
-  const profile = useLoad("agency/session?refresh=" + refresh);
+  const profile = useLoad("agency/session");
+  const initialRefresh = useRef(refresh);
+  useEffect(() => {
+    if (initialRefresh.current !== refresh) {
+      initialRefresh.current = refresh;
+      profile.reload();
+    }
+  }, [refresh]);
   return (
     <main className="agency-shell">
       <header className="agency-header">
@@ -147,12 +160,16 @@ function CardForm({ agentId, updated }) {
   return (
     <form
       className="op-form"
-      onSubmit={(e) => {
+      onSubmit={async (e) => {
         e.preventDefault();
         const form = e.currentTarget,
           v = values(form);
-        if (!confirm("向会员 " + v.uid + " 派发 " + v.cards + " 张房卡？"))
-          return;
+        const ok = await confirmAction({
+          title: "确认派发房卡",
+          message: "确认向会员 " + v.uid + " 派发 " + v.cards + " 张房卡？",
+          confirmLabel: "确认派发",
+        });
+        if (!ok) return;
         task.run(async () => {
           const receipt = await checkedRequest("代理#" + agentId, "agency/cards", {
             uid: v.uid,
@@ -161,7 +178,9 @@ function CardForm({ agentId, updated }) {
           });
           form.reset();
           updated();
-          return receiptText(receipt);
+          const msg = receiptText(receipt);
+          notify(msg);
+          return msg;
         });
       }}
     >

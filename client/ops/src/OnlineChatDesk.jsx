@@ -2,14 +2,22 @@ import React, { useEffect, useRef, useState } from "react";
 import { Load, useLoad, useTask } from "./ui";
 import { Dialog, Form, noteField } from "./controls";
 import { query, request } from "./api";
+import { confirmAction, notify } from "./feedback";
 import { ChatSessionSidebar } from "./ChatSessionSidebar";
 import { ChatThreadView } from "./ChatThreadView";
-import { CASE_PATH, CHAT_PATH, CHAT_SCOPE_FILTERS } from "./supportConstants";
+import {
+  broadcastSupportChange,
+  CASE_PATH,
+  CHAT_PATH,
+  CHAT_SCOPE_FILTERS,
+} from "./supportConstants";
 import "./support.css";
 
 /**
  * 运营后台「在线客服」主工作台：
- * 协调左侧会话队列定时刷新、右侧单会话增量轮询，以及转派、转工单与玩家档案三个业务弹窗。
+ * - 修复轮询闭包旧 selectedId 导致每 4 秒强制跳回首条会话的缺陷；
+ * - 按会话 ID 隔离未发送草稿，避免切换玩家时误发错人；
+ * - 仅在聊天消息容器内部智能粘底滚动，向上翻阅历史时不强行打断并提供“有新消息”快捷回底按钮。
  */
 export function OnlineChatDesk({
   identity,
@@ -19,6 +27,7 @@ export function OnlineChatDesk({
   RoomLookup,
   Tickets,
   onOpenCase,
+  onStatsChange,
 }) {
   const [filterId, setFilterId] = useState("open");
   const [searchDraft, setSearchDraft] = useState("");
@@ -33,18 +42,48 @@ export function OnlineChatDesk({
   const [messages, setMessages] = useState([]);
   const [lastMsgId, setLastMsgId] = useState(0);
   const [loadingThread, setLoadingThread] = useState(false);
+  const [unreadBelow, setUnreadBelow] = useState(0);
 
-  const [draft, setDraft] = useState("");
+  // 按 sessionId 分别保存输入草稿，防止切换玩家会话时草稿串位
+  const [drafts, setDrafts] = useState({});
   const [dialog, setDialog] = useState(null);
-  const [notice, setNotice] = useState("");
   const sendTask = useTask();
-  const listEndRef = useRef(null);
-  // 使用 ref 持有最新 lastMsgId，避免定时轮询闭包读到旧值
+
+  const messagesBoxRef = useRef(null);
   const lastMsgIdRef = useRef(0);
+  const selectedIdRef = useRef(null);
+  const onStatsChangeRef = useRef(onStatsChange);
+  const forceScrollRef = useRef(false);
+
   lastMsgIdRef.current = lastMsgId;
+  selectedIdRef.current = selectedId;
+  onStatsChangeRef.current = onStatsChange;
 
   const currentFilter =
     CHAT_SCOPE_FILTERS.find((f) => f.id === filterId) || CHAT_SCOPE_FILTERS[1];
+
+  const draft = selectedId ? drafts[selectedId] || "" : "";
+  function updateDraft(updater) {
+    if (!selectedId) return;
+    setDrafts((prev) => {
+      const current = prev[selectedId] || "";
+      const next = typeof updater === "function" ? updater(current) : updater;
+      return { ...prev, [selectedId]: next };
+    });
+  }
+
+  function isNearBottom() {
+    const box = messagesBoxRef.current;
+    if (!box) return true;
+    return box.scrollHeight - box.scrollTop - box.clientHeight <= 96;
+  }
+
+  function scrollToBottom(behavior = "auto") {
+    const box = messagesBoxRef.current;
+    if (!box) return;
+    box.scrollTo({ top: box.scrollHeight, behavior });
+    setUnreadBelow(0);
+  }
 
   /** 拉取客服会话列表与未读统计（silent=true 时后台静默轮询，不闪烁 loading）。 */
   async function loadSessions(silent = false, signal) {
@@ -62,11 +101,14 @@ export function OnlineChatDesk({
       );
       if (signal?.aborted) return;
       const list = data.sessions || [];
+      const nextStats = data.stats || { open: 0, unread: 0, unclaimed: 0 };
       setSessions(list);
-      setStats(data.stats || { open: 0, unread: 0, unclaimed: 0 });
+      setStats(nextStats);
+      onStatsChangeRef.current?.(nextStats);
       setListError("");
-      if (!selectedId && list.length > 0) {
-        setSelectedId(list[0].id);
+      // 仅当尚未选中任何会话时自动选中第一条，绝不打断客服当前正在接待的会话
+      if (selectedIdRef.current == null && list.length > 0) {
+        setSelectedId((prev) => prev ?? list[0].id);
       }
     } catch (e) {
       if (e.name !== "AbortError") setListError(e.message);
@@ -103,16 +145,31 @@ export function OnlineChatDesk({
       );
       if (signal?.aborted) return;
       setThread(data.session);
+      const hadUnreadBefore = sessions.some(
+        (s) => s.id === sessionId && Number(s.unread_for_staff) > 0,
+      );
       if (incremental) {
         if (data.messages?.length) {
+          const atBottom = isNearBottom();
+          let addedCount = 0;
           setMessages((prev) => {
             const seen = new Set(prev.map((m) => m.id));
             const appended = data.messages.filter((m) => !seen.has(m.id));
+            addedCount = appended.length;
             return appended.length ? [...prev, ...appended] : prev;
           });
           setLastMsgId(data.lastId || lastMsgIdRef.current);
+          if (addedCount > 0) {
+            if (atBottom) {
+              forceScrollRef.current = true;
+            } else {
+              setUnreadBelow((n) => n + addedCount);
+            }
+          }
         }
       } else {
+        forceScrollRef.current = true;
+        setUnreadBelow(0);
         setMessages(data.messages || []);
         setLastMsgId(data.lastId || 0);
       }
@@ -128,8 +185,9 @@ export function OnlineChatDesk({
             : s,
         ),
       );
+      if (hadUnreadBefore) broadcastSupportChange();
     } catch (e) {
-      if (e.name !== "AbortError") setNotice(e.message);
+      if (e.name !== "AbortError") notify(e.message, { tone: "bad" });
     } finally {
       if (!incremental && !signal?.aborted) setLoadingThread(false);
     }
@@ -137,10 +195,12 @@ export function OnlineChatDesk({
 
   // 当前选中会话每 3 秒按 afterId 增量拉取新消息
   useEffect(() => {
+    sendTask.clearMessage();
     if (!selectedId) {
       setThread(null);
       setMessages([]);
       setLastMsgId(0);
+      setUnreadBelow(0);
       return;
     }
     const c = new AbortController();
@@ -154,9 +214,11 @@ export function OnlineChatDesk({
     };
   }, [selectedId]);
 
-  // 有新消息到达或切换会话时平滑滚动至最底部
+  // 仅在切换会话、本人发送回复或位于底部时滚动聊天容器，避免干扰翻阅历史消息
   useEffect(() => {
-    listEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    if (!forceScrollRef.current) return;
+    forceScrollRef.current = false;
+    window.requestAnimationFrame(() => scrollToBottom("auto"));
   }, [messages.length, selectedId]);
 
   const staff = useLoad(dialog === "assign" ? CASE_PATH + "/operators" : null);
@@ -166,17 +228,35 @@ export function OnlineChatDesk({
     e?.preventDefault();
     if (!selectedId || !draft.trim()) return;
     const text = draft.trim();
+    const targetSessionId = selectedId;
     sendTask.run(async () => {
-      const sent = await request(CHAT_PATH + "/sessions/" + selectedId + "/reply", {
+      const sent = await request(CHAT_PATH + "/sessions/" + targetSessionId + "/reply", {
         content: text,
       });
-      setDraft("");
+      setDrafts((prev) => ({ ...prev, [targetSessionId]: "" }));
+      forceScrollRef.current = true;
       setMessages((prev) => (prev.some((m) => m.id === sent.id) ? prev : [...prev, sent]));
       setLastMsgId((prev) => Math.max(prev, sent.id || 0));
       setThread((prev) =>
         prev ? { ...prev, status: "open", assignee: sent.assignee || prev.assignee } : prev,
       );
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.id === targetSessionId
+            ? {
+                ...s,
+                status: "open",
+                assignee: sent.assignee || s.assignee,
+                last_message: text.slice(0, 200),
+                last_sender: "staff",
+                last_message_at: sent.created_at || s.last_message_at,
+                unread_for_staff: 0,
+              }
+            : s,
+        ),
+      );
       loadSessions(true);
+      broadcastSupportChange();
     });
   }
 
@@ -184,16 +264,20 @@ export function OnlineChatDesk({
   async function toggleStatus() {
     if (!thread) return;
     const next = thread.status === "closed" ? "open" : "closed";
-    if (
-      next === "closed" &&
-      !window.confirm("确认结束本次客服接待？（玩家再次发送消息时会自动重开）")
-    )
-      return;
+    if (next === "closed") {
+      const ok = await confirmAction({
+        title: "结束本次客服接待",
+        message: "结束后系统将在对话中提示玩家；若玩家后续再次发送消息，会话会自动重新开启。",
+        confirmLabel: "确认结束",
+      });
+      if (!ok) return;
+    }
     await sendTask.run(async () => {
       await request(CHAT_PATH + "/sessions/" + thread.id + "/status", { status: next });
       await loadThread(thread.id, false);
       await loadSessions(true);
-      return next === "closed" ? "已结束本次接待。" : "已重新开启会话。";
+      broadcastSupportChange();
+      notify(next === "closed" ? "已结束本次客服接待。" : "已重新开启会话。");
     });
   }
 
@@ -207,7 +291,8 @@ export function OnlineChatDesk({
       });
       await loadThread(thread.id, false);
       await loadSessions(true);
-      return "已认领该客服会话。";
+      broadcastSupportChange();
+      notify("已认领玩家 " + thread.uid + " 的客服会话。");
     });
   }
 
@@ -227,13 +312,14 @@ export function OnlineChatDesk({
           filterId={filterId}
           onFilterChange={setFilterId}
           searchDraft={searchDraft}
+          searchActive={Boolean(searchKey)}
           onSearchDraftChange={setSearchDraft}
           onSearchSubmit={() => setSearchKey(searchDraft.trim())}
-          onResetAndRefresh={() => {
+          onClearSearch={() => {
             setSearchDraft("");
             setSearchKey("");
-            loadSessions(false);
           }}
+          onResetAndRefresh={() => loadSessions(false)}
           sessions={sessions}
           loadingList={loadingList}
           listError={listError}
@@ -246,16 +332,20 @@ export function OnlineChatDesk({
           thread={thread}
           loadingThread={loadingThread}
           messages={messages}
-          listEndRef={listEndRef}
+          messagesBoxRef={messagesBoxRef}
+          unreadBelow={unreadBelow}
+          onMessagesScroll={() => {
+            if (isNearBottom() && unreadBelow > 0) setUnreadBelow(0);
+          }}
+          onJumpBottom={() => scrollToBottom("smooth")}
           draft={draft}
-          onDraftChange={setDraft}
+          onDraftChange={updateDraft}
           onSubmitReply={submitReply}
           onClaimSelf={claimSelf}
           onToggleStatus={toggleStatus}
           onOpenDialog={setDialog}
           hasPlayerProfile={Boolean(PlayerProfile)}
           sendTask={sendTask}
-          notice={notice}
         />
       </div>
 
@@ -285,7 +375,8 @@ export function OnlineChatDesk({
                   setDialog(null);
                   loadThread(thread.id, false);
                   loadSessions(true);
-                  setNotice("客服会话负责人已更新。");
+                  broadcastSupportChange();
+                  notify("客服会话负责人已更新。");
                 }}
               />
             )}
@@ -335,16 +426,17 @@ export function OnlineChatDesk({
               setDialog(null);
               loadThread(thread.id, false);
               loadSessions(true);
-              setNotice("已创建工单 #" + res.id + " 并通知玩家。");
+              broadcastSupportChange();
+              notify("已创建工单 #" + res.id + " 并通知玩家。");
               if (onOpenCase) onOpenCase(res.id);
             }}
           />
         </Dialog>
       )}
 
-      {/* 玩家服务档案抽屉弹窗 */}
+      {/* 玩家服务档案宽弹窗 */}
       {dialog === "profile" && thread && PlayerProfile && (
-        <Dialog wide title={"玩家服务档案 · " + thread.uid} onClose={() => setDialog(null)}>
+        <Dialog wide title={"玩家服务档案 · UID " + thread.uid} onClose={() => setDialog(null)}>
           <PlayerProfile
             uid={thread.uid}
             identity={identity}

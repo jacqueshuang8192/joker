@@ -14,6 +14,7 @@ import {
 } from "./ui";
 import { Fulfillment, Roster } from "./RewardOperations";
 import { query, request } from "./api";
+import { confirmAction, notify } from "./feedback";
 import { Dialog, Form, Tabs } from "./controls";
 
 import { articleUrl } from "./ArticleChannels";
@@ -277,21 +278,32 @@ export function ContentList({ kind, readOnly = false }) {
     tasks: ["task_id", "task_name", "task_term", "display_status"],
     pools: ["title", "game_id", "starts_at", "ends_at", "display_status"],
   };
-  function remove(row) {
-    if (!window.confirm("删除" + kinds[kind] + "记录 " + row.record_id + "？"))
-      return;
+  async function remove(row) {
+    const ok = await confirmAction({
+      title: "删除" + kinds[kind],
+      message: "确认删除" + kinds[kind] + "记录 #" + row.record_id + "？删除后不可恢复。",
+      confirmLabel: "确认删除",
+      danger: true,
+    });
+    if (!ok) return;
     setNotice("");
     task.run(async () => {
       await request("content/" + kind + "/delete", { id: row.record_id });
       resource.reload();
-      return "记录已删除。";
+      notify("记录 #" + row.record_id + " 已删除。");
     });
   }
-  function toggleShelf(row) {
+  async function toggleShelf(row) {
     const isUp = String(row.status) === "1";
     const next = isUp ? "0" : "1";
     const actionLabel = isUp ? "下架" : "上架";
-    if (!window.confirm(`确认${actionLabel}积分商品「${row.name}」？`)) return;
+    const ok = await confirmAction({
+      title: actionLabel + "积分商品",
+      message: `确认${actionLabel}积分商品「${row.name}」？`,
+      confirmLabel: "确认" + actionLabel,
+      danger: isUp,
+    });
+    if (!ok) return;
     setNotice("");
     task.run(async () => {
       await request("content/exchanges", {
@@ -306,7 +318,7 @@ export function ContentList({ kind, readOnly = false }) {
         },
       });
       resource.reload();
-      return `已${actionLabel}「${row.name}」。`;
+      notify(`已${actionLabel}「${row.name}」。`);
     });
   }
   if (roster) return <Roster pool={roster} onBack={() => setRoster(null)} />;
@@ -389,7 +401,7 @@ export function ContentList({ kind, readOnly = false }) {
           onSaved={() => {
             setEdit(null);
             resource.reload();
-            setNotice("内容已保存。");
+            notify("内容已保存。");
           }}
         />
       )}

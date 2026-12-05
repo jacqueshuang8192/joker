@@ -79,6 +79,7 @@ public class OperationsRecords {
             return publications.announcements(before, phase, new Date());
         }
         Catalog c = catalog(kind);
+        require(before >= 0);
         var columns=new ArrayList<com.mybatisflex.core.query.QueryColumn>();
         columns.add(field(c.id).as("record_id"));
         c.fields.forEach(name->columns.add(field(name)));
@@ -316,15 +317,44 @@ public class OperationsRecords {
     @GetMapping("/cases")
     public List<Map<String,Object>> cases(HttpServletRequest req,@RequestParam(defaultValue="open") String state,
                                           @RequestParam(required=false) Long id, @RequestParam(required=false) Long uid,
+                                          @RequestParam(defaultValue="all") String scope,
+                                          @RequestParam(defaultValue="") String category,
+                                          @RequestParam(defaultValue="") String source,
+                                          @RequestParam(defaultValue="") String key,
                                           @RequestParam(defaultValue="0") long before, @RequestParam(defaultValue="100") int limit) {
-        access.permit(req,"tickets");
-        require(Set.of("open","resolved","all").contains(state) && (id==null || id>0) && (uid==null || uid>0)
-                && before>=0 && limit>0 && limit<=100);
+        String who=access.permit(req,"tickets");
+        require(Set.of("open","resolved","all").contains(state)
+                && Set.of("all","mine","unclaimed").contains(scope)
+                && (id==null || id>0) && (uid==null || uid>0)
+                && key.length()<=100 && before>=0 && limit>0 && limit<=100);
+        if (!category.isBlank()) require(CASE_CATEGORIES.contains(category.strip()));
+        if (!source.isBlank()) require(Set.of("player","chat_msg","complaints","feedback","order","manual").contains(source.strip()));
         var q=select("joker_ops_case","id","uid","room_code","room_kind","category","title","contact","description","state","opened_by",
                 "assignee","source_kind","source_id","player_unread","created_at","resolved_at","resolved_by","resolution");
         if (!state.equals("all")) q.and(field("state").eq(state));
+        if (scope.equals("mine")) q.and(field("assignee").eq(who));
+        else if (scope.equals("unclaimed")) q.and(field("assignee").isNull());
+        if (!category.isBlank()) q.and(field("category").eq(category.strip()));
+        if (!source.isBlank()) {
+            String src = source.strip();
+            if ("manual".equals(src)) q.and(field("source_kind").isNull());
+            else q.and(field("source_kind").eq(src));
+        }
         if (id!=null) q.and(field("id").eq(id));
         if (uid!=null) q.and(field("uid").eq(uid));
+        String trimmed = key.strip();
+        if (!trimmed.isEmpty()) {
+            String escaped = SupportText.escapeLike(trimmed);
+            var match = field("title").like(escaped)
+                    .or(field("description").like(escaped))
+                    .or(field("contact").like(escaped))
+                    .or(field("room_code").eq(trimmed));
+            if (trimmed.matches("[1-9][0-9]{0,17}")) {
+                long num = Long.parseLong(trimmed);
+                match = match.or(field("id").eq(num)).or(field("uid").eq(num));
+            }
+            q.and(match);
+        }
         if (before!=0) q.and(field("id").lt(before));
         return db.list(q.orderBy(field("id").desc()).limit(limit));
     }

@@ -3,6 +3,7 @@ package com.j.joker.operations;
 import com.j.joker.datasource.FlexStore;
 
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import java.math.BigDecimal;
 import java.util.*;
 import org.springframework.dao.DuplicateKeyException;
@@ -27,6 +28,7 @@ public class WorkbenchActions {
     WorkbenchActions(FlexStore db, OperationsWriteMapper writes, OperationsController auth, AgentRegistration agents) {
         this.db=db; this.writes=writes; this.auth=auth; this.agents=agents;
     }
+    @ModelAttribute void noCache(HttpServletResponse res) { res.setHeader("Cache-Control", "no-store"); }
     static void require(boolean test,String reason){if(!test)throw new ResponseStatusException(BAD_REQUEST,reason);}
     static boolean reason(String value){return value!=null && !value.isBlank() && value.length()<=200;}
     record Rates(int first,int second,int third) {}
@@ -96,9 +98,10 @@ public class WorkbenchActions {
             if (remove) return;
             throw new ResponseStatusException(CONFLICT, "该订单已删除");
         }
-        if(!remove)require(v.price!=null&&v.price.signum()>=0&&v.price.scale()<=4&&v.price.precision()<=16,"金额格式无效");
+        if(!remove)require(v.price!=null&&v.price.signum()>=0&&v.price.scale()>=0&&v.price.scale()<=4&&v.price.precision()-v.price.scale()<=16,"金额格式无效");
         writes.editOrder(v.id,v.note,remove,remove ? null : v.price);
-        auth.audit(who,remove?"删除订单":"更正订单",String.valueOf(v.id),rows.getFirst().get("order_no")+" · 原始金额 "+rows.getFirst().get("price")+" · 更正 "+v.price+" · "+v.note);
+        String changeText = remove ? "隐藏订单" : ("更正 " + v.price);
+        auth.audit(who,remove?"删除订单":"更正订单",String.valueOf(v.id),rows.getFirst().get("order_no")+" · 原始金额 "+rows.getFirst().get("price")+" · "+changeText+" · "+v.note);
     }
 
     private void createOrder(String who, Order order) {

@@ -5,8 +5,8 @@ import { CaseQueue } from "./CaseQueue";
 import React, { useState } from "react";
 import {
   Action,
+  CopyButton,
   Load,
-  Message,
   Pager,
   Panel,
   Primary,
@@ -14,6 +14,7 @@ import {
   useLoad,
 } from "./ui";
 import { query, request } from "./api";
+import { notify } from "./feedback";
 import {
   allowed,
   Dialog,
@@ -191,8 +192,7 @@ export function Players({ identity }) {
   const [player, setPlayer] = useState(null),
     [initTarget, setInitTarget] = useState(null),
     [initReceipt, setInitReceipt] = useState(null),
-    [refresh, setRefresh] = useState(0),
-    [notice, setNotice] = useState("");
+    [refresh, setRefresh] = useState(0);
   const canBan = allowed(identity, "settings");
   const [profile, setProfile] = useState(null);
   const action = (r) => (
@@ -249,7 +249,6 @@ export function Players({ identity }) {
           )
         }
       </SelectView>
-      <Message value={notice && { text: notice }} />
       {profile && <Dialog wide title={"玩家服务档案 · " + profile} onClose={() => setProfile(null)}>
         <PlayerProfile uid={profile} identity={identity} RoomLookup={RoomLookup} Tickets={Tickets} />
       </Dialog>}
@@ -268,6 +267,8 @@ export function Players({ identity }) {
             }}
             close={() => setPlayer(null)}
             submit="确认变更"
+            confirmTitle="变更玩家账号状态"
+            confirmDanger
             confirmText={(d) =>
               (d.banned === "true" ? "封禁" : "解封") +
               "玩家 " +
@@ -283,7 +284,7 @@ export function Players({ identity }) {
             onDone={() => {
               setPlayer(null);
               setRefresh((v) => v + 1);
-              setNotice("玩家账号状态已更新。");
+              notify("玩家账号状态已更新。");
             }}
           />
         </Dialog>
@@ -328,7 +329,7 @@ export function Players({ identity }) {
               setInitTarget(null);
               setInitReceipt(receipt);
               setRefresh((v) => v + 1);
-              setNotice(
+              notify(
                 "已为玩家 " +
                   receipt.uid +
                   " 初始化用户名 " +
@@ -346,19 +347,22 @@ export function Players({ identity }) {
           onClose={() => setInitReceipt(null)}
         >
           <div className="op-stack">
-            <p>
+            <p className="cw-meta-inline">
               <strong>用户名：</strong>
               <code>{initReceipt.username}</code>
+              <CopyButton text={initReceipt.username} compact label="复制用户名" />
             </p>
             {initReceipt.initialPassword && (
-              <p>
+              <p className="cw-meta-inline">
                 <strong>初始密码：</strong>
                 <code>{initReceipt.initialPassword}</code>
+                <CopyButton text={initReceipt.initialPassword} compact label="复制初始密码" />
               </p>
             )}
-            <p>
+            <p className="cw-meta-inline">
               <strong>一次性恢复码：</strong>
               <code>{initReceipt.recoveryCode}</code>
+              <CopyButton text={initReceipt.recoveryCode} compact label="复制恢复码" />
             </p>
             <div className="op-actions">
               <Primary onClick={() => setInitReceipt(null)}>我已保存</Primary>
@@ -404,13 +408,14 @@ export function Clubs({ identity }) {
   </>);
 }
 
-export function Tickets({ identity, initialId }) {
+export function Tickets({ identity, initialId, initialTab }) {
   return (
     <CaseQueue
       identity={identity}
       RoomLookup={RoomLookup}
       roomKinds={roomKinds}
       initialId={initialId}
+      initialTab={initialTab}
       PlayerProfile={PlayerProfile}
       Tickets={Tickets}
     />

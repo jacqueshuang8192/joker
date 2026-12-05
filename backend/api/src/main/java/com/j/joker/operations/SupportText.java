@@ -24,11 +24,29 @@ final class SupportText {
         return value.toString();
     }
 
+    /** 安全按字符上限截断文本，避免在 UTF-16 代理对中间切断导致 Emoji 写入数据库报错。 */
+    static String truncate(String text, int max) {
+        if (text == null || max <= 0) return "";
+        if (text.length() <= max) return text;
+        int end = max;
+        if (end > 0 && Character.isHighSurrogate(text.charAt(end - 1))) {
+            end--;
+        }
+        return text.substring(0, end);
+    }
+
     /** 折叠换行并截断为定长摘要，供会话预览、工单默认标题与审计日志复用。 */
     static String snippet(String text, int max) {
         if (text == null) return "";
         String clean = text.replace('\n', ' ').trim();
-        return clean.length() <= max ? clean : clean.substring(0, max - 1) + "…";
+        if (clean.length() <= max) return clean;
+        return truncate(clean, Math.max(1, max - 1)) + "…";
+    }
+
+    /** 转义 SQL LIKE 通配符，防止用户输入 % 或 _ 触发全表误匹配。 */
+    static String escapeLike(String raw) {
+        if (raw == null) return "";
+        return raw.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 
     /** 规整用户或客服输入文本：统一换行符、裁剪首尾空白、校验字数范围并拦截非法控制字符。 */

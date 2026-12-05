@@ -35,11 +35,12 @@ public final class GoldenFlower implements FriendRound {
         return ThreeCardHand.golden(hands.get(a)).beats(ThreeCardHand.golden(hands.get(b)));
     }
     private void showdown(int initiator) {
-        int best=(initiator+1)%3;
-        while(out[best]) best=(best+1)%3;
-        for(int i=1;i<=3;i++) {
-            int other=(initiator+1+i)%3;
-            if(!out[other] && other!=best && beats(other,best)) best=other;
+        int start=(initiator+1)%3;
+        while(out[start]) start=(start+1)%3;
+        int best=start;
+        for(int i=1;i<3;i++) {
+            int other=(start+i)%3;
+            if(!out[other] && beats(other,best)) best=other;
         }
         winner=best;
     }

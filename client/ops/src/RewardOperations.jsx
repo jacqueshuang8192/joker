@@ -3,6 +3,7 @@ import { Action, Button, Load, Message, Pager, Panel, Table, useLoad, useTask } 
 import { allowed, Dialog, Form, Tabs, uidField } from "./controls";
 import { ContentList } from "./Content";
 import { query, request } from "./api";
+import { confirmAction, notify } from "./feedback";
 
 const states = { all: "全部状态", pending: "待发放", delivered: "已发放或已确认", unknown: "待核实" };
 const statusText = { 0: "待发放", 1: "已发放", 2: "已确认" };
@@ -25,12 +26,16 @@ export function Fulfillment({ identity, hideTabs = false }) {
   const canManageGoods = allowed(identity, "content");
 
   function confirmation(row) {
-    return window.confirm(`确认已将「${row.goods || "积分商品"}」交付给玩家 ${row.uid}？`);
+    return confirmAction({
+      title: "确认交付并核销",
+      message: `确认已将「${row.goods || "积分商品"}」交付给玩家 ${row.uid}？核销后将同步更新玩家端兑换状态。`,
+      confirmLabel: "确认发放",
+    });
   }
   function received(receipt) {
     setCursors([null]);
     result.reload();
-    setNotice(`兑换记录 ${receipt.id} · ${statusText[receipt.status]}，经办人：${receipt.operator || "历史记录"}`);
+    notify(`兑换记录 ${receipt.id} · ${statusText[receipt.status]}，经办人：${receipt.operator || "历史记录"}`);
   }
   async function fulfillCode({ code }) {
     const page = await request("workbench/redemptions/search", { code: code.trim(), state: "all" });
@@ -39,12 +44,12 @@ export function Fulfillment({ identity, hideTabs = false }) {
     const row = page.records[0];
     if (row.status !== 0 && row.status !== 1 && row.status !== 2)
       throw new Error("该记录历史发放状态不明，请先核实。");
-    if (row.status === 0 && !confirmation(row)) return null;
+    if (row.status === 0 && !(await confirmation(row))) return null;
     return request("workbench/redemptions/fulfill", { code: code.trim() });
   }
 
-  function fulfill(row) {
-    if (!confirmation(row)) return;
+  async function fulfill(row) {
+    if (!(await confirmation(row))) return;
     setNotice("");
     task.run(async () => {
       const receipt = await request("workbench/redemptions/fulfill", { id: row.id });

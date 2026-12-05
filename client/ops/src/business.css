@@ -33,6 +33,9 @@
 }
 .op-tabs > button {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -47,6 +50,30 @@
     color 0.15s ease,
     background-color 0.15s ease,
     box-shadow 0.15s ease;
+}
+.op-tab-badge {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+.op-tab-badge.is-danger {
+  background: var(--danger);
+  color: #fff;
+}
+.op-tab-badge.is-warn {
+  background: #d97706;
+  color: #fff;
+}
+.op-tab-badge.is-muted {
+  background: rgb(86 97 113 / 0.14);
+  color: var(--muted);
 }
 .op-tabs > button[aria-current] {
   background: var(--surface);
@@ -87,6 +114,16 @@
 .op-subbar > .op-tabs {
   margin-bottom: 0;
 }
+.panel > .op-filter,
+.panel > .report-filter,
+.panel > .op-query,
+.panel > .op-toolbar {
+  padding: 13px 15px;
+  margin-bottom: 16px;
+  border: 1px solid rgb(213 219 227 / 0.85);
+  border-radius: 10px;
+  background: #f8fafd;
+}
 .case-filter,
 .op-filter {
   display: flex;
@@ -94,29 +131,41 @@
   align-items: end;
   gap: 12px 14px;
 }
-.case-filter > .field:has(> .field-select),
+.case-filter > .field:has(> .field-select) {
+  flex: 0 1 9.8rem;
+  min-width: 8.5rem;
+  max-width: 12.5rem;
+}
 .op-filter > .field:has(> .field-select) {
   flex: 0 1 11.5rem;
   min-width: 9.5rem;
   max-width: 14.5rem;
 }
 .case-filter > .field:not(:has(> .field-select)) {
-  flex: 1 1 13rem;
-  max-width: 18rem;
+  flex: 1 1 15rem;
+  min-width: 13rem;
+  max-width: 24rem;
 }
 .op-filter > .field:has(input[type="date"]) {
-  flex: 0 1 11rem;
-  min-width: 10rem;
-  max-width: 12.5rem;
+  flex: 0 1 11.5rem;
+  min-width: 10.5rem;
+  max-width: 13rem;
 }
 .op-filter > .field:not(:has(input[type="date"])):not(:has(> .field-select)) {
   flex: 1 1 11.5rem;
   min-width: 10rem;
   max-width: 17rem;
 }
-.case-filter .op-actions,
-.op-filter .op-actions {
-  gap: 6px;
+.report-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 14px;
+  align-items: end;
+}
+.report-filter > .field {
+  flex: 1 1 18rem;
+  min-width: 14rem;
+  max-width: 28rem;
 }
 .op-edit {
   display: grid;
@@ -273,40 +322,77 @@
   margin-top: 4px;
   color: var(--muted);
 }
+body:has(.op-dialog[open]) {
+  overflow: hidden;
+}
 .op-dialog {
-  padding: clamp(20px, 3vw, 28px);
+  padding: 0;
   background: var(--surface);
   color: var(--ink);
   border: 1px solid var(--line);
   border-radius: 14px;
   width: min(680px, calc(100% - 32px));
-  max-height: 88dvh;
-  overflow: auto;
-  box-shadow: 0 18px 54px rgb(23 28 37 / 0.2);
+  max-height: 90dvh;
+  overflow: hidden;
+  box-shadow: 0 18px 54px rgb(23 28 37 / 0.22);
 }
-.op-dialog.is-wide {
+.op-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.op-dialog.is-sm,
+.op-confirm-dialog {
+  width: min(460px, calc(100% - 32px));
+}
+.op-dialog.is-wide,
+.op-dialog.is-lg {
   width: min(1040px, calc(100% - 32px));
 }
+.op-dialog.is-xl {
+  width: min(1180px, calc(100% - 28px));
+}
 .op-dialog::backdrop {
-  background: rgb(23 28 37 / 0.46);
+  background: rgb(23 28 37 / 0.48);
   backdrop-filter: blur(2px);
 }
+.op-dialog-head,
 .op-dialog > header {
+  flex: none;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 18px;
-  padding-bottom: 14px;
-  margin: 0 0 18px;
+  gap: 16px;
+  padding: 18px clamp(18px, 2.5vw, 26px) 14px;
+  margin: 0;
   border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.op-dialog-heading {
+  min-width: 0;
+}
+.op-dialog-heading .op-note {
+  margin: 5px 0 0;
+}
+.op-dialog-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px clamp(18px, 2.5vw, 26px) 22px;
 }
 .op-dialog h2 {
-  font-size: 20px;
+  font-size: 19px;
   line-height: 1.35;
   margin: 0;
 }
-.op-dialog .op-note {
-  margin: 0 0 15px;
+.op-confirm-message {
+  color: var(--ink);
+  font-size: 14.5px;
+  line-height: 1.65;
+  margin: 0 0 20px;
+  white-space: pre-wrap;
+}
+.op-confirm-actions {
+  justify-content: flex-end;
 }
 .op-close {
   display: inline-grid;
@@ -314,14 +400,15 @@
   border: 0;
   background: var(--soft);
   color: var(--muted);
-  width: 38px;
-  height: 38px;
-  min-width: 38px;
-  min-height: 38px;
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  min-height: 34px;
   border-radius: 8px;
-  font-size: 22px;
+  font-size: 16px;
   line-height: 1;
   cursor: pointer;
+  flex-shrink: 0;
   transition:
     background-color 0.15s ease,
     color 0.15s ease;
@@ -359,19 +446,13 @@
 .op-checks {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px 12px;
+  gap: 8px 12px;
 }
 .op-checks label {
   display: flex;
-  gap: 9px;
+  gap: 10px;
   align-items: center;
-  min-height: 44px;
-}
-.op-checks input {
-  width: 18px;
-  height: 18px;
-  min-height: 0;
-  accent-color: var(--accent);
+  min-height: 42px;
 }
 .op-article {
   max-width: 65ch;
@@ -419,7 +500,7 @@
   .op-filter > .field {
     max-width: none;
   }
-  .case-filter > .field:nth-child(3),
+  .case-filter > .field:has(.filter-input),
   .case-filter > .op-actions,
   .op-filter > .op-actions {
     grid-column: 1 / -1;

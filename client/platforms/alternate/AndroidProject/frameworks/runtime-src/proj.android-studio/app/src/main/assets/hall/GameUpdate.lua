@@ -63,7 +63,12 @@ function GameUpdate:queryVersion(gid,code,bSee,name)
                     self:updteGameUnsee(url,ver,gid,code)
                 end
             else
-                self:queryVersion(gid,code,bSee,name);
+                -- 服务端未配置该子游戏热更新版本时直接进入本地已打包玩法，避免无限递归请求
+                if USER_INFO["enter_mode"] and USER_INFO["enter_mode"] > 0 then
+                    self:enterScene(code)
+                else
+                    self:enterGame(code)
+                end
                 return;
             end
         else

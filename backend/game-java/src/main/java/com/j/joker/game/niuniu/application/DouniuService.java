@@ -1049,12 +1049,18 @@ public final class DouniuService implements AutoCloseable, RoomAllocation.Rooms,
     private void start(Session session) {
         Room room = rooms.get(session.tableId());
         if (room.owner == 0 ? session.seat() != 0 : session.uid() != room.owner) return;
-        synchronized (clubBilling) {
-            if (refreshClubBalances(room)) {
-                if (!room.table.inRound() && room.table.byUid(session.uid())!=null) prepareRobots(room);
-                room.table.startGame(session.uid());
+        try {
+            synchronized (clubBilling) {
+                if (refreshClubBalances(room)) {
+                    if (!room.table.inRound() && room.table.byUid(session.uid()) != null) prepareRobots(room);
+                    room.table.startGame(session.uid());
+                } else {
+                    session.send(Cmd.BROADCAST_ERROR_TIPS, Map.of("errorCode", 17));
+                }
             }
-            else session.send(Cmd.BROADCAST_ERROR_TIPS, Map.of("errorCode", 17));
+        } catch (RuntimeException e) {
+            log.warn("start failed uid={} table={}", session.uid(), session.tableId(), e);
+            session.send(Cmd.BROADCAST_ERROR_TIPS, Map.of("errorCode", 17));
         }
     }
 

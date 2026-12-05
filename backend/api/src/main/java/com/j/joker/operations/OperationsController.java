@@ -219,7 +219,9 @@ public class OperationsController {
         var accounts=db.list(query);
         if(accounts.isEmpty()) throw new ResponseStatusException(UNAUTHORIZED);
         var account=accounts.getFirst();
-        return new Identity("custom",name,(String)account.get("title"),Set.of(account.get("permissions").toString().split(",")),
+        var granted=Arrays.stream(account.get("permissions").toString().split(","))
+                .filter(s -> !s.isBlank()).collect(java.util.stream.Collectors.toUnmodifiableSet());
+        return new Identity("custom",name,(String)account.get("title"),granted,
                 "ops:" + key);
     }
 
@@ -261,12 +263,26 @@ public class OperationsController {
         if (key.isBlank() || key.length()>64) throw new ResponseStatusException(BAD_REQUEST);
         var matches=field("t_username_credential.username").eq(key).or(field("t_user.account").eq(key));
         if(key.matches("[0-9]{1,18}")) matches=matches.or(field("t_user.userid").eq(Long.parseLong(key)));
-        var rows = db.list(select("t_user","t_user.userid","nick_name","state","last_login","t_username_credential.username")
+        var rows = db.list(select("t_user","t_user.userid","nick_name","state","last_login","t_user.wechat","t_username_credential.username")
                 .leftJoin("t_username_credential").on(field("t_username_credential.user_id").eq(field("t_user.userid")))
                 .where(matches).orderBy(field("t_user.userid").asc()).limit(50));
+        // 批量查微信绑定表，避免逐行 N+1 查询
+        List<Long> uids = new ArrayList<>(rows.size());
+        for (var row : rows) {
+            if (row.get("userid") instanceof Number n) uids.add(n.longValue());
+        }
+        Set<Long> boundUids = new HashSet<>();
+        if (!uids.isEmpty()) {
+            for (var bindRow : db.rows(select("joker_wechat_account", "uid").where(field("uid").in(uids)))) {
+                Long bUid = bindRow.getLong("uid");
+                if (bUid != null) boundUids.add(bUid);
+            }
+        }
         for (var row : rows) {
             Object rawUid = row.get("userid");
-            boolean bound = rawUid instanceof Number n && identities.hasWechatBinding(n.longValue());
+            Object legacyWechat = row.remove("wechat");
+            boolean bound = (rawUid instanceof Number n && boundUids.contains(n.longValue()))
+                    || (legacyWechat instanceof String s && !s.isBlank());
             row.put("wechat_bound", bound ? "已绑定" : "未绑定");
         }
         return rows;
@@ -314,21 +330,39 @@ public class OperationsController {
     @GetMapping("/ops/ledger")
     public List<Map<String,Object>> ledger(HttpServletRequest req,@RequestParam String kind,@RequestParam String key) {
         permit(req,"ledger");
-        if (key.isBlank() || key.length()>100) throw new ResponseStatusException(BAD_REQUEST);
-        long id=key.matches("[0-9]{1,18}") ? Long.parseLong(key) : 0;
+        String trimmed = key.strip();
+        if (trimmed.isEmpty() || trimmed.length()>100) throw new ResponseStatusException(BAD_REQUEST);
+        Long id=trimmed.matches("[1-9][0-9]{0,17}") ? Long.parseLong(trimmed) : null;
+        if (id == null && Set.of("gifts","club").contains(kind)) return List.of();
         var query=switch(kind) {
-            case "payments" -> select("ims_tporders","order_no","player_id","price","ordersstatus","create_at")
-                    .where(field("order_no").eq(key).or(field("player_id").eq(id))).orderBy(field("orderid").desc());
-            case "chips" -> select("joker_chip_purchase","request_id","uid","wanted","accepted","money_after","chips_after")
-                    .where(field("request_id").eq(key).or(field("uid").eq(id))).orderBy(field("activity").desc());
-            case "roomOwnerRebates" -> select("joker_chip_purchase","request_id","uid","rebate_activity","rebate_owner","fee_gold","rebate_rate","rebate_gold","rebate_time")
-                    .where(field("accepted").eq(1)).and(field("rebate_gold").gt(0))
-                    .and(field("request_id").eq(key).or(field("rebate_owner").eq(id)).or(field("uid").eq(id)))
-                    .orderBy(field("rebate_time").desc(),field("uid").asc(),field("request_id").asc());
+            case "payments" -> {
+                var cond = field("order_no").eq(trimmed);
+                if (id != null) cond = cond.or(field("player_id").eq(id));
+                yield select("ims_tporders","order_no","player_id","price","ordersstatus","create_at")
+                        .where(cond).orderBy(field("orderid").desc());
+            }
+            case "chips" -> {
+                var cond = field("request_id").eq(trimmed);
+                if (id != null) cond = cond.or(field("uid").eq(id));
+                yield select("joker_chip_purchase","request_id","uid","wanted","accepted","money_after","chips_after")
+                        .where(cond).orderBy(field("activity").desc());
+            }
+            case "roomOwnerRebates" -> {
+                var cond = field("request_id").eq(trimmed);
+                if (id != null) cond = cond.or(field("rebate_owner").eq(id)).or(field("uid").eq(id));
+                yield select("joker_chip_purchase","request_id","uid","rebate_activity","rebate_owner","fee_gold","rebate_rate","rebate_gold","rebate_time")
+                        .where(field("accepted").eq(1)).and(field("rebate_gold").gt(0))
+                        .and(cond)
+                        .orderBy(field("rebate_time").desc(),field("uid").asc(),field("request_id").asc());
+            }
             case "gifts" -> select("t_gift_room_card","id","user_id","to_user_id","type","roomcard_num","remark","create_time")
                     .where(field("user_id").eq(id).or(field("to_user_id").eq(id))).orderBy(field("id").desc());
-            case "redemptions" -> select("t_exchange_history","id","user_id","goods_id","goods_name","exchange_code","status","fulfilled_by","time","fulfilled_at")
-                    .where(field("exchange_code").eq(key).or(field("user_id").eq(id))).orderBy(field("id").desc());
+            case "redemptions" -> {
+                var cond = field("exchange_code").eq(trimmed);
+                if (id != null) cond = cond.or(field("user_id").eq(id));
+                yield select("t_exchange_history","id","user_id","goods_id","goods_name","exchange_code","status","fulfilled_by","time","fulfilled_at")
+                        .where(cond).orderBy(field("id").desc());
+            }
             case "club" -> select("joker_douniu_club_bill","activity_id","round_index","club_id","fee_total","created_at")
                     .where(field("activity_id").eq(id).or(field("club_id").eq(id))).orderBy(field("created_at").desc());
             default -> throw new ResponseStatusException(BAD_REQUEST);

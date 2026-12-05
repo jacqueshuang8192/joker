@@ -59,7 +59,7 @@ function DutyQueue({ identity, kind }) {
         labels={{...labels,reference:queues[kind][3]}} empty="当前范围内没有待办。" action={details}/>
         <Pager page={pages.length-1} more={rows.length>25} change={p=>setPages(p<pages.length-1?pages.slice(0,-1):[...pages,visible.at(-1).id])}/></>;
     }}</Load>
-    {action?.mode==="source" && <Dialog wide title={queues[kind][0]+" · "+original.id} onClose={close}>
+    {action?.mode==="source" && <Dialog size={kind==="cases"?"xl":"lg"} wide={kind!=="cases"} title={queues[kind][0]+" · #"+original.id} onClose={close}>
       {kind==="cases" ? <Tickets identity={identity} initialId={original.id}/> : <>
         <Table title="原业务记录" rows={[{...original,result:outcomes[original.result]||original.result,channel:channels[original.channel]||original.channel}]}
           columns={["id","reference",...columns[kind],"owner","handoff","lastOperator","updated_at"]} labels={{...labels, reference:queues[kind][3]}}/>

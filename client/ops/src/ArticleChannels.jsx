@@ -1,7 +1,8 @@
 import React, { useState } from "react";
-import { Action, Field, Load, Message, Table, useLoad, useTask } from "./ui";
+import { Action, CopyButton, Field, Load, Table, useLoad } from "./ui";
 import { Dialog, Form } from "./controls";
 import { request } from "./api";
+import { notify } from "./feedback";
 
 export function articleUrl(id, channel) {
   const url = new URL(window.location.href);
@@ -14,7 +15,6 @@ export default function ArticleChannels({ article, published, onClose }) {
   const path = "promotion/articles/" + article.id + "/channels";
   const links = useLoad(path);
   const [selected, setSelected] = useState("");
-  const copy = useTask();
   return (
     <Dialog title={article.title + " · 渠道效果"} onClose={onClose}
       note="访问次数按渠道分享页成功取回文章的次数累计，重复打开会重复计数。">
@@ -24,6 +24,7 @@ export default function ArticleChannels({ article, published, onClose }) {
           setSelected(articleUrl(article.id, item.token));
           links.reload();
           form.reset();
+          notify("已生成渠道分享链接。");
         }} />}
       <Load state={links}>{rows => (
         <Table rows={rows} title="文章渠道统计" columns={["channel","visits","last_visited_at"]}
@@ -31,15 +32,16 @@ export default function ArticleChannels({ article, published, onClose }) {
           empty="尚未生成渠道链接。"
           action={published ? row => <Action onClick={() => setSelected(articleUrl(article.id,row.token))}>查看链接</Action> : undefined} />
       )}</Load>
-      {selected && <div className="op-stack">
-        <Field label="渠道分享地址"><input readOnly value={selected} onFocus={e => e.target.select()} /></Field>
-        <Action onClick={() => copy.run(async () => {
-          if (!navigator.clipboard) throw Error("请选择上方地址并手动复制。");
-          await navigator.clipboard.writeText(selected);
-          return "渠道链接已复制。";
-        })}>复制地址</Action>
-        <Message value={copy.message} />
-      </div>}
+      {selected && (
+        <div className="op-stack">
+          <Field label="渠道分享地址">
+            <input readOnly value={selected} onFocus={(e) => e.target.select()} />
+          </Field>
+          <div className="op-actions">
+            <CopyButton text={selected} label="复制分享地址" />
+          </div>
+        </div>
+      )}
     </Dialog>
   );
 }

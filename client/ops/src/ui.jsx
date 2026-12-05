@@ -4,7 +4,6 @@ import Input from "@douyinfe/semi-ui/lib/es/input/index.js";
 import {
   IconArrowRight,
   IconSearch,
-  IconChevronDown,
   IconEyeClosedSolid,
   IconEyeOpened,
   IconMenu,
@@ -26,9 +25,14 @@ import {
   IconLockStroked,
   IconIdCardStroked,
   IconPlus,
+  IconCopy,
+  IconTick,
+  IconClose,
 } from "@douyinfe/semi-icons";
 import { request } from "./api";
-export { Button };
+import { copyText, notify } from "./feedback";
+import { SelectControl } from "./SelectControl";
+export { Button, SelectControl };
 export const icons = {
   overview: IconGridStroked,
   players: IconUserStroked,
@@ -55,6 +59,9 @@ export const icons = {
   lock: IconLockStroked,
   search: IconSearch,
   plus: IconPlus,
+  copy: IconCopy,
+  tick: IconTick,
+  close: IconClose,
 };
 export function Glyph({ name, ...props }) {
   const I = icons[name];
@@ -284,21 +291,41 @@ export function Brand() {
 export function Field({ label, children, optional = false }) {
   const generatedId = useId();
   const id = children.props.id ?? generatedId;
-  const control = React.cloneElement(children, { id });
+  const isSelect = children.type === "select";
+  const isSearchInput =
+    children.type === "input" && children.props.type === "search";
+  const control = isSelect ? (
+    <SelectControl id={id} {...children.props} />
+  ) : isSearchInput ? (
+    <div className="filter-input">
+      <Glyph name="search" />
+      {React.cloneElement(children, { id })}
+      {Boolean(children.props.value) &&
+        typeof children.props.onChange === "function" && (
+          <button
+            className="filter-clear"
+            type="button"
+            aria-label="清除输入"
+            title="清除输入"
+            onClick={() => {
+              const target = { value: "", name: children.props.name || "" };
+              children.props.onChange({ target, currentTarget: target });
+            }}
+          >
+            <IconClose aria-hidden="true" />
+          </button>
+        )}
+    </div>
+  ) : (
+    React.cloneElement(children, { id })
+  );
   return (
     <div className="field">
       <label htmlFor={id}>
         {label}
         {optional && <span className="field-optional">选填</span>}
       </label>
-      {children.type === "select" ? (
-        <div className="field-select">
-          {control}
-          <IconChevronDown aria-hidden="true" />
-        </div>
-      ) : (
-        control
-      )}
+      {control}
     </div>
   );
 }
@@ -339,26 +366,143 @@ export function Panel({ title, children, hint, action }) {
     </section>
   );
 }
-export function Primary({ children, disabled = false }) {
+export function Primary({
+  children,
+  disabled = false,
+  onClick,
+  htmlType,
+  danger = false,
+  size,
+  icon,
+}) {
   return (
-    <Button htmlType="submit" theme="solid" disabled={disabled}>
+    <Button
+      htmlType={htmlType ?? (onClick ? "button" : "submit")}
+      theme="solid"
+      type={danger ? "danger" : "primary"}
+      className={danger ? "op-btn-danger" : undefined}
+      disabled={disabled}
+      onClick={onClick}
+      size={size}
+      icon={icon}
+    >
       {children}
     </Button>
   );
 }
-export function Action({ children, onClick, disabled = false }) {
+export function Action({
+  children,
+  onClick,
+  disabled = false,
+  danger = false,
+  size,
+  title,
+}) {
   return (
-    <Button theme="borderless" onClick={onClick} disabled={disabled}>
+    <Button
+      theme="borderless"
+      type={danger ? "danger" : "primary"}
+      className={danger ? "op-action-danger" : undefined}
+      onClick={onClick}
+      disabled={disabled}
+      size={size}
+      title={title}
+    >
       {children}
     </Button>
   );
 }
-export function Message({ value }) {
-  return value ? (
-    <p className="feedback" role={value.error ? "alert" : "status"}>
-      {value.text}
-    </p>
-  ) : null;
+export function Badge({ tone = "muted", children, className = "" }) {
+  return (
+    <span className={"op-badge is-" + tone + (className ? " " + className : "")}>
+      {children}
+    </span>
+  );
+}
+export function CopyButton({ text, label = "复制", compact = false, silent = false }) {
+  const [done, setDone] = useState(false);
+  async function handleCopy(e) {
+    e.stopPropagation();
+    const ok = await copyText(text);
+    if (ok) {
+      setDone(true);
+      if (!silent) notify("已复制到剪贴板。", { tone: "good", duration: 1800 });
+      window.setTimeout(() => setDone(false), 1500);
+    } else if (!silent) {
+      notify("复制失败，请手动选中复制。", { tone: "warn" });
+    }
+  }
+  return (
+    <button
+      type="button"
+      className={"op-copy-btn" + (compact ? " is-compact" : "") + (done ? " is-done" : "")}
+      title={done ? "已复制" : label}
+      aria-label={done ? "已复制" : label}
+      onClick={handleCopy}
+    >
+      <Glyph name={done ? "tick" : "copy"} />
+      {!compact && <span>{done ? "已复制" : label}</span>}
+    </button>
+  );
+}
+export function SummaryStrip({ items = [], label = "统计指标" }) {
+  if (!items.length) return null;
+  return (
+    <div className="op-summary-strip" role="group" aria-label={label}>
+      {items.map((item) => {
+        const clickable = typeof item.onClick === "function";
+        const cls =
+          "op-kpi-card" +
+          (item.tone ? " is-" + item.tone : "") +
+          (item.active ? " is-active" : "") +
+          (clickable ? " is-clickable" : "");
+        const content = (
+          <>
+            <span className="op-kpi-label">{item.label}</span>
+            <strong className="op-kpi-value">
+              {typeof item.value === "number"
+                ? item.value.toLocaleString("zh-CN")
+                : item.value}
+            </strong>
+            {item.hint && <small className="op-kpi-hint">{item.hint}</small>}
+          </>
+        );
+        return clickable ? (
+          <button
+            key={item.key || item.label}
+            type="button"
+            className={cls}
+            aria-pressed={Boolean(item.active)}
+            onClick={item.onClick}
+          >
+            {content}
+          </button>
+        ) : (
+          <div key={item.key || item.label} className={cls}>
+            {content}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+export function Message({ value, onClose }) {
+  if (!value || typeof value.text !== "string" || !value.text) return null;
+  return (
+    <div className="feedback" role={value.error ? "alert" : "status"}>
+      <span>{value.text}</span>
+      {onClose && (
+        <button
+          type="button"
+          className="feedback-close"
+          aria-label="关闭提示"
+          onClick={onClose}
+        >
+          <IconClose aria-hidden="true" />
+        </button>
+      )}
+    </div>
+  );
 }
 export function useTask() {
   const [busy, setBusy] = useState(false),
@@ -378,7 +522,8 @@ export function useTask() {
     setMessage(null);
     try {
       const text = await fn();
-      if (text && live.current) setMessage({ text });
+      if (typeof text === "string" && text.trim() && live.current)
+        setMessage({ text });
     } catch (e) {
       if (e.name !== "AbortError" && live.current)
         setMessage({ error: true, text: e.message });
@@ -387,10 +532,10 @@ export function useTask() {
       if (live.current) setBusy(false);
     }
   }
-  return { busy, message, run };
+  return { busy, message, clearMessage: () => setMessage(null), run };
 }
 export function useLoad(path, body) {
-  const [state, setState] = useState({ loading: true }),
+  const [state, setState] = useState({ loading: Boolean(path) }),
     [tick, setTick] = useState(0);
   useEffect(() => {
     const c = new AbortController();
@@ -398,7 +543,12 @@ export function useLoad(path, body) {
       setState({});
       return;
     }
-    setState({ loading: true });
+    // 刷新或翻页时保留上一帧数据，仅在首次无数据时显示骨架屏，避免列表剧烈闪烁跳顶
+    setState((prev) =>
+      prev.data !== undefined
+        ? { data: prev.data, refreshing: true }
+        : { loading: true },
+    );
     request(path, body, c.signal)
       .then((data) => {
         if (!c.signal.aborted) setState({ data });
@@ -421,14 +571,20 @@ export function Loading() {
   );
 }
 export function Load({ state, children }) {
-  if (state.loading) return <Loading />;
+  if (state.loading && state.data === undefined) return <Loading />;
   if (state.error)
     return (
-      <p role="alert">
-        {state.error} <Action onClick={state.reload}>重试</Action>
-      </p>
+      <div className="load-error" role="alert">
+        <span>{state.error}</span>
+        <Action onClick={state.reload}>重试</Action>
+      </div>
     );
-  return state.data != null ? children(state.data) : null;
+  if (state.data == null) return null;
+  return (
+    <div className={state.refreshing ? "load-body is-refreshing" : "load-body"}>
+      {children(state.data)}
+    </div>
+  );
 }
 const quantityFields = new Set([
   "price",
@@ -639,6 +795,10 @@ export function Table({
   emptyColumns,
   title = "记录列表",
   action,
+  renderers = {},
+  rowKey,
+  onRowClick,
+  selectedKey,
   empty = "暂无记录。",
   labels: extra = {},
 }) {
@@ -685,10 +845,22 @@ export function Table({
       observer.disconnect();
       scroller.removeEventListener("scroll", measure);
     };
-  }, [hasTable]);
+  }, [hasTable, keys.length, rows.length]);
   function shift(direction) {
     const scroller = region.current;
     scroller.scrollBy({ left: direction * scroller.clientWidth * 0.75 });
+  }
+  function resolveKey(row, index) {
+    if (typeof rowKey === "function") return rowKey(row, index);
+    if (typeof rowKey === "string" && row?.[rowKey] != null) return row[rowKey];
+    const auto =
+      row?.id ??
+      row?.record_id ??
+      row?.orderid ??
+      row?.request_id ??
+      row?.userid ??
+      row?.group_id;
+    return auto != null ? String(auto) + "-" + index : index;
   }
   return (
     <div className="record-list">
@@ -718,7 +890,11 @@ export function Table({
         </div>
       )}
       <div
-        className="table-scroll"
+        className={
+          "table-scroll" +
+          (edges.left ? " has-left" : "") +
+          (edges.right ? " has-right" : "")
+        }
         id={regionId}
         ref={region}
         role="region"
@@ -742,28 +918,53 @@ export function Table({
               </tr>
             </thead>
             <tbody>
-              {rows?.map((row, i) => (
-                <tr key={i}>
-                  {headers.map(({ key, type }) => (
-                    <td key={key} data-type={type} data-field={key}>
-                      <span className="record-value">
-                        {recordValue(key, row[key], type)}
-                      </span>
-                    </td>
-                  ))}
-                  {action && <td className="record-actions">{action(row)}</td>}
-                </tr>
-              ))}
+              {rows?.map((row, i) => {
+                const k = resolveKey(row, i);
+                const selected =
+                  selectedKey != null &&
+                  (String(row?.id ?? row?.record_id ?? k) === String(selectedKey));
+                return (
+                  <tr
+                    key={k}
+                    className={
+                      (onRowClick ? "is-clickable" : "") +
+                      (selected ? " is-selected" : "")
+                    }
+                    onClick={
+                      onRowClick
+                        ? (e) => {
+                            if (e.target.closest("button, a, input, select, textarea"))
+                              return;
+                            onRowClick(row);
+                          }
+                        : undefined
+                    }
+                  >
+                    {headers.map(({ key, type }) => (
+                      <td key={key} data-type={type} data-field={key}>
+                        {renderers[key] ? (
+                          renderers[key](row[key], row)
+                        ) : (
+                          <span className="record-value">
+                            {recordValue(key, row[key], type)}
+                          </span>
+                        )}
+                      </td>
+                    ))}
+                    {action && <td className="record-actions">{action(row)}</td>}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         )}
+        {!hasRows && (
+          <div className="record-empty" role="status">
+            <Glyph name="orders" />
+            <span>{empty}</span>
+          </div>
+        )}
       </div>
-      {!hasRows && (
-        <div className="record-empty" role="status">
-          <Glyph name="orders" />
-          <span>{empty}</span>
-        </div>
-      )}
     </div>
   );
 }

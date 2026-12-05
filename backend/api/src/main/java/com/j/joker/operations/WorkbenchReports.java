@@ -56,13 +56,14 @@ public class WorkbenchReports {
         if(kind.equals("issued")) query.and(field("balance_after").isNotNull());
         if(kind.equals("publishedArticles")) query.and(field("published").eq(true));
 
-        if(!key.isBlank()) {
-            boolean numeric=key.matches("[0-9]{1,18}");
+        String trimmed = key.strip();
+        if(!trimmed.isEmpty()) {
+            boolean numeric=trimmed.matches("[0-9]{1,18}");
             QueryCondition matches=null;
             for(String search:report.keys().split(",")) {
                 String[] parts=search.split(":");
                 if(parts[1].equals("n") && !numeric) continue;
-                var condition=field(parts[0]).eq(parts[1].equals("n")?Long.valueOf(key):key);
+                var condition=field(parts[0]).eq(parts[1].equals("n")?Long.valueOf(trimmed):trimmed);
                 matches=matches==null?condition:matches.or(condition);
             }
             if(matches==null) return List.of();

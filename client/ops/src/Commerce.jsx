@@ -14,6 +14,7 @@ import {
   useTask,
 } from "./ui";
 import { request } from "./api";
+import { confirmAction, notify } from "./feedback";
 import {
   allowed,
   checkedRequest,
@@ -118,7 +119,7 @@ export function Orders({ identity }) {
   function finish() {
     setEdit(null);
     setRefresh((v) => v + 1);
-    setNotice("订单操作已登记。");
+    notify("订单操作已登记。");
   }
   return (
     <>
@@ -307,7 +308,7 @@ export function Agents() {
     sync = useTask();
   function finish(message) {
     setEdit(null);
-    setNotice(message);
+    notify(message);
     setTick((n) => n + 1);
   }
   return (
@@ -361,15 +362,18 @@ export function Agents() {
               <div className="op-inline">
                 <Action
                   disabled={sync.busy}
-                  onClick={() => {
-                    if (
-                      window.confirm("同步尚未绑定且归属明确的玩家与代理账号？")
-                    )
-                      sync.run(async () => {
-                        const v = await request("workbench/agents/sync", {});
-                        setTick((n) => n + 1);
-                        return "已关联 " + v.count + " 个账号。";
-                      });
+                  onClick={async () => {
+                    const ok = await confirmAction({
+                      title: "同步玩家与代理关联",
+                      message: "确认同步尚未绑定且归属明确的玩家与代理账号？",
+                      confirmLabel: "开始同步",
+                    });
+                    if (!ok) return;
+                    sync.run(async () => {
+                      const v = await request("workbench/agents/sync", {});
+                      setTick((n) => n + 1);
+                      notify("已关联 " + v.count + " 个账号。");
+                    });
                   }}
                 >
                   同步玩家关联
@@ -462,7 +466,7 @@ function PromotionArticles({ canEdit }) {
     if (edit.record_id) setRevision((value) => value + 1);
     else setCreated((value) => value + 1);
     setEdit(null);
-    setNotice("推广文章已保存。");
+    notify("推广文章已保存。");
   }
   return (
     <>

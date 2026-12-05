@@ -3,6 +3,7 @@ package com.j.joker.operations;
 import com.j.joker.datasource.FlexStore;
 
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import java.security.*;
 import java.util.*;
 import javax.crypto.SecretKeyFactory;
@@ -30,6 +31,7 @@ public class OperatorAccounts {
     private final FlexStore db;
     private final OperationsController access;
     OperatorAccounts(FlexStore db, OperationsController access) { this.db=db; this.access=access; }
+    @ModelAttribute void noCache(HttpServletResponse res) { res.setHeader("Cache-Control", "no-store"); }
 
     // 每个密码使用独立随机盐。会话只保存账号和版本，改密、停用或删除会使旧会话失效。
     static String hash(char[] password, byte[] salt) {

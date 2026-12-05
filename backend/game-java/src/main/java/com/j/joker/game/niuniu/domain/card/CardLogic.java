@@ -289,7 +289,7 @@ public final class CardLogic {
             return Double.compare(fa, fb);
         }
         if (ta == CardType.WU_XIAO.id()) {
-            int s = sum(a.hand()) - sum(b.hand());
+            int s = wuXiaoSum(a.hand()) - wuXiaoSum(b.hand());
             if (s != 0) {
                 return s;
             }
@@ -305,6 +305,14 @@ public final class CardLogic {
 
     public static int compare(HandResult a, HandResult b) {
         return compare(a, b, null);
+    }
+
+    private static int wuXiaoSum(List<Card> cards) {
+        int s = 0;
+        for (Card c : cards) {
+            s += c.suit() == Suit.LAI_ZI ? 1 : c.logicValue();
+        }
+        return s;
     }
 
     private static Card maxCard(List<Card> cards) {

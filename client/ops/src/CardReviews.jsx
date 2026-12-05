@@ -1,8 +1,9 @@
 import { readCardReceipt } from "./cardReceipt";
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Action, Load, Message, Pager, Panel, Table, useLoad } from "./ui";
 import { Dialog, Form, Tabs, noteField, numberField } from "./controls";
 import { query, request } from "./api";
+import { notify } from "./feedback";
 
 const states = {
   pending: "待复核",
@@ -74,8 +75,15 @@ export function CardReviews({ mine = false, refresh = 0 }) {
   const [selected, setSelected] = useState(null);
   const [notice, setNotice] = useState("");
   const result = useLoad(
-    query("workbench/card-reviews", { mine, state, key, page, refresh }),
+    query("workbench/card-reviews", { mine, state, key, page }),
   );
+  const initialRefresh = useRef(refresh);
+  useEffect(() => {
+    if (initialRefresh.current !== refresh) {
+      initialRefresh.current = refresh;
+      result.reload();
+    }
+  }, [refresh]);
   async function decide(data) {
     const requestId = selected.request_id;
     try {
@@ -213,7 +221,7 @@ export function CardReviews({ mine = false, refresh = 0 }) {
             onSave={decide}
             onDone={(receipt) => {
               setSelected(null);
-              setNotice(receiptText(receipt));
+              notify(receiptText(receipt));
               result.reload();
             }}
           />

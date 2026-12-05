@@ -6,6 +6,7 @@ import com.j.joker.mapper.OperationsWriteMapper;
 import com.j.joker.wallet.RoomCardAccounts;
 import com.mybatisflex.core.row.Row;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -46,6 +47,8 @@ public class CardDispatch {
         this.wallet = wallet;
         this.pureJava = pureJava;
     }
+
+    @ModelAttribute void noCache(HttpServletResponse res) { res.setHeader("Cache-Control", "no-store"); }
 
     public record Issue(String requestId, long uid, long agentId, int cards, String reason, String kind) {
         static Issue from(Row row) {

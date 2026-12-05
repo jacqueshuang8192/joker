@@ -125,9 +125,21 @@
 .table-scroll tr:focus-within td {
   background: var(--accent-soft);
 }
+.table-scroll tr.is-clickable {
+  cursor: pointer;
+}
+.table-scroll tr.is-selected td {
+  background: var(--accent-soft);
+}
 @media (hover: hover) {
   .table-scroll tbody tr:hover td {
     background: var(--canvas);
+  }
+  .table-scroll tbody tr.is-clickable:hover td {
+    background: #f2f6ff;
+  }
+  .table-scroll tbody tr.is-selected:hover td {
+    background: var(--accent-soft);
   }
 }
 .table-scroll td:first-child {
@@ -235,8 +247,7 @@ td[data-type="quantity"] .record-value {
 }
 
 .record-empty {
-  padding: 28px 16px;
-  border-radius: 6px;
+  padding: 32px 16px;
   display: flex;
   align-items: center;
   justify-content: center;

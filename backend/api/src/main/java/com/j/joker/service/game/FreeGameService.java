@@ -1165,6 +1165,8 @@ public class FreeGameService {
 		ICache cache = CacheManager.getCache();
 		Long groupOwerId = 0L;
 		String inviteCode = null;
+		Long chargedUid = null;
+		Integer chargedCards = null;
 
 		try {
 			Integer gameType = 0;
@@ -1303,12 +1305,13 @@ public class FreeGameService {
 						if (StringUtil.isEmpty(cardCount)) {
 							throw new InfServerException(Constants.RETURN_CODE_PARAM_ERROR,"您好,游戏配置异常,请联系我们处理!!");
 						}
-						if ( baseCacheController.queryPlayerRoomCard(Long.parseLong(userId)) < cardCount) {
+						long uid = Long.parseLong(userId);
+						if ( baseCacheController.queryPlayerRoomCard(uid) < cardCount) {
 							throw new InfServerException(Constants.RETURN_CODE_FAIL, "房卡不足");
 						}
-						baseCacheController.updateRoomCard(Long.parseLong(userId),-cardCount);
-//					curUid = Long.parseLong(userId);
-//					curCard = -cardCount;
+						baseCacheController.updateRoomCard(uid, -cardCount);
+						chargedUid = uid;
+						chargedCards = cardCount;
 					}else {
 						if("fangka".equals(pay_type)) {
 							//开房扣群主的房间
@@ -1318,16 +1321,17 @@ public class FreeGameService {
 
 									throw new InfServerException(Constants.RETURN_CODE_FAIL, "房卡不足");
 								}
-								baseCacheController.updateRoomCard(groupOwerId,-cardCount);
-//							curUid = groupOwerId;
-//							curCard = -cardCount;
+								baseCacheController.updateRoomCard(groupOwerId, -cardCount);
+								chargedUid = groupOwerId;
+								chargedCards = cardCount;
 							}else  {
-								if ( baseCacheController.queryPlayerRoomCard(Long.parseLong(userId)) < cardCount) {
+								long uid = Long.parseLong(userId);
+								if ( baseCacheController.queryPlayerRoomCard(uid) < cardCount) {
 									throw new InfServerException(Constants.RETURN_CODE_FAIL, "房卡不足");
 								}
-								baseCacheController.updateRoomCard(Long.parseLong(userId),-cardCount);
-//							curUid = Long.parseLong(userId);
-//							curCard = -cardCount;
+								baseCacheController.updateRoomCard(uid, -cardCount);
+								chargedUid = uid;
+								chargedCards = cardCount;
 							}
 						}
 					}
@@ -1533,6 +1537,13 @@ public class FreeGameService {
 				throw new InfServerException(Constants.RETURN_CODE_FAIL, "创建游戏桌失败");
 			}
 		} catch (Exception e) {
+			if (chargedUid != null && chargedCards != null && chargedCards > 0) {
+				try {
+					baseCacheController.updateRoomCard(chargedUid, chargedCards);
+				} catch (Exception refundErr) {
+					log.error("开房失败退还房卡异常 uid=" + chargedUid + " cards=" + chargedCards, refundErr);
+				}
+			}
 			if (inviteCode != null) {
 				baseCacheController.releaseFreeGameInviteCode(inviteCode, cache);
 			}

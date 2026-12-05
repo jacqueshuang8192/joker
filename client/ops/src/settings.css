@@ -13,7 +13,7 @@
   white-space: nowrap;
 }
 .settings-page .field > input,
-.settings-page .field-select select,
+.settings-page .op-select-trigger,
 .settings-page .field .semi-input-wrapper {
   min-height: 40px;
 }

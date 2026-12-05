@@ -1,87 +1,443 @@
-/* 登录、查询和编辑共用字号、轮廓及焦点色，状态同时通过轮廓和文字呈现。 */
+/* 运营后台统一表单与控件视觉系统：
+   - 保持 8px 圆角、40px 标准桌面高度（移动端 44px）、一致的边框与钴蓝聚焦环；
+   - 输入类控件采用柔和内陷质感，下拉触发器采用轻盈浮起质感，层级清晰。 */
+
 .field {
   display: grid;
-  gap: 5px;
+  gap: 6px;
   align-content: start;
   min-width: 0;
 }
 .field > label {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  color: var(--ink);
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.45;
+  align-items: center;
+  gap: 7px;
+  color: #334155;
+  font-size: 12.5px;
+  font-weight: 620;
+  line-height: 1.4;
+  letter-spacing: 0.005em;
 }
 .field-optional {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--soft);
   color: var(--muted);
-  font-size: 12px;
-  font-weight: 400;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
 }
-.field > input,
+
+/* 通用输入框、文本域、搜索框及 Semi 输入包裹器 */
+.field > input:not([type="file"]):not([type="checkbox"]):not([type="radio"]),
 .field > textarea,
-.field-select > select,
 .field .semi-input-wrapper,
 .filter-input {
   width: 100%;
   min-width: 0;
   min-height: 40px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--surface);
+  border: 1px solid #cbd4e1;
+  border-radius: 8px;
+  background: #fcfdff;
   color: var(--ink);
   font: inherit;
   font-size: 14px;
   font-weight: 400;
   line-height: 1.45;
+  box-shadow:
+    inset 0 1px 2px rgb(15 23 42 / 0.03),
+    0 1px 0 rgb(255 255 255 / 0.85);
   transition:
-    border-color 0.15s ease,
-    box-shadow 0.15s ease,
-    background-color 0.15s ease;
+    border-color 0.16s ease,
+    box-shadow 0.16s ease,
+    background-color 0.16s ease;
 }
-.field > input,
-.field > textarea,
-.field-select > select {
+.field > input:not([type="file"]):not([type="checkbox"]):not([type="radio"]),
+.field > textarea {
   padding: 8px 12px;
+}
+.field > input[type="number"],
+.field > input[type="date"],
+.field > input[type="datetime-local"],
+.field > input[type="tel"] {
+  font-variant-numeric: tabular-nums;
 }
 .field input::placeholder,
 .field textarea::placeholder,
 .filter-input input::placeholder {
-  color: var(--muted);
-  opacity: 0.85;
+  color: #8895a7;
+  opacity: 1;
 }
 .field > textarea {
-  min-height: 96px;
+  min-height: 98px;
+  padding: 10px 12px;
+  line-height: 1.6;
   resize: vertical;
+  scrollbar-width: thin;
 }
-.field-select {
+
+/* 日期 / 时间选择器美化 */
+.field > input[type="date"],
+.field > input[type="datetime-local"] {
+  padding-inline: 12px 9px;
+}
+.field > input[type="date"]::-webkit-calendar-picker-indicator,
+.field > input[type="datetime-local"]::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+  padding: 4px;
+  margin-inline-end: -2px;
+  border-radius: 5px;
+  opacity: 0.6;
+  transition: opacity 0.15s ease, background-color 0.15s ease;
+}
+.field > input[type="date"]::-webkit-calendar-picker-indicator:hover,
+.field > input[type="datetime-local"]::-webkit-calendar-picker-indicator:hover {
+  opacity: 1;
+  background-color: var(--accent-soft);
+}
+.field > input[type="date"]::-webkit-datetime-edit-fields-wrapper,
+.field > input[type="datetime-local"]::-webkit-datetime-edit-fields-wrapper {
+  padding: 0;
+}
+.field > input[type="number"]::-webkit-inner-spin-button {
+  opacity: 0.45;
+  cursor: pointer;
+}
+.field > input[type="number"]:hover::-webkit-inner-spin-button {
+  opacity: 0.9;
+}
+
+/* 文件上传输入框（如财务 CSV 账单导入） */
+.field > input[type="file"] {
+  width: 100%;
+  min-width: 0;
+  min-height: 46px;
+  padding: 6px 10px;
+  border: 1.5px dashed #b9c5d6;
+  border-radius: 8px;
+  background: #f8fafd;
+  color: var(--muted);
+  font-size: 13.5px;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+.field > input[type="file"]:hover {
+  border-color: var(--accent);
+  background: #f3f7ff;
+}
+.field > input[type="file"]::file-selector-button {
+  margin-inline-end: 12px;
+  padding: 6px 14px;
+  border: 1px solid rgb(35 77 204 / 0.24);
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.field > input[type="file"]::file-selector-button:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+/* ==========================================================================
+   自定义下拉选择器（SelectControl + Top-Layer Popover 浮层）
+   ========================================================================== */
+
+.field-select,
+.op-select {
   position: relative;
   min-width: 0;
   width: 100%;
 }
-.field-select > select {
-  appearance: none;
-  display: block;
-  padding-inline-end: 36px;
-  text-overflow: ellipsis;
-  cursor: pointer;
-  background-color: var(--surface);
-}
-.field-select > .semi-icon {
+.op-select-proxy {
   position: absolute;
-  inset-inline-end: 11px;
-  top: 50%;
-  transform: translateY(-50%);
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+  z-index: -1;
+}
+.op-select-trigger {
+  appearance: none;
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  padding: 0 11px 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border: 1px solid #cbd4e1;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 450;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 0.045);
+  transition:
+    border-color 0.16s ease,
+    box-shadow 0.16s ease,
+    background-color 0.16s ease;
+}
+.op-select-trigger.is-placeholder {
+  color: #8895a7;
+  font-weight: 400;
+}
+.op-select-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.op-select-arrow {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
   color: var(--muted);
   font-size: 14px;
-  pointer-events: none;
-  transition: color 0.15s ease;
+  transition:
+    transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1),
+    color 0.15s ease,
+    background-color 0.15s ease;
 }
-.field-select:hover > .semi-icon,
-.field-select:focus-within > .semi-icon {
+@media (hover: hover) {
+  .op-select-trigger:enabled:hover {
+    border-color: #94a3b8;
+    background: #fafcff;
+    box-shadow: 0 2px 5px rgb(15 23 42 / 0.065);
+  }
+  .op-select-trigger:enabled:hover .op-select-arrow {
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+}
+.op-select-trigger:focus-visible,
+.op-select.is-open .op-select-trigger {
+  border-color: var(--accent);
+  background: var(--surface);
+  box-shadow: 0 0 0 3px rgb(35 77 204 / 0.14);
+  outline: none;
+}
+.op-select.is-open .op-select-arrow {
+  transform: rotate(180deg);
   color: var(--accent);
+  background: var(--accent-soft);
 }
+.op-select.is-invalid .op-select-trigger {
+  border-color: var(--danger);
+  background: #fffafa;
+}
+.op-select.is-invalid .op-select-trigger:focus-visible {
+  box-shadow: 0 0 0 3px rgb(164 49 57 / 0.14);
+}
+.op-select-trigger:disabled {
+  border-color: #dce2ec;
+  background: #f1f4f9;
+  color: #8895a7;
+  box-shadow: none;
+  cursor: not-allowed;
+}
+.op-select-trigger:disabled .op-select-arrow {
+  opacity: 0.5;
+}
+
+/* Top-Layer 下拉选项菜单 */
+.op-select-popover {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 5px;
+  border: 1px solid #cfd8e5;
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow:
+    0 14px 34px rgb(15 23 42 / 0.15),
+    0 3px 8px rgb(15 23 42 / 0.06);
+  max-height: var(--op-select-max-h, 300px);
+  overflow: hidden;
+  z-index: 2147483000;
+}
+.op-select-popover:not(.is-open) {
+  display: none;
+}
+.op-select-popover.is-open,
+.op-select-popover:popover-open {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  animation: op-pop-in 0.13s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.op-select-popover.is-top.is-open,
+.op-select-popover.is-top:popover-open {
+  animation-name: op-pop-in-up;
+}
+@keyframes op-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes op-pop-in-up {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.op-select-search {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 6px 0 9px;
+  height: 34px;
+  margin-bottom: 2px;
+  border: 1px solid #d5dbe3;
+  border-radius: 7px;
+  background: #f8fafd;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+.op-select-search:focus-within {
+  border-color: var(--accent);
+  background: var(--surface);
+}
+.op-select-search > .semi-icon {
+  color: var(--muted);
+  font-size: 13px;
+}
+.op-select-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+.op-select-search input::placeholder {
+  color: #8895a7;
+}
+.op-select-search-clear {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+}
+.op-select-search-clear:hover {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.op-select-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  display: grid;
+  gap: 2px;
+}
+.op-select-group {
+  padding: 6px 9px 3px;
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+}
+.op-select-option {
+  appearance: none;
+  width: 100%;
+  min-height: 35px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 450;
+  line-height: 1.4;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  transition: background-color 0.1s ease, color 0.1s ease;
+}
+.op-select-option-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.op-select-option.is-active {
+  background: #f1f5fb;
+}
+.op-select-option.is-selected {
+  background: #edf2ff;
+  color: var(--accent);
+  font-weight: 620;
+}
+.op-select-option.is-selected.is-active {
+  background: #e1ebff;
+}
+.op-select-option:disabled {
+  color: #9aa5b5;
+  cursor: not-allowed;
+  background: transparent;
+}
+.op-select-check {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--accent);
+  font-size: 14px;
+}
+.op-select-empty {
+  padding: 16px 10px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted);
+}
+
 /* 独立出现在面板或堆叠容器中的下拉框限制自然宽度，禁止撑满整屏容器。 */
 :is(.panel, .op-stack, .op-view) > .field:has(> .field-select),
 .op-toolbar > .field:has(> .field-select) {
@@ -89,10 +445,26 @@
   min-width: 11.5rem;
   max-width: min(100%, 18rem);
 }
-.field .semi-input-wrapper {
+
+/* Semi UI Input 包装层统一覆盖（彻底对齐登录页与密码框） */
+.field .semi-input-wrapper,
+.field .semi-input-wrapper.semi-input-wrapper-default {
   display: flex;
   align-items: center;
   height: auto;
+  background-color: #fcfdff;
+  border: 1px solid #cbd4e1;
+  border-radius: 8px;
+}
+.field .semi-input-wrapper:not(.semi-input-wrapper-disabled):hover {
+  background-color: var(--surface);
+  border-color: #94a3b8;
+}
+.field .semi-input-wrapper.semi-input-wrapper-focus,
+.field .semi-input-wrapper.semi-input-wrapper-focus:hover {
+  background-color: var(--surface);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgb(35 77 204 / 0.14);
 }
 .field .semi-input {
   flex: 1;
@@ -108,42 +480,45 @@
 .field .semi-input-prefix {
   padding-inline-start: 12px;
   color: var(--muted);
+  display: inline-flex;
+  align-items: center;
 }
 .field .semi-input-prefix + .semi-input {
   padding-inline-start: 8px;
 }
 .field .semi-input-suffix {
   margin: 0;
+  display: inline-flex;
+  align-items: center;
 }
+
 .field-toggle,
 .filter-clear {
   display: inline-grid;
   place-items: center;
-  width: 38px;
-  height: 38px;
-  margin: 0;
+  width: 34px;
+  height: 34px;
+  margin: 0 2px;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: 6px;
   color: var(--muted);
   background: transparent;
+  transition: color 0.14s ease, background-color 0.14s ease;
 }
 .field-toggle:focus-visible,
 .filter-clear:focus-visible {
   color: var(--accent);
   outline: 2px solid var(--accent);
-  outline-offset: -5px;
+  outline-offset: -3px;
 }
+
 @media (hover: hover) {
   .field
-    :is(input:not(.semi-input), textarea, select):enabled:not(:read-only):hover,
-  .field .semi-input-wrapper:not(.semi-input-wrapper-disabled):hover,
+    :is(input:not(.semi-input):not([type="file"]):not([type="checkbox"]):not([type="radio"]), textarea):enabled:not(:read-only):hover,
   .filter-input:hover {
-    border-color: #9ba7b8;
-  }
-  .field-select select:enabled:hover {
-    border-color: #9ba7b8;
-    background-color: #fafbfd;
+    border-color: #94a3b8;
+    background-color: var(--surface);
   }
   .field-toggle:enabled:hover,
   .filter-clear:hover {
@@ -151,40 +526,57 @@
     background: var(--accent-soft);
   }
 }
-.field :is(input:not(.semi-input), textarea, select):focus,
+
+.field :is(input:not(.semi-input):not([type="checkbox"]):not([type="radio"]), textarea):focus,
 .field .semi-input-wrapper:focus-within,
 .filter-input:focus-within {
   border-color: var(--accent);
+  background-color: var(--surface);
   box-shadow: 0 0 0 3px rgb(35 77 204 / 0.14);
   outline: none;
 }
-.field :is(input:not(.semi-input), select, textarea):disabled,
-.field :is(input:not(.semi-input), textarea)[readonly],
-.field .semi-input-wrapper:has(input:disabled),
+
+.field :is(input:not(.semi-input):not([type="checkbox"]), textarea)[readonly],
 .field .semi-input-wrapper:has(input[readonly]) {
-  border-color: var(--line);
-  background: var(--soft);
-  color: var(--muted);
+  border-color: #d5dde8;
+  background: #f4f7fb;
+  color: #334155;
+  box-shadow: none;
 }
-.field :is(input, textarea, select):disabled {
+.field :is(input:not(.semi-input):not([type="checkbox"]), textarea):disabled,
+.field .semi-input-wrapper:has(input:disabled) {
+  border-color: #dce2ec;
+  background: #f1f4f9;
+  color: #8895a7;
+  box-shadow: none;
+}
+.field :is(input, textarea):disabled {
   cursor: not-allowed;
 }
-.field :is(input:not(.semi-input), textarea, select):user-invalid,
+.field :is(input:not(.semi-input):not([type="checkbox"]), textarea):user-invalid,
 .field .semi-input-wrapper:has(input:user-invalid) {
   border-color: var(--danger);
+  background-color: #fffafa;
 }
+.field :is(input:not(.semi-input):not([type="checkbox"]), textarea):user-invalid:focus {
+  box-shadow: 0 0 0 3px rgb(164 49 57 / 0.14);
+}
+
+/* 登录页大尺寸输入 */
 .login-form .field .semi-input-wrapper {
-  min-height: 50px;
+  min-height: 48px;
+  border-radius: 9px;
 }
 .login-form .field .semi-input {
-  height: 48px;
+  height: 46px;
 }
+
+/* 报表与搜索过滤输入条 */
 .report-filter {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 14px;
   align-items: end;
-  max-width: 30rem;
 }
 .filter-input {
   display: flex;
@@ -192,11 +584,16 @@
   gap: 8px;
   flex: 1;
   min-height: 40px;
-  padding-inline-start: 12px;
+  padding-inline: 12px 4px;
 }
 .filter-input > .semi-icon {
-  color: var(--muted);
+  color: #7c8aa0;
+  font-size: 14px;
   pointer-events: none;
+  transition: color 0.15s ease;
+}
+.filter-input:focus-within > .semi-icon {
+  color: var(--accent);
 }
 .filter-input input[type="search"] {
   flex: 1;
@@ -218,42 +615,101 @@
   padding-inline: 18px;
   min-height: 40px;
 }
+
+/* 代理与基础表单容器 */
 .op-form {
   display: grid;
   align-items: start;
-  gap: 14px;
+  gap: 16px;
   max-width: 28rem;
 }
 .op-form > .semi-button {
   justify-self: start;
 }
+
+/* 权限勾选卡片与自定义复选框（岗位/账号权限编辑） */
 .op-checks label {
-  padding-inline: 10px;
-  border-radius: 4px;
+  padding: 8px 12px;
+  border: 1px solid #d5dbe3;
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 13.5px;
+  color: var(--ink);
+  cursor: pointer;
+  user-select: none;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease,
+    color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+@media (hover: hover) {
+  .op-checks label:hover {
+    border-color: #9ba7b8;
+    background: #fafcff;
+  }
 }
 .op-checks label:has(:checked) {
+  border-color: rgb(35 77 204 / 0.48);
   color: var(--accent-hover);
-  background: var(--accent-soft);
+  background: #edf3ff;
+  font-weight: 560;
+  box-shadow: 0 1px 2px rgb(35 77 204 / 0.08);
 }
 .op-checks input[type="checkbox"] {
+  -webkit-appearance: none;
+  appearance: none;
   flex: none;
   width: 18px;
   height: 18px;
   margin: 0;
-  accent-color: var(--accent);
+  border: 1.5px solid #b5c0d0;
+  border-radius: 5px;
+  background: var(--surface);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  transition:
+    border-color 0.14s ease,
+    background-color 0.14s ease,
+    box-shadow 0.14s ease;
+}
+.op-checks input[type="checkbox"]::after {
+  content: "";
+  width: 10px;
+  height: 6px;
+  border-left: 2px solid #fff;
+  border-bottom: 2px solid #fff;
+  transform: translateY(-1px) rotate(-45deg) scale(0);
+  transition: transform 0.12s ease;
+}
+.op-checks input[type="checkbox"]:checked {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.op-checks input[type="checkbox"]:checked::after {
+  transform: translateY(-1px) rotate(-45deg) scale(1);
 }
 .op-checks input:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
 @media (max-width: 767px) {
-  .field > input,
+  .field > input:not([type="file"]):not([type="checkbox"]):not([type="radio"]),
   .field > textarea,
-  .field-select > select,
   .field .semi-input-wrapper,
   .filter-input {
     min-height: 44px;
     font-size: 16px;
+  }
+  .op-select-trigger {
+    height: 44px;
+    font-size: 16px;
+  }
+  .op-select-option {
+    min-height: 42px;
+    font-size: 15px;
   }
   .field .semi-input,
   .filter-input input[type="search"] {
@@ -262,8 +718,8 @@
   }
   .field-toggle,
   .filter-clear {
-    width: 44px;
-    height: 44px;
+    width: 40px;
+    height: 40px;
   }
   .report-filter > .semi-button {
     min-height: 44px;
@@ -275,13 +731,5 @@
   }
   .report-filter {
     max-width: none;
-  }
-}
-@media (forced-colors: active) {
-  .field-select > select {
-    appearance: auto;
-  }
-  .field-select > .semi-icon {
-    display: none;
   }
 }

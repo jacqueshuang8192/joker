@@ -40,6 +40,40 @@ public class SupportCases {
                 .set("operator_name",who).set("detail",detail).set("visible_to_player",visibleToPlayer));
     }
 
+    /** 汇总工单队列实时统计指标（待处理、未分配、当前客服负责、玩家自助待处理、已结单）。 */
+    @GetMapping("/stats")
+    public Map<String, Long> stats(HttpServletRequest req) {
+        String who = access.permit(req, "tickets");
+        long open = db.count(select("joker_ops_case", "id").where(field("state").eq("open")));
+        long unclaimed = db.count(select("joker_ops_case", "id")
+                .where(field("state").eq("open")).and(field("assignee").isNull()));
+        long mine = db.count(select("joker_ops_case", "id")
+                .where(field("state").eq("open")).and(field("assignee").eq(who)));
+        long playerOpen = db.count(select("joker_ops_case", "id")
+                .where(field("state").eq("open")).and(field("source_kind").in("player", "chat_msg")));
+        long resolved = db.count(select("joker_ops_case", "id").where(field("state").eq("resolved")));
+        return Map.of(
+                "open", open,
+                "unclaimed", unclaimed,
+                "mine", mine,
+                "playerOpen", playerOpen,
+                "resolved", resolved);
+    }
+
+    /** 查询单条工单完整信息，供一体化详情处理台刷新状态与负责人。 */
+    @GetMapping("/{id}")
+    public Map<String, Object> detail(HttpServletRequest req, @PathVariable long id) {
+        access.permit(req, "tickets");
+        if (id <= 0) throw new ResponseStatusException(BAD_REQUEST);
+        var rows = db.list(select("joker_ops_case",
+                "id", "uid", "room_code", "room_kind", "category", "title", "contact",
+                "description", "state", "opened_by", "assignee", "source_kind", "source_id",
+                "player_unread", "created_at", "resolved_at", "resolved_by", "resolution")
+                .where(field("id").eq(id)));
+        if (rows.isEmpty()) throw new ResponseStatusException(NOT_FOUND, "未找到该工单");
+        return rows.getFirst();
+    }
+
     /** 分页查询单条工单的全部流转历史（包含内部记录与玩家可见回复）。 */
     @GetMapping("/{id}/history")
     public List<Map<String,Object>> history(HttpServletRequest req,@PathVariable long id,@RequestParam(defaultValue="0") long before) {

@@ -102,7 +102,7 @@ export function PlayerProfile({ uid, identity, RoomLookup, Tickets }) {
         onSave={() => request(base+"/orders/"+dialog.order.orderid+"/case",{})}
         onDone={r => setDialog({ticket:r.id})}/>
     </Dialog>}
-    {dialog?.ticket && <Dialog wide title={"工单 "+dialog.ticket} onClose={close}><Tickets identity={identity} initialId={dialog.ticket}/></Dialog>}
+    {dialog?.ticket && <Dialog size="xl" title={"工单 #"+dialog.ticket+" · 处理台"} onClose={close}><Tickets identity={identity} initialId={dialog.ticket}/></Dialog>}
     {dialog?.room && <Dialog wide title={"好友桌 "+dialog.room} onClose={close}><RoomLookup initial={{kind:"friend",code:String(dialog.room)}}/></Dialog>}
   </>;
 }

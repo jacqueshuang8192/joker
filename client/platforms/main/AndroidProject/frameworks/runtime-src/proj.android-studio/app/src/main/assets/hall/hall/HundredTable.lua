@@ -75,7 +75,10 @@ function M.open(parent,level,kind,ui)
             if #history==0 then ui.label(panel,"本桌还没有已结算的牌局",468,220,21) end
             for i=historyIndex,math.min(historyIndex+5,#history) do
                 local r=history[i];local note=r.delta and ("我的净分 "..points(r.delta)) or "未参与"
-                ui.label(panel,os.date("%H:%M:%S",math.floor(r.closedAt/1000)).."     "..ui.faces(r.cards,level).."     "..note,468,310-(i-historyIndex)*40,19)
+                local detail=level==9103 and r.bankerPoints~=nil and r.playerPoints~=nil
+                    and ("庄"..tostring(r.bankerPoints).."点 / 闲"..tostring(r.playerPoints).."点 · "..ui.faces(r.cards,level))
+                    or ui.faces(r.cards,level)
+                ui.label(panel,os.date("%H:%M:%S",math.floor(r.closedAt/1000)).."     "..detail.."     "..note,468,310-(i-historyIndex)*40,19)
             end
             if historyIndex>1 then ui.button(panel,"上一页",115,40,300,33,function() historyIndex=historyIndex-6; render() end) end
             if historyIndex+5<#history then ui.button(panel,"下一页",115,40,630,33,function() historyIndex=historyIndex+6; render() end) end

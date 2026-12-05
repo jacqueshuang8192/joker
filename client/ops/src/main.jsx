@@ -23,6 +23,7 @@ import { request, resetRequests, setExpiryHandler } from "./api";
 import Business, { PublicArticle } from "./Business";
 import Agency from "./Agency";
 import { DutyDesk } from "./DutyDesk";
+import { ConfirmHost, ToastHost } from "./feedback";
 import artwork from "../art/table.webp";
 import "./style.css";
 import "./forms.css";
@@ -113,11 +114,11 @@ function Login({ enter, agent, onMode }) {
     </main>
   );
 }
-/** 运营总览顶部关键指标卡定义：[中文标题, 点击跳转目标页签]。 */
+/** 运营总览顶部关键指标卡定义：[中文标题, 点击跳转目标页签, 附加子页签参数]。 */
 const metrics = {
   members: ["注册玩家", "players"],
-  unreadChats: ["待回复客服", "tickets"],
-  cases: ["待处理工单", "tickets"],
+  unreadChats: ["待回复客服", "tickets", { tab: "chat" }],
+  cases: ["待处理工单", "tickets", { tab: "cases" }],
   orders: ["待支付订单", "orders"],
   clubs: ["俱乐部", "clubs"],
 };
@@ -146,11 +147,11 @@ function Overview({ identity, navigate }) {
           {(data) =>
             Object.entries(metrics)
               .filter(([key]) => key in data)
-              .map(([key, [label, target]]) => (
+              .map(([key, [label, target, navOptions]]) => (
                 <button
                   key={key}
                   className="stat"
-                  onClick={() => navigate(target)}
+                  onClick={() => navigate(target, navOptions)}
                 >
                   <span className="stat-label">
                     <Glyph name={target} />
@@ -215,7 +216,7 @@ function Overview({ identity, navigate }) {
 }
 
 // 相同的权限菜单在桌面侧栏和手机抽屉中复用，避免两套导航出现差异。
-function Navigation({ allowed, page, navigate, logout, close }) {
+function Navigation({ allowed, page, navigate, logout, close, badges = {} }) {
   return (
     <>
       <div className="rail-head">
@@ -233,16 +234,27 @@ function Navigation({ allowed, page, navigate, logout, close }) {
           return (
             <div className="nav-group" key={heading}>
               <h2>{heading}</h2>
-              {links.map(([key, title]) => (
-                <button
-                  key={key}
-                  aria-current={page === key ? "page" : undefined}
-                  onClick={() => navigate(key)}
-                >
-                  <Glyph name={key} />
-                  {title}
-                </button>
-              ))}
+              {links.map(([key, title]) => {
+                const badge = badges[key];
+                return (
+                  <button
+                    key={key}
+                    aria-current={page === key ? "page" : undefined}
+                    onClick={() => navigate(key)}
+                  >
+                    <Glyph name={key} />
+                    <span className="nav-label">{title}</span>
+                    {badge && badge.count > 0 && (
+                      <span
+                        className={"nav-badge is-" + (badge.tone || "warn")}
+                        title={badge.title}
+                      >
+                        {badge.count > 99 ? "99+" : badge.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
           );
         })}
@@ -258,15 +270,18 @@ function Navigation({ allowed, page, navigate, logout, close }) {
 const compactMenu = "(max-width: 1000px)";
 function Shell({ identity, logout }) {
   const allowed = new Set(["overview", ...identity.permissions]);
+  const hasTickets = allowed.has("tickets");
   const current = () => {
     const key = window.location.hash.slice(1);
     return allowed.has(key) && names[key] ? key : "overview";
   };
   const [page, setPage] = useState(current);
+  const [routeState, setRouteState] = useState(null);
   const [compact, setCompact] = useState(
     () => window.matchMedia(compactMenu).matches,
   );
   const [menu, setMenu] = useState(false);
+  const [supportBadge, setSupportBadge] = useState({ unread: 0, cases: 0 });
   const drawer = useRef(null);
   useEffect(() => {
     const query = window.matchMedia(compactMenu);
@@ -289,9 +304,39 @@ function Shell({ identity, logout }) {
     // 身份或授权变更会重新挂载工作区。本次挂载期间，允许访问的路由固定。
     return () => window.removeEventListener("hashchange", sync);
   }, []);
-  function navigate(key) {
+  // 对具备客服权限的岗位轻量轮询待回复会话与待处理工单数，在左侧导航实时显示角标提醒
+  useEffect(() => {
+    if (!hasTickets) return;
+    let active = true;
+    const c = new AbortController();
+    async function pollSupport() {
+      if (document.hidden || c.signal.aborted) return;
+      try {
+        const data = await request("workbench/overview", undefined, c.signal);
+        if (active && data) {
+          setSupportBadge({
+            unread: Number(data.unreadChats) || 0,
+            cases: Number(data.cases) || 0,
+          });
+        }
+      } catch {
+        // 静默跳过偶发网络波动，避免干扰当前页面操作
+      }
+    }
+    pollSupport();
+    const timer = window.setInterval(pollSupport, 25000);
+    window.addEventListener("joker:support-updated", pollSupport);
+    return () => {
+      active = false;
+      c.abort();
+      window.clearInterval(timer);
+      window.removeEventListener("joker:support-updated", pollSupport);
+    };
+  }, [hasTickets]);
+  function navigate(key, state = null) {
     if (!allowed.has(key)) return;
     drawer.current?.close();
+    setRouteState(state);
     location.hash = key;
     setPage(key);
     window.scrollTo(0, 0);
@@ -301,7 +346,25 @@ function Shell({ identity, logout }) {
     setMenu(true);
     drawer.current.querySelector('[aria-current="page"]')?.focus();
   }
-  const navProps = { allowed, page, navigate, logout };
+  const navBadges = hasTickets
+    ? {
+        tickets:
+          supportBadge.unread > 0
+            ? {
+                count: supportBadge.unread,
+                tone: "danger",
+                title: `待回复客服 ${supportBadge.unread}，待处理工单 ${supportBadge.cases}`,
+              }
+            : supportBadge.cases > 0
+              ? {
+                  count: supportBadge.cases,
+                  tone: "warn",
+                  title: `待处理工单 ${supportBadge.cases}`,
+                }
+              : null,
+      }
+    : {};
+  const navProps = { allowed, page, navigate, logout, badges: navBadges };
   const group = nav.find(([, items]) => items.some(([k]) => k === page))?.[0];
   return (
     <div className="shell">
@@ -371,7 +434,12 @@ function Shell({ identity, logout }) {
           {page === "overview" ? (
             <Overview identity={identity} navigate={navigate} />
           ) : (
-            <Business page={page} identity={identity} navigate={navigate} />
+            <Business
+              page={page}
+              identity={identity}
+              navigate={navigate}
+              routeState={routeState}
+            />
           )}
         </div>
       </main>
@@ -494,6 +562,8 @@ function App() {
           }}
         />
       )}
+      <ToastHost />
+      <ConfirmHost />
     </>
   );
 }

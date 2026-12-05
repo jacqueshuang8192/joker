@@ -137,8 +137,13 @@ public final class WaterRound implements FriendRound {
         return Arrays.stream(result).boxed().toList();
     }
     public Map<String,Object> board(int viewer) {
-        return Map.of("summary",front.get(viewer).isEmpty()?"点选三张放入头道，或选择自动摆道":"点选五张放入中道，其余为尾道",
-                "head",front.get(viewer),"hands",count==4?List.of(front,middle,back):List.of());
+        String prompt = count == 4 ? "摆道完成，本局已结算"
+                : !middle.get(viewer).isEmpty() ? "已摆好三道，等待其他座位摆道"
+                : front.get(viewer).isEmpty() ? "点选三张放入头道，或选择自动摆道"
+                : "点选五张放入中道，其余为尾道";
+        return Map.of("summary", prompt,
+                "head", front.get(viewer),
+                "hands", count == 4 ? List.of(front, middle, back) : List.of());
     }
     public int nextStarter(java.util.random.RandomGenerator random) { return turn; }
 }

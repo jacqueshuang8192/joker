@@ -67,8 +67,7 @@ public class SupportChatService {
     String playerDisplayName(long uid) {
         TUser user = users.findById(uid);
         if (user != null && user.getNickName() != null && !user.getNickName().isBlank()) {
-            String nick = user.getNickName().trim();
-            return nick.length() > 40 ? nick.substring(0, 40) : nick;
+            return SupportText.truncate(user.getNickName().trim(), 40);
         }
         return "玩家" + uid;
     }
@@ -79,9 +78,11 @@ public class SupportChatService {
         Map<String, Object> data = tx.execute(status -> {
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("config", configStore.publicView());
-            var sessions = db.rows(select("joker_support_session",
+            var sessionQuery = select("joker_support_session",
                     "id", "status", "assignee", "unread_for_player", "last_message_at")
-                    .where(field("uid").eq(uid)));
+                    .where(field("uid").eq(uid));
+            if (markRead) sessionQuery.forUpdate();
+            var sessions = db.rows(sessionQuery);
             if (sessions.isEmpty()) {
                 out.put("session", Map.of("exists", false, "status", "none", "assignee", "", "unreadForPlayer", 0));
                 out.put("messages", List.of());
@@ -173,6 +174,9 @@ public class SupportChatService {
                     formatted.put("createdAt", SupportText.DATE.format(now));
                     return Map.of("sessionId", sessionId, "message", formatted, "duplicate", false);
                 });
+                if (Boolean.TRUE.equals(sent.get("duplicate"))) {
+                    refundChatRate(uid);
+                }
                 return PlayerResult.ok(sent);
             } catch (DataIntegrityViolationException ex) {
                 if (attempt == 1) return PlayerResult.fail("消息发送冲突，请刷新重试");
@@ -209,7 +213,7 @@ public class SupportChatService {
         }
         String trimmed = key.trim();
         if (!trimmed.isEmpty()) {
-            var cond = field("t_user.nick_name").like(trimmed);
+            var cond = field("t_user.nick_name").like(SupportText.escapeLike(trimmed));
             if (trimmed.matches("[0-9]{1,18}")) {
                 cond = cond.or(field("joker_support_session.uid").eq(Long.parseLong(trimmed)));
             }
@@ -236,6 +240,14 @@ public class SupportChatService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Map<String, Object> opsSessionMessages(long id, long afterId, boolean markRead) {
         if (id <= 0 || afterId < 0) throw new ResponseStatusException(BAD_REQUEST);
+        if (markRead) {
+            var locked = db.rows(select("joker_support_session", "id", "unread_for_staff")
+                    .where(field("id").eq(id)).forUpdate());
+            if (locked.isEmpty()) throw new ResponseStatusException(NOT_FOUND, "未找到该客服会话");
+            if (SupportText.nonNegativeInt(locked.getFirst().get("unread_for_staff")) > 0) {
+                db.update("joker_support_session", Row.of("unread_for_staff", 0), field("id").eq(id));
+            }
+        }
         var sessions = db.list(select("joker_support_session",
                 "joker_support_session.id",
                 "joker_support_session.uid",
@@ -250,8 +262,7 @@ public class SupportChatService {
         if (sessions.isEmpty()) throw new ResponseStatusException(NOT_FOUND, "未找到该客服会话");
         var session = sessions.getFirst();
         session.put("last_message_at", SupportText.formatTime(session.get("last_message_at")));
-        if (markRead && SupportText.nonNegativeInt(session.get("unread_for_staff")) > 0) {
-            db.update("joker_support_session", Row.of("unread_for_staff", 0), field("id").eq(id));
+        if (markRead) {
             session.put("unread_for_staff", 0);
         }
         List<Row> rawRows = fetchOrderedMessageRows(id, afterId, 100);
@@ -280,6 +291,9 @@ public class SupportChatService {
         String content = SupportText.cleanMessage(rawContent, 1, 1000);
         if (content == null) {
             throw new ResponseStatusException(BAD_REQUEST, "回复内容须为 1 至 1000 字");
+        }
+        if (!supportCases.lockEligibleOperator(who)) {
+            throw new ResponseStatusException(FORBIDDEN, "当前账号已失去客服权限");
         }
         var rows = db.rows(select("joker_support_session", "id", "uid", "assignee")
                 .where(field("id").eq(id)).forUpdate());
@@ -378,19 +392,22 @@ public class SupportChatService {
         if (roomCode != null && !OperationsRooms.validReference(roomKind, roomCode)) {
             throw new ResponseStatusException(BAD_REQUEST, "关联牌桌编号格式无效");
         }
+        if (!supportCases.lockEligibleOperator(who)) {
+            throw new ResponseStatusException(FORBIDDEN, "当前账号已失去客服权限");
+        }
         var sessions = db.rows(select("joker_support_session", "id", "uid")
                 .where(field("id").eq(id)).forUpdate());
         if (sessions.isEmpty()) throw new ResponseStatusException(NOT_FOUND, "客服会话不存在");
         long uid = sessions.getFirst().getLong("uid");
-        // 以当前最新消息 ID 作为来源键防重：连续点击“转为工单”直接返回既有工单号
+        // 以当前最新非系统消息 ID 作为来源键防重：写入系统转单提示后重复点击仍命中同一工单号
         var latestMsg = db.rows(select("joker_support_message", "id")
-                .where(field("session_id").eq(id)).orderBy(field("id").desc()).limit(1));
-        Long sourceId = latestMsg.isEmpty() ? null : latestMsg.getFirst().getLong("id");
-        if (sourceId != null) {
-            var existing = db.rows(select("joker_ops_case", "id")
-                    .where(field("source_kind").eq("chat_msg")).and(field("source_id").eq(sourceId)));
-            if (!existing.isEmpty()) return Map.of("id", existing.getFirst().getLong("id"));
-        }
+                .where(field("session_id").eq(id))
+                .and(field("sender_type").ne("system"))
+                .orderBy(field("id").desc()).limit(1));
+        long sourceId = latestMsg.isEmpty() ? -id : latestMsg.getFirst().getLong("id");
+        var existing = db.rows(select("joker_ops_case", "id")
+                .where(field("source_kind").eq("chat_msg")).and(field("source_id").eq(sourceId)));
+        if (!existing.isEmpty()) return Map.of("id", existing.getFirst().getLong("id"));
         Row ticket = Row.ofKey(RowKey.AUTO)
                 .set("uid", uid)
                 .set("room_code", roomCode)
@@ -471,17 +488,37 @@ public class SupportChatService {
         return session.getLong("id");
     }
 
-    /** 单玩家每分钟最多发送 20 条在线咨询消息的滑动窗口限流。 */
+    /** 单玩家每分钟最多发送 20 条在线咨询消息的滑动窗口限流，并定期清理过期空桶防止内存泄漏。 */
     private boolean allowChatSend(long uid) {
         long now = System.currentTimeMillis();
+        long cutoff = now - 60_000L;
+        if (chatRateWindow.size() > 1024) {
+            chatRateWindow.entrySet().removeIf(entry -> {
+                ArrayDeque<Long> q = entry.getValue();
+                synchronized (q) {
+                    while (!q.isEmpty() && q.peekFirst() < cutoff) q.pollFirst();
+                    return q.isEmpty();
+                }
+            });
+        }
         ArrayDeque<Long> window = chatRateWindow.computeIfAbsent(uid, k -> new ArrayDeque<>());
         synchronized (window) {
-            while (!window.isEmpty() && window.peekFirst() < now - 60_000L) {
+            while (!window.isEmpty() && window.peekFirst() < cutoff) {
                 window.pollFirst();
             }
             if (window.size() >= MAX_CHAT_PER_MINUTE) return false;
             window.addLast(now);
             return true;
+        }
+    }
+
+    /** 幂等重复消息不消耗玩家每分钟发送配额。 */
+    private void refundChatRate(long uid) {
+        ArrayDeque<Long> window = chatRateWindow.get(uid);
+        if (window == null) return;
+        synchronized (window) {
+            if (!window.isEmpty()) window.pollLast();
+            if (window.isEmpty()) chatRateWindow.remove(uid, window);
         }
     }
 

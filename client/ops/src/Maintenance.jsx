@@ -1,6 +1,7 @@
 import React, {useEffect,useState} from 'react';
 import {request} from './api';
-import {Action, Field, Load, Message, Panel, Primary, Table, useLoad, useTask} from './ui';
+import {Action, CopyButton, Field, Load, Message, Panel, Primary, Table, useLoad, useTask} from './ui';
+import {confirmAction, notify} from './feedback';
 
 const restore='docker compose run --rm --no-deps --entrypoint java api -Dloader.main=com.j.joker.operations.MaintenanceRestore -cp /srv/joker/joker-api.jar org.springframework.boot.loader.launch.PropertiesLauncher';
 const apiPath='workbench/maintenance';
@@ -14,15 +15,32 @@ export default function Maintenance(){
     const timer=setTimeout(state.reload,2500);
     return ()=>clearTimeout(timer);
   },[creating,state.data]);
-  function backup(){task.run(async()=>{await request(apiPath+'/backup',{});state.reload();return '已提交备份任务。';});}
+  async function backup(){
+    const ok = await confirmAction({
+      title: '创建业务库备份',
+      message: '备份将导出当前 MySQL 业务库表结构与数据，大库导出期间请避免在高峰期执行。确认立即备份？',
+      confirmLabel: '开始备份',
+    });
+    if (!ok) return;
+    task.run(async()=>{await request(apiPath+'/backup',{});state.reload();notify('已提交备份任务。');});
+  }
   function queue(event){
     event.preventDefault();
     task.run(async()=>{
       await request(apiPath+'/restore',{id:selected,database});
-      select('');confirmDatabase('');state.reload();return '还原单已登记，请在停写窗口执行。';
+      select('');confirmDatabase('');state.reload();notify('还原单已登记，请在停写窗口执行。');
     });
   }
-  function cancel(id){task.run(async()=>{await request(apiPath+'/cancel',{id});state.reload();return '还原单已取消。';});}
+  async function cancel(id){
+    const ok = await confirmAction({
+      title: '取消待执行还原单',
+      message: '确认取消待执行的数据库还原单？',
+      confirmLabel: '确认取消',
+      danger: true,
+    });
+    if (!ok) return;
+    task.run(async()=>{await request(apiPath+'/cancel',{id});state.reload();notify('还原单已取消。');});
+  }
   return <Panel title="数据库备份与还原" hint="备份 MySQL 业务库的表结构和数据，文件保存在服务器私有卷。">
     <Message value={task.message}/>
     <Load state={state}>{data=>{
@@ -48,12 +66,20 @@ export default function Maintenance(){
             <Action onClick={()=>select('')}>取消</Action>
           </div>
         </form>}
-        {(pending||recoveryRequired)&&<div>
+        {(pending||recoveryRequired)&&<div className="op-stack">
           <h3>{recoveryRequired?'维护中断恢复':'执行已登记的还原'}</h3>
           <p>在 1Panel 进入当前编排的宿主机目录，核对编排名。停止写入，保留当前 Redis、MongoDB 和配置卷，并准备与目标 MySQL 备份同一停写窗口的配套快照。</p>
-          <pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{'docker compose --profile gold stop gold rooms data api\n'+restore+' '+(recoveryRequired?'--recover':'--execute-pending')}</pre>
+          {(() => {
+            const cmd = 'docker compose --profile gold stop gold rooms data api\n'+restore+' '+(recoveryRequired?'--recover':'--execute-pending');
+            return (
+              <div className="op-code-block">
+                <pre>{cmd}</pre>
+                <CopyButton text={cmd} label="复制命令" />
+              </div>
+            );
+          })()}
           <p>命令成功后用 1Panel 恢复配套快照，核对玩家余额与房间局号，再用原编排启动服务。中断时使用同一命令加 --recover 恢复操作前的数据库。</p>
-          {!recoveryRequired&&<Action disabled={task.busy} onClick={()=>cancel(pending)}>取消待执行还原</Action>}
+          {!recoveryRequired&&<Action danger disabled={task.busy} onClick={()=>cancel(pending)}>取消待执行还原</Action>}
         </div>}
       </>;
     }}</Load>

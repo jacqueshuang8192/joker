@@ -7,9 +7,9 @@ import { cardRow, reviewLabels } from "./CardReviews";
 const filters = [
   ["start", "开始日期", "date"],
   ["end", "结束日期", "date"],
-  ["operator", "经办账号", "text", 64],
-  ["action", "操作动作", "search", 40],
-  ["reference", "业务编号或详情关键词", "search", 120],
+  ["operator", "经办账号", "text", 64, "输入经办人账号"],
+  ["action", "操作动作", "search", 40, "如：派发房卡、封禁"],
+  ["reference", "业务编号或详情关键词", "search", 120, "UID、订单号或关键词"],
 ];
 
 function Receipt({ requestId, close }) {
@@ -41,9 +41,10 @@ export default function AuditHistory({ identity }) {
   return (
     <Panel title="查询操作记录" hint="日期按北京时间计算。可按玩家 UID、订单号、房卡派发请求号或操作说明检索。">
       <form className="op-filter" role="search" onSubmit={e => { e.preventDefault(); apply(draft); }}>
-        {filters.map(([key, label, type, maxLength]) => (
+        {filters.map(([key, label, type, maxLength, placeholder]) => (
           <Field key={key} label={label}>
             <input name={key} type={type} maxLength={maxLength} value={draft[key] ?? ""}
+              placeholder={placeholder}
               min={key === "end" ? draft.start : undefined}
               max={key === "start" ? draft.end : undefined}
               onChange={e => setDraft({ ...draft, [key]: e.target.value })} />

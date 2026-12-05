@@ -14,7 +14,7 @@ import "./business.css";
 
 export { PublicArticle } from "./Content";
 
-export default function Business({ page, identity, navigate }) {
+export default function Business({ page, identity, navigate, routeState }) {
   const props = { identity, navigate };
   switch (page) {
     case "players":
@@ -36,7 +36,7 @@ export default function Business({ page, identity, navigate }) {
     case "clubs":
       return <Clubs identity={identity} />;
     case "tickets":
-      return <Tickets {...props} />;
+      return <Tickets {...props} initialTab={routeState?.tab} />;
     case "agents":
       return <Agents />;
     case "promotion":

@@ -1,7 +1,8 @@
-import React, { useState } from "react";
-import { Button, Load, Message, Panel, useLoad } from "./ui";
+import React from "react";
+import { CopyButton, Load, Panel, useLoad } from "./ui";
 import { Form, FormFields } from "./controls";
 import { request } from "./api";
+import { notify } from "./feedback";
 
 /** 微信登录模式选项：官方 SDK / 第三方回调 / 双模式并存。 */
 const WECHAT_MODES = {
@@ -22,8 +23,6 @@ const WECHAT_SCOPES = {
  */
 export function WechatSettingsPanel({ onUpdated }) {
   const state = useLoad("wechat-config");
-  const [copied, setCopied] = useState("");
-  const [saved, setSaved] = useState("");
 
   return (
     <Panel
@@ -48,11 +47,11 @@ export function WechatSettingsPanel({ onUpdated }) {
               fields={[{ name: "mode", label: "微信登录方式", options: WECHAT_MODES }]}
               submit="保存微信配置"
               onSave={async (form) => {
-                setSaved("");
                 await request("wechat-config", form);
-                setSaved("微信登录配置已保存。");
+                notify("微信登录配置已保存。");
                 state.reload();
                 onUpdated();
+                return "微信登录配置已保存。";
               }}
             >
               {/* 官方移动应用微信开放平台配置组 */}
@@ -136,28 +135,13 @@ export function WechatSettingsPanel({ onUpdated }) {
                     <code>{fullCallback}</code>
                     <small>请填写到第三方回调系统的「登录应用」中。</small>
                   </div>
-                  <Button
-                    theme="outline"
-                    htmlType="button"
-                    onClick={async () => {
-                      try {
-                        await navigator.clipboard.writeText(fullCallback);
-                        setCopied("回调地址已复制。");
-                      } catch {
-                        setCopied("请选择上方的完整回调地址并手动复制。");
-                      }
-                    }}
-                  >
-                    复制回调地址
-                  </Button>
+                  <CopyButton text={fullCallback} label="复制回调地址" />
                 </div>
-                <Message value={copied && { text: copied }} />
               </fieldset>
             </Form>
           );
         }}
       </Load>
-      <Message value={saved && { text: saved }} />
     </Panel>
   );
 }

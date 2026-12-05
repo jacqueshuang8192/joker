@@ -18,20 +18,38 @@ import {
   values,
 } from "./ui";
 import { query, request } from "./api";
+import { confirmAction } from "./feedback";
 
-export function Tabs({ items, value, onChange, label = "视图" }) {
+export function Tabs({
+  items,
+  value,
+  onChange,
+  label = "视图",
+  badges = {},
+  badgeTones = {},
+}) {
   return (
     <nav aria-label={label} className="op-tabs">
-      {Object.entries(items).map(([id, title]) => (
-        <button
-          key={id}
-          type="button"
-          aria-current={value === id ? "page" : undefined}
-          onClick={() => onChange(id)}
-        >
-          {title}
-        </button>
-      ))}
+      {Object.entries(items).map(([id, title]) => {
+        const count = badges[id];
+        const showBadge = typeof count === "number" && count > 0;
+        const tone = badgeTones[id] || "muted";
+        return (
+          <button
+            key={id}
+            type="button"
+            aria-current={value === id ? "page" : undefined}
+            onClick={() => onChange(id)}
+          >
+            <span>{title}</span>
+            {showBadge && (
+              <span className={"op-tab-badge is-" + tone}>
+                {count > 99 ? "99+" : count}
+              </span>
+            )}
+          </button>
+        );
+      })}
     </nav>
   );
 }
@@ -134,24 +152,33 @@ export function Form({
   children,
   close,
   confirmText,
+  confirmTitle = "确认提交",
+  confirmDanger = false,
+  danger = false,
   onDone,
 }) {
   const task = useTask();
-  function send(e) {
+  async function send(e) {
     e.preventDefault();
     const form = e.currentTarget;
     const data = values(form);
-    if (
-      confirmText &&
-      !window.confirm(
-        typeof confirmText === "function" ? confirmText(data) : confirmText,
-      )
-    )
-      return;
+    if (confirmText) {
+      const text =
+        typeof confirmText === "function" ? confirmText(data) : confirmText;
+      if (text) {
+        const ok = await confirmAction({
+          title: confirmTitle,
+          message: text,
+          confirmLabel: submit,
+          danger: confirmDanger || danger,
+        });
+        if (!ok) return;
+      }
+    }
     task.run(async () => {
       const result = await onSave(data, form);
       if (onDone) onDone(result);
-      return result;
+      return typeof result === "string" ? result : undefined;
     });
   }
   return (
@@ -163,7 +190,7 @@ export function Form({
         {fields.length > 0 && <FormFields fields={fields} initial={initial} />}
         {children}
         <div className="op-actions">
-          <Primary disabled={task.busy}>
+          <Primary disabled={task.busy} danger={danger}>
             {task.busy ? "正在提交…" : submit}
           </Primary>
           {close && (
@@ -173,11 +200,19 @@ export function Form({
           )}
         </div>
       </fieldset>
-      <Message value={task.message} />
+      <Message value={task.message} onClose={task.clearMessage} />
     </form>
   );
 }
-export function Dialog({ title, onClose, children, note, wide = false }) {
+export function Dialog({
+  title,
+  onClose,
+  children,
+  note,
+  wide = false,
+  size,
+  closeOnBackdrop = true,
+}) {
   const ref = useRef(null),
     heading = useId(),
     trigger = useRef(document.activeElement);
@@ -186,36 +221,45 @@ export function Dialog({ title, onClose, children, note, wide = false }) {
     dialog.showModal();
     return () => {
       dialog.close();
-      trigger.current?.focus();
+      trigger.current?.focus?.();
     };
   }, []);
   function cancel(e) {
-    if (ref.current.querySelector("fieldset:disabled")) {
+    if (ref.current?.querySelector("fieldset:disabled")) {
       e?.preventDefault();
       return;
     }
     onClose();
   }
+  const resolvedSize = size || (wide ? "lg" : "md");
   return (
     <dialog
-      className={wide ? "op-dialog is-wide" : "op-dialog"}
+      className={"op-dialog is-" + resolvedSize + (wide ? " is-wide" : "")}
       ref={ref}
-      onCancel={cancel}
+      onCancel={(e) => {
+        e.preventDefault();
+        cancel(e);
+      }}
+      onClick={(e) => {
+        if (closeOnBackdrop && e.target === ref.current) cancel(e);
+      }}
       aria-labelledby={heading}
     >
-      <header>
-        <h2 id={heading}>{title}</h2>
+      <header className="op-dialog-head">
+        <div className="op-dialog-heading">
+          <h2 id={heading}>{title}</h2>
+          {note && <p className="op-note">{note}</p>}
+        </div>
         <button
           type="button"
           className="op-close"
           onClick={cancel}
           aria-label="关闭对话框"
         >
-          ×
+          <IconClose aria-hidden="true" />
         </button>
       </header>
-      {note && <p className="op-note">{note}</p>}
-      {children}
+      <div className="op-dialog-body">{children}</div>
     </dialog>
   );
 }
@@ -316,7 +360,12 @@ export function Report({
             )}
           </div>
         </div>
-        <Primary>查询</Primary>
+        <div className="op-actions">
+          <Primary htmlType="submit">查询</Primary>
+          <Action onClick={() => resource.reload()} title="刷新当前列表">
+            刷新
+          </Action>
+        </div>
       </form>
       <Load state={resource}>
         {(rows) => (

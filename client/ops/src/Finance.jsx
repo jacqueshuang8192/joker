@@ -2,6 +2,7 @@ import React, { useRef, useState } from "react";
 import { Action, Button, Field, Load, Message, Pager, Panel, Table, useLoad, useTask } from "./ui";
 import { Dialog, Form, Report, SelectView } from "./controls";
 import { query, request } from "./api";
+import { confirmAction, notify } from "./feedback";
 
 const base = "workbench/finance/";
 export const channels = { qilin:"麒麟", "980":"980", biqi:"比奇", rongzhou:"融州", mazhifu:"码支付", junfutong:"骏付通", shanyun:"闪云" };
@@ -39,13 +40,21 @@ function BatchDetails({ batch, writable, close, open }) {
     title={batch.business_day+" · "+(channels[batch.channel]||batch.channel)+" 对账明细"}
     hint={reference}
     action={<div className="op-inline">
-      {writable && <Button theme="solid" disabled={refresh.busy} onClick={()=>refresh.run(async()=>{
-        if(!window.confirm(reference+"。使用同一份渠道账单重新核对当前订单并生成新批次？")) return;
-        pending.current ??= crypto.randomUUID();
-        const created=await request(base+"batches/"+batch.id+"/recheck",{requestId:pending.current});
-        pending.current=null;
-        open(created);
-      })}>按当前订单重新核对</Button>}
+      {writable && <Button theme="solid" disabled={refresh.busy} onClick={async()=>{
+        const ok = await confirmAction({
+          title: "按当前订单重新核对",
+          message: reference + "。将使用同一份渠道账单重新核对当前订单并生成新批次，原批次核查记录保留不变。",
+          confirmLabel: "开始重新核对",
+        });
+        if (!ok) return;
+        refresh.run(async()=>{
+          pending.current ??= crypto.randomUUID();
+          const created=await request(base+"batches/"+batch.id+"/recheck",{requestId:pending.current});
+          pending.current=null;
+          notify("已生成新的对账批次。");
+          open(created);
+        });
+      }}>按当前订单重新核对</Button>}
       <Action onClick={close}>返回账单批次</Action>
     </div>}
   >

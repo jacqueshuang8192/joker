@@ -12,6 +12,7 @@ import {
   useTask,
 } from "./ui";
 import { request } from "./api";
+import { confirmAction, notify } from "./feedback";
 import { Dialog, Form, numberField, Tabs } from "./controls";
 import { WechatSettingsPanel } from "./WechatSettingsPanel";
 import { SupportSettingsPanel } from "./SupportSettingsPanel";
@@ -57,17 +58,20 @@ function ChannelSettings() {
                   aria-pressed={data[id]}
                   theme={data[id] ? "solid" : "outline"}
                   disabled={task.busy}
-                  onClick={() => {
-                    if (
-                      !window.confirm(
-                        "确认" + (data[id] ? "关闭" : "开启") + title + "？",
-                      )
-                    )
-                      return;
+                  onClick={async () => {
+                    const willClose = Boolean(data[id]);
+                    const ok = await confirmAction({
+                      title: (willClose ? "关闭" : "开启") + title,
+                      message:
+                        "确认" + (willClose ? "关闭" : "开启") + title + "？变更后立即对客户端生效。",
+                      confirmLabel: willClose ? "确认关闭" : "确认开启",
+                      danger: willClose,
+                    });
+                    if (!ok) return;
                     task.run(async () => {
-                      await request("channels/" + id, { enabled: !data[id] });
+                      await request("channels/" + id, { enabled: !willClose });
                       state.reload();
-                      return title + "已" + (data[id] ? "关闭。" : "开启。");
+                      notify(title + "已" + (willClose ? "关闭。" : "开启。"));
                     });
                   }}
                 >
@@ -266,16 +270,23 @@ export function Access() {
   function finish(message) {
     setRecord(null);
     state.reload();
-    setNotice(message);
+    notify(message);
   }
 
-  function remove(row) {
-    if (window.confirm("删除" + (row.login || row.title) + "？"))
-      task.run(async () => {
-        await request("access/" + tab + "/delete", { id: row.id });
-        state.reload();
-        return "已删除。";
-      });
+  async function remove(row) {
+    const label = row.login || row.title;
+    const ok = await confirmAction({
+      title: "删除" + (tab === "roles" ? "岗位" : "账号"),
+      message: "确认删除「" + label + "」？删除后无法恢复。",
+      confirmLabel: "确认删除",
+      danger: true,
+    });
+    if (!ok) return;
+    task.run(async () => {
+      await request("access/" + tab + "/delete", { id: row.id });
+      state.reload();
+      notify("已删除「" + label + "」。");
+    });
   }
 
   const roleOptions = Object.fromEntries(roles.map((r) => [r.id, r.title]));
