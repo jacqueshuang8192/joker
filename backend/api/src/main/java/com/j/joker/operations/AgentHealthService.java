@@ -174,7 +174,7 @@ public class AgentHealthService {
             String lc;
             Double momPct = null;
             if (prevScore <= 0.0 && curScore <= 0.0) {
-                lc = (totalPlayers == 0L && tenureDays >= 14L) ? "never_activated" : "churned";
+                lc = (totalPlayers == 0L || tenureDays < 14L) ? "never_activated" : "churned";
             } else if (prevScore > 0.0 && curScore <= 0.0) {
                 lc = "churned";
                 momPct = -100.0;

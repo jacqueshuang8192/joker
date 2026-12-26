@@ -65,10 +65,12 @@ export default function AgentNetworkHealth({
     e.preventDefault();
     const cleaned = parentDraft.trim();
     if (!cleaned) {
+      if (parentId === "") state.reload();
       setParentId("");
       return;
     }
     if (/^[1-9][0-9]{0,11}$/.test(cleaned)) {
+      if (cleaned === parentId) state.reload();
       setParentId(cleaned);
     }
   }
@@ -94,42 +96,50 @@ export default function AgentNetworkHealth({
           </div>
         }
       >
-        <form className="op-filter" onSubmit={applyParent} style={{ marginBottom: 12 }}>
-          <Field label="生命周期态势">
-            <select value={lifecycle} onChange={(e) => setLifecycle(e.target.value)}>
-              {Object.entries(LIFECYCLES).map(([k, v]) => (
-                <option key={k} value={k}>
-                  {v}
-                </option>
-              ))}
-            </select>
-          </Field>
-          {isOps && (
-            <>
-              <Field label="按上级代理 ID 筛选">
-                <input
-                  type="search"
-                  inputMode="numeric"
-                  maxLength={12}
-                  value={parentDraft}
-                  placeholder="留空看全服"
-                  onChange={(e) => setParentDraft(e.target.value.replace(/[^\d]/g, ""))}
-                />
+        {(section === "lifecycle" || isOps) && (
+          <form className="op-filter" onSubmit={applyParent} style={{ marginBottom: 12 }}>
+            {section === "lifecycle" && (
+              <Field label="生命周期态势">
+                <select value={lifecycle} onChange={(e) => setLifecycle(e.target.value)}>
+                  {Object.entries(LIFECYCLES).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
               </Field>
-              <Action onClick={applyParent}>筛选团队</Action>
-              {parentId && (
-                <Action
-                  onClick={() => {
-                    setParentDraft("");
-                    setParentId("");
-                  }}
-                >
-                  重置全服
-                </Action>
-              )}
-            </>
-          )}
-        </form>
+            )}
+            {isOps && (
+              <>
+                <Field label="按上级代理 ID 筛选">
+                  <input
+                    type="search"
+                    inputMode="numeric"
+                    maxLength={12}
+                    value={parentDraft}
+                    placeholder="留空看全服"
+                    onChange={(e) => {
+                      const v = e.target.value.replace(/[^\d]/g, "");
+                      setParentDraft(v);
+                      if (!v && parentId) setParentId("");
+                    }}
+                  />
+                </Field>
+                <Action onClick={applyParent}>筛选团队</Action>
+                {parentId && (
+                  <Action
+                    onClick={() => {
+                      setParentDraft("");
+                      setParentId("");
+                    }}
+                  >
+                    重置全服
+                  </Action>
+                )}
+              </>
+            )}
+          </form>
+        )}
 
         <Load state={state}>
           {(data) => {
@@ -208,7 +218,6 @@ export default function AgentNetworkHealth({
                       value: `¥${sum.curPaidYuan || "0.00"} (${Number(sum.overallMomPct) >= 0 ? "+" : ""}${fmtPct(sum.overallMomPct)})`,
                       hint: `上期等长窗口 ¥${sum.prevPaidYuan || "0.00"}`,
                       tone: Number(sum.overallMomPct) < -15 ? "warn" : "good",
-                      active: section === "lifecycle",
                       onClick: () => setSection("lifecycle"),
                     },
                     {
@@ -232,7 +241,7 @@ export default function AgentNetworkHealth({
                         }
                       : {
                           key: "income",
-                          label: `${WINDOWS[days]}个人分佣 / 复投比`,
+                          label: `${WINDOWS[days]}个人分佣 / 下级复投比`,
                           value: `¥${cm.totalIncomeYuan || "0.00"} / ${fmtPct(sum.reinvestRatioPct)}`,
                           hint: `直属 ${fmtPct(cm.l1SharePct)} · 二级 ${fmtPct(cm.l2SharePct)} · 三级 ${fmtPct(cm.l3SharePct)}`,
                           tone: "good",

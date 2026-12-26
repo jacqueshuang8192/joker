@@ -124,7 +124,7 @@ function UserClashView:QUERY_JOIN_GAME_LIMIT(event)
 end
 
 function UserClashView:initClashData(allData)
-    self._listUserClashs:removeAllChildren()
+    self._listUserClashs:removeAllItems()
     self.item:hide()
     local index = 1
     for k,data in pairs(allData or {}) do

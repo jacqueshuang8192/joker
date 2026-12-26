@@ -219,6 +219,11 @@ public class PlayerIdentityController {
     private Response finishWechatLogin(String appKey, String openId, int device, String wxNick, String wxAvatar) {
         return tx.execute(s -> {
             channels.requireOpen("wechatLogin");
+            // 统一锁顺序：先锁 t_user 再锁 joker_wechat_account，与 bindWechatToPlayer/unbindWechat 对齐，避免 AB-BA 死锁
+            Long previewUid = identities.findWechatAccount(appKey, openId);
+            if (previewUid != null) {
+                users.lockUser(previewUid);
+            }
             Long uid = identities.lockWechatAccount(appKey, openId);
             boolean newlyCreated = false;
             if (uid == null) {
@@ -230,10 +235,14 @@ public class PlayerIdentityController {
                 } else {
                     uid = existing.getFirst();
                 }
+                if (previewUid == null || !uid.equals(previewUid)) {
+                    users.lockUser(uid);
+                }
                 identities.bindWechat(appKey, openId, uid);
+            } else if (previewUid == null || !uid.equals(previewUid)) {
+                users.lockUser(uid);
             }
             try {
-                users.lockUser(uid);
                 var user = users.findById(uid);
                 if (user == null || !Integer.valueOf(0).equals(user.getDeprecated())) return fail("账号不可用");
                 String applyNick = shouldApplyProfileNick(user, newlyCreated, wxNick) ? wxNick : null;

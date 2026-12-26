@@ -197,7 +197,9 @@ class GameRiskService {
 
         // 2. P2P 金币互赠洗分：定向高频对 + 双向互刷 + 星型归集/分发中枢
         List<Map<String, Object>> giftRows = safeList(mapper.listRecentGiftTransfers(sinceLocal, GIFT_ROW_CAP));
-        boolean giftTruncated = giftRows.size() >= GIFT_ROW_CAP;
+        LocalDateTime oldestGiftTime = giftRows.isEmpty() ? null : toLocalDateTime(giftRows.getLast().get("create_time"));
+        boolean giftTruncated = giftRows.size() >= GIFT_ROW_CAP
+                && (oldestGiftTime == null || !oldestGiftTime.isBefore(sinceLocal));
         Map<String, GiftPairAcc> giftPairsMap = new HashMap<>();
         Map<Long, Set<Long>> inSenders = new HashMap<>();
         Map<Long, Long> inGold = new HashMap<>();

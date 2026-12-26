@@ -16,19 +16,172 @@ local EVENTNAME = {
 	SELECT_MEMBER_LIST_BY_DAYINGJIA = "/selectMemberListBydayingjia",
 }
 
+-- ==================== Wave 47 UX Upgrade #2: 顶部声明全部局部常量与纯函数（杜绝前向引用） ====================
+local SUB_REFRESH_COOLDOWN = 3
+
+local SUB_SORT_BTNS = {
+    { key = "default", name = "btnSubSortDefault", label = "默认",     x = 738, w = 72 },
+    { key = "cost",    name = "btnSubSortCost",    label = "今日耗分", x = 820, w = 96 },
+    { key = "contrib", name = "btnSubSortContrib", label = "今日贡献", x = 926, w = 96 },
+}
+
+local SUB_SORT_LABELS = {
+    default = "默认排序",
+    cost    = "按今日耗分降序",
+    contrib = "按今日贡献降序",
+}
+
+local function subIsAlive(node)
+    return node ~= nil and not (tolua and tolua.isnull and tolua.isnull(node))
+end
+
+local function subPalette()
+    local okT, theme = pcall(require, "hall.Theme")
+    if okT and type(theme) == "table" and theme.brass and theme.ink then
+        return {
+            barBg    = cc.c3b(20, 38, 34),
+            chipIdle = cc.c3b(32, 54, 48),
+            chipOn   = theme.brass,
+            btnBg    = cc.c3b(44, 76, 68),
+            textMain = theme.paper or cc.c3b(245, 240, 228),
+            textDark = theme.ink or cc.c3b(22, 26, 24),
+            mutedTxt = theme.lightMuted or cc.c3b(205, 215, 208),
+            font     = theme.font or "Arial",
+        }
+    end
+    return {
+        barBg    = cc.c3b(24, 42, 38),
+        chipIdle = cc.c3b(36, 58, 54),
+        chipOn   = cc.c3b(218, 174, 92),
+        btnBg    = cc.c3b(46, 78, 70),
+        textMain = cc.c3b(245, 240, 228),
+        textDark = cc.c3b(22, 26, 24),
+        mutedTxt = cc.c3b(210, 220, 214),
+        font     = "Arial",
+    }
+end
+
+local function subMakePillBtn(parent, name, label, x, y, w, h, bgColor, txtColor, fontName, fontSize, onTap)
+    local box = ccui.Layout:create()
+    box:setName(name .. "_box")
+    box:setContentSize(cc.size(w, h))
+    box:setAnchorPoint(cc.p(0, 0.5))
+    box:setPosition(x, y)
+    if box.setBackGroundColorType then
+        box:setBackGroundColorType(ccui.LayoutBackGroundColorType and ccui.LayoutBackGroundColorType.solid or 1)
+        box:setBackGroundColor(bgColor)
+        box:setBackGroundColorOpacity(235)
+    end
+    parent:addChild(box, 105)
+
+    local btn = ccui.Button:create()
+    btn:setName(name)
+    if btn.setScale9Enabled then btn:setScale9Enabled(true) end
+    if btn.ignoreContentAdaptWithSize then btn:ignoreContentAdaptWithSize(false) end
+    btn:setContentSize(cc.size(w, h))
+    btn:setAnchorPoint(cc.p(0, 0))
+    btn:setPosition(0, 0)
+    if btn.setTitleFontName then btn:setTitleFontName(fontName) end
+    if btn.setTitleFontSize then btn:setTitleFontSize(fontSize) end
+    if btn.setTitleColor then btn:setTitleColor(txtColor) end
+    if btn.setTitleText then btn:setTitleText(label) end
+    if onTap then
+        if btn.onClick then
+            btn:onClick(onTap, true)
+        elseif btn.addClickEventListener then
+            btn:addClickEventListener(onTap)
+        end
+    end
+    box:addChild(btn, 1)
+    return box, btn
+end
+
+-- 纯函数：判定下属成员今日是否活跃（有局数/耗分/贡献）
+function SubordinateMembers.isActiveToday(item)
+    if type(item) ~= "table" then return false end
+    return (tonumber(item.playCountToday) or 0) > 0
+        or (tonumber(item.xiaohaoToday) or 0) > 0
+        or (tonumber(item.gongxianToday) or 0) > 0
+end
+
+-- 纯函数：计算本页下属成员活跃、消耗与贡献汇总
+function SubordinateMembers.computePageStats(list)
+    local total, activeToday = 0, 0
+    local todayCostRaw, yesterdayCostRaw, todayContribRaw, yesterdayTeamPlay = 0, 0, 0, 0
+    if type(list) == "table" then
+        for _, item in ipairs(list) do
+            total = total + 1
+            if SubordinateMembers.isActiveToday(item) then
+                activeToday = activeToday + 1
+            end
+            todayCostRaw = todayCostRaw + (tonumber(item and item.xiaohaoToday) or 0)
+            yesterdayCostRaw = yesterdayCostRaw + (tonumber(item and item.xiaohaoYesterday) or 0)
+            todayContribRaw = todayContribRaw + (tonumber(item and item.gongxianToday) or 0)
+            yesterdayTeamPlay = yesterdayTeamPlay + (tonumber(item and item.teamPlayCountYesterday) or 0)
+        end
+    end
+    return {
+        total             = total,
+        activeToday       = activeToday,
+        todayCost         = todayCostRaw / 100,
+        yesterdayCost     = yesterdayCostRaw / 100,
+        todayContrib      = todayContribRaw / 100,
+        yesterdayTeamPlay = yesterdayTeamPlay,
+    }
+end
+
+-- 纯函数：按活跃筛选并排序下属成员列表（不修改原数组）
+function SubordinateMembers.transformMemberList(list, sortMode, activeOnly)
+    local out = {}
+    if type(list) ~= "table" then return out end
+    for _, item in ipairs(list) do
+        if not activeOnly or SubordinateMembers.isActiveToday(item) then
+            table.insert(out, item)
+        end
+    end
+    if sortMode == "cost" then
+        table.sort(out, function(a, b)
+            local ca = tonumber(a and a.xiaohaoToday) or 0
+            local cb = tonumber(b and b.xiaohaoToday) or 0
+            if ca ~= cb then return ca > cb end
+            local ya = tonumber(a and a.xiaohaoYesterday) or 0
+            local yb = tonumber(b and b.xiaohaoYesterday) or 0
+            if ya ~= yb then return ya > yb end
+            return (tonumber(a and a.playerId) or 0) < (tonumber(b and b.playerId) or 0)
+        end)
+    elseif sortMode == "contrib" then
+        table.sort(out, function(a, b)
+            local ga = tonumber(a and a.gongxianToday) or 0
+            local gb = tonumber(b and b.gongxianToday) or 0
+            if ga ~= gb then return ga > gb end
+            local ya = tonumber(a and a.gongxianYesterday) or 0
+            local yb = tonumber(b and b.gongxianYesterday) or 0
+            if ya ~= yb then return ya > yb end
+            return (tonumber(a and a.playerId) or 0) < (tonumber(b and b.playerId) or 0)
+        end)
+    end
+    return out
+end
+
 function SubordinateMembers:onExit()
     ReqMgr:delHandle(self._reqKey or "SubordinateMembers", EVENTNAME)
+    if SubordinateMembers.super and SubordinateMembers.super.onExit then
+        SubordinateMembers.super.onExit(self)
+    end
 end
 
 function SubordinateMembers:ctor(parents,family_id,userId,owerId)
-
     local csbPath = "hall/res/FriendScircle/PartnerManagement/SubordinateMembers.csb"
     SubordinateMembers.super.ctor(self, csbPath)
     self.parents = parents
     self.userId = userId
     self.owerId = owerId
     self.family_id = family_id
+    self._rawList = {}
     self.AllHeHuoRenList = {}
+    self._sortMode = "default"
+    self._activeOnly = false
+    self._lastRefreshAt = 0
     self.sonPlayerCount = 0
     self.sonTempPlayCount = 0
     self:createTableView()
@@ -37,6 +190,7 @@ function SubordinateMembers:ctor(parents,family_id,userId,owerId)
 	self.page_num = 8
 	self.tatolPage = 1
     self:initEvent()
+    self:initSubToolbar()
     self:InitGame()
     self:enableMask(true)
 end
@@ -47,6 +201,176 @@ function SubordinateMembers:initEvent()
 
     self.r_page:onClick(handler(self, self.btn_r_page))
 	self.l_page:onClick(handler(self, self.btn_l_page))
+end
+
+-- 0.00 px 零重叠顶部汇总/排序筛选条与底部状态/重置/刷新控制条（坐标严格对齐 SubordinateMembers.csb）
+function SubordinateMembers:initSubToolbar()
+    if not (subIsAlive(self.root) and ccui and ccui.Layout and ccui.Text and ccui.Button) then
+        return
+    end
+    local pal = subPalette()
+    self._subPalette = pal
+
+    -- 顶部汇总栏 (50, 670, 488x34, anc=(0,0.5))
+    local sumBox = ccui.Layout:create()
+    sumBox:setName("panelSubSummary")
+    sumBox:setContentSize(cc.size(488, 34))
+    sumBox:setAnchorPoint(cc.p(0, 0.5))
+    sumBox:setPosition(50, 670)
+    if sumBox.setBackGroundColorType then
+        sumBox:setBackGroundColorType(ccui.LayoutBackGroundColorType and ccui.LayoutBackGroundColorType.solid or 1)
+        sumBox:setBackGroundColor(pal.barBg)
+        sumBox:setBackGroundColorOpacity(225)
+    end
+    self.root:addChild(sumBox, 105)
+    local sumTxt = ccui.Text:create("正在汇总下属成员数据…", pal.font, 17)
+    sumTxt:setName("lblSubSummary")
+    sumTxt:setAnchorPoint(cc.p(0.5, 0.5))
+    sumTxt:setPosition(244, 17)
+    sumTxt:setColor(pal.textMain)
+    sumBox:addChild(sumTxt, 1)
+    self._subSummaryBox = sumBox
+    self._subSummaryLbl = sumTxt
+
+    -- 顶部排序胶囊 + 仅看今日活跃开关 (y=670, h=34)
+    self._subSortBtns = {}
+    for _, def in ipairs(SUB_SORT_BTNS) do
+        local box, btn = subMakePillBtn(
+            self.root, def.name, def.label, def.x, 670, def.w, 34,
+            pal.chipIdle, pal.textMain, pal.font, 17,
+            function() self:setSortMode(def.key) end
+        )
+        self._subSortBtns[def.key] = { box = box, btn = btn, label = def.label }
+    end
+    self._subActiveBox, self._subActiveBtn = subMakePillBtn(
+        self.root, "btnSubFilterActive", "仅看今日活跃", 1032, 670, 150, 34,
+        pal.chipIdle, pal.textMain, pal.font, 17,
+        function() self:toggleActiveOnly() end
+    )
+
+    -- 底部状态提示 (378, 62, 346x26)、重置筛选 (738, 62, 116x36)、3s 冷却刷新 (868, 62, 96x36)
+    local hintLbl = ccui.Text:create("当前：默认排序 · 显示全部", pal.font, 17)
+    hintLbl:setName("lblSubHint")
+    hintLbl:setAnchorPoint(cc.p(0, 0.5))
+    hintLbl:setPosition(378, 62)
+    hintLbl:setColor(pal.mutedTxt)
+    self.root:addChild(hintLbl, 105)
+    self._subHintLbl = hintLbl
+
+    self._subResetBox, self._subResetBtn = subMakePillBtn(
+        self.root, "btnSubReset", "重置筛选", 738, 62, 116, 36,
+        pal.btnBg, pal.textMain, pal.font, 17,
+        function() self:onClickResetFilter() end
+    )
+    self._subRefreshBox, self._subRefreshBtn = subMakePillBtn(
+        self.root, "btnSubRefresh", "刷新", 868, 62, 96, 36,
+        pal.btnBg, pal.textMain, pal.font, 17,
+        function() self:onClickRefreshSub() end
+    )
+
+    -- 列表中心空态提示 (641.5, 343.5)
+    local emptyLbl = ccui.Text:create("当前筛选下暂无下属成员记录", pal.font, 22)
+    emptyLbl:setName("lblSubEmpty")
+    emptyLbl:setAnchorPoint(cc.p(0.5, 0.5))
+    emptyLbl:setPosition(641.5, 343.5)
+    emptyLbl:setColor(pal.mutedTxt)
+    emptyLbl:setVisible(false)
+    self.root:addChild(emptyLbl, 105)
+    self._subEmptyLbl = emptyLbl
+
+    self:refreshSubToolbar()
+end
+
+function SubordinateMembers:refreshSubToolbar()
+    if not subIsAlive(self) then return end
+    local pal = self._subPalette or subPalette()
+    local stats = SubordinateMembers.computePageStats(self._rawList)
+    local shown = type(self.AllHeHuoRenList) == "table" and #self.AllHeHuoRenList or 0
+
+    if subIsAlive(self._subSummaryLbl) then
+        self._subSummaryLbl:setString(string.format(
+            "本页%d人 · 今日活跃%d人 · 今日耗%.1f / 贡献%.1f",
+            stats.total, stats.activeToday, stats.todayCost, stats.todayContrib
+        ))
+    end
+
+    if type(self._subSortBtns) == "table" then
+        for key, ref in pairs(self._subSortBtns) do
+            local active = (self._sortMode == key)
+            if subIsAlive(ref.box) and ref.box.setBackGroundColor then
+                ref.box:setBackGroundColor(active and pal.chipOn or pal.chipIdle)
+            end
+            if subIsAlive(ref.btn) and ref.btn.setTitleColor then
+                ref.btn:setTitleColor(active and pal.textDark or pal.textMain)
+            end
+        end
+    end
+
+    if subIsAlive(self._subActiveBox) and self._subActiveBox.setBackGroundColor then
+        self._subActiveBox:setBackGroundColor(self._activeOnly and pal.chipOn or pal.chipIdle)
+    end
+    if subIsAlive(self._subActiveBtn) then
+        if self._subActiveBtn.setTitleColor then
+            self._subActiveBtn:setTitleColor(self._activeOnly and pal.textDark or pal.textMain)
+        end
+        if self._subActiveBtn.setTitleText then
+            self._subActiveBtn:setTitleText(self._activeOnly
+                and string.format("仅今日活跃(%d)", stats.activeToday)
+                or "仅看今日活跃")
+        end
+    end
+
+    if subIsAlive(self._subHintLbl) then
+        local sortTxt = SUB_SORT_LABELS[self._sortMode] or "默认排序"
+        local scopeTxt = self._activeOnly and string.format("仅看活跃 %d/%d人", shown, stats.total) or string.format("显示全部 %d人", shown)
+        self._subHintLbl:setString("当前：" .. sortTxt .. " · " .. scopeTxt)
+    end
+
+    if subIsAlive(self._subEmptyLbl) then
+        self._subEmptyLbl:setVisible(shown == 0)
+    end
+end
+
+function SubordinateMembers:setSortMode(mode)
+    self._sortMode = SUB_SORT_LABELS[mode] and mode or "default"
+    self.AllHeHuoRenList = SubordinateMembers.transformMemberList(self._rawList, self._sortMode, self._activeOnly)
+    if subIsAlive(self.userList) and self.userList.reloadData then
+        self.userList:reloadData()
+    end
+    self:refreshSubToolbar()
+end
+
+function SubordinateMembers:toggleActiveOnly()
+    self._activeOnly = not self._activeOnly
+    self.AllHeHuoRenList = SubordinateMembers.transformMemberList(self._rawList, self._sortMode, self._activeOnly)
+    if subIsAlive(self.userList) and self.userList.reloadData then
+        self.userList:reloadData()
+    end
+    self:refreshSubToolbar()
+end
+
+function SubordinateMembers:onClickResetFilter()
+    self._sortMode = "default"
+    self._activeOnly = false
+    self.AllHeHuoRenList = SubordinateMembers.transformMemberList(self._rawList, self._sortMode, self._activeOnly)
+    if subIsAlive(self.userList) and self.userList.reloadData then
+        self.userList:reloadData()
+    end
+    self:refreshSubToolbar()
+end
+
+function SubordinateMembers:onClickRefreshSub()
+    local now = os.time()
+    local elapsed = now - (self._lastRefreshAt or 0)
+    if elapsed < SUB_REFRESH_COOLDOWN then
+        if viewMgr and viewMgr.showTip then
+            viewMgr:showTip({ text = string.format("刷新过于频繁，请 %d 秒后再试", SUB_REFRESH_COOLDOWN - elapsed) })
+        end
+        return false
+    end
+    self._lastRefreshAt = now
+    self:InitGame(self.curPage)
+    return true
 end
 
 --test
@@ -68,7 +392,6 @@ end
 --test
 function SubordinateMembers:tableCellAtIndex(view, idx)
     local cell = view:dequeueCell()
-    local item = nil
     if nil == cell then
         cell = cc.TableViewCell:new()
         local userBar = self:createUser(self.AllHeHuoRenList[idx+1], idx + 1)
@@ -81,23 +404,22 @@ function SubordinateMembers:tableCellAtIndex(view, idx)
 end
 
 function SubordinateMembers:initCellInfo(tempRoot,userItem,index)
+    userItem = userItem or {}
     local userId = userItem.playerId or ""
     local xiaohaoYesterday = (tonumber(userItem.xiaohaoYesterday) or 0) / 100
     local gongxianYesterday = (tonumber(userItem.gongxianYesterday) or 0) / 100
 	local teamPlayCountYesterday = tonumber(userItem.teamPlayCountYesterday) or 0
 	local playCountYesterday = tonumber(userItem.playCountYesterday) or 0
-	local playCountToday = tonumber(userItem.playCountToday) or 0
 
 	local dayingjiaCountYesterday = tonumber(userItem.dayingjiaCountYesterday) or 0
-	local pointCount = (tonumber(userItem.pointCount) or 0) / 100
     local xiaohaoToday = (tonumber(userItem.xiaohaoToday) or 0) / 100
     local gongxianToday = (tonumber(userItem.gongxianToday) or 0) / 100
     xiaohaoToday = string.format("%0.2f", xiaohaoToday)
     xiaohaoYesterday = string.format("%0.2f", xiaohaoYesterday)
     gongxianToday = string.format("%0.2f", gongxianToday)
     gongxianYesterday = string.format("%0.2f", gongxianYesterday)
-   
-    tempRoot:getChildByName("partner_id"):setString(userId)
+
+    tempRoot:getChildByName("partner_id"):setString(tostring(userId))
     tempRoot:getChildByName("fnt_bigwin"):setString(dayingjiaCountYesterday)--昨日大赢家
 	tempRoot:getChildByName("fnt_gamenumber"):setString(teamPlayCountYesterday)--昨日团队局数
 	tempRoot:getChildByName("fnt_gamenumber_me"):setString(playCountYesterday)--昨日个人局数
@@ -113,7 +435,8 @@ function SubordinateMembers:initCellInfo(tempRoot,userItem,index)
 end
 
 function SubordinateMembers:onClickLogInfo(event )
-    local target = event.target
+    local target = event and event.target
+    if not target then return end
 	local playerId = target.playerId
 	UDScoreRecord.new(self.family_id, playerId):addTo(SCENENOW.scene)
 end
@@ -127,16 +450,10 @@ function SubordinateMembers:createUser(userItem, index)
     self:initCellInfo(item,userItem, index)
     local size = item:getContentSize()
     item:setPosition(size.width / 2, 0)
-    -- item:setPosition(0, 0)
-    -- local ly = ccui.Layout:create()
-    -- ly:setContentSize(size)
-    -- ly:addChild(item)
-    -- ly:setName("ly")
     return item
 end
 
 function SubordinateMembers:tableCellTouched(view, cell)
-
 end
 
 function SubordinateMembers.cellSizeForTable()
@@ -144,11 +461,11 @@ function SubordinateMembers.cellSizeForTable()
 end
 
 function SubordinateMembers:numberOfCellsInTableView()
+    if not (self and self.AllHeHuoRenList) then return 0 end
     return #self.AllHeHuoRenList or 0
 end
 
 function SubordinateMembers:InitGame( page )
-    -- body
     page = page or 1
     local data = {groupId = self.family_id , playerId = self.userId, currentPage = page, pageSize = self.page_num}
     dump(data,"我的玩家请求参数...")
@@ -170,15 +487,15 @@ function SubordinateMembers:FlushPartnerInfo(event)
     end
     dump(netData,"我的玩家列表-----------------------------")
 
-    self.AllHeHuoRenList = type(data.list) == "table" and data.list or {}
+    self._rawList = type(data.list) == "table" and data.list or {}
+    self.AllHeHuoRenList = SubordinateMembers.transformMemberList(self._rawList, self._sortMode, self._activeOnly)
     self.sonPlayerCount = tonumber(data.sonPlayerCount) or 0
     self.sonTempPlayCount = tonumber(data.sonTempPlayCount) or 0
 
-    self.tatolPage = math.max(1, math.ceil((tonumber(data.listCount) or #self.AllHeHuoRenList) / self.page_num))
-	self.curPage = param.page or 1
+    self.tatolPage = math.max(1, math.ceil((tonumber(data.listCount) or #self._rawList) / self.page_num))
+	self.curPage = tonumber(param.page) or 1
     self.r_text:setString(self.curPage.."/"..self.tatolPage)
     self:FlushPartnerList_new(data)
-    
 end
 
 function SubordinateMembers:btn_r_page()
@@ -198,18 +515,32 @@ function SubordinateMembers:btn_l_page()
 end
 
 function SubordinateMembers:setData()
-	local data = nil
-	local strNum = tonumber(USER_INFO["uid"])
-    for k,v in pairs(self.AllHeHuoRenList) do
-        if strNum == tonumber(v.playerId) then
-            data = v
+	local selfRow = nil
+	local strNum = tonumber(USER_INFO and USER_INFO["uid"])
+    local sourceList = type(self._rawList) == "table" and self._rawList or self.AllHeHuoRenList or {}
+    for _, v in ipairs(sourceList) do
+        if strNum and strNum == tonumber(v and v.playerId) then
+            selfRow = v
+            break
         end
     end
-	
-	if data then 
-		self.txt_allXH:setString(data.teamPlayCountYesterday or 0)                -- 昨日开局总数
-        -- self.txt_allXH:setString((self.sonPlayerCount or 0) .. "/" .. (self.sonTempPlayCount or 0))
-		self.z_jifen:setString((tonumber(data.xiaohaoYesterday) or 0) / 100)      -- 昨日积分消耗
+
+	if selfRow then
+		if subIsAlive(self.txt_allXH) then
+			self.txt_allXH:setString(tonumber(selfRow.teamPlayCountYesterday) or 0)
+		end
+		if subIsAlive(self.z_jifen) then
+			self.z_jifen:setString(string.format("%.2f", (tonumber(selfRow.xiaohaoYesterday) or 0) / 100))
+		end
+	else
+		-- 非本人行（第 2+ 页或下钻查看下级团队）时回退展示本页聚合总览，避免底栏空白或残留旧值
+		local stats = SubordinateMembers.computePageStats(sourceList)
+		if subIsAlive(self.txt_allXH) then
+			self.txt_allXH:setString(stats.yesterdayTeamPlay)
+		end
+		if subIsAlive(self.z_jifen) then
+			self.z_jifen:setString(string.format("%.2f", stats.yesterdayCost))
+		end
 	end
 end
 
@@ -217,12 +548,11 @@ function SubordinateMembers:FlushPartnerList_new(data)
     if not data then return end
     self:setData()
     self.userList:reloadData()
+    self:refreshSubToolbar()
 end
 
 function SubordinateMembers:onClickBtnDelete()
-
 end
-
 
 function SubordinateMembers:onClickBtnReturn(...)
     self:removeSelf()

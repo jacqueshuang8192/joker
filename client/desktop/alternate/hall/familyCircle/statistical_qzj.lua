@@ -193,6 +193,7 @@ function statistical_qzj:newEditBox(node, maxLength, placeholder)
             end
             sender:setText(num)
             node:setString(num)
+            if tolua and tolua.isnull and tolua.isnull(self) then return end
             node:setVisible(true)
             self:reqAllInfo()
         elseif strEventName == "return" then--当用户点击编辑框的键盘以外的区域，或者键盘的Return按钮被点击时所调用
@@ -265,7 +266,7 @@ end
 
 function statistical_qzj:addEventListenerScrollView(target, selector)
 
-    if #self.rightListShowInfo < 20 then
+    if type(self.rightListShowInfo) ~= "table" or #self.rightListShowInfo < 20 or type(self.itemList) ~= "table" or not self.itemH or self.itemH <= 0 then
         return
     end
 
@@ -405,9 +406,9 @@ function statistical_qzj:resultAllInfo(event)
         viewMgr:showTip({text = netData.error or "查询失败"})
         return
     end
-    local data = netData.data
+    local data = type(netData.data) == "table" and netData.data or {}
 
-    self.rightListInfo = data.ClubPlayInfoVo
+    self.rightListInfo = type(data.ClubPlayInfoVo) == "table" and data.ClubPlayInfoVo or {}
 
     self.rightListShowInfo = {}
     for index, value in ipairs(self.rightListInfo) do
@@ -416,7 +417,7 @@ function statistical_qzj:resultAllInfo(event)
 
     -- 刷新左侧列表
 
-    self.leftInfoList = data.myAgentList
+    self.leftInfoList = type(data.myAgentList) == "table" and data.myAgentList or {}
     self:resultInfo()
 
     table.sort( self.rightListShowInfo, function(a, b)
@@ -510,7 +511,7 @@ function statistical_qzj:resultInfo( event )
         self.leftItems[2] = infoNode
 
         local index = 1
-        for i, info in ipairs(self.leftInfoList) do
+        for i, info in ipairs(type(self.leftInfoList) == 'table' and self.leftInfoList or {}) do
             if info.uid ~= USER_INFO["uid"] then
                 local infoNode = self.leftListInfo:clone()
                 infoNode:setVisible(true)
@@ -570,7 +571,7 @@ function statistical_qzj:resultInfo( event )
         self.leftItems[1] = infoNode
 
         local index = 1
-        for i, info in ipairs(self.leftInfoList) do
+        for i, info in ipairs(type(self.leftInfoList) == 'table' and self.leftInfoList or {}) do
             if info.uid ~= USER_INFO["uid"] then
                 local infoNode = self.leftListInfo:clone()
                 infoNode:setVisible(true)
@@ -624,7 +625,6 @@ end
 
 
 function statistical_qzj:onClickBtnClose()
-    ReqMgr:delHandle(self._reqKey or "statistical_qzj", EVENTNAME)
     self:removeSelf()
 end
 
@@ -707,7 +707,7 @@ function statistical_qzj:sortRightInfo(index)
 
     -- if index ~= 1 then
     table.sort(self.rightListShowInfo, function(a, b)
-        return a.changePoint > b.changePoint
+        return (tonumber(a and a.changePoint) or 0) > (tonumber(b and b.changePoint) or 0)
     end)
 
     for index, value in ipairs(self.rightListShowInfo) do
@@ -743,44 +743,33 @@ function statistical_qzj:sortRightListShowInfo(index,up)
     end
 
     table.sort(self.rightListShowInfo, function(a, b)
-        if index == 1 then
-            if self.sortUp == true then
-                return a.changePoint > b.changePoint
-            else
-                return a.changePoint < b.changePoint
-            end
-        elseif index == 3 then
-            if self.sortUp == true then
-                return a.changePoint > b.changePoint
-            else
-                return a.changePoint < b.changePoint
-            end
+        local va, vb = 0, 0
+        if index == 1 or index == 3 then
+            va = tonumber(a and a.changePoint) or 0
+            vb = tonumber(b and b.changePoint) or 0
         elseif index == 4 then
-            if self.sortUp == true then
-                return a.playCount > b.playCount
-            else
-                return a.playCount < b.playCount
-            end
+            va = tonumber(a and a.playCount) or 0
+            vb = tonumber(b and b.playCount) or 0
         elseif index == 5 then
-            if self.sortUp == true then
-                return a.dyjCount > b.dyjCount
-            else
-                return a.dyjCount < b.dyjCount
-            end
+            va = tonumber(a and a.dyjCount) or 0
+            vb = tonumber(b and b.dyjCount) or 0
         elseif index == 6 then
-            if self.sortUp == true then
-                return a.profitCount > b.profitCount
-            else
-                return a.profitCount < b.profitCount
-            end
+            va = tonumber(a and a.profitCount) or 0
+            vb = tonumber(b and b.profitCount) or 0
         elseif index == 7 then
+            va = tonumber(a and a.profitTimes) or 0
+            vb = tonumber(b and b.profitTimes) or 0
+        else
+            return (tonumber(a and a.uid) or 0) < (tonumber(b and b.uid) or 0)
+        end
+        if va ~= vb then
             if self.sortUp == true then
-                return a.profitTimes > b.profitTimes
+                return va > vb
             else
-                return a.profitTimes < b.profitTimes
+                return va < vb
             end
         end
-        return (tonumber(a.uid) or 0) < (tonumber(b.uid) or 0)
+        return (tonumber(a and a.uid) or 0) < (tonumber(b and b.uid) or 0)
     end)
 
     if index == 1 then
@@ -908,9 +897,7 @@ end
 
 
 
-function statistical_qzj:onExit()
-    ReqMgr:delHandle("statistical_qzj", EVENTNAME)
-end
+
 
 
 -- -- uid : 0 群数据  uid==自己UID
@@ -1017,6 +1004,9 @@ end
 
 function statistical_qzj:onExit()
     ReqMgr:delHandle(self._reqKey or "statistical_qzj", EVENTNAME)
+    if statistical_qzj.super and statistical_qzj.super.onExit then
+        statistical_qzj.super.onExit(self)
+    end
 end
 
 return statistical_qzj

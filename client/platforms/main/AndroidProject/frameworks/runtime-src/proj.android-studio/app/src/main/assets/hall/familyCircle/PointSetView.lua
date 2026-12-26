@@ -9,10 +9,10 @@ function PointSetView:ctor(groupId, playerId, data )
     PointSetView.super.ctor(self, csbPath)
     self:enableMask(true)
     GameUtils.setNodeNameBindObj(self._csbNode)
-    self.parents = g_hallMainLayer.familyMainlayer
+    self.parents = g_hallMainLayer and g_hallMainLayer.familyMainlayer or nil
     self.family_id = groupId
     self.playerId = playerId
-    self.data = data
+    self.data = type(data) == 'table' and data or {}
     self:initUI()
     self:initEvent()
     self:initGameDataDraw()
@@ -34,6 +34,8 @@ function PointSetView:initEvent()
 end
 
 function PointSetView:onClickSure( )
+    if self._submitting then return end
+    self._submitting = true
     local str = ""
     --词典格式 configId-自己抽取-是否默认 例如 (2-1-0,3-4-1,5-5-0)
     for k,data in pairs(self.data) do
@@ -54,10 +56,10 @@ function PointSetView:onClickSure( )
 end
 
 function PointSetView:UPDATE_MY_SON_CONFIG_DIST(event )
-    local netData = event.netData
-    local param = event.param
-    local returnCode = netData.returnCode
-    local data = netData.data
+    if not (tolua and tolua.isnull and tolua.isnull(self)) then
+        self._submitting = false
+    end
+    local netData = event and event.netData or {}
     local error = netData.error
     if tonumber(netData.returnCode) == 0 and not (tolua and tolua.isnull and tolua.isnull(self)) then
         viewMgr:showTip({text = "操作成功！"})
@@ -216,6 +218,7 @@ function PointSetView:newEditBox(node, handle, maxLength, string)
     local idx = editBox:getLocalZOrder()
     editBox:setLocalZOrder(-99)
     editBox:setText(node:getString())
+    node.editBox = editBox
     node:getParent().editBox = editBox
     handle = handle or function( strEventName,sender )
         if strEventName == "began" then--光标进入，选中全部内容
@@ -266,6 +269,9 @@ end
 
 function PointSetView:onExit()
     ReqMgr:delHandle(self._reqKey or "PointSetView", EVENTNAME)
+    if PointSetView.super and PointSetView.super.onExit then
+        PointSetView.super.onExit(self)
+    end
 end
 
 return PointSetView

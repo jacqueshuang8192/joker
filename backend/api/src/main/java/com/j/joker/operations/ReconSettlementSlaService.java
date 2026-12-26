@@ -87,19 +87,23 @@ public class ReconSettlementSlaService {
         List<Map<String, Object>> batches = safeList(mapper.listReconBatches(fromDay, untilDay, normChannel));
 
         Map<String, Map<String, Object>> batchByKey = new LinkedHashMap<>();
-        List<String> batchIds = new ArrayList<>();
         for (var b : batches) {
             String bid = Objects.toString(b.get("id"), "").strip();
             LocalDate bd = toLocalDate(b.get("business_day"));
             String ch = Objects.toString(b.get("channel"), "").strip();
             if (bid.isEmpty() || bd == null) continue;
-            batchIds.add(bid);
+            // SQL 已按 business_day DESC, channel ASC, created_at DESC, id DESC 排序，putIfAbsent 锁定最新生效批次
             batchByKey.putIfAbsent(bd + "|" + ch, b);
+        }
+        List<String> winningBatchIds = new ArrayList<>(batchByKey.size());
+        for (var b : batchByKey.values()) {
+            String bid = Objects.toString(b.get("id"), "").strip();
+            if (!bid.isEmpty()) winningBatchIds.add(bid);
         }
 
         Map<String, Map<String, Object>> itemStatsByBatch = new HashMap<>();
-        if (!batchIds.isEmpty()) {
-            for (var st : safeList(mapper.summarizeReconItemsByBatches(batchIds, cutoff24hSec, cutoff72hSec))) {
+        if (!winningBatchIds.isEmpty()) {
+            for (var st : safeList(mapper.summarizeReconItemsByBatches(winningBatchIds, cutoff24hSec, cutoff72hSec))) {
                 String bid = Objects.toString(st.get("batch_id"), "").strip();
                 if (!bid.isEmpty()) itemStatsByBatch.put(bid, st);
             }
@@ -238,8 +242,10 @@ public class ReconSettlementSlaService {
         coverageRows.sort(Comparator.comparing((Map<String, Object> r) -> Objects.toString(r.get("businessDay"), "")).reversed()
                 .thenComparing(r -> Objects.toString(r.get("channel"), "")));
 
-        // 2. 未闭环对账差异队列（按最久暴露排序，严格限定 [fromDay, untilDay)）
-        List<Map<String, Object>> rawDiffs = safeList(mapper.listOpenReconDiscrepancies(fromDay, untilDay, normChannel, OPEN_DIFF_LIMIT));
+        // 2. 未闭环对账差异队列（仅限最新生效批次 winningBatchIds，排除历史复核已淘汰批次）
+        List<Map<String, Object>> rawDiffs = winningBatchIds.isEmpty()
+                ? List.of()
+                : safeList(mapper.listOpenReconDiscrepancies(winningBatchIds, OPEN_DIFF_LIMIT));
         List<Map<String, Object>> openDiscrepancies = new ArrayList<>(rawDiffs.size());
         long sampledOver24h = 0L;
         long sampledOver72h = 0L;

@@ -104,8 +104,13 @@ export default function PlayerSecurityRadar({
                       key: "auth",
                       label: "短信锁定 / 微信中转失败",
                       value: `${fmtNum(sum.phoneLockedCount)} 锁 / ${fmtNum(sum.relayFailed)} 错`,
-                      hint: `微信中转失败率 ${fmtPct(sum.relayFailRatePct)}（总 ${fmtNum(sum.relayTotal)}） · 孤立占位 ${fmtNum(sum.wechatOrphanReservations)}`,
-                      tone: Number(sum.phoneLockedCount) > 0 || Number(sum.relayFailed) > 0 ? "bad" : "good",
+                      hint: `高失败短信 ${fmtNum(sum.phoneHighFailCount)} · 微信中转失败率 ${fmtPct(sum.relayFailRatePct)}（总 ${fmtNum(sum.relayTotal)}） · 孤立占位 ${fmtNum(sum.wechatOrphanReservations)}`,
+                      tone:
+                        Number(sum.phoneLockedCount) > 0 || Number(sum.relayFailed) > 0
+                          ? "bad"
+                          : Number(sum.phoneHighFailCount) > 0
+                            ? "warn"
+                            : "good",
                       active: section === "authFailures",
                       onClick: () => switchSection("authFailures"),
                     },
@@ -136,12 +141,20 @@ export default function PlayerSecurityRadar({
                     items={SUB_TABS}
                     badges={{
                       loginAnomalies: Number(sum.highRiskLoginAnomalies || 0),
-                      authFailures: Number(sum.phoneLockedCount || 0) + Number(sum.relayFailed || 0),
+                      authFailures:
+                        Number(sum.phoneLockedCount || 0) +
+                        Number(sum.phoneHighFailCount || 0) +
+                        Number(sum.relayFailed || 0),
                       interventions: Number(sum.repeatInterventionPlayers || 0),
                     }}
                     badgeTones={{
                       loginAnomalies: Number(sum.highRiskLoginAnomalies || 0) > 0 ? "danger" : "muted",
-                      authFailures: Number(sum.phoneLockedCount || 0) + Number(sum.relayFailed || 0) > 0 ? "danger" : "muted",
+                      authFailures:
+                        Number(sum.phoneLockedCount || 0) + Number(sum.relayFailed || 0) > 0
+                          ? "danger"
+                          : Number(sum.phoneHighFailCount || 0) > 0
+                            ? "warn"
+                            : "muted",
                       interventions: Number(sum.repeatInterventionPlayers || 0) > 0 ? "warn" : "muted",
                     }}
                     value={section}

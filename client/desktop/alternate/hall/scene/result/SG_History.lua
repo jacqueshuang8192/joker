@@ -93,7 +93,7 @@ function HistoryLayer:zhanJi()
                     local time_text = item:getChildByName("time_text")
                     local time_str = tonumber(v.createTime)
                     if time_str  then
-                        time_str = os.date("%Y-%m-%d %H:%M:%S", v.createTime/1000)
+                        time_str = os.date("%Y-%m-%d %H:%M:%S", math.floor((tonumber(v.createTime) or 0) / 1000))
                     else
                         time_str = v.createTime
                     end
@@ -122,7 +122,7 @@ function HistoryLayer:queryGold(queryType)
     local tbl = {}
     tbl["playerId1"] = USER_INFO["uid"]
     tbl["currentPage"] = 1
-    tbl["type"] = type
+    tbl["type"] = queryType
     self.listView:removeAllItems()
     cct.createHttRq({
         url=HttpAddr .. "/queryPlayerXXX",--http://120.76.133.49:80/hbiInterface/goods/queryGoodsList
@@ -139,7 +139,7 @@ function HistoryLayer:queryGold(queryType)
                         item= self.item_z:clone()
                         local ya_text = item:getChildByName("ya_text")
                         ya_text:setString(v.toUserId)
-                    elseif type ==2 then
+                    elseif queryType == 2 then
                         item= self.item_d:clone()
                         local ya_text = item:getChildByName("ya_text")
                         ya_text:setString(v.userId)
@@ -149,7 +149,7 @@ function HistoryLayer:queryGold(queryType)
                     local time_text = item:getChildByName("time_text")
                     local time_str = tonumber(v.createTime)
                     if time_str  then
-                        time_str = os.date("%Y-%m-%d %H:%M:%S", v.createTime/1000)
+                        time_str = os.date("%Y-%m-%d %H:%M:%S", math.floor((tonumber(v.createTime) or 0) / 1000))
                     else
                         time_str = v.createTime
                     end

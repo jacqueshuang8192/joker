@@ -173,7 +173,7 @@ export default function GovernancePosture({ identity, navigate }) {
                       <table style={{ width: "100%", borderCollapse: "separate", borderSpacing: 0, fontSize: 12 }}>
                         <thead>
                           <tr>
-                            <th style={{ textAlign: "left", padding: "8px 10px", whiteSpace: "nowrap" }}>岗位（启用/总数）</th>
+                            <th style={{ position: "sticky", left: 0, background: "var(--surface)", zIndex: 2, textAlign: "left", padding: "8px 10px", whiteSpace: "nowrap", borderRight: "1px solid var(--line)" }}>岗位（启用/总数）</th>
                             <th style={{ textAlign: "center", padding: "8px 6px", whiteSpace: "nowrap" }}>SoD</th>
                             {modules.map((m) => (
                               <th key={m.key} title={`${m.group} · ${m.key}`} style={{ padding: "8px 6px", whiteSpace: "nowrap" }}>
@@ -194,7 +194,7 @@ export default function GovernancePosture({ identity, navigate }) {
                               const set = new Set(r.permissions || []);
                               return (
                                 <tr key={r.roleId}>
-                                  <td style={{ padding: "7px 10px", whiteSpace: "nowrap", fontWeight: 600 }}>
+                                  <td style={{ position: "sticky", left: 0, background: "var(--surface)", zIndex: 2, padding: "7px 10px", whiteSpace: "nowrap", fontWeight: 600, borderRight: "1px solid var(--line)" }}>
                                     {r.title}（{r.enabledAccounts}/{r.totalAccounts}）
                                   </td>
                                   <td style={{ textAlign: "center", padding: "7px 6px" }}>

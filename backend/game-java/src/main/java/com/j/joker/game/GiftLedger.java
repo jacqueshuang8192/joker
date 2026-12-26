@@ -14,6 +14,25 @@ import java.nio.charset.StandardCharsets;
 /** data 串行处理钱包命令。玩家余额、赠送记录和待同步标志同时提交。 */
 final class GiftLedger {
     private GiftLedger() {}
+
+    /** 读取指定分表数值列的上界，兼容旧库 INT(11) 与已扩容 BIGINT 列，防止上溢截断或 SQL 报错。 */
+    static long columnLimit(ResultSetMetaData meta, int columnIndex) throws SQLException {
+        return meta.getColumnType(columnIndex) == Types.INTEGER
+                ? (meta.isSigned(columnIndex) ? Integer.MAX_VALUE : 0xffffffffL)
+                : Long.MAX_VALUE;
+    }
+
+    static long columnLimit(Connection db, String table, String column) throws SQLException {
+        try (var q = GameSql.prepare(db, select(table, column).limit(0));
+             var rs = q.executeQuery()) {
+            return columnLimit(rs.getMetaData(), 1);
+        }
+    }
+
+    static long moneyColumnLimit(Connection db, String table) throws SQLException {
+        return columnLimit(db, table, "money");
+    }
+
     static int transfer(GameSettings.Database database, DataGame game, Jedis redis, ByteBuf in) throws SQLException {
         int sender = in.readInt(), recipient = in.readInt(), count = in.readInt();
         String request = DataPacket.string(in);
@@ -41,10 +60,8 @@ final class GiftLedger {
                             var player = game.find(redis,uid);
                             if (player == null) return 3;
                             long dbMoney = rs.getLong(1);
-                            var column = rs.getMetaData();
                             // 旧库的 money 为 INT，也兼容已有业务库加宽后的 BIGINT。
-                            long limit = column.getColumnType(1)==Types.INTEGER
-                                    ? (column.isSigned(1) ? Integer.MAX_VALUE : 0xffffffffL) : Long.MAX_VALUE;
+                            long limit = columnLimit(rs.getMetaData(), 1);
                             if (uid==sender) { from=dbMoney; maxFrom=limit; }
                             else { to=dbMoney; maxTo=limit; }
                         }

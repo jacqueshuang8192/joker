@@ -309,6 +309,7 @@ final class PlayerBalanceStore {
                         }
                     }
                 }
+                long maxMoney = GiftLedger.moneyColumnLimit(db, table(uid));
                 int redeemAmount = wanted == 0 ? wallet.chips() : wanted;
                 long credit =
                         redeemAmount > 0
@@ -319,8 +320,10 @@ final class PlayerBalanceStore {
                                 && redeemAmount > 0
                                 && redeemAmount <= wallet.chips()
                                 && credit > 0
+                                && credit <= maxMoney
                                 && wallet.equals(expected)
-                                && Long.MAX_VALUE - wallet.money() >= credit;
+                                && wallet.money() >= 0L
+                                && wallet.money() <= maxMoney - credit;
                 int redeemed = 0;
                 if (accepted) {
                     redeemed = redeemAmount;

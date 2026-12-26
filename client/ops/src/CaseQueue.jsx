@@ -92,10 +92,14 @@ function CaseQueueWorkspace({
 
   const claimTask = useTask();
 
-  // 同步外部导航参数（含 navSeq 保证同页重复跳转生效）
+  // 同步外部导航参数（含 navSeq 保证同页重复跳转生效，无指定工单时关闭旧弹窗避免遮挡新视图）
   useEffect(() => {
     if (initialTab) setTab(initialTab);
-  }, [initialTab, navSeq]);
+    if (navSeq && !initialCaseId) {
+      setActiveTicket(null);
+      setDialog(null);
+    }
+  }, [initialTab, initialCaseId, navSeq]);
 
   // 顶部统计（工单计数 + 轻量在线待回复未读 + 可选经办客服名单）
   const caseStats = useLoad(CASE_PATH + "/stats");

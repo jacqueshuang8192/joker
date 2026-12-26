@@ -422,11 +422,11 @@ export function SelectControl({
         ref={triggerRef}
         id={triggerId}
         type="button"
-        role="combobox"
+        role={open && showSearch ? undefined : "combobox"}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listboxId : undefined}
-        aria-activedescendant={open && activeIndex >= 0 ? `${listboxId}-opt-${activeIndex}` : undefined}
+        aria-activedescendant={open && !showSearch && activeIndex >= 0 ? `${listboxId}-opt-${activeIndex}` : undefined}
         aria-label={ariaLabel}
         disabled={disabled}
         className={"op-select-trigger" + (isPlaceholder ? " is-placeholder" : "")}

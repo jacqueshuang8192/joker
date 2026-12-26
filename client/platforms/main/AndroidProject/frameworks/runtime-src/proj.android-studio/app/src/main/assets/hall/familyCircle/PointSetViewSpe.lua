@@ -9,10 +9,10 @@ function PointSetViewSpe:ctor(groupId, playerId, data, roleType)
     PointSetViewSpe.super.ctor(self, csbPath)
     self:enableMask(true)
     GameUtils.setNodeNameBindObj(self._csbNode)
-    self.parents = g_hallMainLayer.familyMainlayer
+    self.parents = g_hallMainLayer and g_hallMainLayer.familyMainlayer or nil
     self.family_id = groupId
     self.playerId = playerId
-    self.data = data
+    self.data = type(data) == 'table' and data or {}
     self.roleType = roleType
     self:initUI()
     self:initEvent()
@@ -35,6 +35,8 @@ function PointSetViewSpe:initEvent()
 end
 
 function PointSetViewSpe:onClickSure( )
+    if self._submitting then return end
+    self._submitting = true
     local str = ""
     --词典格式 configId-自己抽取-是否默认 例如 (2-1-0,3-4-1,5-5-0)
     dump(self.data, 'xjkfldafda')
@@ -57,10 +59,10 @@ function PointSetViewSpe:onClickSure( )
 end
 
 function PointSetViewSpe:UPDATE_MY_SON_CONFIG_DIST(event )
-    local netData = event.netData
-    local param = event.param
-    local returnCode = netData.returnCode
-    local data = netData.data
+    if not (tolua and tolua.isnull and tolua.isnull(self)) then
+        self._submitting = false
+    end
+    local netData = event and event.netData or {}
     local error = netData.error
     if tonumber(netData.returnCode) == 0 and not (tolua and tolua.isnull and tolua.isnull(self)) then
         viewMgr:showTip({text = "操作成功！"})
@@ -166,15 +168,13 @@ function PointSetViewSpe:labelLayout(list)
                 self.data[k2].isDefault = self.data[k2].isDefault or 1
                 self.data[k2].myFixedTatolProfit = self.data[k2].myFixedMaxProfit
                 local data = self.data[k2]
-                local myFixedProfit = data.myFixedProfit
-                local myFixedMaxProfit = data.myFixedMaxProfit
-                local isDefault = data.isDefault
-                local superFixedProfit = data.superFixedProfit
-                local superFixedMaxProfit = data.superFixedMaxProfit
-                myFixedMaxProfit = myFixedMaxProfit / 100
-                myFixedProfit = myFixedProfit / 100
-                superFixedProfit = superFixedProfit / 100
-                superFixedMaxProfit = superFixedMaxProfit / 100
+                local rawMyMax = tonumber(data.myFixedMaxProfit) or 0
+                local rawSupMax = tonumber(data.superFixedMaxProfit) or 0
+                local myFixedProfit = (tonumber(data.myFixedProfit) or 0) / 100
+                local myFixedMaxProfit = rawMyMax / 100
+                local isDefault = tonumber(data.isDefault) or 1
+                local superFixedProfit = (tonumber(data.superFixedProfit) or 0) / 100
+                local superFixedMaxProfit = rawSupMax / 100
                 item.txt_name:setString(name)
                 item.txt_point:setString(myFixedProfit)
                 item.txt_point_spe:setString(superFixedProfit)
@@ -183,7 +183,7 @@ function PointSetViewSpe:labelLayout(list)
                     item.txt_remain_point_spe:setString("超额剩:全部")
                 else
                     item.txt_remain_point:setString((tonumber(data.myFixedMaxProfit) or 0) >= 2147483647 and "剩:不限" or ("剩".. (myFixedMaxProfit - myFixedProfit)))
-                    item.txt_remain_point_spe:setString('超额剩' .. (superFixedMaxProfit - superFixedProfit))
+                    item.txt_remain_point_spe:setString(rawSupMax >= 2147483647 and '超额剩:不限' or ('超额剩' .. (superFixedMaxProfit - superFixedProfit)))
                 end
                 if isDefault == 1 then
                     item.btn_default.txt_default:setString("默认")
@@ -245,6 +245,7 @@ function PointSetViewSpe:newEditBox(node, handle, maxLength, string)
     local idx = editBox:getLocalZOrder()
     editBox:setLocalZOrder(-99)
     editBox:setText(node:getString())
+    node.editBox = editBox
     node:getParent().editBox = editBox
     handle = handle or function( strEventName,sender )
         if strEventName == "began" then--光标进入，选中全部内容
@@ -280,6 +281,7 @@ function PointSetViewSpe:newEditBox2(node, handle, maxLength, string)
     local idx = editBox:getLocalZOrder()
     editBox:setLocalZOrder(-99)
     editBox:setText(node:getString())
+    node.editBox = editBox
     node:getParent().editBox = editBox
     handle = handle or function( strEventName,sender )
         if strEventName == "began" then--光标进入，选中全部内容
@@ -318,11 +320,11 @@ function PointSetViewSpe:onEditBox( strEventName,sender )
                 sender:setText(text)
                 sender:getParent().txt_point:setString(text)
                 local myFixedProfit = (myFixedTatolProfit - textNum) / 100
-                sender:getParent().txt_remain_point:setString("剩".. myFixedProfit)
+                sender:getParent().txt_remain_point:setString(myFixedTatolProfit >= 2147483647 and "剩:不限" or ("剩".. myFixedProfit))
             else
                 text = 0
                 self.data[id].myFixedProfit = 0
-                sender:getParent().txt_remain_point:setString("剩".. myFixedTatolProfit / 100 )
+                sender:getParent().txt_remain_point:setString(myFixedTatolProfit >= 2147483647 and "剩:不限" or ("剩".. myFixedTatolProfit / 100))
             end
         end
 
@@ -362,11 +364,11 @@ function PointSetViewSpe:onEditBox2( strEventName,sender )
                 sender:setText(text)
                 sender:getParent().txt_point_spe:setString(text)
                 local myFixedProfit = (superFixedMaxProfit - textNum) / 100
-                sender:getParent().txt_remain_point_spe:setString('超额剩' .. myFixedProfit)
+                sender:getParent().txt_remain_point_spe:setString(superFixedMaxProfit >= 2147483647 and '超额剩:不限' or ('超额剩' .. myFixedProfit))
             else
                 text = 0
                 self.data[id].superFixedProfit = 0
-                sender:getParent().txt_remain_point_spe:setString("超额剩".. superFixedMaxProfit / 100)
+                sender:getParent().txt_remain_point_spe:setString(superFixedMaxProfit >= 2147483647 and "超额剩:不限" or ("超额剩".. superFixedMaxProfit / 100))
             end
         end
 
@@ -381,6 +383,9 @@ end
 
 function PointSetViewSpe:onExit()
     ReqMgr:delHandle(self._reqKey or "PointSetViewSpe", EVENTNAME)
+    if PointSetViewSpe.super and PointSetViewSpe.super.onExit then
+        PointSetViewSpe.super.onExit(self)
+    end
 end
 
 return PointSetViewSpe

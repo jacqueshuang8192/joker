@@ -108,8 +108,9 @@ function DrawView:onClickBtn2( event )
     self:giveAndWin(value)
     self:ptScore(value)
     self:additionalLayout(value)
-    self:setQuJian(value.gameConfig.secConstant)
-    self.qujianStr = value.gameConfig.secConstant or ""
+    local gc = type(value) == 'table' and type(value.gameConfig) == 'table' and value.gameConfig or {}
+    self:setQuJian(gc.secConstant)
+    self.qujianStr = gc.secConstant or ""
     self.tempList = value
     self.content_vw.content_9.listViewText:hide()
     self.content_vw.content_8.listViewText:hide()
@@ -148,7 +149,7 @@ end
 function DrawView:initGameDataDraw()
     local gameNameList = {}
     local firstBtn = nil
-    for k, value in pairs(self.parents.gameConfigList) do
+    for k, value in pairs((self.parents and type(self.parents.gameConfigList) == 'table') and self.parents.gameConfigList or {}) do
         for k2, v2 in pairs(value) do
             if next(v2) then
                 gameNameList[k] = v2.level
@@ -156,7 +157,7 @@ function DrawView:initGameDataDraw()
             end
         end
     end
-    for k, value in pairs(self.parents.gameConfigList) do
+    for k, value in pairs((self.parents and type(self.parents.gameConfigList) == 'table') and self.parents.gameConfigList or {}) do
         if gameNameList[k] then
             local btn_1 = self.btn_1:clone()
             btn_1:show()
@@ -348,8 +349,8 @@ end
 
 --积分赠送
 function DrawView:giveAndWin(data)
-    self.content_vw.content_8.listViewText:removeAllChildren()
-    self.content_vw.content_9.listViewText:removeAllChildren()
+    self.content_vw.content_8.listViewText:removeAllItems()
+    self.content_vw.content_9.listViewText:removeAllItems()
 
     if data then
         local content_8 = self.content_vw.content_8--积分赠送
@@ -484,7 +485,8 @@ function DrawView:toAddListenerCheckBox3(checkNode)
 end
 
 function DrawView:onClickBtnComint()
-    if not self.tempList or not self.tempList.gameConfig then
+    if self._submitting then return end
+    if not self.tempList or not self.tempList.gameConfig or not self.parents or (tolua and tolua.isnull and tolua.isnull(self.parents)) then
         viewMgr:showTip({text = "请先选择需要配置的玩法"})
         return
     end
@@ -528,6 +530,7 @@ function DrawView:onClickBtnComint()
         tempList.gameConfig.startCost = math.floor(content_12 * 100 + 0.5)--台费赠送
     end
 
+    self._submitting = true
     FamilyData:updateGameConfig(tempList.gameConfig , self.parents.family_id, tempList.id,handler(self , self.RemoveCreate))
 end
 

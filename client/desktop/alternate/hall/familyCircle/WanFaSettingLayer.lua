@@ -94,6 +94,7 @@ function WanFaSettingLayer:onClickBtnReturn(sender, event)
 end
 
 function WanFaSettingLayer:onClickBtnSure(sender, event)
+    if self._submitting then return end
     local childs = self.childs
     local str = ""
     for k,child in pairs(childs) do
@@ -124,15 +125,22 @@ function WanFaSettingLayer:onClickBtnSure(sender, event)
 
     dump(str,"wanfa---str==")
 
+    self._submitting = true
+    local this = self
     cct.createHttRq({
         url = HttpAddr .. interfaceName,
         date = data,
         type_= httpType,
-
+        onFailure = function()
+            if not (tolua and tolua.isnull and tolua.isnull(this)) then
+                this._submitting = false
+            end
+        end,
         callBack = function(resp)
             if tolua and tolua.isnull and tolua.isnull(self) then
                 return
             end
+            self._submitting = false
             local ok, body = pcall(json.decode, resp and resp.netData)
             if ok and type(body) == "table" and tonumber(body.returnCode) == 0 then
                 self:removeSelf()

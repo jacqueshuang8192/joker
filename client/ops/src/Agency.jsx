@@ -26,9 +26,11 @@ import { query, request } from "./api";
 import { confirmAction, notify } from "./feedback";
 import AgentTree from "./AgentTree";
 import AgentNetworkHealth from "./AgentNetworkHealth";
+import AgentMemberCardBurn from "./AgentMemberCardBurn";
 
 const views = {
   members: "我的会员",
+  memberBurn: "补卡商机与动销",
   recall: "沉睡会员召回",
   agents: "我的代理",
   teamTree: "伞下团队树",
@@ -1206,7 +1208,8 @@ export default function Agency({ identity, logout }) {
   const [view, setView] = useState("members"),
     [refresh, setRefresh] = useState(0),
     [changingPwd, setChangingPwd] = useState(false),
-    [cardPrefill, setCardPrefill] = useState(null);
+    [cardPrefill, setCardPrefill] = useState(null),
+    [treeKeyword, setTreeKeyword] = useState("");
   const profile = useLoad("agency/session");
   const overview = useLoad("agency/overview");
   const initialRefresh = useRef(refresh);
@@ -1229,6 +1232,7 @@ export default function Agency({ identity, logout }) {
   const hallShareUrl = ov?.hallShareUrl ? String(ov.hallShareUrl) : "";
   function switchView(nextView) {
     if (nextView !== "cards") setCardPrefill(null);
+    if (nextView !== "teamTree") setTreeKeyword("");
     setView(nextView);
   }
   return (
@@ -1333,6 +1337,19 @@ export default function Agency({ identity, logout }) {
             <Recharge uid={identity.uid} />
           ) : view === "statement" ? (
             <AgencyStatement refresh={refresh} />
+          ) : view === "memberBurn" ? (
+            <AgentMemberCardBurn
+              mode="agency"
+              onQuickDispatch={(uid, cards, reason) => {
+                setCardPrefill({
+                  uid: String(uid),
+                  cards: cards ? String(cards) : "",
+                  reason: reason || "活跃低卡会员及时补卡",
+                  seq: Date.now(),
+                });
+                setView("cards");
+              }}
+            />
           ) : view === "recall" ? (
             <AgencyMemberRecall
               onDispatchCard={(uid) => {
@@ -1345,11 +1362,14 @@ export default function Agency({ identity, logout }) {
               }}
             />
           ) : view === "teamTree" ? (
-            <AgentTree mode="agency" />
+            <AgentTree mode="agency" initialKeyword={treeKeyword} />
           ) : view === "teamHealth" ? (
             <AgentNetworkHealth
               mode="agency"
-              onOpenTree={() => switchView("teamTree")}
+              onOpenTree={(id) => {
+                setTreeKeyword(id ? String(id) : "");
+                setView("teamTree");
+              }}
             />
           ) : view === "leaderboard" ? (
             <AgencyLeaderboard />
@@ -1472,7 +1492,14 @@ function CardForm({ agentId, prefill = null, onClearPrefill, updated }) {
           />
         </Field>
         <Field label="房卡数量">
-          <input name="cards" type="number" min="1" max="2147483647" required />
+          <input
+            name="cards"
+            type="number"
+            min="1"
+            max="2147483647"
+            defaultValue={prefill?.cards || ""}
+            required
+          />
         </Field>
         <Field label="派发原因">
           <input

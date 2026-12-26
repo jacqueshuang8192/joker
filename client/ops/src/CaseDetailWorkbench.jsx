@@ -75,9 +75,16 @@ export function CaseDetailWorkbench({
   const composerId = React.useId();
   const [pages, setPages] = useState([0]);
   const [mode, setMode] = useState("reply");
-  const [draft, setDraft] = useState("");
+  const [drafts, setDrafts] = useState({ reply: "", note: "", resolve: "" });
   const [targetStaff, setTargetStaff] = useState("");
   const [subDialog, setSubDialog] = useState(null);
+  const draft = drafts[mode] || "";
+  function setDraft(updater) {
+    setDrafts((prev) => ({
+      ...prev,
+      [mode]: typeof updater === "function" ? updater(prev[mode] || "") : updater,
+    }));
+  }
 
   const detailState = useLoad(caseId ? CASE_PATH + "/" + caseId : null);
   const historyState = useLoad(
@@ -93,11 +100,11 @@ export function CaseDetailWorkbench({
 
   const ticket = detailState.data || initialTicket;
 
-  // caseId 切换时重置局部状态，避免残留上一张工单的草稿与分页
+  // caseId 切换时重置局部状态，避免残留上一张工单的草稿与分页（各模式草稿相互隔离，防止内部备注误发玩家）
   useEffect(() => {
     setPages([0]);
     setMode("reply");
-    setDraft("");
+    setDrafts({ reply: "", note: "", resolve: "" });
     setSubDialog(null);
   }, [caseId]);
 

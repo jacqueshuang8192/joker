@@ -1336,8 +1336,10 @@ public final class OperationsLogicCheck {
                 "EconomyBalanceMapper.xml 必须过滤 type=1、对 TIMESTAMP/NOW() 列使用 FROM_UNIXTIME 并覆盖非返利买筹码");
 
         String grXml = java.nio.file.Files.readString(repoRoot.resolve("backend/api/src/main/resources/mapper/GameRiskMapper.xml"), StandardCharsets.UTF_8);
-        expect(grXml.contains("WHERE g.type = 1") && grXml.contains("FROM_UNIXTIME(#{fromSec})"),
-                "GameRiskMapper.xml 必须过滤 type=1 并使用 FROM_UNIXTIME 消除 UTC/+8 偏差");
+        String grSvcJava = java.nio.file.Files.readString(repoRoot.resolve("backend/api/src/main/java/com/j/joker/operations/GameRiskService.java"), StandardCharsets.UTF_8);
+        expect(grXml.contains("type, roomcard_num") && grXml.contains("FROM_UNIXTIME(#{fromSec})")
+                        && grSvcJava.contains("asLong(g.get(\"type\")) != 1L"),
+                "GameRiskMapper/Service 必须读取并过滤 type=1 且对 TIMESTAMP 列使用 FROM_UNIXTIME 消除 UTC/+8 偏差");
 
         String dutyXml = java.nio.file.Files.readString(repoRoot.resolve("backend/api/src/main/resources/mapper/DutyMapper.xml"), StandardCharsets.UTF_8);
         expect(dutyXml.contains("TIMESTAMPADD(SECOND, UNIX_TIMESTAMP(c.created_at) + 28800, '1970-01-01 00:00:00')")
@@ -1995,14 +1997,14 @@ public final class OperationsLogicCheck {
                             Map.<String, Object>of("id", 502L, "uid", 10001L, "state", "open", "category", "账号问题", "source", "feedback", "assignee", "cs2", "created_sec", nowSec - 3600),
                             Map.<String, Object>of("id", 503L, "uid", 10002L, "state", "resolved", "category", "牌局核查", "source", "ticket", "assignee", "cs1", "created_sec", nowSec - 1800));
                     case "listWindowCaseEvents" -> List.of(
-                            Map.<String, Object>of("id", 1L, "case_id", 501L, "kind", "assign", "actor", "cs1", "detail", "指派给 cs1", "created_at", nowBj.minusHours(2)),
-                            Map.<String, Object>of("id", 2L, "case_id", 501L, "kind", "assign", "actor", "cs2", "detail", "转派给 cs2", "created_at", nowBj.minusHours(1)),
-                            Map.<String, Object>of("id", 3L, "case_id", 501L, "kind", "assign", "actor", "cs1", "detail", "转回 cs1", "created_at", nowBj.minusMinutes(40)),
-                            Map.<String, Object>of("id", 4L, "case_id", 501L, "kind", "reopen", "actor", "cs1", "detail", "玩家复核重开", "created_at", nowBj.minusMinutes(20)),
-                            Map.<String, Object>of("id", 5L, "case_id", 503L, "kind", "reply", "actor", "cs1", "detail", "您好，已为您核实房卡订单，请稍后刷新查看。", "created_at", nowBj.minusMinutes(10)));
+                            Map.<String, Object>of("id", 1L, "case_id", 501L, "action", "指派", "operator_name", "cs1", "detail", "指派给 cs1", "created_at", nowBj.minusHours(2)),
+                            Map.<String, Object>of("id", 2L, "case_id", 501L, "action", "指派", "operator_name", "cs2", "detail", "转派给 cs2", "created_at", nowBj.minusHours(1)),
+                            Map.<String, Object>of("id", 3L, "case_id", 501L, "action", "指派", "operator_name", "cs1", "detail", "转回 cs1", "created_at", nowBj.minusMinutes(40)),
+                            Map.<String, Object>of("id", 4L, "case_id", 501L, "action", "重开工单", "operator_name", "cs1", "detail", "玩家复核重开", "created_at", nowBj.minusMinutes(20)),
+                            Map.<String, Object>of("id", 5L, "case_id", 503L, "action", "客服回复", "operator_name", "cs1", "detail", "您好，已为您核实房卡订单，请稍后刷新查看。", "created_at", nowBj.minusMinutes(10)));
                     case "listRecentChatSessions" -> List.of(Map.<String, Object>of("uid", 10001L, "last_message_at", nowBj.minusMinutes(30)));
                     case "listRecentStaffChatMessages" -> List.of(
-                            Map.<String, Object>of("sender_name", "cs1", "body", "您好，已为您核实房卡订单，请稍后刷新查看。", "created_at", nowBj.minusMinutes(15)));
+                            Map.<String, Object>of("sender_name", "cs1", "content", "您好，已为您核实房卡订单，请稍后刷新查看。", "created_at", nowBj.minusMinutes(15)));
                     case "listQuickReplies" -> List.of(
                             Map.<String, Object>of("id", 11L, "scope", "both", "category", "充值", "title", "订单核实回复", "content", "您好，已为您核实房卡订单，请稍后刷新查看。", "updated_by", "admin"),
                             Map.<String, Object>of("id", 12L, "scope", "chat", "category", "活动", "title", "未使用旧模板", "content", "活动暂未开启，请留意大厅公告通知。", "updated_by", "admin"));
@@ -2022,7 +2024,7 @@ public final class OperationsLogicCheck {
         var sqSum = (Map<String, Object>) sqData.get("summary");
         expect(((Number) sqSum.get("reopenedCases")).longValue() == 1L
                         && ((Number) sqSum.get("pingPongCases")).longValue() == 1L
-                        && ((Number) sqSum.get("fcrPct")).doubleValue() == 50.0
+                        && ((Number) sqSum.get("fcrRatePct")).doubleValue() == 50.0
                         && ((Number) sqSum.get("feedbackConverted")).longValue() == 1L
                         && ((Number) sqSum.get("feedbackTotal")).longValue() == 2L
                         && ((Number) sqSum.get("zeroUseQuickReplies")).intValue() == 1,
@@ -2041,7 +2043,7 @@ public final class OperationsLogicCheck {
                     case "listRecentLoginHistory" -> {
                         List<Map<String, Object>> logs = new java.util.ArrayList<>();
                         for (int i = 0; i < 21; i++) {
-                            logs.add(Map.of("uid", 20001L, "device", (i % 2 == 0) ? "android" : "ios", "login_time", nowBj.minusMinutes(i + 1)));
+                            logs.add(Map.of("uid", 20001L, "device", (i % 2 == 0) ? 1 : 2, "login_time", nowBj.minusMinutes(i + 1)));
                         }
                         yield logs;
                     }
@@ -2061,12 +2063,12 @@ public final class OperationsLogicCheck {
                                     Map.entry("has_username", 1), Map.entry("has_recovery_code", 1), Map.entry("phone_bound", 1), Map.entry("wechat_bound", 1), Map.entry("register_ip", "1.1.1.4"), Map.entry("last_logon_ip", "1.1.1.4")));
                     case "summarizeWechatAccounts" -> Map.<String, Object>of("bound_accounts", 10L, "orphan_reservations", 1L);
                     case "listWechatRelayFlows" -> List.of(
-                            Map.<String, Object>of("status", "failed", "purpose", "login", "error_message", "wx_timeout", "created_at", nowBj.minusMinutes(10)));
+                            Map.<String, Object>of("status", "failed", "purpose", "login", "error_message", "wx_timeout", "created_sec", nowSec - 600, "expires_at", nowBj.minusMinutes(5)));
                     case "listActivePhoneChallenges" -> List.of(
-                            Map.<String, Object>of("uid", 20002L, "purpose", "bind", "attempts", 5, "locked_until", nowBj.plusMinutes(10), "expires_at", nowBj.plusMinutes(5), "created_at", nowBj.minusMinutes(3)));
+                            Map.<String, Object>of("uid", 20002L, "failures", 5, "issued_at", nowBj.minusMinutes(3)));
                     case "listPlayerSecurityAuditEvents" -> List.of(
-                            Map.<String, Object>of("operator", "ops1", "action", "重置密码与恢复码", "subject", "20001", "created_sec", nowSec - 600),
-                            Map.<String, Object>of("operator", "ops1", "action", "强制玩家下线", "subject", "20001", "created_sec", nowSec - 300));
+                            Map.<String, Object>of("operator_name", "ops1", "action", "重置密码与恢复码", "subject", "20001", "created_sec", nowSec - 600),
+                            Map.<String, Object>of("operator_name", "ops1", "action", "强制玩家下线", "subject", "20001", "created_sec", nowSec - 300));
                     default -> List.of();
                 });
         var secSvc = new PlayerSecurityRadarService(secMapper);
@@ -2075,10 +2077,10 @@ public final class OperationsLogicCheck {
         var hygieneRows = (List<Map<String, Object>>) secData.get("hygiene");
         long protectedUserOnly = hygieneRows.stream()
                 .filter(r -> "username_only_protected".equals(r.get("key")))
-                .mapToLong(r -> ((Number) r.get("count")).longValue()).findFirst().orElse(-1L);
+                .mapToLong(r -> ((Number) r.get("playerCount")).longValue()).findFirst().orElse(-1L);
         long unprotectedSingle = hygieneRows.stream()
                 .filter(r -> "unprotected_single".equals(r.get("key")))
-                .mapToLong(r -> ((Number) r.get("count")).longValue()).findFirst().orElse(-1L);
+                .mapToLong(r -> ((Number) r.get("playerCount")).longValue()).findFirst().orElse(-1L);
         expect(protectedUserOnly == 1L && unprotectedSingle == 2L,
                 "P1-5: 存在零因子老号时 username_only_protected 必须精准为 1 且 unprotected_single 为 2，实得 " + protectedUserOnly + "/" + unprotectedSingle);
         String secJson = JSON.writeValueAsString(secData);
@@ -2164,7 +2166,7 @@ public final class OperationsLogicCheck {
                     case "listClosedHundredRounds" -> List.of(
                             Map.<String, Object>of("id", 1L, "tid", 101,
                                     "bankers", "[{\"uid\":8001}]",
-                                    "receipt", "[{\"uid\":8001,\"delta\":-5000000000},{\"uid\":8002,\"delta\":4000000000},{\"uid\":8003,\"delta\":1000000000}]",
+                                    "receipt", "[{\"uid\":8001,\"turnBlc\":-5000000000},{\"uid\":8002,\"turnBlc\":4000000000},{\"uid\":8003,\"turnBlc\":1000000000}]",
                                     "closed_at", System.currentTimeMillis() - 60_000L));
                     case "listRecentGiftTransfers" -> List.of(
                             Map.<String, Object>of("id", 10L, "user_id", 8001L, "to_user_id", 8002L, "type", 0, "roomcard_num", 99999L, "create_time", nowBj.minusMinutes(5)),
@@ -2178,7 +2180,7 @@ public final class OperationsLogicCheck {
         var collusion = (List<Map<String, Object>>) grData.get("collusionPairs");
         @SuppressWarnings("unchecked")
         var giftPairs = (List<Map<String, Object>>) grData.get("giftPairs");
-        expect(collusion.size() == 1 && ((Number) collusion.getFirst().get("transferredChips")).longValue() == 4_000_000_000L,
+        expect(collusion.size() == 2 && ((Number) collusion.getFirst().get("transferredChips")).longValue() == 4_000_000_000L,
                 "P2-4: GameRiskService 大额庄闲归因必须使用 BigInteger 防止 signed long 溢出");
         expect(giftPairs.size() == 1 && ((Number) giftPairs.getFirst().get("totalGold")).longValue() == 20_000L,
                 "P2-3: GameRiskService 必须在服务层剔除 type=0 房卡互赠，仅计入 type=1 金币互赠");
@@ -2207,7 +2209,7 @@ public final class OperationsLogicCheck {
         String selJsx = java.nio.file.Files.readString(repoRoot.resolve("client/ops/src/SelectControl.jsx"), StandardCharsets.UTF_8);
         String cohJsx = java.nio.file.Files.readString(repoRoot.resolve("client/ops/src/CohortMatrix.jsx"), StandardCharsets.UTF_8);
         String audJsx = java.nio.file.Files.readString(repoRoot.resolve("client/ops/src/AuditHistory.jsx"), StandardCharsets.UTF_8);
-        expect(uiJsx.contains("(?:Count|Orders|Amount|Yuan|Cents|Cards|Points|Hours|Days|Pct|Rate|Users|Players|Agents|Rounds|Score|Stock)$")
+        expect(uiJsx.contains("key === \"logins24h\"") && uiJsx.contains("Dispatched|Restocked")
                         && cssTxt.contains(".op-inline > .op-tabs")
                         && caseJsx.contains("SupportQualityCenter") && caseJsx.contains("quality: \"服务质量与转化\"")
                         && sdJsx.contains("PlayerSecurityRadar") && sdJsx.contains("security: \"账号安全与登录态\"")
@@ -2221,6 +2223,258 @@ public final class OperationsLogicCheck {
                         && java.nio.file.Files.exists(repoRoot.resolve("client/ops/src/PlayerSecurityRadar.jsx"))
                         && java.nio.file.Files.exists(repoRoot.resolve("client/ops/src/AgentNetworkHealth.jsx")),
                 "Wave 46 前端三项新模块挂载、CommandPalette 四条新路由及 P1/P2 UI 修复必须全部到位");
+    }
+
+    /** Wave 47：三项零新表全栈能力（百人庄家与限红/首充与商品阶梯/代理会员耗卡动销）及 Track A/B 全量缺陷回归验证。 */
+    private static void verifyWave47FeaturesAndHardening() throws Exception {
+        java.time.LocalDateTime nowBj = java.time.LocalDateTime.now(AgentDailyReports.BUSINESS_ZONE);
+        long nowSec = java.time.Instant.now().getEpochSecond();
+        long nowMs = System.currentTimeMillis();
+
+        // 1. HundredEcologyService：真人庄家占比、门区限红≥80%触顶、实时排庄队列、严禁输出 cards + CSV
+        var heMapper = (com.j.joker.mapper.HundredEcologyMapper) java.lang.reflect.Proxy.newProxyInstance(
+                com.j.joker.mapper.HundredEcologyMapper.class.getClassLoader(),
+                new Class<?>[]{com.j.joker.mapper.HundredEcologyMapper.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "listHundredRooms" -> List.of(
+                            Map.<String, Object>of("tid", 6619137, "level_id", 101, "banker_seats", 1,
+                                    "min_capital", 10000, "max_rounds", 5, "area_limit", 100000, "bet_seconds", 30));
+                    case "listClosedHundredRounds" -> List.of(
+                            Map.<String, Object>of("id", "r-h1", "tid", 6619137, "area_limit", 100000,
+                                    "bankers", "[{\"uid\":60001}]",
+                                    "receipt", "[{\"uid\":60001,\"turnBlc\":15000}]",
+                                    "closed_at", nowMs - 120_000L),
+                            Map.<String, Object>of("id", "r-s1", "tid", 6619137, "area_limit", 100000,
+                                    "bankers", "[{\"uid\":999999999}]",
+                                    "receipt", "[{\"uid\":999999999,\"turnBlc\":-8000}]",
+                                    "closed_at", nowMs - 60_000L));
+                    case "aggregateAreaOrdersByRoundIds" -> List.of(
+                            Map.<String, Object>of("round_id", "r-h1", "area", 1, "bet_orders", 12L, "unique_bettors", 8L, "total_chips", 85000L),
+                            Map.<String, Object>of("round_id", "r-s1", "area", 2, "bet_orders", 5L, "unique_bettors", 4L, "total_chips", 30000L));
+                    case "listLiveBankerQueue" -> List.of(
+                            Map.<String, Object>of("seq", 10L, "tid", 6619137, "uid", 60001L, "served", 2, "retiring", false));
+                    case "lookupUsers" -> List.of(
+                            Map.<String, Object>of("uid", 60001L, "nick_name", "龙虎大庄", "state", "1"));
+                    default -> List.of();
+                });
+        var heSvc = new HundredEcologyService(heMapper, JSON);
+        var heData = heSvc.analyze(14, null, true);
+        @SuppressWarnings("unchecked")
+        var heSum = (Map<String, Object>) heData.get("summary");
+        @SuppressWarnings("unchecked")
+        var heTables = (List<Map<String, Object>>) heData.get("tables");
+        expect(((Number) heSum.get("humanBankerPct")).doubleValue() == 50.0
+                        && ((Number) heSum.get("capHitRounds")).intValue() == 1
+                        && ((Number) heSum.get("systemBankerNet")).longValue() == -8000L
+                        && ((Number) heSum.get("humanBankerNet")).longValue() == 15000L
+                        && "cap_tight".equals(heTables.getFirst().get("health"))
+                        && !JSON.writeValueAsString(heData).contains("\"cards\""),
+                "HundredEcologyService 必须准确统计真人坐庄占比、限红触顶并严禁暴露 cards");
+        for (String sec : List.of("tables", "areas", "bankers", "queue")) {
+            var out = new java.io.ByteArrayOutputStream();
+            heSvc.writeCsv(out, sec, heData);
+            expect(out.toString(StandardCharsets.UTF_8).contains("\n"), "HundredEcology CSV " + sec + " 应有内容");
+        }
+
+        // 2. FirstPayLifecycleService：精确终身首单过滤老客、5x5 价位阶梯升级与破冰 SKU LTV 倍数 + CSV
+        var fpMapper = (com.j.joker.mapper.FirstPayLifecycleMapper) java.lang.reflect.Proxy.newProxyInstance(
+                com.j.joker.mapper.FirstPayLifecycleMapper.class.getClassLoader(),
+                new Class<?>[]{com.j.joker.mapper.FirstPayLifecycleMapper.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "listWindowBuyerIds" -> List.of(70001L, 70002L, 70003L);
+                    case "listLifetimePaidOrdersForPlayers" -> List.of(
+                            // 70001: 窗口内首单 ¥6 (T1) -> 2天后复购 ¥50 (T3) => 向上升级
+                            Map.<String, Object>of("orderid", 1L, "player_id", 70001L, "goodsid", 10L, "good_type", 0, "eff_price", new java.math.BigDecimal("6.00"), "eff_ts", nowSec - 5 * 86400L),
+                            Map.<String, Object>of("orderid", 2L, "player_id", 70001L, "goodsid", 20L, "good_type", 0, "eff_price", new java.math.BigDecimal("50.00"), "eff_ts", nowSec - 3 * 86400L),
+                            // 70002: 窗口内首单 ¥20 (T2)，未复购
+                            Map.<String, Object>of("orderid", 3L, "player_id", 70002L, "goodsid", 11L, "good_type", 0, "eff_price", new java.math.BigDecimal("20.00"), "eff_ts", nowSec - 2 * 86400L),
+                            // 70003: 60天前已有首单，本窗复购 => returningPayersInWindow，不计入 newFirstPayers
+                            Map.<String, Object>of("orderid", 4L, "player_id", 70003L, "goodsid", 10L, "good_type", 0, "eff_price", new java.math.BigDecimal("6.00"), "eff_ts", nowSec - 60 * 86400L),
+                            Map.<String, Object>of("orderid", 5L, "player_id", 70003L, "goodsid", 20L, "good_type", 0, "eff_price", new java.math.BigDecimal("50.00"), "eff_ts", nowSec - 86400L));
+                    case "lookupPlayerOrigins" -> List.of(
+                            Map.<String, Object>of("uid", 70001L, "nick_name", "升档玩家A", "state", "1", "agent_id", 55L, "reg_sec", nowSec - 5 * 86400L - 1800L, "has_promoter", 0),
+                            Map.<String, Object>of("uid", 70002L, "nick_name", "首单玩家B", "state", "1", "agent_id", 0L, "reg_sec", nowSec - 4 * 86400L, "has_promoter", 1),
+                            Map.<String, Object>of("uid", 70003L, "nick_name", "老客C", "state", "1", "agent_id", 0L, "reg_sec", nowSec - 90 * 86400L, "has_promoter", 0));
+                    case "listGoodsCatalog" -> List.of(
+                            Map.<String, Object>of("goodsid", 10L, "goodsname", "6元破冰卡", "goodsprice", new java.math.BigDecimal("6.00"), "cardnum", 12, "category_type", "0"),
+                            Map.<String, Object>of("goodsid", 11L, "goodsname", "20元房卡包", "goodsprice", new java.math.BigDecimal("20.00"), "cardnum", 45, "category_type", "0"),
+                            Map.<String, Object>of("goodsid", 20L, "goodsname", "50元进阶包", "goodsprice", new java.math.BigDecimal("50.00"), "cardnum", 120, "category_type", "0"));
+                    default -> List.of();
+                });
+        var fpSvc = new FirstPayLifecycleService(fpMapper);
+        var fpData = fpSvc.analyze(30, "all", true);
+        @SuppressWarnings("unchecked")
+        var fpSum = (Map<String, Object>) fpData.get("summary");
+        @SuppressWarnings("unchecked")
+        var fpUpgraders = (List<Map<String, Object>>) fpData.get("topUpgraders");
+        expect(((Number) fpSum.get("newFirstPayers")).longValue() == 2L
+                        && ((Number) fpSum.get("returningPayersInWindow")).longValue() == 1L
+                        && ((Number) fpSum.get("repeatAfterFirst")).longValue() == 1L
+                        && ((Number) fpSum.get("repurchaseRatePct")).doubleValue() == 50.0
+                        && ((Number) fpSum.get("stepUpPayers")).longValue() == 1L
+                        && fpUpgraders.size() == 1
+                        && Long.valueOf(70001L).equals(fpUpgraders.getFirst().get("uid")),
+                "FirstPayLifecycleService 必须按全生命周期精准剔除老客、还原首充破冰与阶梯升级");
+        for (String sec : List.of("latencyBuckets", "repurchaseBuckets", "icebreakerSkus", "upgradeMatrix", "topUpgraders")) {
+            var out = new java.io.ByteArrayOutputStream();
+            fpSvc.writeCsv(out, sec, fpData);
+            expect(out.toString(StandardCharsets.UTF_8).contains("\n"), "FirstPayLifecycle CSV " + sec + " 应有内容");
+        }
+
+        // 3. AgentMemberCardBurnService：ops vs agency 双门户隔离、急补商机(屏蔽封禁号)与疑似囤卡预警
+        var burnMapper = (com.j.joker.mapper.AgentMemberCardBurnMapper) java.lang.reflect.Proxy.newProxyInstance(
+                com.j.joker.mapper.AgentMemberCardBurnMapper.class.getClassLoader(),
+                new Class<?>[]{com.j.joker.mapper.AgentMemberCardBurnMapper.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "listActiveAgents" -> List.of(
+                            Map.<String, Object>of("id", 88L, "username", "ag_88", "userid", 88001L, "cardcount", 450L));
+                    case "listBoundMembersByAgents" -> List.of(
+                            Map.<String, Object>of("uid", 80101L, "nick_name", "急补房主", "state", "1", "agent_id", 88L, "card_count", 0L, "last_login", nowBj.minusHours(2), "create_date", nowBj.minusDays(20)),
+                            Map.<String, Object>of("uid", 80102L, "nick_name", "疑似囤卡号", "state", "1", "agent_id", 88L, "card_count", 35L, "last_login", nowBj.minusHours(5), "create_date", nowBj.minusDays(10)),
+                            Map.<String, Object>of("uid", 80103L, "nick_name", "已封禁号", "state", "0", "agent_id", 88L, "card_count", 0L, "last_login", nowBj.minusHours(1), "create_date", nowBj.minusDays(5)));
+                    case "listWindowCardDispatches" -> List.of(
+                            Map.<String, Object>of("agent_id", 88L, "uid", 80102L, "dispatch_count", 1L, "dispatched_cards", 30L, "last_dispatch_sec", nowSec - 3600L));
+                    case "aggregateMemberFriendTables" -> List.of(
+                            Map.<String, Object>of("uid", 80101L, "friend_tables", 4L, "friend_hosted", 2L),
+                            Map.<String, Object>of("uid", 80103L, "friend_tables", 3L, "friend_hosted", 1L));
+                    case "aggregateMemberDouniuActivities" -> List.of();
+                    case "aggregateMemberWindowOrders" -> List.of();
+                    default -> List.of();
+                });
+        var burnSvc = new AgentMemberCardBurnService(burnMapper);
+        var opsBurn = burnSvc.analyzeOps(14, null, true);
+        var agencyBurn = burnSvc.analyzeAgency(88L, 14);
+        @SuppressWarnings("unchecked")
+        var agencyLeads = (List<Map<String, Object>>) agencyBurn.get("replenishLeads");
+        @SuppressWarnings("unchecked")
+        var agencyAudit = (List<Map<String, Object>>) agencyBurn.get("dispatchAudit");
+        expect(opsBurn.containsKey("topAgents")
+                        && !agencyBurn.containsKey("topAgents")
+                        && agencyLeads.size() == 1
+                        && Long.valueOf(80101L).equals(agencyLeads.getFirst().get("uid"))
+                        && "urgent".equals(agencyLeads.getFirst().get("urgency"))
+                        && agencyAudit.size() == 1
+                        && "hoarding_risk".equals(agencyAudit.getFirst().get("status")),
+                "AgentMemberCardBurnService 必须实现 ops/agency 严格隔离、剔除封禁号并识别急补商机与囤卡预警");
+        boolean rejectedAgencyTopAgents = false;
+        try {
+            AgentMemberCardBurnService.validateCsvSection("topAgents", false);
+        } catch (org.springframework.web.server.ResponseStatusException expected) {
+            rejectedAgencyTopAgents = true;
+        }
+        expect(rejectedAgencyTopAgents, "代理门户严禁导出 ops 专属 topAgents 分区");
+
+        // 4. Track A P1-1: ReconSettlementSlaService 复核批次去重，仅对最新 winningBatchIds 查询未闭环差异
+        final List<String> queriedDiffBatchIds = new java.util.ArrayList<>();
+        var dedupeReconMapper = (com.j.joker.mapper.ReconSettlementSlaMapper) java.lang.reflect.Proxy.newProxyInstance(
+                com.j.joker.mapper.ReconSettlementSlaMapper.class.getClassLoader(),
+                new Class<?>[]{com.j.joker.mapper.ReconSettlementSlaMapper.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "listReconBatches" -> List.of(
+                            Map.<String, Object>of("id", "b-new", "business_day", java.time.LocalDate.now(AgentDailyReports.BUSINESS_ZONE).minusDays(1),
+                                    "channel", "rongzhou", "imported", 1, "bill_count", 5L, "issue_count", 0L, "created_by", "fin2"),
+                            Map.<String, Object>of("id", "b-old", "business_day", java.time.LocalDate.now(AgentDailyReports.BUSINESS_ZONE).minusDays(1),
+                                    "channel", "rongzhou", "imported", 1, "bill_count", 5L, "issue_count", 3L, "created_by", "fin1"));
+                    case "listOpenReconDiscrepancies" -> {
+                        @SuppressWarnings("unchecked")
+                        List<String> ids = (List<String>) args[0];
+                        queriedDiffBatchIds.addAll(ids);
+                        yield List.of();
+                    }
+                    case "summarizeSettlementPending" -> Map.<String, Object>of("pending_count", 0L, "pending_cents", 0L, "over_24h_count", 0L, "over_72h_count", 0L);
+                    case "summarizePendingCardReviews" -> Map.<String, Object>of("pending_count", 0L, "pending_cards", 0L, "over_24h_count", 0L);
+                    default -> List.of();
+                });
+        new ReconSettlementSlaService(dedupeReconMapper).analyze(7, "", true);
+        expect(queriedDiffBatchIds.equals(List.of("b-new")),
+                "P1-1: ReconSettlementSlaService 必须仅将最新生效批次 b-new 传入 listOpenReconDiscrepancies，实得 " + queriedDiffBatchIds);
+
+        // 5. Track A P1-3: PlayerSecurityRadarService 过期的 pending 微信中转流应计入 relayExpired 而非 relayPending
+        var expRelayMapper = (com.j.joker.mapper.PlayerSecurityRadarMapper) java.lang.reflect.Proxy.newProxyInstance(
+                com.j.joker.mapper.PlayerSecurityRadarMapper.class.getClassLoader(),
+                new Class<?>[]{com.j.joker.mapper.PlayerSecurityRadarMapper.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "summarizeWechatAccounts" -> Map.<String, Object>of("bound_accounts", 1L, "orphan_reservations", 0L);
+                    case "listWechatRelayFlows" -> List.of(
+                            Map.<String, Object>of("status", "pending", "purpose", "login", "error_message", "", "created_sec", nowSec - 1200, "expires_at", nowBj.minusMinutes(10)));
+                    default -> List.of();
+                });
+        @SuppressWarnings("unchecked")
+        var expRelaySum = (Map<String, Object>) new PlayerSecurityRadarService(expRelayMapper).analyze(7, true).get("summary");
+        expect(((Number) expRelaySum.get("relayExpired")).longValue() == 1L
+                        && ((Number) expRelaySum.get("relayPending")).longValue() == 0L,
+                "P1-3: 已过 expires_at 的 pending 中转流必须归类为 relayExpired");
+
+        // 6. Track A P2-1 & P2-4: AgentHealth 新入驻 <14 天零流水归为 never_activated + PlayerRelation 区分金币/房卡
+        var newAgentMapper = (com.j.joker.mapper.AgentHealthMapper) java.lang.reflect.Proxy.newProxyInstance(
+                com.j.joker.mapper.AgentHealthMapper.class.getClassLoader(),
+                new Class<?>[]{com.j.joker.mapper.AgentHealthMapper.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "listActiveAgents" -> List.of(
+                            Map.<String, Object>of("id", 401L, "username", "ag_new3d", "userid", 40001L, "parentid", 0L, "cardcount", 50L, "addtime", nowBj.minusDays(3)));
+                    case "aggregateAgentBoundPlayers" -> List.of(
+                            Map.<String, Object>of("agent_id", 401L, "total_players", 2L, "cur_new_players", 2L));
+                    case "findGlobalCommissionRates" -> Map.<String, Object>of("l1_rate", 30L, "l2_rate", 10L, "l3_rate", 5L);
+                    case "aggregateGlobalCommissionMix" -> Map.<String, Object>of("receipt_count", 0L, "gross_cents", 0L, "l1_cents", 0L, "l2_cents", 0L, "l3_cents", 0L, "surplus_cents", 0L);
+                    default -> List.of();
+                });
+        @SuppressWarnings("unchecked")
+        var newAgList = (List<Map<String, Object>>) new AgentHealthService(newAgentMapper).analyzeOps(14, "all", null, true).get("lifecycle");
+        expect("never_activated".equals(newAgList.getFirst().get("lifecycle")),
+                "P2-1: 入驻不足 14 天且无流水的代理应归类为 never_activated 而非 churned");
+
+        var splitGiftMapper = (com.j.joker.mapper.PlayerRelationMapper) java.lang.reflect.Proxy.newProxyInstance(
+                com.j.joker.mapper.PlayerRelationMapper.class.getClassLoader(),
+                new Class<?>[]{com.j.joker.mapper.PlayerRelationMapper.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "findAnchor" -> Map.of("uid", 9001L, "nick_name", "锚点", "state", "1", "agent_id", 0L, "last_ip", "", "register_ip", "");
+                    case "listGiftOut" -> List.of(
+                            Map.<String, Object>of("peer_uid", 9002L, "type", 1, "roomcard_num", 5000L),
+                            Map.<String, Object>of("peer_uid", 9002L, "type", 0, "roomcard_num", 12L));
+                    case "lookupPeerProfiles" -> List.of(Map.of("uid", 9002L, "nick_name", "受赠号", "state", "1", "last_ip", ""));
+                    default -> List.of();
+                });
+        @SuppressWarnings("unchecked")
+        var splitPeers = (List<Map<String, Object>>) new PlayerRelationService(splitGiftMapper, JSON)
+                .explore(9001L, Set.of("players", "ledger")).get("peers");
+        expect(Long.valueOf(5000L).equals(splitPeers.getFirst().get("giftOutGold"))
+                        && Long.valueOf(12L).equals(splitPeers.getFirst().get("giftOutCards")),
+                "P2-4: PlayerRelationService 必须将金币(type=1)与房卡(type=0)转赠分别汇总");
+
+        // 7. AuditHistory 4 项新导出动作与前端 Wave 47 三模块/12 项修复静态契约
+        var cwd = java.nio.file.Path.of("").toAbsolutePath();
+        var repoRoot = java.nio.file.Files.exists(cwd.resolve("backend/api")) ? cwd : cwd.getParent().getParent();
+        expect(AuditHistory.ACTION_CATEGORIES.get("clubs_rooms").contains("导出百人场庄家生态与门区限红报表")
+                        && AuditHistory.ACTION_CATEGORIES.get("orders_finance").contains("导出玩家首充转化与商品阶梯升级报表")
+                        && AuditHistory.ACTION_CATEGORIES.get("agents").contains("导出直属会员补卡商机与派卡动销")
+                        && AuditHistory.ACTION_CATEGORIES.get("agents").contains("导出代理会员房卡耗损与派卡动销诊断")
+                        && AuditHistory.ACTION_CATEGORIES.get("data_exports").contains("导出百人场庄家生态与门区限红报表")
+                        && AuditHistory.ACTION_CATEGORIES.get("data_exports").contains("导出玩家首充转化与商品阶梯升级报表")
+                        && AuditHistory.ACTION_CATEGORIES.get("data_exports").contains("导出直属会员补卡商机与派卡动销")
+                        && AuditHistory.ACTION_CATEGORIES.get("data_exports").contains("导出代理会员房卡耗损与派卡动销诊断"),
+                "Wave 47 新增 4 项 CSV 导出动作必须全部注册到 AuditHistory.ACTION_CATEGORIES");
+
+        String sqJsx = java.nio.file.Files.readString(repoRoot.resolve("client/ops/src/SupportQualityCenter.jsx"), StandardCharsets.UTF_8);
+        String cdwJsx = java.nio.file.Files.readString(repoRoot.resolve("client/ops/src/CaseDetailWorkbench.jsx"), StandardCharsets.UTF_8);
+        String formsCss = java.nio.file.Files.readString(repoRoot.resolve("client/ops/src/forms.css"), StandardCharsets.UTF_8);
+        String bizJsx = java.nio.file.Files.readString(repoRoot.resolve("client/ops/src/Business.jsx"), StandardCharsets.UTF_8);
+        String comJsx = java.nio.file.Files.readString(repoRoot.resolve("client/ops/src/Commerce.jsx"), StandardCharsets.UTF_8);
+        String agJsx = java.nio.file.Files.readString(repoRoot.resolve("client/ops/src/Agency.jsx"), StandardCharsets.UTF_8);
+        String cmdJsx = java.nio.file.Files.readString(repoRoot.resolve("client/ops/src/CommandPalette.jsx"), StandardCharsets.UTF_8);
+        expect(sqJsx.contains("kind: row.sourceKind") && sqJsx.contains("id: Number(row.sourceId)")
+                        && sqJsx.contains("broadcastSupportChange()") && sqJsx.contains("<Message value={convertTask.message}")
+                        && cdwJsx.contains("const [drafts, setDrafts] = useState({ reply: \"\", note: \"\", resolve: \"\" })")
+                        && formsCss.contains(".op-inline > .op-select")
+                        && bizJsx.contains("HundredEcologyCenter") && bizJsx.contains("hundredEcology: \"百人庄家与限红\"")
+                        && comJsx.contains("FirstPayLifecycle") && comJsx.contains("AgentMemberCardBurn")
+                        && agJsx.contains("AgentMemberCardBurn") && agJsx.contains("memberBurn: \"补卡商机与动销\"")
+                        && cmdJsx.contains("rooms-hundred-ecology") && cmdJsx.contains("ledger-first-pay")
+                        && cmdJsx.contains("orders-first-pay") && cmdJsx.contains("agents-member-burn")
+                        && cmdJsx.contains("ledger-agent-card-burn")
+                        && java.nio.file.Files.exists(repoRoot.resolve("client/ops/src/HundredEcologyCenter.jsx"))
+                        && java.nio.file.Files.exists(repoRoot.resolve("client/ops/src/FirstPayLifecycle.jsx"))
+                        && java.nio.file.Files.exists(repoRoot.resolve("client/ops/src/AgentMemberCardBurn.jsx")),
+                "Wave 47 前端三项新模块挂载、CommandPalette 五条新路由及 P0/P1/P2 修复必须全部到位");
     }
 
     public static void main(String[] args) throws Exception {
@@ -2243,6 +2497,7 @@ public final class OperationsLogicCheck {
         verifyWave44FeaturesAndHardening();
         verifyWave45FeaturesAndHardening();
         verifyWave46FeaturesAndHardening();
-        System.out.println("Verified hundred-player report filtering, card/area/Baccarat decoding, rebate ceiling rounding, CSV formula guard, loopback guard, hundred-room spec invariants, agency Flex queries, stale route detection, Wave 33-46 security/concurrency/business/economy/cohorts/game-risk/agency-statement/playstyle-diagnostics/quick-search/crash-clusters/promotion-funnel/player-relations/mall-intelligence/club-governance/ops-governance/recon-sla/rebate-yield/union-governance/support-quality/player-security-radar/agent-health/audit guards and avatar magic-byte detection.");
+        verifyWave47FeaturesAndHardening();
+        System.out.println("Verified hundred-player report filtering, card/area/Baccarat decoding, rebate ceiling rounding, CSV formula guard, loopback guard, hundred-room spec invariants, agency Flex queries, stale route detection, Wave 33-47 security/concurrency/business/economy/cohorts/game-risk/agency-statement/playstyle-diagnostics/quick-search/crash-clusters/promotion-funnel/player-relations/mall-intelligence/club-governance/ops-governance/recon-sla/rebate-yield/union-governance/support-quality/player-security-radar/agent-health/hundred-ecology/first-pay-lifecycle/agent-member-card-burn/audit guards and avatar magic-byte detection.");
     }
 }

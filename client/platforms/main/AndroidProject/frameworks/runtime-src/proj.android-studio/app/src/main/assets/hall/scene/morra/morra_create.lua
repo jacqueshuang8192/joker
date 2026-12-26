@@ -2,8 +2,6 @@ local morra_create = class("morra_create")
 local action = nil
 local _w = nil
 local _w = nil
-local _w = nil
-local _w = nil
 
 function morra_create:showScene()
 	if SCENENOW["scene"] then

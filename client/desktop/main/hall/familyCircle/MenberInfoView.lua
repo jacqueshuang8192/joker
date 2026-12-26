@@ -18,9 +18,9 @@ function MenberInfoView:ctor(parentMain, parent, data, family_id, uid, roleType)
     self.parentMain = parentMain
     self.parent = parent
     self.data = type(data) == "table" and data or {}
-    self.roleType = roleType
+    self.roleType = tonumber(roleType) or roleType
     self.family_id = family_id
-    self.uid = uid
+    self.uid = tonumber(uid) or uid
     local csbPath = "hall/res/FriendScircle/MenberInfoView/MenberInfoView.csb"
     MenberInfoView.super.ctor(self, csbPath)
     GameUtils.setNodeNameBindObj(self._csbNode)
@@ -55,7 +55,7 @@ function MenberInfoView:initUI( )
 
 	require("hall.GameCommon"):getUserHead(data.photoUrl or "", "", "", root.head, root.head:getWidth() , false, "", true)
 
-    local isOwner = (self.parentMain and tonumber(self.parentMain.owerId) == tonumber(USER_INFO and USER_INFO.uid)) or self.roleType == 0
+    local isOwner = (self.parentMain and tonumber(self.parentMain.owerId) == tonumber(USER_INFO and USER_INFO.uid)) or tonumber(self.roleType) == 0
     self.btn_give_master:setVisible(isOwner)
     self.btn_guanli:setVisible(isOwner)
     self.btn_del:setVisible(isOwner)

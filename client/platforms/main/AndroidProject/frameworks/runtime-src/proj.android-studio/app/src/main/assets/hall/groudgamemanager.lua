@@ -1,24 +1,12 @@
 local function ggmSafeDecode(raw)
     if type(raw) == "table" then return raw end
-    if type(raw) ~= "string" or raw == "" then return nil end
+    if type(raw) ~= "string" or raw == "" then return {} end
     local ok, parsed = pcall(json.decode, raw)
     if ok and type(parsed) == "table" then return parsed end
-    return nil
+    return {}
 end
-
 
 local GroudGameManager = class("GroudGameManager")
-
-local function safeDecodeJson(raw)
-    if type(raw) ~= "string" or raw == "" then
-        return nil
-    end
-    local ok, decoded = pcall(json.decode, raw)
-    if ok and type(decoded) == "table" then
-        return decoded
-    end
-    return nil
-end
 local PROTOCOL = import(HallProtocol_filePath)
 
 ---组局创建操作相关-----------
@@ -338,7 +326,7 @@ function GroudGameManager:requestGroupStatus(callback)
 
 	    --检查是否有未结束组局
 	    local tbHistory = {}
-	    data_netData = safeDecodeJson(data_netData)
+	    data_netData = ggmSafeDecode(data_netData)
         if not data_netData then return end
 		if tonumber(data_netData.returnCode) ~= 0 then
 			viewMgr:showTip({text = data_netData.error})
@@ -457,7 +445,7 @@ function GroudGameManager:FreeGame_callback(data)
     if data_netData == nil then
         return
     end
-    data_netData = safeDecodeJson(data_netData)
+    data_netData = ggmSafeDecode(data_netData)
         if not data_netData then return end
 
     if tostring(data_netData.returnCode) == "0" then
@@ -524,7 +512,7 @@ function GroudGameManager:AgentGame_callback(data, joinCallback)
         return
     end
 
-    data_netData = safeDecodeJson(data_netData)
+    data_netData = ggmSafeDecode(data_netData)
         if not data_netData then return end
    
 	dump(data_netData,"代开组局数据")

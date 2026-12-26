@@ -97,7 +97,7 @@ end
 
 function ZaiXianYaoQingLayer:ShowNewPage()
 	
-   self.HaoYouListView:removeAllChildren()
+   self.HaoYouListView:removeAllItems()
 	local k=self.CurPage*10
 
 	for  i=1,10 do

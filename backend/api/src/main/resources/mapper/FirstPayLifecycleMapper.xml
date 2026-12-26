@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.mapper.FirstPayLifecycleMapper">
+
+  <!-- 1. 窗口内活跃付费玩家集合（双分支索引 UNION ALL 避免全表扫，剔除运营隐藏订单） -->
+  <select id="listWindowBuyerIds" resultType="java.lang.Long">
+    SELECT DISTINCT w.player_id
+    FROM (
+      SELECT o.player_id
+      FROM ims_tporders o
+      LEFT JOIN joker_ops_order_edit e ON e.order_id = o.orderid
+      WHERE o.ordersstatus = 1
+        AND o.player_id &gt; 0
+        AND COALESCE(e.hidden, 0) = 0
+        AND o.callback_time &gt;= #{fromSec}
+        AND o.callback_time &lt; #{untilSec}
+      UNION ALL
+      SELECT o.player_id
+      FROM ims_tporders o
+      LEFT JOIN joker_ops_order_edit e ON e.order_id = o.orderid
+      WHERE o.ordersstatus = 1
+        AND o.player_id &gt; 0
+        AND COALESCE(e.hidden, 0) = 0
+        AND (o.callback_time IS NULL OR o.callback_time &lt;= 0)
+        AND o.create_at &gt;= #{fromSec}
+        AND o.create_at &lt; #{untilSec}
+    ) w
+    ORDER BY w.player_id DESC
+    LIMIT #{limit}
+  </select>
+
+  <!-- 2. 批量拉取窗口买家的历史全量已付订单（命中 idx_joker_agent_paid(player_id, good_type, ordersstatus, orderid)），精确还原终身首单与阶梯升级 -->
+  <select id="listLifetimePaidOrdersForPlayers" resultType="java.util.LinkedHashMap">
+    SELECT o.orderid,
+           o.player_id,
+           COALESCE(o.goodsid, 0) AS goodsid,
+           COALESCE(o.good_type, 0) AS good_type,
+           COALESCE(e.display_price, o.price, 0) AS eff_price,
+           CASE WHEN o.callback_time IS NOT NULL AND o.callback_time &gt; 0
+                THEN o.callback_time
+                ELSE COALESCE(o.create_at, 0) END AS eff_ts
+    FROM ims_tporders o
+    LEFT JOIN joker_ops_order_edit e ON e.order_id = o.orderid
+    WHERE o.player_id IN
+    <foreach collection="uids" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+      AND o.ordersstatus = 1
+      AND COALESCE(e.hidden, 0) = 0
+    ORDER BY o.player_id ASC, eff_ts ASC, o.orderid ASC
+  </select>
+
+  <!-- 3. 批量反查玩家注册时刻、代理归属与裂变推广来源（主键 + idx_user_id） -->
+  <select id="lookupPlayerOrigins" resultType="java.util.LinkedHashMap">
+    SELECT u.userid AS uid,
+           COALESCE(u.nick_name, '') AS nick_name,
+           COALESCE(u.state, '1') AS state,
+           COALESCE(u.agent_id, 0) AS agent_id,
+           UNIX_TIMESTAMP(u.create_date) AS reg_sec,
+           CASE WHEN y.user_id IS NOT NULL THEN 1 ELSE 0 END AS has_promoter
+    FROM t_user u
+    LEFT JOIN (
+      SELECT DISTINCT user_id
+      FROM t_yaoqing_bangding
+      WHERE user_id IN
+      <foreach collection="uids" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+    ) y ON y.user_id = u.userid
+    WHERE u.userid IN
+    <foreach collection="uids" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+  </select>
+
+  <!-- 4. 商品主档目录（用于映射破冰 SKU 名称与分类） -->
+  <select id="listGoodsCatalog" resultType="java.util.LinkedHashMap">
+    SELECT goodsid,
+           COALESCE(goodsname, '') AS goodsname,
+           COALESCE(goodsprice, 0) AS goodsprice,
+           COALESCE(cardnum, 0) AS cardnum,
+           COALESCE(category_type, '0') AS category_type
+    FROM ims_tpgoods
+  </select>
+</mapper>

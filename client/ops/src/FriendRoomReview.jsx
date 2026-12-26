@@ -171,7 +171,7 @@ export function FriendRoomSearch({ uid, open }) {
                   </Action>
                 )}
               />
-              <Pager page={page} more={rows.length > 50} change={setPage} />
+              <Pager page={page} more={rows.length > 50} count={Math.min(rows.length, 50)} change={setPage} />
             </>
           )}
         </Load>
@@ -277,7 +277,7 @@ export function FriendReplays({ code, level, onOpenDispute }) {
                   </Action>
                 )}
               />
-              <Pager page={page} more={rows.length > 50} change={setPage} />
+              <Pager page={page} more={rows.length > 50} count={Math.min(rows.length, 50)} change={setPage} />
             </>
           )}
         </Load>

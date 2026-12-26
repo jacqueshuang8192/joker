@@ -87,7 +87,7 @@ function SelfScoreRecord:initCellInfo(_node, userItem, index)
 
     nickName = nickName .. " ("..playerId..")"
     opeNickName = opeNickName .. " (" .. ownerId .. ")"
-    local createTime = os.date("%Y-%m-%d %H:%M:%S", (tonumber(userItem.createTime) or 0)/1000)
+    local createTime = os.date("%Y-%m-%d %H:%M:%S", math.floor((tonumber(userItem.createTime) or 0) / 1000))
     local type = tonumber(userItem.type)
     local useType = tonumber(userItem.useType)
     local descNode = _node.desc

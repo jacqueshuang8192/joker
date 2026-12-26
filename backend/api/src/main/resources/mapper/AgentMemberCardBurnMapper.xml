@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.mapper.AgentMemberCardBurnMapper">
+
+  <!-- 1. 在业代理主档（支持按单一代理 ID 精确锁定，命中主键或 idx_tpuser_status_id） -->
+  <select id="listActiveAgents" resultType="java.util.LinkedHashMap">
+    SELECT id,
+           COALESCE(username, '') AS username,
+           COALESCE(userid, 0) AS userid,
+           COALESCE(cardcount, 0) AS cardcount
+    FROM ims_tpuser
+    WHERE typeid = 0
+      AND id &gt; 1
+      AND status = 1
+      <if test="agentId != null">
+        AND id = #{agentId}
+      </if>
+    ORDER BY id DESC
+    LIMIT #{limit}
+  </select>
+
+  <!-- 2. 代理名下绑定的真人会员（命中 idx_t_user_agent_id，按最近登录倒序取活跃前沿） -->
+  <select id="listBoundMembersByAgents" resultType="java.util.LinkedHashMap">
+    SELECT u.userid AS uid,
+           COALESCE(u.nick_name, '') AS nick_name,
+           COALESCE(u.state, '1') AS state,
+           u.agent_id,
+           COALESCE(u.card_count, 0) AS card_count,
+           u.last_login,
+           u.create_date
+    FROM t_user u
+    WHERE u.agent_id IN
+    <foreach collection="agentIds" item="aid" open="(" separator="," close=")">#{aid}</foreach>
+      AND COALESCE(u.is_robot, 0) = 0
+      AND COALESCE(u.deprecated, 0) = 0
+    ORDER BY u.last_login DESC, u.userid DESC
+    LIMIT #{limit}
+  </select>
+
+  <!-- 3. 窗口内代理库存派发给会员的房卡流水（命中 KEY(agent_id, created_at)，TIMESTAMP 严格用 FROM_UNIXTIME） -->
+  <select id="listWindowCardDispatches" resultType="java.util.LinkedHashMap">
+    SELECT agent_id,
+           uid,
+           COUNT(*) AS dispatch_count,
+           COALESCE(SUM(cards), 0) AS dispatched_cards,
+           MAX(UNIX_TIMESTAMP(created_at)) AS last_dispatch_sec
+    FROM joker_ops_card_issue
+    WHERE kind = 'agent'
+      AND agent_id IN
+      <foreach collection="agentIds" item="aid" open="(" separator="," close=")">#{aid}</foreach>
+      AND review_state IN ('issued', 'approved')
+      AND created_at &gt;= FROM_UNIXTIME(#{fromSec})
+      AND created_at &lt; FROM_UNIXTIME(#{untilSec})
+    GROUP BY agent_id, uid
+    ORDER BY dispatched_cards DESC
+    LIMIT #{limit}
+  </select>
+
+  <!-- 4. 会员窗口内好友桌参玩与建房频次（命中 ix_friend_history(uid, level) + PK joker_friend_table(code)） -->
+  <select id="aggregateMemberFriendTables" resultType="java.util.LinkedHashMap">
+    SELECT s.uid,
+           COUNT(DISTINCT s.code) AS friend_tables,
+           SUM(CASE WHEN t.owner_uid = s.uid THEN 1 ELSE 0 END) AS friend_hosted
+    FROM joker_friend_seat s
+    INNER JOIN joker_friend_table t ON t.code = s.code
+    WHERE s.uid IN
+    <foreach collection="uids" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+      AND t.changed_at &gt;= #{sinceLocal}
+    GROUP BY s.uid
+  </select>
+
+  <!-- 5. 会员窗口内斗牛 302 房主开房频次（命中 ix_activity_business_day(level, create_date)） -->
+  <select id="aggregateMemberDouniuActivities" resultType="java.util.LinkedHashMap">
+    SELECT owner_id AS uid,
+           COUNT(*) AS douniu_hosted,
+           COALESCE(SUM(COALESCE(cards, 0)), 0) AS douniu_cards
+    FROM t_activity
+    WHERE level = 302
+      AND create_date &gt;= #{sinceLocal}
+      AND owner_id IN
+      <foreach collection="uids" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+    GROUP BY owner_id
+  </select>
+
+  <!-- 6. 会员窗口内自有已付充值汇总（命中 idx_joker_agent_paid(player_id, good_type, ordersstatus, orderid)） -->
+  <select id="aggregateMemberWindowOrders" resultType="java.util.LinkedHashMap">
+    SELECT o.player_id AS uid,
+           COUNT(*) AS paid_orders,
+           COALESCE(SUM(COALESCE(e.display_price, o.price, 0)), 0) AS paid_yuan
+    FROM ims_tporders o
+    LEFT JOIN joker_ops_order_edit e ON e.order_id = o.orderid
+    WHERE o.player_id IN
+    <foreach collection="uids" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+      AND o.ordersstatus = 1
+      AND COALESCE(e.hidden, 0) = 0
+      AND (
+        (o.callback_time IS NOT NULL AND o.callback_time &gt;= #{fromSec} AND o.callback_time &lt; #{untilSec})
+        OR ((o.callback_time IS NULL OR o.callback_time &lt;= 0) AND o.create_at &gt;= #{fromSec} AND o.create_at &lt; #{untilSec})
+      )
+    GROUP BY o.player_id
+  </select>
+</mapper>

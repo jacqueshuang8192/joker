@@ -29,6 +29,8 @@ public class OperationsRooms {
     private final ObjectMapper json;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private LiveRoomMonitorService liveMonitor;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private HundredEcologyService hundredEcology;
 
     OperationsRooms(OperationsController access, FlexStore db, ObjectMapper json) {
         this.access = access;
@@ -499,5 +501,36 @@ public class OperationsRooms {
         liveMonitor.writeCsv(out, section, data);
         access.auditNewTx(who, "导出实时牌桌监控", section,
                 "phase=" + phase + (level != null ? " · level=" + level : ""));
+    }
+
+    /** 百人场庄家生态、门区下注结构与限红利用率监控（rooms 或 ledger 权限，严禁输出底牌 cards，100% support 安全）。 */
+    @GetMapping("/hundred-ecology")
+    @org.springframework.transaction.annotation.Transactional(
+            readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public Map<String, Object> hundredEcology(HttpServletRequest req,
+                                              @RequestParam(defaultValue = "14") int days,
+                                              @RequestParam(required = false) Integer tid,
+                                              @RequestParam(defaultValue = "false") boolean refresh) {
+        access.permitAny(req, "rooms", "ledger");
+        if (hundredEcology == null) throw new ResponseStatusException(SERVICE_UNAVAILABLE, "百人场庄家生态监控服务未就绪");
+        return hundredEcology.analyze(days, tid, refresh);
+    }
+
+    /** 导出百人场庄家生态与门区限红利用率 CSV。 */
+    @GetMapping("/hundred-ecology.csv")
+    @org.springframework.transaction.annotation.Transactional(
+            readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public void exportHundredEcology(HttpServletRequest req, jakarta.servlet.http.HttpServletResponse res,
+                                     @RequestParam(defaultValue = "14") int days,
+                                     @RequestParam(required = false) Integer tid,
+                                     @RequestParam(defaultValue = "tables") String section) throws java.io.IOException {
+        String who = access.permitAny(req, "rooms", "ledger");
+        if (hundredEcology == null) throw new ResponseStatusException(SERVICE_UNAVAILABLE, "百人场庄家生态监控服务未就绪");
+        HundredEcologyService.validateCsvSection(section);
+        Map<String, Object> data = hundredEcology.analyze(days, tid, false);
+        var out = CsvExport.begin(res, "hundred-ecology-" + section.strip() + "-" + days + "d.csv");
+        hundredEcology.writeCsv(out, section, data);
+        access.auditNewTx(who, "导出百人场庄家生态与门区限红报表", section.strip() + "/" + days + "d",
+                tid == null ? "all" : ("tid=" + tid));
     }
 }

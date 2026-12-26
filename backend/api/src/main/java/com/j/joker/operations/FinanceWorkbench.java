@@ -45,6 +45,10 @@ public class FinanceWorkbench {
     private RoomOwnerRebateService roomOwnerRebate;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private AgentHealthService agentHealth;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private FirstPayLifecycleService firstPayLifecycle;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AgentMemberCardBurnService memberCardBurn;
 
     FinanceWorkbench(FlexStore db, FinanceMapper mapper, AgentDailyReports reports,
                      OperationsController access, AgentLeaderboardService leaderboard,
@@ -860,5 +864,63 @@ public class FinanceWorkbench {
         agentHealth.writeCsv(out, section, data, true);
         access.auditNewTx(who, "导出代理留存衰减与分佣效率报表", section.strip() + "/" + days + "d",
                 "lifecycle=" + lifecycle + (parentId == null ? "" : (" · parent=" + parentId)));
+    }
+
+    /** 玩家首充破冰转化路径、复购周期与商品阶梯升级洞察（严格限定 orders/ledger 权限，support 严格 403）。 */
+    @GetMapping("/first-pay-lifecycle")
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Map<String, Object> firstPayLifecycle(HttpServletRequest req,
+                                                 @RequestParam(defaultValue = "30") int days,
+                                                 @RequestParam(defaultValue = "all") String origin,
+                                                 @RequestParam(defaultValue = "false") boolean refresh) {
+        access.permitAny(req, "orders", "ledger");
+        if (firstPayLifecycle == null) throw new ResponseStatusException(SERVICE_UNAVAILABLE, "首充破冰与阶梯升级分析服务未就绪");
+        return firstPayLifecycle.analyze(days, origin, refresh);
+    }
+
+    /** 导出玩家首充破冰与商品阶梯升级报表 CSV（严格限定 orders/ledger 权限）。 */
+    @GetMapping("/first-pay-lifecycle.csv")
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public void exportFirstPayLifecycle(HttpServletRequest req, HttpServletResponse res,
+                                        @RequestParam(defaultValue = "30") int days,
+                                        @RequestParam(defaultValue = "all") String origin,
+                                        @RequestParam(defaultValue = "icebreakerSkus") String section) throws java.io.IOException {
+        String who = access.permitAny(req, "orders", "ledger");
+        if (firstPayLifecycle == null) throw new ResponseStatusException(SERVICE_UNAVAILABLE, "首充破冰与阶梯升级分析服务未就绪");
+        FirstPayLifecycleService.validateCsvSection(section);
+        Map<String, Object> data = firstPayLifecycle.analyze(days, origin, false);
+        var out = CsvExport.begin(res, "first-pay-lifecycle-" + section.strip() + "-" + days + "d.csv");
+        firstPayLifecycle.writeCsv(out, section, data);
+        access.auditNewTx(who, "导出玩家首充转化与商品阶梯升级报表", section.strip() + "/" + days + "d",
+                "origin=" + origin);
+    }
+
+    /** 代理直属会员房卡耗损、活跃补卡商机与派卡动销诊断（运营视角，限定 agents/ledger 权限，support 严格 403）。 */
+    @GetMapping("/agent-member-burn")
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Map<String, Object> agentMemberCardBurn(HttpServletRequest req,
+                                                   @RequestParam(defaultValue = "14") int days,
+                                                   @RequestParam(required = false) Long agentId,
+                                                   @RequestParam(defaultValue = "false") boolean refresh) {
+        access.permitAny(req, "agents", "ledger");
+        if (memberCardBurn == null) throw new ResponseStatusException(SERVICE_UNAVAILABLE, "代理会员耗卡与派卡动销服务未就绪");
+        return memberCardBurn.analyzeOps(days, agentId, refresh);
+    }
+
+    /** 导出代理会员房卡耗损与派卡动销诊断 CSV（限定 agents/ledger 权限）。 */
+    @GetMapping("/agent-member-burn.csv")
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public void exportAgentMemberCardBurn(HttpServletRequest req, HttpServletResponse res,
+                                          @RequestParam(defaultValue = "14") int days,
+                                          @RequestParam(required = false) Long agentId,
+                                          @RequestParam(defaultValue = "topAgents") String section) throws java.io.IOException {
+        String who = access.permitAny(req, "agents", "ledger");
+        if (memberCardBurn == null) throw new ResponseStatusException(SERVICE_UNAVAILABLE, "代理会员耗卡与派卡动销服务未就绪");
+        AgentMemberCardBurnService.validateCsvSection(section, true);
+        Map<String, Object> data = memberCardBurn.analyzeOps(days, agentId, false);
+        var out = CsvExport.begin(res, "agent-member-burn-" + section.strip() + "-" + days + "d.csv");
+        memberCardBurn.writeCsv(out, section, data, true);
+        access.auditNewTx(who, "导出代理会员房卡耗损与派卡动销诊断", section.strip() + "/" + days + "d",
+                agentId == null ? "all" : ("agent=" + agentId));
     }
 }

@@ -36,7 +36,7 @@ function RecordCell:initUIInfo(data)
     print("RecordCell:initUIInfo")
     --changed by zzy 2019-6-28
     if data.startDate then
-        local time = string.split(os.date("%Y/%m/%d %H:%M:%S", data.startDate/1000), " ")
+        local time = string.split(os.date("%Y/%m/%d %H:%M:%S", math.floor((tonumber(data.startDate) or 0) / 1000)), " ")
         -- dump(time)
         local dateTimes = time[1]
         local times = time[2]

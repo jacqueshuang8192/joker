@@ -27,7 +27,7 @@ function ScoreRecordView:ctor(family_id, roleType, searchId)
 end
 
 function ScoreRecordView:initUI()
-    self.ListView:removeAllChildren()
+    self.ListView:removeAllItems()
     self.item:setVisible(false)
     self.vw_1:show()
     self.btn_1:setEnabled(false)
@@ -102,7 +102,7 @@ function ScoreRecordView:SELECT_GROUP_PLAYER(event)
 end
 
 function ScoreRecordView:reloadData(players)
-    self.ListView:removeAllChildren()
+    self.ListView:removeAllItems()
     --    玩家头像(smallPhoto) 玩家昵称(nickName) 游戏名字(gameLevel)/游戏标志(activityId) 赠送额(profit) 赠送时间(profitTime) 
     for k,datav in ipairs(players) do
         local item = self.item:clone()

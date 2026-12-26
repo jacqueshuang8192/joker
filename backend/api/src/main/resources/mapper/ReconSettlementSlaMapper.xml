@@ -47,7 +47,7 @@
       <if test="channel != null and channel != ''">
         AND channel = #{channel}
       </if>
-    ORDER BY business_day DESC, channel ASC
+    ORDER BY business_day DESC, channel ASC, created_at DESC, id DESC
     LIMIT 500
   </select>
 
@@ -74,7 +74,7 @@
     GROUP BY i.batch_id
   </select>
 
-  <!-- 4. 窗口内未处理对账差异明细（按营业日升序优先暴露最久积压，严格限定 [fromDay, untilDay)） -->
+  <!-- 4. 窗口内未处理对账差异明细（仅限最新生效批次 winningBatchIds，按营业日升序优先暴露最久积压） -->
   <select id="listOpenReconDiscrepancies" resultType="java.util.LinkedHashMap">
     SELECT i.id,
            i.batch_id,
@@ -89,13 +89,10 @@
            UNIX_TIMESTAMP(b.created_at) AS batch_created_sec
     FROM joker_recon_batch b
     INNER JOIN joker_recon_item i ON i.batch_id = b.id
-    WHERE b.business_day &gt;= #{fromDay}
-      AND b.business_day &lt; #{untilDay}
+    WHERE b.id IN
+    <foreach collection="batchIds" item="bid" open="(" separator="," close=")">#{bid}</foreach>
       AND i.result != 'matched'
       AND i.resolved_at IS NULL
-      <if test="channel != null and channel != ''">
-        AND b.channel = #{channel}
-      </if>
     ORDER BY b.business_day ASC, i.id ASC
     LIMIT #{limit}
   </select>

@@ -379,7 +379,7 @@ function FamilyPartner:postLQJIFEN(_tixianJiFen)
         url = HttpAddr .. interfaceName,
         date = data,
         type_= httpType,
-        onError = function()
+        onFailure = function()
             if not (tolua and tolua.isnull and tolua.isnull(this)) then this._submitting = false end
         end,
         callBack = function(resp)
@@ -528,7 +528,7 @@ function FamilyPartner:delectPlayer(_userId)
         url = HttpAddr .. interfaceName,
         date = data,
         type_= httpType,
-        onError = function()
+        onFailure = function()
             if not (tolua and tolua.isnull and tolua.isnull(this)) then this._submitting = false end
         end,
         callBack = function(resp)

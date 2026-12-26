@@ -161,15 +161,15 @@ function TreeNode({
 }
 
 /** 代理三级伞下拓扑树（支持运营后台任一代理下钻与代理自助端本人伞下查看）。 */
-export default function AgentTree({ mode = "ops", agentId, onSelectAgent }) {
+export default function AgentTree({ mode = "ops", agentId, initialKeyword = "", onSelectAgent }) {
   const [days, setDays] = useState("7");
-  const [keyword, setKeyword] = useState("");
+  const [keyword, setKeyword] = useState(initialKeyword || "");
   const [collapsedIds, setCollapsedIds] = useState(() => new Set());
 
   useEffect(() => {
-    setKeyword("");
+    setKeyword(initialKeyword || "");
     setCollapsedIds(new Set());
-  }, [agentId]);
+  }, [agentId, initialKeyword]);
 
   const apiPath =
     mode === "agency"

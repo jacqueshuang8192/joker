@@ -196,7 +196,8 @@ final class DataProtocol extends SimpleChannelInboundHandler<ByteBuf> {
             chips = -before.chips();
             shortfall = true;
         }
-        var p = before.delta(effectiveMoney, exp, score, wins, losses, chips);
+        long maxMoney = game.moneyColumnLimit(uid);
+        var p = before.delta(effectiveMoney, exp, score, wins, losses, chips, maxMoney);
         if (!game.save(redis, uid, p, before, moneyOnly, source, reason, client, null, true)) return out.ints(2);
         out.ints(shortfall ? 2 : 0).number(p.money()).ints(p.exp(), p.score(), p.wins(), p.losses());
         int reportedMoney = (int) Math.clamp(effectiveMoney, Integer.MIN_VALUE, Integer.MAX_VALUE);
@@ -265,9 +266,11 @@ final class DataProtocol extends SimpleChannelInboundHandler<ByteBuf> {
         if (rate < 0 || rate > 10000) throw new IllegalArgumentException("Invalid exchange rate");
         int cappedMoney = (int) Math.min(Integer.MAX_VALUE, p.money());
         if (p.chips() <= 0 || chipsLocked(redis, uid)) return new DataPacket(0x301d).ints(1, cappedMoney);
-        // 使用精确长整型先乘后除，避免 rate < 1000 时整数除法截断为 0。
+        long maxMoney = game.moneyColumnLimit(uid);
+        // 使用精确长整型先乘后除，避免 rate < 1000 时整数除法截断为 0，并按实际分表列宽校验上限。
         long credit = rate == 0 ? p.chips() : Math.multiplyExact((long) p.chips(), (long) rate) / 1000L;
-        if (credit <= 0 || Long.MAX_VALUE - p.money() < credit) return new DataPacket(0x301d).ints(1, cappedMoney);
+        if (credit <= 0 || credit > maxMoney || p.money() < 0L || p.money() > maxMoney - credit)
+            return new DataPacket(0x301d).ints(1, cappedMoney);
         var next = p.balance(p.money() + credit, 0);
         if (!game.save(redis, uid, next, p, false, 0, "", "", null, false))
             return new DataPacket(0x301d).ints(1, cappedMoney);

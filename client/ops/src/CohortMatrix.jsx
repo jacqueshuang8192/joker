@@ -36,6 +36,7 @@ function fmtYuan(v) {
 
 export default function CohortMatrix({ identity }) {
   const canFilterAgent = allowed(identity, "agents") || allowed(identity, "ledger");
+  const canRevenue = allowed(identity, "orders") || allowed(identity, "ledger");
   const [days, setDays] = useState("14");
   const [channel, setChannel] = useState("all");
   const [agentDraft, setAgentDraft] = useState("");
@@ -57,8 +58,12 @@ export default function CohortMatrix({ identity }) {
 
   return (
     <Panel
-      title="玩家注册队列留存、付费转化与 LTV 矩阵"
-      hint="按每日注册队列追踪滚存活跃留存率（≥D+N 仍有登录活跃）；具备财务/订单权限时同步展示首日/7日付费转化率、累计 LTV 与代理引流对比。"
+      title={canRevenue ? "玩家注册队列留存、付费转化与 LTV 矩阵" : "玩家注册队列与活跃留存矩阵"}
+      hint={
+        canRevenue
+          ? "按每日注册队列追踪滚存活跃留存率（≥D+N 仍有登录活跃）；同步展示首日/7日付费转化率、累计 LTV 与代理引流对比。"
+          : "按每日注册队列追踪滚存活跃留存率（≥D+N 仍有登录活跃）与获客渠道留存表现。"
+      }
       action={
         <div className="op-inline">
           <Tabs label="队列窗口" items={COHORT_DAYS} value={days} onChange={setDays} />

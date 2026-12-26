@@ -6,20 +6,170 @@
 local NewViewBaseLayer = require("hall.NewViewBaseLayer")
 local UDScoreRecord = class("UDScoreRecord", NewViewBaseLayer)
 local GetGameName = require("hall.familyCircle.GetGameName")
+local addNumber = require("hall.familyCircle.addNumber")
+
 local EVENTNAME = {
 	SELECT_POINT_CHANGE_HISTORY = "/selectPointChangeHistory",
 }
 
+-- ==================== Wave 47 UX Upgrade #1: 顶部声明全部局部常量与纯函数（杜绝前向引用） ====================
+local UD_REFRESH_COOLDOWN = 3
+
+local UD_FILTERS = {
+    { key = "all",    name = "btnUdFilterAll",    label = "全部",      x = 238, w = 76 },
+    { key = "adjust", name = "btnUdFilterAdjust", label = "上下分",    x = 324, w = 92 },
+    { key = "rake",   name = "btnUdFilterRake",   label = "抽水",      x = 426, w = 80 },
+    { key = "vault",  name = "btnUdFilterVault",  label = "仓库/赠分", x = 516, w = 112 },
+    { key = "game",   name = "btnUdFilterGame",   label = "牌局/百人", x = 638, w = 116 },
+}
+
+local function udIsAlive(node)
+    return node ~= nil and not (tolua and tolua.isnull and tolua.isnull(node))
+end
+
+local function udPalette()
+    local okT, theme = pcall(require, "hall.Theme")
+    if okT and type(theme) == "table" and theme.brass and theme.ink then
+        return {
+            barBg    = cc.c3b(20, 38, 34),
+            chipIdle = cc.c3b(32, 54, 48),
+            chipOn   = theme.brass,
+            btnBg    = cc.c3b(44, 76, 68),
+            textMain = theme.paper or cc.c3b(245, 240, 228),
+            textDark = theme.ink or cc.c3b(22, 26, 24),
+            mutedTxt = theme.lightMuted or cc.c3b(205, 215, 208),
+            posColor = cc.c3b(46, 174, 102),
+            negColor = cc.c3b(214, 72, 64),
+            font     = theme.font or "Arial",
+        }
+    end
+    return {
+        barBg    = cc.c3b(24, 42, 38),
+        chipIdle = cc.c3b(36, 58, 54),
+        chipOn   = cc.c3b(218, 174, 92),
+        btnBg    = cc.c3b(46, 78, 70),
+        textMain = cc.c3b(245, 240, 228),
+        textDark = cc.c3b(22, 26, 24),
+        mutedTxt = cc.c3b(210, 220, 214),
+        posColor = cc.c3b(46, 174, 102),
+        negColor = cc.c3b(214, 72, 64),
+        font     = "Arial",
+    }
+end
+
+local function udMakePillBtn(parent, name, label, x, y, w, h, bgColor, txtColor, fontName, fontSize, onTap)
+    local box = ccui.Layout:create()
+    box:setName(name .. "_box")
+    box:setContentSize(cc.size(w, h))
+    box:setAnchorPoint(cc.p(0, 0.5))
+    box:setPosition(x, y)
+    if box.setBackGroundColorType then
+        box:setBackGroundColorType(ccui.LayoutBackGroundColorType and ccui.LayoutBackGroundColorType.solid or 1)
+        box:setBackGroundColor(bgColor)
+        box:setBackGroundColorOpacity(235)
+    end
+    parent:addChild(box, 105)
+
+    local btn = ccui.Button:create()
+    btn:setName(name)
+    if btn.setScale9Enabled then btn:setScale9Enabled(true) end
+    if btn.ignoreContentAdaptWithSize then btn:ignoreContentAdaptWithSize(false) end
+    btn:setContentSize(cc.size(w, h))
+    btn:setAnchorPoint(cc.p(0, 0))
+    btn:setPosition(0, 0)
+    if btn.setTitleFontName then btn:setTitleFontName(fontName) end
+    if btn.setTitleFontSize then btn:setTitleFontSize(fontSize) end
+    if btn.setTitleColor then btn:setTitleColor(txtColor) end
+    if btn.setTitleText then btn:setTitleText(label) end
+    if onTap then
+        if btn.onClick then
+            btn:onClick(onTap, true)
+        elseif btn.addClickEventListener then
+            btn:addClickEventListener(onTap)
+        end
+    end
+    box:addChild(btn, 1)
+    return box, btn
+end
+
+-- 纯函数：流水类型归一化（支持单元测试直调）
+function UDScoreRecord.classifyEntry(item)
+    if type(item) ~= "table" then return "game" end
+    local t = tonumber(item.type)
+    if t == 1 then
+        return "adjust"
+    elseif t == 3 then
+        return "rake"
+    elseif t == 4 or t == 5 then
+        return "vault"
+    end
+    return "game"
+end
+
+-- 纯函数：汇总本页入分/出分/净变动及各分类计数
+function UDScoreRecord.computeLedgerStats(list)
+    local counts = { all = 0, adjust = 0, rake = 0, vault = 0, game = 0 }
+    local inRaw, outRaw, netRaw = 0, 0, 0
+    if type(list) == "table" then
+        for _, item in ipairs(list) do
+            counts.all = counts.all + 1
+            local cat = UDScoreRecord.classifyEntry(item)
+            counts[cat] = (counts[cat] or 0) + 1
+            local pts = tonumber(item and item.changePoint) or 0
+            netRaw = netRaw + pts
+            if pts > 0 then
+                inRaw = inRaw + pts
+            elseif pts < 0 then
+                outRaw = outRaw + (-pts)
+            end
+        end
+    end
+    return {
+        count    = counts.all,
+        inTotal  = inRaw / 100,
+        outTotal = outRaw / 100,
+        netTotal = netRaw / 100,
+        counts   = counts,
+    }
+end
+
+-- 纯函数：按分类筛选流水条目（不修改原数组）
+function UDScoreRecord.filterEntries(list, filterKey)
+    local out = {}
+    if type(list) ~= "table" then return out end
+    local key = filterKey or "all"
+    for _, item in ipairs(list) do
+        if key == "all" or UDScoreRecord.classifyEntry(item) == key then
+            table.insert(out, item)
+        end
+    end
+    return out
+end
+
+-- 纯函数：带正负号格式化积分变动
+function UDScoreRecord.formatDeltaScore(rawPoints)
+    local val = (tonumber(rawPoints) or 0) / 100
+    if val > 0 then
+        return string.format("+%.2f", val)
+    elseif val < 0 then
+        return string.format("%.2f", val)
+    end
+    return "0.00"
+end
+
 function UDScoreRecord:ctor(family_id, click_playerId)
     self.family_id = family_id
-    self.click_playerId = click_playerId
+    self.click_playerId = tonumber(click_playerId) or nil
     local csbPath = "hall/res/FriendScircle/PartnerManagement/UDScoreRecord.csb"
     UDScoreRecord.super.ctor(self, csbPath)
     self:enableMask(true)
 
     --add by zzy
+    self._rawEntries = {}
     self.AllHeHuoRenList = {}
 	self.allPartnerList = {}
+    self._typeFilter = "all"
+    self._lastRefreshAt = 0
 
     self.curPage = 1
 	self.page_num = 7
@@ -27,8 +177,10 @@ function UDScoreRecord:ctor(family_id, click_playerId)
     self.item:hide()
     self:initEvent()
     self:createTableView()
+    self:initUdToolbar()
     self:InitGame(self.curPage, self.click_playerId)
 end
+
 function UDScoreRecord:initEvent()
     self._reqKey = "UDScoreRecord_" .. tostring(self)
     ReqMgr:addHandle(self._reqKey, EVENTNAME)
@@ -38,7 +190,164 @@ end
 
 function UDScoreRecord:onExit()
     ReqMgr:delHandle(self._reqKey or "UDScoreRecord", EVENTNAME)
+    if UDScoreRecord.super and UDScoreRecord.super.onExit then
+        UDScoreRecord.super.onExit(self)
+    end
 end
+
+-- 0.00 px 零重叠顶部汇总/检索工具条与底部类型筛选条（坐标严格对齐 UDScoreRecord.csb）
+function UDScoreRecord:initUdToolbar()
+    if not (udIsAlive(self.root) and ccui and ccui.Layout and ccui.Text and ccui.Button) then
+        return
+    end
+    local pal = udPalette()
+    self._udPalette = pal
+
+    -- 顶部净变动汇总条 (238, 623, 312x32, anc=(0,0.5))
+    local sumBox = ccui.Layout:create()
+    sumBox:setName("panelUdSummary")
+    sumBox:setContentSize(cc.size(312, 32))
+    sumBox:setAnchorPoint(cc.p(0, 0.5))
+    sumBox:setPosition(238, 623)
+    if sumBox.setBackGroundColorType then
+        sumBox:setBackGroundColorType(ccui.LayoutBackGroundColorType and ccui.LayoutBackGroundColorType.solid or 1)
+        sumBox:setBackGroundColor(pal.barBg)
+        sumBox:setBackGroundColorOpacity(225)
+    end
+    self.root:addChild(sumBox, 105)
+    local sumTxt = ccui.Text:create("加载流水汇总…", pal.font, 17)
+    sumTxt:setName("lblUdSummary")
+    sumTxt:setAnchorPoint(cc.p(0.5, 0.5))
+    sumTxt:setPosition(156, 16)
+    sumTxt:setColor(pal.textMain)
+    sumBox:addChild(sumTxt, 1)
+    self._udSummaryBox = sumBox
+    self._udSummaryLbl = sumTxt
+
+    -- 顶部按 UID 查询按钮 (736, 623, 150x32) 与 3s 冷却刷新按钮 (898, 623, 96x32)
+    self._udSearchBox, self._udSearchBtn = udMakePillBtn(
+        self.root, "btnUdSearch", "按UID查流水", 736, 623, 150, 32,
+        pal.btnBg, pal.textMain, pal.font, 17,
+        function() self:onClickSearchUid() end
+    )
+    self._udRefreshBox, self._udRefreshBtn = udMakePillBtn(
+        self.root, "btnUdRefresh", "刷新", 898, 623, 96, 32,
+        pal.btnBg, pal.textMain, pal.font, 17,
+        function() self:onClickRefreshUd() end
+    )
+
+    -- 底部 5 枚类型筛选胶囊 (y=108, h=34)
+    self._udFilterBtns = {}
+    for _, def in ipairs(UD_FILTERS) do
+        local box, btn = udMakePillBtn(
+            self.root, def.name, def.label, def.x, 108, def.w, 34,
+            pal.chipIdle, pal.textMain, pal.font, 17,
+            function() self:setTypeFilter(def.key) end
+        )
+        self._udFilterBtns[def.key] = { box = box, btn = btn, label = def.label }
+    end
+
+    -- 列表中心空态提示 (642.5, 344.9)
+    local emptyLbl = ccui.Text:create("当前筛选下暂无积分流水记录", pal.font, 22)
+    emptyLbl:setName("lblUdEmpty")
+    emptyLbl:setAnchorPoint(cc.p(0.5, 0.5))
+    emptyLbl:setPosition(642.5, 344.9)
+    emptyLbl:setColor(pal.mutedTxt)
+    emptyLbl:setVisible(false)
+    self.root:addChild(emptyLbl, 105)
+    self._udEmptyLbl = emptyLbl
+
+    self:refreshUdToolbar()
+end
+
+function UDScoreRecord:refreshUdToolbar()
+    if not udIsAlive(self) then return end
+    local pal = self._udPalette or udPalette()
+    local stats = UDScoreRecord.computeLedgerStats(self._rawEntries)
+    local shown = type(self.AllHeHuoRenList) == "table" and #self.AllHeHuoRenList or 0
+
+    if udIsAlive(self._udSummaryLbl) then
+        local netStr = stats.netTotal > 0 and string.format("+%.2f", stats.netTotal)
+            or string.format("%.2f", stats.netTotal)
+        if self._typeFilter == "all" then
+            self._udSummaryLbl:setString(string.format("本页%d条 · 净%s (入%.1f/出%.1f)", stats.count, netStr, stats.inTotal, stats.outTotal))
+        else
+            self._udSummaryLbl:setString(string.format("筛选%d/%d条 · 净%s", shown, stats.count, netStr))
+        end
+    end
+
+    if udIsAlive(self._udSearchBtn) and self._udSearchBtn.setTitleText then
+        if tonumber(self.click_playerId) then
+            self._udSearchBtn:setTitleText("UID:" .. tostring(self.click_playerId))
+        else
+            self._udSearchBtn:setTitleText("按UID查流水")
+        end
+    end
+
+    if type(self._udFilterBtns) == "table" then
+        for key, ref in pairs(self._udFilterBtns) do
+            local active = (self._typeFilter == key)
+            local cnt = stats.counts[key] or 0
+            if udIsAlive(ref.box) and ref.box.setBackGroundColor then
+                ref.box:setBackGroundColor(active and pal.chipOn or pal.chipIdle)
+            end
+            if udIsAlive(ref.btn) then
+                if ref.btn.setTitleColor then
+                    ref.btn:setTitleColor(active and pal.textDark or pal.textMain)
+                end
+                if ref.btn.setTitleText then
+                    ref.btn:setTitleText(cnt > 0 and (ref.label .. "(" .. tostring(cnt) .. ")") or ref.label)
+                end
+            end
+        end
+    end
+
+    if udIsAlive(self._udEmptyLbl) then
+        self._udEmptyLbl:setVisible(shown == 0)
+    end
+end
+
+function UDScoreRecord:setTypeFilter(filterKey)
+    self._typeFilter = filterKey or "all"
+    self.AllHeHuoRenList = UDScoreRecord.filterEntries(self._rawEntries, self._typeFilter)
+    if udIsAlive(self.userList) and self.userList.reloadData then
+        self.userList:reloadData()
+    end
+    self:refreshUdToolbar()
+end
+
+function UDScoreRecord:onClickRefreshUd()
+    local now = os.time()
+    local elapsed = now - (self._lastRefreshAt or 0)
+    if elapsed < UD_REFRESH_COOLDOWN then
+        if viewMgr and viewMgr.showTip then
+            viewMgr:showTip({ text = string.format("刷新过于频繁，请 %d 秒后再试", UD_REFRESH_COOLDOWN - elapsed) })
+        end
+        return false
+    end
+    self._lastRefreshAt = now
+    self:InitGame(self.curPage, self.click_playerId)
+    return true
+end
+
+function UDScoreRecord:onClickSearchUid()
+    local dlg = addNumber.new(handler(self, self.onApplySearchUid), { allowEmpty = true, tip = "请输入查询UID(留空查看全部)" })
+    if dlg and SCENENOW and SCENENOW.scene then
+        dlg:addTo(SCENENOW.scene)
+    elseif dlg then
+        self:addChild(dlg)
+    end
+end
+
+function UDScoreRecord:onApplySearchUid(callData)
+    if not udIsAlive(self) then return end
+    local uid = type(callData) == "table" and tonumber(callData.number) or nil
+    self.click_playerId = uid
+    self.curPage = 1
+    self:refreshUdToolbar()
+    self:InitGame(1, self.click_playerId)
+end
+
 --test
 function UDScoreRecord:createTableView()
     self.ListView:hide()
@@ -64,7 +373,6 @@ end
 --test
 function UDScoreRecord:tableCellAtIndex(view, idx)
     local cell = view:dequeueCell()
-    local item = nil
     if nil == cell then
         cell = cc.TableViewCell:new()
         local userBar = self:createUser(self.AllHeHuoRenList[idx+1], idx + 1)
@@ -78,17 +386,14 @@ end
 
 function UDScoreRecord:initCellInfo(tempRoot,userItem,index)
     userItem = userItem or {}
-    local changeTime = os.date("%m-%d %H:%M:%S", (tonumber(userItem.changeTime) or 0)/1000)
-    local changePoint = tonumber(userItem.changePoint) or 0
-    local nowPoint = tonumber(userItem.nowPoint) or 0
-    changePoint = changePoint / 100
-    nowPoint = nowPoint / 100
+    local changeTime = os.date("%m-%d %H:%M:%S", math.floor((tonumber(userItem.changeTime) or 0) / 1000))
+    local rawChange = tonumber(userItem.changePoint) or 0
+    local nowPoint = (tonumber(userItem.nowPoint) or 0) / 100
     local gameName = GetGameName:getName(userItem.operator)
     if gameName == "" then
         gameName = userItem.operator or ""
-       
     end
-    
+
     local activityId = userItem.activityId or ""
     local itemType = tonumber(userItem.type)
     if itemType == 1 then
@@ -104,12 +409,19 @@ function UDScoreRecord:initCellInfo(tempRoot,userItem,index)
     end
 
     tempRoot.txt_gameName:setString(gameName)
-    tempRoot.txt_id:setString(activityId)
-    tempRoot.txt_uid:setString(userItem.uid or "")
-    tempRoot.txt_score:setString(changePoint)
-    tempRoot.txt_nowScore:setString(nowPoint)
+    tempRoot.txt_id:setString(tostring(activityId))
+    tempRoot.txt_uid:setString(tostring(userItem.uid or ""))
+    tempRoot.txt_score:setString(UDScoreRecord.formatDeltaScore(rawChange))
+    if tempRoot.txt_score.setTextColor then
+        local pal = self._udPalette or udPalette()
+        if rawChange > 0 then
+            tempRoot.txt_score:setTextColor(pal.posColor)
+        elseif rawChange < 0 then
+            tempRoot.txt_score:setTextColor(pal.negColor)
+        end
+    end
+    tempRoot.txt_nowScore:setString(string.format("%.2f", nowPoint))
     tempRoot.txt_time:setString(changeTime)
-
 end
 
 --test
@@ -119,7 +431,6 @@ function UDScoreRecord:createUser(userItem, index)
     item:setName("playerNode")
     GameUtils.setNodeNameBindObj(item)
     self:initCellInfo(item,userItem, index)
-    local size = item:getContentSize()
     item:setPosition(0, 0)
     return item
 end
@@ -137,13 +448,12 @@ function UDScoreRecord:numberOfCellsInTableView()
     return #self.AllHeHuoRenList or 0
 end
 
-
 function UDScoreRecord:InitGame(page, playerId)
 	page = page or 1
     local data = {
-        groupId = self.family_id, 
-        XYUid = USER_INFO.uid, 
-        pageSize = self.page_num, 
+        groupId = self.family_id,
+        XYUid = USER_INFO.uid,
+        pageSize = self.page_num,
         currentPage = page
     }
     if tonumber(playerId) then
@@ -160,13 +470,14 @@ function UDScoreRecord:SELECT_POINT_CHANGE_HISTORY(event)
     local param = event and event.param or {}
     local data = netData.data
     if tonumber(netData.returnCode) ~= 0 or type(data) ~= "table" then
-        viewMgr:showTip({text = netData.error})
+        viewMgr:showTip({text = netData.error or "加载积分流水失败"})
         return
     end
-    self.AllHeHuoRenList = type(data.list) == "table" and data.list or {}
+    self._rawEntries = type(data.list) == "table" and data.list or {}
+    self.AllHeHuoRenList = UDScoreRecord.filterEntries(self._rawEntries, self._typeFilter)
     self.allPartnerList = data
 
-    local totalCount = tonumber(data.listCount) or tonumber(data.count) or #self.AllHeHuoRenList
+    local totalCount = tonumber(data.listCount) or tonumber(data.count) or #self._rawEntries
     self.tatolPage = math.max(1, math.ceil(totalCount / self.page_num))
     self.curPage = tonumber(param.page) or 1
     self.r_text:setString(self.curPage .. "/" .. self.tatolPage)
@@ -175,6 +486,7 @@ end
 
 function UDScoreRecord:FlushPartnerList_new(data)
     self.userList:reloadData()
+    self:refreshUdToolbar()
 end
 
 function UDScoreRecord:onClickBtnReturn(...)

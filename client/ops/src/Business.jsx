@@ -11,6 +11,7 @@ import GameCatalog from "./GameCatalog";
 import GameActivity from "./GameActivity";
 import LiveRoomMonitor from "./LiveRoomMonitor";
 import PlaystyleDiagnostics from "./PlaystyleDiagnostics";
+import HundredEcologyCenter from "./HundredEcologyCenter";
 import CrashDiagnostics from "./CrashDiagnostics";
 import Maintenance from "./Maintenance";
 import RiskRadar from "./RiskRadar";
@@ -426,6 +427,7 @@ export default function Business({ page, identity, navigate, routeState }) {
           navSeq={routeState?._navSeq}
           items={{
             live: "实时监控",
+            hundredEcology: "百人庄家与限红",
             search: "牌桌查询",
             diagnostics: "热度与解散诊断",
             games: "游戏目录",
@@ -439,6 +441,14 @@ export default function Business({ page, identity, navigate, routeState }) {
                 navigate={navigate}
                 initialLevel={routeState?.level}
                 navSeq={routeState?._navSeq}
+                RoomLookup={RoomLookup}
+                Tickets={Tickets}
+                ClubOverview={ClubOverview}
+              />
+            ) : kind === "hundredEcology" ? (
+              <HundredEcologyCenter
+                identity={identity}
+                navigate={navigate}
                 RoomLookup={RoomLookup}
                 Tickets={Tickets}
                 ClubOverview={ClubOverview}

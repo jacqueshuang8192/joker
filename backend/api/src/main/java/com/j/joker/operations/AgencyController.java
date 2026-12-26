@@ -44,6 +44,8 @@ public class AgencyController {
     private AgencyStatementService statementService;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private AgentHealthService agentHealth;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AgentMemberCardBurnService memberCardBurn;
     private final Map<String, ArrayDeque<Long>> attempts = new ConcurrentHashMap<>();
     private static final String TABLE = "ims_tpuser";
     private static final String PBKDF2_PREFIX = "pbkdf2:";
@@ -875,5 +877,31 @@ public class AgencyController {
         agentHealth.writeCsv(out, section, data, false);
         ops.auditNewTx("代理#" + self.id(), "导出下级代理健康周报", Long.toString(self.id()),
                 section.strip() + "/" + days + "d · lifecycle=" + lifecycle);
+    }
+
+    /** 代理门户：直属会员房卡耗损、活跃补卡商机与派卡动销诊断（无条件锁定本人 agentId，严禁泄露他人/全局数据）。 */
+    @GetMapping("/member-card-burn")
+    @Transactional(readOnly = true)
+    public Map<String, Object> memberCardBurn(HttpServletRequest req,
+                                              @RequestParam(defaultValue = "14") int days) {
+        var self = current(req);
+        if (memberCardBurn == null) throw new ResponseStatusException(SERVICE_UNAVAILABLE, "会员耗卡与补卡商机服务未就绪");
+        return memberCardBurn.analyzeAgency(self.id(), days);
+    }
+
+    /** 代理门户：导出直属会员补卡商机或派卡动销 CSV。 */
+    @GetMapping("/member-card-burn.csv")
+    @Transactional(readOnly = true)
+    public void exportMemberCardBurn(HttpServletRequest req, HttpServletResponse res,
+                                     @RequestParam(defaultValue = "14") int days,
+                                     @RequestParam(defaultValue = "replenishLeads") String section) throws IOException {
+        var self = current(req);
+        if (memberCardBurn == null) throw new ResponseStatusException(SERVICE_UNAVAILABLE, "会员耗卡与补卡商机服务未就绪");
+        AgentMemberCardBurnService.validateCsvSection(section, false);
+        Map<String, Object> data = memberCardBurn.analyzeAgency(self.id(), days);
+        var out = CsvExport.begin(res, "agency-member-burn-" + self.id() + "-" + section.strip() + "-" + days + "d.csv");
+        memberCardBurn.writeCsv(out, section, data, false);
+        ops.auditNewTx("代理#" + self.id(), "导出直属会员补卡商机与派卡动销", Long.toString(self.id()),
+                section.strip() + "/" + days + "d");
     }
 }

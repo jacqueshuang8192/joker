@@ -116,7 +116,7 @@ export default function GameActivity({ clubs = false, initialClub = "", initialL
             <Table title="已归档的房号明细" rows={data.rooms.map(metricsFor)} labels={labels}
               columns={["code",...metrics]} empty="当日没有匹配的房号记录。"
               action={RoomLookup ? row => <Action onClick={() => setRoom(row)}>查看牌桌</Action> : undefined} />
-            <Pager page={page} more={data.more} change={setPage} />
+            <Pager page={page} more={data.more} count={data.rooms.length} change={setPage} />
           </>}
         </>;
       }}</Load>}

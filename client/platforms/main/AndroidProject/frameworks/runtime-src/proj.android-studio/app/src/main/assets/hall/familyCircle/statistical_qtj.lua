@@ -177,7 +177,7 @@ end
 
 function statistical_qtj:addEventListenerScrollView(target, selector)
 
-    if type(self.infoList) ~= "table" or #self.infoList < 20 then
+    if type(self.infoList) ~= "table" or #self.infoList < 20 or type(self.itemList) ~= "table" or not self.itemH or self.itemH <= 0 then
         return
     end
 
@@ -291,9 +291,9 @@ function statistical_qtj:setRecordInfo(recordNode,recordInfo)
     local strName = require("hall.GameCommon"):formatNick(recordInfo.nickName or "0")
     recordNode:getChildByName("Text_2"):setString(strName)
 
-    recordNode:getChildByName("Text_3"):setString(recordInfo.uid)
-    recordNode:getChildByName("Text_4"):setString(recordInfo.myAllSonPlayCount)
-    recordNode:getChildByName("Text_5"):setString(recordInfo.myAllSonDYJCount)
+    recordNode:getChildByName("Text_3"):setString(tostring(recordInfo.uid or ""))
+    recordNode:getChildByName("Text_4"):setString(tostring(recordInfo.myAllSonPlayCount or 0))
+    recordNode:getChildByName("Text_5"):setString(tostring(recordInfo.myAllSonDYJCount or 0))
     recordNode:getChildByName("Text_6"):setString(string.format("%.2f", (tonumber(recordInfo.myAllProfit) or 0) / 100))
 
     -- recordNode:getChildByName("btnmem").param = recordInfo.uid
@@ -305,10 +305,9 @@ function statistical_qtj:setRecordInfo(recordNode,recordInfo)
 end
 
 function statistical_qtj:reqSubInfo(uid)
-    ReqMgr:delHandle(self._reqKey or "statistical_qtj", EVENTNAME)
     self.reqUid = uid
-    local statistical_qtj = require("hall.familyCircle.statistical_qtj_sub").new(self.family_id,self.roleType,data,uid,self)
-    statistical_qtj:addTo(self)
+    local subLayer = require("hall.familyCircle.statistical_qtj_sub").new(self.family_id, self.roleType, self.infoList or {}, uid, self)
+    subLayer:addTo(self)
 end
 
 function statistical_qtj:resultSubInfo(event)
@@ -344,6 +343,9 @@ end
 
 function statistical_qtj:onExit()
     ReqMgr:delHandle(self._reqKey or "statistical_qtj", EVENTNAME)
+    if statistical_qtj.super and statistical_qtj.super.onExit then
+        statistical_qtj.super.onExit(self)
+    end
 end
 
 

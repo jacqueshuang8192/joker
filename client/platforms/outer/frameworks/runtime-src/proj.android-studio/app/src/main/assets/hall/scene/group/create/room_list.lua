@@ -188,7 +188,7 @@ function room_list:queryRoomList()
                                        	end                                  
                                         local room_ctime = itemLayout:getChildByName("room_ctime")
                                         if v["startDate"] ~= nil then
-                                        	room_ctime:setString(os.date("%Y-%m-%d \n %H:%M:%S", v["startDate"] / 1000))
+                                        	room_ctime:setString(os.date("%Y-%m-%d \n %H:%M:%S", math.floor((tonumber(v["startDate"]) or 0) / 1000)))
                                         end	
 
                                         --玩家信息
@@ -235,7 +235,7 @@ function room_list:queryRoomList()
 												            	dump(data,"closeGroupGameByOwner")
 													            local netData = data.netData
 													            local okRl, parsedRl = pcall(json.decode, netData)
-    netData = (okRl and type(parsedRl) == "table") and parsedRl or nil
+    netData = (okRl and type(parsedRl) == "table") and parsedRl or {}
 												            	if tostring(netData.returnCode) == "0" then
 												            		print("-------解散房间-----------------")
 												            		--解散组局
@@ -359,7 +359,7 @@ function room_list:RecordRoomList()
 
                                         local room_ctime = itemLayout:getChildByName("room_ctime")
                                         if v["endDate"] ~= nil then
-                                        	room_ctime:setString(os.date("%Y-%m-%d \n %H:%M:%S", v["endDate"] / 1000))
+                                        	room_ctime:setString(os.date("%Y-%m-%d \n %H:%M:%S", math.floor((tonumber(v["endDate"]) or 0) / 1000)))
                                         end	
 
                                         	

@@ -176,7 +176,7 @@ function DutyQueue({ identity, kind, onCountsChanged, navigate }) {
           reference: (_, r) => r.referenceDisplay,
         }}
         labels={{...labels,reference:queues[kind][3]}} empty="当前范围内没有待办。" action={details}/>
-        <Pager page={pages.length-1} more={rows.length>25} change={p=>setPages(p<pages.length-1?pages.slice(0,-1):[...pages,visible.at(-1).id])}/></>;
+        <Pager page={pages.length-1} more={rows.length>25} count={visible.length} change={p=>setPages(p<pages.length-1?pages.slice(0,-1):[...pages,visible.at(-1).id])}/></>;
     }}</Load>
     {action?.mode==="source" && <Dialog size={kind==="cases"?"xl":"lg"} wide={kind!=="cases"} title={queues[kind][0]+" · #"+original.id} onClose={kind==="cases"?onMutated:dismiss}>
       {kind==="cases" ? <Tickets identity={identity} initialId={original.id} navigate={navigate}/> : <>

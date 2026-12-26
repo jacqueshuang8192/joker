@@ -522,8 +522,8 @@ function Request:userLogin(uid)
 
                 --获取并记录大厅服务器信息
                 local hall = responseData["data"]["hall"]
-                hall_ip = hall["ip"]
-                hall_port = hall["port"]
+                hall_ip = hall and hall["ip"]
+                hall_port = hall and tonumber(hall["port"])
 
                 --if g_hallMainLayer then
                 --    g_hallMainLayer:loadHallForRoomCard()

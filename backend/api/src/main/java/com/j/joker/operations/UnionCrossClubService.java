@@ -397,6 +397,8 @@ public class UnionCrossClubService {
         result.put("multiClubPlayers", multiClubPlayers);
         result.put("ghostClubs", ghostClubs);
 
+        cache.entrySet().removeIf(e -> e.getValue().expiresAtMs() <= nowMs);
+        if (cache.size() >= 32) cache.clear();
         cache.put(cacheKey, new CacheEntry(nowMs + CACHE_TTL_MS, result));
         return result;
     }

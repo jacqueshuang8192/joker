@@ -152,7 +152,7 @@ end
 function FamilyTakeLayer:ShowTakeData(take_tab)
     print("=====init ways to layer!!!====")
     local family_list = FamilyTakeList.new()
-    self.ListView:removeAllChildren()
+    self.ListView:removeAllItems()
     for i = 1 , 10 do 
         -- dump(take_tab[i])
         local take_path = take_tab[i] and "change_take" or "add_take"
@@ -297,7 +297,7 @@ function FamilyTakeLayer:OnClickBtnChange(index,data)
 end    
 
 function FamilyTakeLayer:RemoveChildRen()
-    self.ListView:removeAllChildren()
+    self.ListView:removeAllItems()
 end
 
 function FamilyTakeLayer:onClickBtnClose()

@@ -27,12 +27,16 @@ final class DataGame implements AutoCloseable {
         private static int clampAddInt(int base, int diff) {
             return (int) Math.clamp((long) base + diff, 0L, Integer.MAX_VALUE);
         }
-        private static long clampAddLong(long base, long diff) {
-            if (diff > 0 && base > Long.MAX_VALUE - diff) return Long.MAX_VALUE;
-            return Math.max(0L, base + diff);
+        private static long clampAddLong(long base, long diff, long maxLimit) {
+            long cap = maxLimit > 0L ? maxLimit : Long.MAX_VALUE;
+            if (diff > 0 && base >= cap - diff) return cap;
+            return Math.min(cap, Math.max(0L, base + diff));
         }
         Player delta(long moneyDiff, int expDiff, int scoreDiff, int winsDiff, int lossesDiff, int chipDiff) {
-            return new Player(clampAddLong(money, moneyDiff), clampAddInt(exp, expDiff),
+            return delta(moneyDiff, expDiff, scoreDiff, winsDiff, lossesDiff, chipDiff, Long.MAX_VALUE);
+        }
+        Player delta(long moneyDiff, int expDiff, int scoreDiff, int winsDiff, int lossesDiff, int chipDiff, long maxMoney) {
+            return new Player(clampAddLong(money, moneyDiff, maxMoney), clampAddInt(exp, expDiff),
                     clampAddInt(score, scoreDiff), clampAddInt(wins, winsDiff),
                     clampAddInt(losses, lossesDiff), clampAddInt(chips, chipDiff));
         }
@@ -50,6 +54,7 @@ final class DataGame implements AutoCloseable {
 
     final Map<Integer, Player> players = lruMap();
     private final GameSettings.Database database;
+    private volatile long cachedMoneyLimit = -1L;
     final HundredLedger hundred;
     final RoundLedger rounds;
     final PlayerBalanceStore balances;
@@ -68,6 +73,17 @@ final class DataGame implements AutoCloseable {
         hundred = pureJava ? new HundredLedger(database, balances) : null;
         log = new Forwarder(section, "LogServer");
         update = new Forwarder(section, "UpdateServer");
+    }
+
+    long moneyColumnLimit(int uid) throws SQLException {
+        long cached = cachedMoneyLimit;
+        if (cached > 0L) return cached;
+        String table = "bullfight_gameinfo" + Math.floorMod(uid, database.shards);
+        try (var db = database.connect()) {
+            long limit = GiftLedger.moneyColumnLimit(db, table);
+            cachedMoneyLimit = limit;
+            return limit;
+        }
     }
 
     boolean isClubOwner(int club, int uid) throws SQLException {

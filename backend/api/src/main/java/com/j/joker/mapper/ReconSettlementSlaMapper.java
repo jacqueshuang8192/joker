@@ -26,9 +26,7 @@ public interface ReconSettlementSlaMapper {
                                                            @Param("cutoff24hSec") long cutoff24hSec,
                                                            @Param("cutoff72hSec") long cutoff72hSec);
 
-    List<Map<String, Object>> listOpenReconDiscrepancies(@Param("fromDay") LocalDate fromDay,
-                                                         @Param("untilDay") LocalDate untilDay,
-                                                         @Param("channel") String channel,
+    List<Map<String, Object>> listOpenReconDiscrepancies(@Param("batchIds") List<String> batchIds,
                                                          @Param("limit") int limit);
 
     Map<String, Object> summarizeSettlementPending(@Param("cutoff24h") LocalDateTime cutoff24h,

@@ -136,10 +136,17 @@ function Section:onClickAdd( event )
 end
 
 function Section:onClickDelItem( event )
+    if not (event and event.target) then return end
     local target = event.target:getParent()
     local index = self.ListView_1:getIndex(target)
-    self.ListView_1:removeItem(index)
-    -- self.ListView_1:requestDoLayout()
+    if index and index >= 0 then
+        self.ListView_1:removeItem(index)
+    end
+    -- 删除首行后确保新的首行起始输入框可编辑
+    local firstItem = self.ListView_1:getItem(0)
+    if firstItem and firstItem.content_1 and firstItem.content_1.text and not firstItem.content_1.text.editBox then
+        self:newEditBox(firstItem.content_1.text, handler(self, self.onEditBox))
+    end
 end
 
 function Section:setData()
@@ -154,25 +161,6 @@ function Section:setData()
     end
 end
 
-function Section:function_name( paramEndNum )
-    local childs = self.ListView_1:getChildren()
-    local preStartNum = 0
-    local preEndNum = 0
-    -- 10-20
-    -- 20-40     50
-    -- 40-60
-    -- 60-80
-    -- 80-100
-
-    -- 0.9-80a
-    for idx, node in ipairs(childs) do
-        local startNum = tonumber(node.content_1.text:getString()) or 0
-        local endNum = tonumber(node.content_2.text:getString()) or 0
-        if endNum >= endTxt then
-            
-        end
-    end
-end
 
 function Section:setItem(item, value)
     value = value or {}
@@ -363,6 +351,7 @@ function Section:newEditBox(node, handle, maxLength, placeholder)
     local idx = editBox:getLocalZOrder()
     editBox:setLocalZOrder(-1)
     editBox:setText(node:getString())
+    node.editBox = editBox
     node:getParent().editBox = editBox
     handle = handle or function( strEventName,sender )
         if strEventName == "began" then--光标进入，选中全部内容

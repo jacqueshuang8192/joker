@@ -40,11 +40,13 @@ class PlayerRelationService {
         int douniuTables;
         final LinkedHashSet<String> clubRelations = new LinkedHashSet<>();
         String inviteRelation = ""; // upline / downline / both
-        // 仅 canLedger=true 时填充
+        // 仅 canLedger=true 时填充（区分 type=1 金币 与 type=0 房卡，避免不同资产混加）
         int giftOutCount;
-        long giftOutAmount;
+        long giftOutGold;
+        long giftOutCards;
         int giftInCount;
-        long giftInAmount;
+        long giftInGold;
+        long giftInCards;
         int rebateOrders;
         long rebateGold;
 
@@ -206,14 +208,18 @@ class PlayerRelationService {
                 if (!validPeer(puid, uid)) continue;
                 PeerAcc acc = peersByUid.computeIfAbsent(puid, PeerAcc::new);
                 acc.giftOutCount++;
-                acc.giftOutAmount += asLong(r.get("roomcard_num"));
+                long qty = asLong(r.get("roomcard_num"));
+                if (asLong(r.get("type")) == 1L) acc.giftOutGold += qty;
+                else acc.giftOutCards += qty;
             }
             for (var r : safeList(mapper.listGiftIn(uid))) {
                 long puid = asLong(r.get("peer_uid"));
                 if (!validPeer(puid, uid)) continue;
                 PeerAcc acc = peersByUid.computeIfAbsent(puid, PeerAcc::new);
                 acc.giftInCount++;
-                acc.giftInAmount += asLong(r.get("roomcard_num"));
+                long qty = asLong(r.get("roomcard_num"));
+                if (asLong(r.get("type")) == 1L) acc.giftInGold += qty;
+                else acc.giftInCards += qty;
             }
             for (var r : safeList(mapper.listRebatePaidByBuyer(uid))) {
                 long puid = asLong(r.get("peer_uid"));
@@ -356,9 +362,13 @@ class PlayerRelationService {
             }
             if (canLedger) {
                 row.put("giftOutCount", acc.giftOutCount);
-                row.put("giftOutAmount", acc.giftOutAmount);
+                row.put("giftOutGold", acc.giftOutGold);
+                row.put("giftOutCards", acc.giftOutCards);
+                row.put("giftOutAmount", acc.giftOutGold);
                 row.put("giftInCount", acc.giftInCount);
-                row.put("giftInAmount", acc.giftInAmount);
+                row.put("giftInGold", acc.giftInGold);
+                row.put("giftInCards", acc.giftInCards);
+                row.put("giftInAmount", acc.giftInGold);
                 row.put("bidirectionalGift", sp.bidirectionalGift());
                 row.put("rebateOrders", acc.rebateOrders);
                 row.put("rebateGold", acc.rebateGold);
@@ -424,7 +434,7 @@ class PlayerRelationService {
         List<Map<String, Object>> peers = (List<Map<String, Object>>) data.getOrDefault("peers", List.of());
         if (canLedger) {
             CsvExport.writeRow(out, "锚点UID", "关联UID", "关联昵称", "账号状态", "关联风险分", "风险等级",
-                    "证据标签", "好友同桌", "斗牛同桌", "百人同局", "转出笔数", "转出总额", "转入笔数", "转入总额", "双向互赠", "返利单数", "返利金币");
+                    "证据标签", "好友同桌", "斗牛同桌", "百人同局", "转出笔数", "转出金币", "转出房卡", "转入笔数", "转入金币", "转入房卡", "双向互赠", "返利单数", "返利金币");
             for (var p : peers) {
                 CsvExport.writeRow(out,
                         anchorUid, p.get("uid"), p.get("nickName"),
@@ -432,8 +442,8 @@ class PlayerRelationService {
                         p.get("score"), p.get("risk"),
                         String.join("；", (List<String>) p.getOrDefault("tags", List.of())),
                         p.get("friendTables"), p.get("douniuTables"), p.get("hundredRounds"),
-                        p.get("giftOutCount"), p.get("giftOutAmount"),
-                        p.get("giftInCount"), p.get("giftInAmount"),
+                        p.get("giftOutCount"), p.get("giftOutGold"), p.get("giftOutCards"),
+                        p.get("giftInCount"), p.get("giftInGold"), p.get("giftInCards"),
                         Boolean.TRUE.equals(p.get("bidirectionalGift")) ? "是" : "否",
                         p.get("rebateOrders"), p.get("rebateGold"));
             }

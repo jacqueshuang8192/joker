@@ -92,6 +92,11 @@ public class PlayerIdentityStore {
         return field("app_id").eq(app).and(field("open_id").eq(openId));
     }
 
+    Long findWechatAccount(String app, String openId) {
+        var rows = db.rows(select(WECHAT, "uid").where(wechatAccount(app, openId)));
+        return rows.isEmpty() ? null : rows.getFirst().getLong("uid");
+    }
+
     Long lockWechatAccount(String app, String openId) {
         bindings.reserveWechat(app, openId);
         return db.one(select(WECHAT, "uid").where(wechatAccount(app, openId)).forUpdate()).getLong("uid");

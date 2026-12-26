@@ -188,7 +188,7 @@ end
 function FamilyCreateLayer:SetGirlStatus()
     local data = {playerId = USER_INFO["uid"]}
     local function callback(returnCode, data)
-        if returnCode == 0 then
+        if tonumber(returnCode) == 0 then
             -- if self.CreateGirl then  --屏蔽因为进入游戏再返回该协议，报空
             --     self:CreateGirl(data)
             -- end
@@ -217,7 +217,7 @@ end
 function FamilyCreateLayer:ObserFamilyList()
     local data = {playerId = USER_INFO["uid"]}
     local function callback(returnCode, data)
-            if returnCode == 0 then
+            if tonumber(returnCode) == 0 then
                 if self and not (tolua and tolua.isnull and tolua.isnull(self)) then  --屏蔽因为进入游戏再返回该协议，报空
                     -- delect by zzy 2019-7-24
                     -- self:RemoveChildren()
@@ -286,7 +286,7 @@ function FamilyCreateLayer:DelectJLB(index , groupId,ownerId)
         url = HttpAddr .. interfaceName,
         date = data,
         type_= httpType,
-        onError = function()
+        onFailure = function()
             if not (tolua and tolua.isnull and tolua.isnull(this)) then this._submitting = false end
         end,
         callBack = function(resp)
@@ -321,7 +321,7 @@ function FamilyCreateLayer:ExitJLB(index , groupId)
         url = HttpAddr .. interfaceName,
         date = data,
         type_= httpType,
-        onError = function()
+        onFailure = function()
             if not (tolua and tolua.isnull and tolua.isnull(this)) then this._submitting = false end
         end,
         callBack = function(resp)
@@ -391,7 +391,7 @@ function FamilyCreateLayer:JoinFunc(password)
         playerId = USER_INFO["uid"]
     }
     local function callback(returnCode, data)
-        if returnCode == 0 then
+        if tonumber(returnCode) == 0 then
             CommonTips:showTips(FamilyUntils:SetCommTipLabel("申请成功"))
             self:RemoveEnterRoom()
             return 
@@ -417,11 +417,16 @@ function FamilyCreateLayer:onClickBtnReturn( ... )
 end
 
 function FamilyCreateLayer:RemoveChildren()
-     self.ListView:removeAllChildren()
+     self.ListView:removeAllItems()
 end
 
 function FamilyCreateLayer:onExit()
-    g_hallMainLayer.familyCreateLayer = nil
+    if g_hallMainLayer and g_hallMainLayer.familyCreateLayer == self then
+        g_hallMainLayer.familyCreateLayer = nil
+    end
+    if FamilyCreateLayer.super and FamilyCreateLayer.super.onExit then
+        FamilyCreateLayer.super.onExit(self)
+    end
 end
 
 return FamilyCreateLayer

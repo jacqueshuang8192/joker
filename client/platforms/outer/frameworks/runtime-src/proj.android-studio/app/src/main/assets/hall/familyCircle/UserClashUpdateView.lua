@@ -43,9 +43,12 @@ function UserClashUpdateView:inputUid()
 end
 
 function UserClashUpdateView:setUserId(callData)
-    local number = callData.number or ""
+    if tolua and tolua.isnull and tolua.isnull(self) then return end
+    local number = (type(callData) == "table" and callData.number) or ""
     self._inputSearchUid = number
-    self._txtSearchUid:setString(number)
+    if self._txtSearchUid and not (tolua and tolua.isnull and tolua.isnull(self._txtSearchUid)) then
+        self._txtSearchUid:setString(tostring(number))
+    end
 end
 
 function UserClashUpdateView:InitGame()
@@ -62,7 +65,7 @@ function UserClashUpdateView:InitGame()
         end
     end
     dump(tempUserInfoAr, "tempUserInfoAr == ")
-    self.selectUserLst:removeAllChildren()
+    self.selectUserLst:removeAllItems()
 
     for i, v in ipairs(tempUserInfoAr) do
         local item = self.userInfosCell:clone()
@@ -199,7 +202,7 @@ function UserClashUpdateView:removeLeftUser(data)
     end
     dump(self._seachData, "self._seachData == ")
     dump(tempUserInfoAr, "removeLeftUser == ")
-    self._listSearchUsers:removeAllChildren()
+    self._listSearchUsers:removeAllItems()
     for i, v in ipairs(tempUserInfoAr) do
         local item = self.userInfosCell:clone()
         if item then
@@ -310,6 +313,8 @@ function UserClashUpdateView:seachUserById(uId)
 end
 
 function UserClashUpdateView:sendUpdateGroupInfo(groupStr)
+    if self._submitting then return end
+    self._submitting = true
     local this = self
     local interfaceName = EVENTNAME.ADD_JOIN_GAME_LIMIT
     local httpType = "POST"
@@ -333,13 +338,18 @@ function UserClashUpdateView:sendUpdateGroupInfo(groupStr)
         url = HttpAddr .. interfaceName,
         date = data,
         type_= httpType,
-
+        onFailure = function()
+            if not (tolua and tolua.isnull and tolua.isnull(this)) then
+                this._submitting = false
+            end
+        end,
         callBack = function(data)
             if tolua and tolua.isnull and tolua.isnull(self) then return end
+            self._submitting = false
             local ok, parsed = pcall(json.decode, data and data.netData)
             parsed = (ok and type(parsed) == "table") and parsed or {}
             local returnCode = tonumber(parsed.returnCode)
-            if 0 == returnCode then 
+            if 0 == returnCode then
                 viewMgr:showTip({text = "保存成功"})
                 if self:getParent() and self:getParent().InitGame then
                     self:getParent():InitGame()
@@ -348,7 +358,7 @@ function UserClashUpdateView:sendUpdateGroupInfo(groupStr)
             else
                 viewMgr:showTip({text = parsed.error or "保存失败，请稍后重试"})
                 return
-            end 
+            end
         end})
 end
 
@@ -357,6 +367,9 @@ function UserClashUpdateView:onClickBtnReturn()
 end
 
 function UserClashUpdateView:onExit()
+    if UserClashUpdateView.super and UserClashUpdateView.super.onExit then
+        UserClashUpdateView.super.onExit(self)
+    end
 end
 
 

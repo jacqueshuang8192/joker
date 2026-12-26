@@ -5215,4 +5215,330 @@ end)()
     print("Wave 46 5-hall P0 regression/79 Lua 5.5 compile fixes, B1..B13, IntegralManagement UX #1 & ReminderView UX #2 checks passed")
 end)()
 
+-- ==================== Section 42: Wave 47 5-Hall Regressions/Systemic Fixes + UDScoreRecord UX #1 + SubordinateMembers UX #2 ====================
+;(function()
+    local function readAll(path)
+        local f = assert(io.open(path, "rb"), "missing file: " .. path)
+        local s = f:read("*a")
+        f:close()
+        return s
+    end
+
+    local function makeNode47(kind, name)
+        local n = {
+            _kind = kind or "Node", _name = name or "", _children = {}, _visible = true,
+            _text = "", _title = "", _x = 0, _y = 0, _w = 100, _h = 40, _bg = nil, _color = nil,
+            _clickCb = nil,
+        }
+        function n:setName(v) self._name = v; return self end
+        function n:getName() return self._name end
+        function n:setContentSize(sz) self._w = sz.width; self._h = sz.height; return self end
+        function n:getContentSize() return { width = self._w, height = self._h } end
+        function n:getSize() return { width = self._w, height = self._h } end
+        function n:setAnchorPoint() return self end
+        function n:getAnchorPoint() return { x = 0, y = 0 } end
+        function n:setPosition(x, y)
+            if type(x) == "table" then self._x, self._y = x.x, x.y else self._x, self._y = x, y end
+            return self
+        end
+        function n:getPosition() return self._x, self._y end
+        function n:setBackGroundColorType() return self end
+        function n:setBackGroundColor(c) self._bg = c; return self end
+        function n:setBackGroundColorOpacity() return self end
+        function n:setScale9Enabled() return self end
+        function n:ignoreContentAdaptWithSize() return self end
+        function n:setTitleFontName() return self end
+        function n:setTitleFontSize() return self end
+        function n:setTitleColor(c) self._color = c; return self end
+        function n:setTitleText(t) self._title = tostring(t); return self end
+        function n:setColor(c) self._color = c; return self end
+        function n:setTextColor(c) self._color = c; return self end
+        function n:setString(s) self._text = tostring(s); return self end
+        function n:getString() return self._text end
+        function n:setVisible(v) self._visible = not not v; return self end
+        function n:isVisible() return self._visible end
+        function n:hide() self._visible = false; return self end
+        function n:show() self._visible = true; return self end
+        function n:onClick(cb) self._clickCb = cb; return self end
+        function n:addClickEventListener(cb) self._clickCb = cb; return self end
+        function n:reloadData() self._reloaded = (self._reloaded or 0) + 1 end
+        function n:addChild(c)
+            table.insert(self._children, c)
+            return self
+        end
+        function n:getChildByName(target)
+            for _, c in ipairs(self._children) do
+                if c._name == target then return c end
+                local nested = c:getChildByName(target)
+                if nested then return nested end
+            end
+            return nil
+        end
+        return n
+    end
+
+    local fiveHalls = {
+        { name = "p_main", root = assets },
+        { name = "d_main", root = "client/desktop/main" },
+        { name = "d_alt",  root = "client/desktop/alternate" },
+        { name = "p_alt",  root = "client/platforms/alternate/AndroidProject/frameworks/runtime-src/proj.android-studio/app/src/main/assets" },
+        { name = "p_out",  root = "client/platforms/outer/frameworks/runtime-src/proj.android-studio/app/src/main/assets" },
+    }
+
+    -- 1. Static 5-hall verification of Part 1, Part 2 & Part 3 upgrades
+    for _, h in ipairs(fiveHalls) do
+        local ggm = readAll(h.root .. "/hall/groudgamemanager.lua")
+        assert(ggm:find("return {}", 1, true) and not ggm:find("local function safeDecodeJson", 1, true),
+            h.name .. " groudgamemanager must return {} from ggmSafeDecode and remove duplicate safeDecodeJson")
+
+        local fp = readAll(h.root .. "/hall/familyCircle/FamilyPartner.lua")
+        local fc = readAll(h.root .. "/hall/familyCircle/FamilyCreateLayer.lua")
+        assert(not fp:find("onError = function()", 1, true) and fp:find("onFailure = function()", 1, true)
+            and not fc:find("onError = function()", 1, true) and fc:find("onFailure = function()", 1, true)
+            and fc:find("FamilyCreateLayer.super.onExit(self)", 1, true),
+            h.name .. " FamilyPartner/FamilyCreateLayer must use onFailure (not onError) to prevent _submitting deadlock")
+
+        local ucu = readAll(h.root .. "/hall/familyCircle/UserClashUpdateView.lua")
+        assert(not ucu:find("removeAllChildren()", 1, true)
+            and ucu:find("selectUserLst:removeAllItems()", 1, true)
+            and ucu:find("_listSearchUsers:removeAllItems()", 1, true)
+            and ucu:find("onFailure = function()", 1, true),
+            h.name .. " UserClashUpdateView must replace removeAllChildren with removeAllItems and guard _submitting")
+
+        local qzj = readAll(h.root .. "/hall/familyCircle/statistical_qzj.lua")
+        local qtj = readAll(h.root .. "/hall/familyCircle/statistical_qtj.lua")
+        assert(qzj:find("statistical_qzj.super.onExit(self)", 1, true)
+            and not qzj:find('ReqMgr:delHandle("statistical_qzj"', 1, true)
+            and qtj:find("self.infoList or {}", 1, true)
+            and qtj:find("statistical_qtj.super.onExit(self)", 1, true),
+            h.name .. " statistical_qzj/qtj must fix nil sort, tab-switch delHandle leak, and undeclared global data")
+
+        local psvs = readAll(h.root .. "/hall/familyCircle/PointSetViewSpe.lua")
+        local psv = readAll(h.root .. "/hall/familyCircle/PointSetView.lua")
+        assert(psvs:find("g_hallMainLayer and g_hallMainLayer.familyMainlayer", 1, true)
+            and psvs:find("node.editBox = editBox", 1, true)
+            and psv:find("g_hallMainLayer and g_hallMainLayer.familyMainlayer", 1, true)
+            and psv:find("node.editBox = editBox", 1, true),
+            h.name .. " PointSetViewSpe/PointSetView must guard familyMainlayer and bind node.editBox")
+
+        local sgh = readAll(h.root .. "/hall/scene/result/SG_History.lua")
+        local rl = readAll(h.root .. "/hall/scene/group/create/room_list.lua")
+        local sl = readAll(h.root .. "/hall/shop/ShopLayer.lua")
+        assert(sgh:find('tbl["type"] = queryType', 1, true) and sgh:find("elseif queryType == 2 then", 1, true)
+            and rl:find('and parsedRl or {}', 1, true)
+            and not sl:find("local table = {}", 1, true) and sl:find("local params = {}", 1, true),
+            h.name .. " SG_History/room_list/ShopLayer fixes must be applied across all 5 halls")
+
+        local ud = readAll(h.root .. "/hall/familyCircle/UDScoreRecord.lua")
+        local sub = readAll(h.root .. "/hall/familyCircle/SubordinateMembers.lua")
+        assert(ud:find("function UDScoreRecord.classifyEntry", 1, true)
+            and ud:find("function UDScoreRecord:initUdToolbar()", 1, true)
+            and ud:find("math.floor((tonumber(userItem.changeTime) or 0) / 1000)", 1, true)
+            and sub:find("function SubordinateMembers.transformMemberList", 1, true)
+            and sub:find("function SubordinateMembers:initSubToolbar()", 1, true),
+            h.name .. " UDScoreRecord UX #1 & SubordinateMembers UX #2 must be synced across all 5 halls")
+    end
+
+    -- Verify desktop majiang GameResult.lua instance-scoped ReqMgr key
+    local sampleGr = readAll("client/desktop/main/games/hz_majiang/view/GameResult.lua")
+    assert(sampleGr:find('self._reqKey = "GameResult_" .. tostring(self)', 1, true)
+        and not sampleGr:find('ReqMgr:addHandle("GameResult", EVENTNAME)', 1, true),
+        "Majiang GameResult.lua must use instance-scoped self._reqKey")
+
+    -- 2. Runtime unit test A: UDScoreRecord UX #1 (pure helpers, toolbar widgets, filter, 3s refresh, search UID, float os.date)
+    do
+        local nowSec = 1700010000
+        local initCalls = {}
+        local udEnv = setmetatable({
+            os = setmetatable({ time = function() return nowSec end }, { __index = os }),
+            class = function(_, base) local c = {}; c.__index = c; if base then c.super = base; setmetatable(c, { __index = base }) end; return c end,
+            require = function(mod)
+                if mod == "hall.NewViewBaseLayer" then return { ctor = function() end, onExit = function() end } end
+                if mod == "hall.familyCircle.GetGameName" then return { getName = function(_, op) return op == 302 and "房卡牛牛" or "" end } end
+                if mod == "hall.familyCircle.addNumber" then return { new = function() return makeNode47("AddNumber") end } end
+                if mod == "hall.Theme" then return { brass = { r=218, g=174, b=92 }, ink = { r=20, g=24, b=22 }, paper = { r=245, g=240, b=228 }, lightMuted = { r=200, g=200, b=200 }, font = "Arial" } end
+                return {}
+            end,
+            cc = { p = function(x,y) return {x=x,y=y} end, size = function(w,h) return {width=w,height=h} end, c3b = function(r,g,b) return {r=r,g=g,b=b} end },
+            ccui = { Layout = { create = function() return makeNode47("Layout") end }, Button = { create = function() return makeNode47("Button") end }, Text = { create = function(t) return makeNode47("Text"):setString(t) end }, LayoutBackGroundColorType = { solid = 1 } },
+            ReqMgr = { addHandle = function() end, delHandle = function() end, request = function() end },
+            viewMgr = { showTip = function() end },
+            USER_INFO = { uid = 1001 },
+            tolua = { isnull = function() return false end },
+            handler = function(o, fn) return function(...) return fn(o, ...) end end,
+        }, { __index = _G })
+        local UdCls = assert(load(readAll(assets .. "/hall/familyCircle/UDScoreRecord.lua"), "UDScoreRecord_w47", "t", udEnv))()
+
+        assert(UdCls.classifyEntry({ type = 1 }) == "adjust"
+            and UdCls.classifyEntry({ type = 3 }) == "rake"
+            and UdCls.classifyEntry({ type = 4 }) == "vault"
+            and UdCls.classifyEntry({ type = 5 }) == "vault"
+            and UdCls.classifyEntry({ type = 6 }) == "game"
+            and UdCls.classifyEntry({ type = nil }) == "game",
+            "UDScoreRecord.classifyEntry mapping mismatch")
+        assert(UdCls.formatDeltaScore(1250) == "+12.50"
+            and UdCls.formatDeltaScore(-500) == "-5.00"
+            and UdCls.formatDeltaScore(0) == "0.00",
+            "UDScoreRecord.formatDeltaScore formatting mismatch")
+
+        local sampleEntries = {
+            { type = 1, changePoint = 5000,  nowPoint = 15000, changeTime = 1700000000123, uid = 2001 },
+            { type = 3, changePoint = -1200, nowPoint = 13800, changeTime = 1700000001456, uid = 2001 },
+            { type = 4, changePoint = -2000, nowPoint = 11800, changeTime = 1700000002789, uid = 2001 },
+            { type = 6, changePoint = 800,   nowPoint = 12600, changeTime = 1700000003999, uid = 2001 },
+        }
+        local uStats = UdCls.computeLedgerStats(sampleEntries)
+        assert(uStats.count == 4 and uStats.inTotal == 58 and uStats.outTotal == 32 and uStats.netTotal == 26
+            and uStats.counts.adjust == 1 and uStats.counts.rake == 1 and uStats.counts.vault == 1 and uStats.counts.game == 1,
+            "UDScoreRecord.computeLedgerStats mismatch")
+        assert(#UdCls.filterEntries(sampleEntries, "rake") == 1 and #UdCls.filterEntries(sampleEntries, "all") == 4,
+            "UDScoreRecord.filterEntries mismatch")
+
+        local rootNode = makeNode47("Layout", "root")
+        local uInst = setmetatable({
+            root = rootNode, family_id = 12, click_playerId = nil, curPage = 1, tatolPage = 2,
+            _rawEntries = sampleEntries, AllHeHuoRenList = sampleEntries, _typeFilter = "all", _lastRefreshAt = 0,
+            userList = makeNode47("TableView", "userList"),
+            InitGame = function(_, p, uid) initCalls[#initCalls + 1] = { page = p, uid = uid } end,
+        }, { __index = UdCls })
+        uInst:initUdToolbar()
+        assert(rootNode:getChildByName("panelUdSummary") and rootNode:getChildByName("btnUdSearch")
+            and rootNode:getChildByName("btnUdRefresh") and rootNode:getChildByName("btnUdFilterAll")
+            and rootNode:getChildByName("btnUdFilterAdjust") and rootNode:getChildByName("btnUdFilterRake")
+            and rootNode:getChildByName("btnUdFilterVault") and rootNode:getChildByName("btnUdFilterGame")
+            and rootNode:getChildByName("lblUdEmpty"),
+            "UDScoreRecord:initUdToolbar must attach all 9 zero-overlap widgets")
+        -- Test float changeTime does NOT throw in Lua 5.5 os.date
+        local cell = {
+            txt_gameName = makeNode47("Text"), txt_id = makeNode47("Text"), txt_uid = makeNode47("Text"),
+            txt_score = makeNode47("Text"), txt_nowScore = makeNode47("Text"), txt_time = makeNode47("Text"),
+        }
+        uInst:initCellInfo(cell, sampleEntries[1], 1)
+        assert(cell.txt_score:getString() == "+50.00" and cell.txt_time:getString() ~= "",
+            "UDScoreRecord:initCellInfo must format float ms timestamp and signed delta cleanly")
+        uInst:setTypeFilter("rake")
+        assert(#uInst.AllHeHuoRenList == 1 and uInst._udEmptyLbl:isVisible() == false, "UDScoreRecord filter rake failed")
+        assert(uInst:onClickRefreshUd() == true and #initCalls == 1, "1st UDScoreRecord refresh must proceed")
+        nowSec = nowSec + 1
+        assert(uInst:onClickRefreshUd() == false and #initCalls == 1, "2nd UDScoreRecord refresh within 3s must be throttled")
+        nowSec = nowSec + 3
+        assert(uInst:onClickRefreshUd() == true and #initCalls == 2, "UDScoreRecord refresh after 3s must proceed")
+        uInst:onApplySearchUid({ number = 8899 })
+        assert(uInst.click_playerId == 8899 and initCalls[#initCalls].uid == 8899 and initCalls[#initCalls].page == 1,
+            "UDScoreRecord:onApplySearchUid must update click_playerId and query page 1")
+    end
+
+    -- 3. Runtime unit test B: SubordinateMembers UX #2 (pure helpers, toolbar widgets, sort/filter/reset, 3s refresh, setData page fallback)
+    do
+        local nowSec = 1700020000
+        local initCalls = {}
+        local subEnv = setmetatable({
+            os = setmetatable({ time = function() return nowSec end }, { __index = os }),
+            class = function(_, base) local c = {}; c.__index = c; if base then c.super = base; setmetatable(c, { __index = base }) end; return c end,
+            require = function(mod)
+                if mod == "hall.NewViewBaseLayer" then return { ctor = function() end, onExit = function() end } end
+                if mod == "hall.Theme" then return { brass = { r=218, g=174, b=92 }, ink = { r=20, g=24, b=22 }, paper = { r=245, g=240, b=228 }, lightMuted = { r=200, g=200, b=200 }, font = "Arial" } end
+                return {}
+            end,
+            cc = { p = function(x,y) return {x=x,y=y} end, size = function(w,h) return {width=w,height=h} end, c3b = function(r,g,b) return {r=r,g=g,b=b} end },
+            ccui = { Layout = { create = function() return makeNode47("Layout") end }, Button = { create = function() return makeNode47("Button") end }, Text = { create = function(t) return makeNode47("Text"):setString(t) end }, LayoutBackGroundColorType = { solid = 1 } },
+            ReqMgr = { addHandle = function() end, delHandle = function() end, request = function() end },
+            viewMgr = { showTip = function() end },
+            USER_INFO = { uid = 9999 }, -- intentionally NOT in page list to verify page-aggregate fallback!
+            tolua = { isnull = function() return false end },
+            handler = function(o, fn) return function(...) return fn(o, ...) end end,
+            dump = function() end,
+        }, { __index = _G })
+        local SubCls = assert(load(readAll(assets .. "/hall/familyCircle/SubordinateMembers.lua"), "SubordinateMembers_w47", "t", subEnv))()
+
+        local members = {
+            { playerId = 301, playCountToday = 0, xiaohaoToday = 0,    gongxianToday = 0,    xiaohaoYesterday = 1000, teamPlayCountYesterday = 4 },
+            { playerId = 302, playCountToday = 3, xiaohaoToday = 2500, gongxianToday = 800,  xiaohaoYesterday = 2000, teamPlayCountYesterday = 6 },
+            { playerId = 303, playCountToday = 1, xiaohaoToday = 1000, gongxianToday = 1500, xiaohaoYesterday = 500,  teamPlayCountYesterday = 2 },
+        }
+        assert(SubCls.isActiveToday(members[1]) == false
+            and SubCls.isActiveToday(members[2]) == true
+            and SubCls.isActiveToday(members[3]) == true,
+            "SubordinateMembers.isActiveToday mismatch")
+        local pStats = SubCls.computePageStats(members)
+        assert(pStats.total == 3 and pStats.activeToday == 2 and pStats.todayCost == 35
+            and pStats.yesterdayCost == 35 and pStats.todayContrib == 23 and pStats.yesterdayTeamPlay == 12,
+            "SubordinateMembers.computePageStats mismatch")
+        local byCost = SubCls.transformMemberList(members, "cost", false)
+        assert(byCost[1].playerId == 302 and byCost[2].playerId == 303, "sort by cost DESC failed")
+        local byContribActive = SubCls.transformMemberList(members, "contrib", true)
+        assert(#byContribActive == 2 and byContribActive[1].playerId == 303 and byContribActive[2].playerId == 302,
+            "activeOnly + sort by contrib DESC failed")
+
+        local rootNode = makeNode47("Layout", "root")
+        local sInst = setmetatable({
+            root = rootNode, family_id = 12, userId = 88, curPage = 2, tatolPage = 3,
+            _rawList = members, AllHeHuoRenList = members, _sortMode = "default", _activeOnly = false, _lastRefreshAt = 0,
+            userList = makeNode47("TableView", "userList"),
+            txt_allXH = makeNode47("Text", "txt_allXH"),
+            z_jifen = makeNode47("Text", "z_jifen"),
+            InitGame = function(_, p) initCalls[#initCalls + 1] = p end,
+        }, { __index = SubCls })
+        sInst:initSubToolbar()
+        assert(rootNode:getChildByName("panelSubSummary") and rootNode:getChildByName("btnSubSortDefault")
+            and rootNode:getChildByName("btnSubSortCost") and rootNode:getChildByName("btnSubSortContrib")
+            and rootNode:getChildByName("btnSubFilterActive") and rootNode:getChildByName("lblSubHint")
+            and rootNode:getChildByName("btnSubReset") and rootNode:getChildByName("btnSubRefresh")
+            and rootNode:getChildByName("lblSubEmpty"),
+            "SubordinateMembers:initSubToolbar must attach all 9 zero-overlap widgets")
+        -- Verify setData page-aggregate fallback when USER_INFO.uid is not in current page
+        sInst:setData()
+        assert(sInst.txt_allXH:getString() == "12" and sInst.z_jifen:getString() == "35.00",
+            "SubordinateMembers:setData must fallback to page aggregate when self row absent, got: "
+                .. tostring(sInst.txt_allXH:getString()) .. "/" .. tostring(sInst.z_jifen:getString()))
+        sInst:setSortMode("contrib")
+        assert(sInst.AllHeHuoRenList[1].playerId == 303, "setSortMode('contrib') failed")
+        sInst:toggleActiveOnly()
+        assert(#sInst.AllHeHuoRenList == 2, "toggleActiveOnly failed")
+        sInst:onClickResetFilter()
+        assert(sInst._sortMode == "default" and sInst._activeOnly == false and #sInst.AllHeHuoRenList == 3,
+            "onClickResetFilter must restore default sort and full list")
+        assert(sInst:onClickRefreshSub() == true and #initCalls == 1, "1st SubordinateMembers refresh must proceed")
+        nowSec = nowSec + 1
+        assert(sInst:onClickRefreshSub() == false and #initCalls == 1, "2nd SubordinateMembers refresh within 3s must be throttled")
+        nowSec = nowSec + 3
+        assert(sInst:onClickRefreshSub() == true and #initCalls == 2, "SubordinateMembers refresh after 3s must proceed")
+    end
+
+    -- 4. Runtime unit test C: statistical_qzj nil-safe table.sort & onExit delHandle cleanup
+    do
+        local delKeys = {}
+        local qzjEnv = setmetatable({
+            class = function(_, base) local c = {}; c.__index = c; if base then c.super = base; setmetatable(c, { __index = base }) end; return c end,
+            require = function(mod)
+                if mod == "hall.NewViewBaseLayer" then return { ctor = function() end, onExit = function() end } end
+                return {}
+            end,
+            cc = { p = function(x,y) return {x=x,y=y} end },
+            ReqMgr = { addHandle = function() end, delHandle = function(_, k) delKeys[#delKeys + 1] = k end },
+        }, { __index = _G })
+        local QzjCls = assert(load(readAll(assets .. "/hall/familyCircle/statistical_qzj.lua"), "statistical_qzj_w47", "t", qzjEnv))()
+        local pxT = {}
+        for i = 1, 7 do pxT[i] = { getPosition = function() return { x = i * 10, y = 20 } end } end
+        local qInst = setmetatable({
+            _reqKey = "statistical_qzj_unit",
+            pxIndexSp = makeNode47("Sprite"),
+            pxTexts = pxT,
+            lastSortIndex = -1,
+            sortUp = true,
+            rightListShowInfo = {
+                { uid = 1, changePoint = nil, playCount = nil, dyjCount = 2 },
+                { uid = 2, changePoint = 500, playCount = 3,   dyjCount = nil },
+            },
+        }, { __index = QzjCls })
+        for _, col in ipairs({ 1, 3, 4, 5, 6, 7 }) do
+            qInst:sortRightListShowInfo(col, true)
+        end
+        qInst:onExit()
+        assert(delKeys[1] == "statistical_qzj_unit", "statistical_qzj:onExit must release self._reqKey")
+    end
+
+    print("Wave 47 5-hall P0/P1/P2 fixes, statistical_qzj nil-safe sort, UDScoreRecord UX #1 & SubordinateMembers UX #2 checks passed")
+end)()
+
 print("ALL ANDROID UI POLISH CHECKS PASSED")

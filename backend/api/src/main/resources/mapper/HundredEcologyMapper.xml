@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.mapper.HundredEcologyMapper">
+
+  <!-- 1. 百人场房间配置全览（常设桌数量极少，直接按玩法与桌号排序） -->
+  <select id="listHundredRooms" resultType="java.util.LinkedHashMap">
+    SELECT tid,
+           level_id,
+           banker_seats,
+           min_capital,
+           max_rounds,
+           area_limit,
+           bet_seconds,
+           round_id
+    FROM joker_hundred_room
+    ORDER BY level_id ASC, tid ASC
+  </select>
+
+  <!-- 2. 窗口内已封盘百人局（命中 ix_hundred_business_day(closed_at, tid)，严禁读取 cards 底牌列） -->
+  <select id="listClosedHundredRounds" resultType="java.util.LinkedHashMap">
+    SELECT id,
+           tid,
+           area_limit,
+           bankers,
+           receipt,
+           closed_at
+    FROM joker_hundred_round
+    WHERE closed_at &gt;= #{fromMs}
+      AND closed_at &lt; #{untilMs}
+      AND receipt IS NOT NULL
+      <if test="tid != null">
+        AND tid = #{tid}
+      </if>
+    ORDER BY closed_at DESC
+    LIMIT #{limit}
+  </select>
+
+  <!-- 3. 按封盘局号分块聚合各门区下注筹码与订单数（命中 PRIMARY KEY(round_id, uid, request_id)） -->
+  <select id="aggregateAreaOrdersByRoundIds" resultType="java.util.LinkedHashMap">
+    SELECT round_id,
+           area,
+           COUNT(*) AS bet_orders,
+           COUNT(DISTINCT uid) AS unique_bettors,
+           COALESCE(SUM(chips), 0) AS total_chips
+    FROM joker_hundred_order
+    WHERE round_id IN
+    <foreach collection="roundIds" item="rid" open="(" separator="," close=")">#{rid}</foreach>
+    GROUP BY round_id, area
+  </select>
+
+  <!-- 4. 当前在座与排队的真人上庄队列（命中 KEY rotation(tid, seq)） -->
+  <select id="listLiveBankerQueue" resultType="java.util.LinkedHashMap">
+    SELECT seq,
+           tid,
+           uid,
+           served,
+           retiring
+    FROM joker_hundred_banker
+    <where>
+      <if test="tid != null">
+        tid = #{tid}
+      </if>
+    </where>
+    ORDER BY tid ASC, seq ASC
+    LIMIT 500
+  </select>
+
+  <!-- 5. 批量反查真人庄家昵称与状态（主键关联，绝不触碰财务或敏感字段） -->
+  <select id="lookupUsers" resultType="java.util.LinkedHashMap">
+    SELECT userid AS uid,
+           COALESCE(nick_name, '') AS nick_name,
+           COALESCE(state, '1') AS state
+    FROM t_user
+    WHERE userid IN
+    <foreach collection="uids" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+  </select>
+</mapper>

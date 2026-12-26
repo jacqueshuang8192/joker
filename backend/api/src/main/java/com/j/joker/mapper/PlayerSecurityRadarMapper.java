@@ -22,7 +22,7 @@ public interface PlayerSecurityRadarMapper {
 
     Map<String, Object> summarizeWechatAccounts();
 
-    List<Map<String, Object>> listWechatRelayFlows(@Param("limit") int limit);
+    List<Map<String, Object>> listWechatRelayFlows(@Param("fromSec") long fromSec, @Param("limit") int limit);
 
     List<Map<String, Object>> listActivePhoneChallenges(@Param("limit") int limit);
 

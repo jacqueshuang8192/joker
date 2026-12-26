@@ -91,7 +91,9 @@ export default function MallIntelligence({ identity }) {
         action={
           <div className="op-inline" style={{ flexWrap: "wrap" }}>
             <Tabs label="统计窗口" items={WINDOWS} value={days} onChange={setDays} />
-            <Tabs label="商品分类" items={CATEGORIES} value={category} onChange={setCategory} />
+            {canRevenuePerm && effectiveSection === "recharge" && (
+              <Tabs label="商品分类" items={CATEGORIES} value={category} onChange={setCategory} />
+            )}
             <a
               className="op-link"
               href={query("workbench/mall/intelligence.csv", { days, category, section: effectiveSection })}

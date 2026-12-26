@@ -782,9 +782,10 @@ public final class RuleEdgeCasesCheck {
             String reconXml = java.nio.file.Files.readString(mapperDir.resolve("ReconSettlementSlaMapper.xml"), java.nio.charset.StandardCharsets.UTF_8);
             check(reconXml.contains("kind = 'stock'") && reconXml.contains("SELECT uid AS agent_id")
                             && !reconXml.contains("joker_ops_order_edit")
-                            && reconXml.contains("b.business_day &lt; #{untilDay}")
+                            && reconXml.contains("business_day &lt; #{untilDay}")
+                            && reconXml.contains("b.id IN")
                             && reconXml.contains("open_over_24h"),
-                    "ReconSettlementSlaMapper.xml 必须双分支按 uid 统计 stock 补库、不排除运营隐藏单、并以 untilDay/open_over_24h 精确统计");
+                    "ReconSettlementSlaMapper.xml 必须双分支按 uid 统计 stock 补库、不排除运营隐藏单、按最新批次 batchIds 查未闭环差异并以 untilDay/open_over_24h 精确统计");
 
             String finXml = java.nio.file.Files.readString(mapperDir.resolve("FinanceMapper.xml"), java.nio.charset.StandardCharsets.UTF_8);
             check(finXml.contains("c.create_time&gt;=#{sinceLocal}") && finXml.contains("c.create_time&lt;#{untilLocal}"),
@@ -805,6 +806,68 @@ public final class RuleEdgeCasesCheck {
                     "AgentHealthMapper.xml 必须严格分离运营全局分佣与代理个人分佣查询");
         } catch (java.io.IOException ex) {
             throw new IllegalStateException("Wave 46 契约校验读取源码失败", ex);
+        }
+    }
+
+    /** 22. Wave 47 零新表隔离、MySQL 5.7 严格兼容、分表列宽防溢与统一行锁契约。 */
+    private static void checkWave47EngineContracts() {
+        try {
+            var root = java.nio.file.Path.of("").toAbsolutePath();
+            var mapperDir = root.resolve("backend/api/src/main/resources/mapper");
+
+            // 1. HundredEcologyMapper.xml 严禁读取 cards 底牌且严禁引用任何财务表（100% support 安全）
+            String heXml = java.nio.file.Files.readString(mapperDir.resolve("HundredEcologyMapper.xml"), java.nio.charset.StandardCharsets.UTF_8);
+            String heSqlOnly = heXml.replaceAll("(?s)<!--.*?-->", "");
+            check(!heSqlOnly.toLowerCase(java.util.Locale.ROOT).contains("cards")
+                            && heSqlOnly.contains("joker_hundred_room")
+                            && heSqlOnly.contains("joker_hundred_round")
+                            && heSqlOnly.contains("joker_hundred_order")
+                            && heSqlOnly.contains("joker_hundred_banker"),
+                    "HundredEcologyMapper.xml SQL 严禁查询 cards 底牌列且必须覆盖四张百人核心表");
+            for (String finTbl : new String[]{"ims_tporders", "ims_tpcard", "joker_agent_settlement", "joker_ops_card_issue"}) {
+                check(!heSqlOnly.contains(finTbl), "HundredEcologyMapper.xml 不得引用财务表 " + finTbl);
+            }
+
+            // 2. FirstPayLifecycleMapper.xml & AgentMemberCardBurnMapper.xml 严格遵守 MySQL 5.7 索引与 TIMESTAMP FROM_UNIXTIME 规范
+            String fpXml = java.nio.file.Files.readString(mapperDir.resolve("FirstPayLifecycleMapper.xml"), java.nio.charset.StandardCharsets.UTF_8);
+            String burnXml = java.nio.file.Files.readString(mapperDir.resolve("AgentMemberCardBurnMapper.xml"), java.nio.charset.StandardCharsets.UTF_8);
+            check(fpXml.contains("UNION ALL") && fpXml.contains("COALESCE(e.display_price, o.price, 0)")
+                            && fpXml.contains("t_yaoqing_bangding")
+                            && burnXml.contains("FROM_UNIXTIME(#{fromSec})")
+                            && burnXml.contains("joker_friend_seat")
+                            && burnXml.contains("t_activity"),
+                    "FirstPayLifecycle/AgentMemberCardBurn XML 必须符合索引与时区契约");
+
+            // 3. ReconSettlementSlaMapper.xml 复核批次排序与 PlayerSecurityRadarMapper.xml 窗口过滤
+            String reconXml = java.nio.file.Files.readString(mapperDir.resolve("ReconSettlementSlaMapper.xml"), java.nio.charset.StandardCharsets.UTF_8);
+            String secXml = java.nio.file.Files.readString(mapperDir.resolve("PlayerSecurityRadarMapper.xml"), java.nio.charset.StandardCharsets.UTF_8);
+            check(reconXml.contains("ORDER BY business_day DESC, channel ASC, created_at DESC, id DESC")
+                            && reconXml.contains("WHERE b.id IN")
+                            && secXml.contains("WHERE created_at &gt;= FROM_UNIXTIME(#{fromSec})"),
+                    "ReconSettlementSla 批次排序去重与 PlayerSecurityRadar 微信中转窗口过滤必须到位");
+
+            // 4. bullfight_gameinfo0..9.money INT(11)/BIGINT 动态列宽防溢 + DataProtocol 行锁 + 俱乐部下级上限与统一锁顺序
+            String glJava = java.nio.file.Files.readString(root.resolve("backend/game-java/src/main/java/com/j/joker/game/GiftLedger.java"), java.nio.charset.StandardCharsets.UTF_8);
+            String hwJava = java.nio.file.Files.readString(root.resolve("backend/game-java/src/main/java/com/j/joker/game/HallWallet.java"), java.nio.charset.StandardCharsets.UTF_8);
+            String pbsJava = java.nio.file.Files.readString(root.resolve("backend/game-java/src/main/java/com/j/joker/game/PlayerBalanceStore.java"), java.nio.charset.StandardCharsets.UTF_8);
+            String dgJava = java.nio.file.Files.readString(root.resolve("backend/game-java/src/main/java/com/j/joker/game/DataGame.java"), java.nio.charset.StandardCharsets.UTF_8);
+            String dpJava = java.nio.file.Files.readString(root.resolve("backend/game-java/src/main/java/com/j/joker/game/DataProtocol.java"), java.nio.charset.StandardCharsets.UTF_8);
+            check(glJava.contains("static long moneyColumnLimit(")
+                            && hwJava.contains("GiftLedger.moneyColumnLimit(db, shard)")
+                            && pbsJava.contains("GiftLedger.moneyColumnLimit(db, table(uid))")
+                            && dgJava.contains("long moneyColumnLimit(int uid)")
+                            && dpJava.contains("game.moneyColumnLimit(uid)"),
+                    "GiftLedger/HallWallet/PlayerBalanceStore/DataGame/DataProtocol 必须统一动态校验 money 列宽上限");
+
+            String cdJava = java.nio.file.Files.readString(root.resolve("backend/api/src/main/java/com/j/joker/club/ClubDistributions.java"), java.nio.charset.StandardCharsets.UTF_8);
+            String unJava = java.nio.file.Files.readString(root.resolve("backend/api/src/main/java/com/j/joker/service/common/UsernameService.java"), java.nio.charset.StandardCharsets.UTF_8);
+            String piJava = java.nio.file.Files.readString(root.resolve("backend/api/src/main/java/com/j/joker/operations/PlayerIdentityController.java"), java.nio.charset.StandardCharsets.UTF_8);
+            check(cdJava.contains("verifyDescendantCaps(roster, id, target, inheritedBase, 0)")
+                            && unJava.contains("users.lockUser(preview.userId())")
+                            && piJava.contains("Long previewUid = identities.findWechatAccount(appKey, openId)"),
+                    "ClubDistributions inherit==1 下级封顶校验与 Username/Wechat 统一先锁 t_user 顺序必须生效");
+        } catch (java.io.IOException ex) {
+            throw new IllegalStateException("Wave 47 契约校验读取源码失败", ex);
         }
     }
 
@@ -830,6 +893,7 @@ public final class RuleEdgeCasesCheck {
         checkWave44EngineContracts();
         checkWave45EngineContracts();
         checkWave46EngineContracts();
-        System.out.println("Verified GOLD_NIU(-1), 3-wild quads, Json control escaping, Landlord quad-wings & rocket, RunFast 2-plane follow, Mahjong wildcard Ron block, GoldenFlower 3-way 235, Water equal lanes, Climbing bomb preservation, Domino zero-point house win, NiuNiu auto-start on unready departure, Wave 34-46 domain & engine contracts.");
+        checkWave47EngineContracts();
+        System.out.println("Verified GOLD_NIU(-1), 3-wild quads, Json control escaping, Landlord quad-wings & rocket, RunFast 2-plane follow, Mahjong wildcard Ron block, GoldenFlower 3-way 235, Water equal lanes, Climbing bomb preservation, Domino zero-point house win, NiuNiu auto-start on unready departure, Wave 34-47 domain & engine contracts.");
     }
 }

@@ -65,7 +65,7 @@ function FamilyNews:RushListView(word)
 end
 
 function FamilyNews:FamilyContent()
-    self.ListView:removeAllChildren()
+    self.ListView:removeAllItems()
 end
 
 function FamilyNews:JoinFamily(word)
@@ -76,7 +76,7 @@ function FamilyNews:InitJoinView(data)
     if tolua and tolua.isnull and (tolua.isnull(self) or tolua.isnull(self.ListView)) then
         return
     end
-    self.ListView:removeAllChildren()
+    self.ListView:removeAllItems()
     if type(data) ~= "table" or not next(data) then return end
 
     local list = FamilyReminderList.new("join")
@@ -136,7 +136,7 @@ end
 
 function FamilyNews:ExitFamily()
     if self.ListView and not (tolua and tolua.isnull and tolua.isnull(self.ListView)) then
-        self.ListView:removeAllChildren()
+        self.ListView:removeAllItems()
     end
 end
 
@@ -150,7 +150,7 @@ function FamilyNews:InitInviteView(data)
     -- dump(data)
     if tolua and tolua.isnull and (tolua.isnull(self) or tolua.isnull(self.ListView)) then return end
 
-    self.ListView:removeAllChildren()
+    self.ListView:removeAllItems()
     if type(data) ~= "table" or not next(data) then return end
     local list = FamilyReminderList.new("invite")
     local family_list = list:GetObj()

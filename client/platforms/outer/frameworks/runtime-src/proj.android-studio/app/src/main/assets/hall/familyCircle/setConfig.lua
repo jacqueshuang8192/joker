@@ -27,7 +27,9 @@ end
 function setConfigView:createTableView()
 	local close_btn=self.Image_home:getChildByName("bt_close")
 	close_btn:addTouchEventListener(function( sender, event )
-		self:removeSelf()
+		if event == ccui.TouchEventType.ended then
+			self:removeSelf()
+		end
 	end)
 	selectpanel=nil
 	panelCount=0
@@ -39,8 +41,8 @@ function setConfigView:createTableView()
 	local panel =self.Image_home:getChildByName("ListView"):getChildByName("Panel_1")
 	self:initvivw(panel) 
 	dump(self.data,"--------data-------data")
-	for gameType,id in pairs(self.data) do
-		for id,v in pairs(id) do 		
+	for gameType,id in pairs(type(self.data) == 'table' and self.data or {}) do
+		for id,v in pairs(type(id) == 'table' and id or {}) do 		
 			if first <=2 then
 				if v.gameConfig then
 					panel:getChildByName("bt_name_"..count):setVisible(true)
@@ -50,8 +52,11 @@ function setConfigView:createTableView()
 					if save==v.id then
 						selectpanel=tab[v.id]
 						tab[v.id]:setVisible(true)
+						myconfigID=v.id
+						game_level=v.level
 					end
 					panel:getChildByName("bt_name_"..count):addTouchEventListener(function(sender, event)
+						if event ~= ccui.TouchEventType.ended then return end
 						--self:hideAllSelect()
 						if selectpanel and not tolua.isnull(selectpanel) then
 							selectpanel:setVisible(false)
@@ -86,9 +91,12 @@ function setConfigView:createTableView()
 					if save==v.id then
 						selectpanel=tab[v.id]
 						tab[v.id]:setVisible(true)
+						myconfigID=v.id
+						game_level=v.level
 					end
 					panel2:getChildByName("bt_name_"..count):getChildByName("text"):setString(v.name or "")
 					panel2:getChildByName("bt_name_"..count):addTouchEventListener(function(sender, event)
+						if event ~= ccui.TouchEventType.ended then return end
 						--self:hideAllSelect()
 						if selectpanel and not tolua.isnull(selectpanel) then
 							selectpanel:setVisible(false)
@@ -140,7 +148,13 @@ end
 end--]]
 
 function setConfigView:onClickBtnYes()
-	
+	if not myconfigID or not game_level then
+		viewMgr:showTip({text = "请先选择快速加入的玩法配置"})
+		return
+	end
+	if not self.familymain or (tolua and tolua.isnull and tolua.isnull(self.familymain)) then
+		return
+	end
     require("hall.HallServer"):SPEED_JOIN(self.familymain.family_id,game_level,myconfigID)
     if myconfigID then
         makeroom=self.familymain:getGameConfigListById(myconfigID)

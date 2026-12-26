@@ -59,7 +59,7 @@ function FamilyCreateTip:CreateFamilySucess(family_name)
         end
         if 0 == returnCode then
             CommonTips:showTips(FamilyUntils:SetCommTipLabel("创建联盟成功"))
-            if self.__parentes then
+            if self.__parentes and not (tolua and tolua.isnull and tolua.isnull(self.__parentes)) then
                 if self.__parentes.loadClub then
                     self.__parentes:loadClub()
                 elseif self.__parentes.InitGame then

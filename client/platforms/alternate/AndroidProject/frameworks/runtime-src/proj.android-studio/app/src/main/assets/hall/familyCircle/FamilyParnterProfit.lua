@@ -22,6 +22,9 @@ function FamilyParnterFrofit:initEvent()
 end
 function FamilyParnterFrofit:onExit()
     ReqMgr:delHandle(self._reqKey or "FamilyPartnerProfit", EVENTNAME)
+    if FamilyParnterFrofit.super and FamilyParnterFrofit.super.onExit then
+        FamilyParnterFrofit.super.onExit(self)
+    end
 end
 
 function FamilyParnterFrofit:ctor(family_id , parent)
@@ -40,7 +43,7 @@ function FamilyParnterFrofit:ctor(family_id , parent)
     --self:createTableView()
 	self.family_id = family_id
 	self:InitGame()
-    self.ListView:removeAllChildren()
+    self.ListView:removeAllItems()
 
     self.member_item:setVisible(false)
 	
@@ -99,7 +102,7 @@ function FamilyParnterFrofit:RefushMemberList(event)
 end
 
 function FamilyParnterFrofit:reloadData(players)
-   self.ListView:removeAllChildren()
+   self.ListView:removeAllItems()
 
     for k,datav in ipairs(players) do
         if k == 1 then

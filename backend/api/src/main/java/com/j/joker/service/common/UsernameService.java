@@ -66,11 +66,14 @@ public class UsernameService {
         if (!matches || preview == null) {
             throw failure("用户名或密码错误");
         }
+        // 统一锁顺序：先锁 t_user 再锁 t_username_credential，与 setupForExistingPlayer/resetByOperator 对齐，避免 AB-BA 死锁
+        users.lockUser(preview.userId());
         var credential = credentials.lock(name);
-        if (credential == null || !java.util.Objects.equals(credential.passwordHash(), preview.passwordHash())) {
+        if (credential == null
+                || credential.userId() != preview.userId()
+                || !java.util.Objects.equals(credential.passwordHash(), preview.passwordHash())) {
             throw failure("用户名或密码错误");
         }
-        users.lockUser(credential.userId());
         TUser user = users.findById(credential.userId());
         if (user == null || !Constants.USER_NOT_DEPRECATED.equals(user.getDeprecated())) {
             throw failure("用户名或密码错误");

@@ -14,8 +14,6 @@ local player_Friends = {}
 
 local indexTotalPointsTable = {}
 local TotalPoints = "0"
-local TotalPoints = "0"
-local TotalPoints = "0"
 function AddCludList:ctor()
    self:initGetValidNode()
 end

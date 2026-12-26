@@ -117,7 +117,7 @@ public class PlayerSecurityRadarService {
 
         // 3. 活跃手机短信挑战与微信中转通道故障
         List<Map<String, Object>> phoneChallenges = safeList(mapper.listActivePhoneChallenges(PHONE_CHALLENGE_LIMIT));
-        List<Map<String, Object>> relayFlows = safeList(mapper.listWechatRelayFlows(RELAY_LIMIT));
+        List<Map<String, Object>> relayFlows = safeList(mapper.listWechatRelayFlows(fromSec, RELAY_LIMIT));
         Map<String, Object> wechatSummary = safeMap(mapper.summarizeWechatAccounts());
 
         long phoneLockedCount = 0L;
@@ -153,7 +153,14 @@ public class PlayerSecurityRadarService {
                 case "completed", "done", "bound", "success" -> relayCompleted++;
                 case "failed", "error", "rejected" -> relayFailed++;
                 case "expired" -> relayExpired++;
-                default -> relayPending++;
+                default -> {
+                    LocalDateTime exp = toLocalDateTime(rf.get("expires_at"));
+                    if (exp != null && !exp.isAfter(nowBj)) {
+                        relayExpired++;
+                    } else {
+                        relayPending++;
+                    }
+                }
             }
             String err = Objects.toString(rf.get("error_message"), "").strip();
             if (!err.isEmpty() || "failed".equals(st) || "error".equals(st)) {

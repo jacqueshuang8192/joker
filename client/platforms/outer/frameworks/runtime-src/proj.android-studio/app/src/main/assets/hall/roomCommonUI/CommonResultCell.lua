@@ -64,7 +64,7 @@ end
 --刷新玩家每一局比赛分数情况
 function CommonResultCell:refreshListView()
 
-	self.ListView_1:removeAllChildren()
+	self.ListView_1:removeAllItems()
 	if self.data.match_mount <= 0 then return end
 	local cell = require("hall.roomCommonUI.CommonScoreInfoCell")
 	local tempIndex = 1

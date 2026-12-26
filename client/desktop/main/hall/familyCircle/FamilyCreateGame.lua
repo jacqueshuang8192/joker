@@ -133,7 +133,7 @@ function FamilyCreateGame:addCrateConfig(gameType)
 end
 function FamilyCreateGame:initChangeWaysListViewGame()
     self.gameListBtnArr = {}
-    self.ListViewGame:removeAllChildren()
+    self.ListViewGame:removeAllItems()
     local _index = 1
 	--dump(bm.gameList_forRoomCard, 'xxx')
     for k, v1 in pairs( bm.gameList_forRoomCard ) do
@@ -177,7 +177,7 @@ end
 --根据游戏配置数据来实现游戏的列表
 function FamilyCreateGame:initListViewGame()
     self.gameListBtnArr = {}
-    self.ListViewGame:removeAllChildren()
+    self.ListViewGame:removeAllItems()
     local _index = 1
     for k, v1 in pairs( bm.gameList_forRoomCard ) do
         for i, v2 in ipairs( v1.gameArr or {} ) do
@@ -340,7 +340,7 @@ function FamilyCreateGame:openRoomInfoTip(roomInfo)
     if tolua.isnull(self.listView) then
         return
     end
-    self.listView:removeAllChildren()
+    self.listView:removeAllItems()
     self.parameter = {}
     self.multiChoseOption = {}
     if self.data and next(self.data) then

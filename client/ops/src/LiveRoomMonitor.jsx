@@ -288,7 +288,9 @@ export default function LiveRoomMonitor({
                         </Action>
                       )}
                       {canViewRooms && navigate && (
-                        <Action onClick={() => navigate("rooms", { tab: "games" })}>调参</Action>
+                        <Action onClick={() => navigate("rooms", { tab: "games" })}>
+                          {allowed(identity, "settings") ? "调参" : "查看参数"}
+                        </Action>
                       )}
                     </div>
                   )}

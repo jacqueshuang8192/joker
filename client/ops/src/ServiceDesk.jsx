@@ -425,6 +425,8 @@ export function Players({ identity, navigate, initialFilter }) {
   useEffect(() => {
     if (initialFilter?.profileUid) {
       setProfile(String(initialFilter.profileUid));
+    } else if (initialFilter?._navSeq) {
+      setProfile(null);
     }
   }, [initialFilter?.profileUid, initialFilter?._navSeq]);
   const action = (r) => (
@@ -1176,7 +1178,7 @@ export function Clubs({ identity, navigate, initialTab, initialClubId, navSeq })
   useEffect(() => {
     if (initialClubId && initialTab !== "partnerAudit") {
       setClubOverview(initialClubId);
-    } else if (initialTab === "partnerAudit") {
+    } else if (initialTab === "partnerAudit" || navSeq) {
       setClubOverview(null);
     }
   }, [initialClubId, initialTab, navSeq]);

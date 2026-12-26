@@ -31,7 +31,7 @@ end
 function FamilySettingLayer:initUI()
     self.item:hide()
     self.itemTxt:hide()
-    self.ListView:removeAllChildren()
+    self.ListView:removeAllItems()
     self.ListView:setScrollBarEnabled(false);
 end
 

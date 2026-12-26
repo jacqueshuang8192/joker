@@ -164,6 +164,13 @@
   min-width: 0;
   width: 100%;
 }
+.op-inline > .op-select,
+.op-subbar > .op-select {
+  width: auto;
+  flex: 0 1 auto;
+  min-width: 9.5rem;
+  max-width: 16rem;
+}
 .op-select-proxy {
   position: absolute;
   inset: 0;
@@ -739,7 +746,9 @@
     min-height: 44px;
   }
   :is(.panel, .op-stack, .op-view) > .field:has(> .field-select),
-  .op-toolbar > .field:has(> .field-select) {
+  .op-toolbar > .field:has(> .field-select),
+  .op-inline > .op-select,
+  .op-subbar > .op-select {
     width: 100%;
     max-width: none;
   }

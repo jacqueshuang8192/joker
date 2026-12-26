@@ -108,7 +108,7 @@ function morra_score:initMorraScoreTable(data)
 	-- body
 	dump(data,"------------猜拳战绩----------------")
 	if not _w or tolua.isnull(_w["score_list"]) then return end
-	_w["score_list"]:removeAllChildren()
+	_w["score_list"]:removeAllItems()
     if #data == 0 then
         _w["noscore_txt"]:setVisible(true)
     else
@@ -126,10 +126,10 @@ function morra_score:initMorraScoreTable(data)
         local userinfo = (okMs and type(parsedMs) == "table") and parsedMs or {}
         local gameName = userinfo["gameName"]
         local roomNumb = userinfo["roomNumb"] 
-    		userinfo = userinfo["userinfos"]
+    		userinfo = type(userinfo["userinfos"]) == "table" and userinfo["userinfos"] or {}
 
         local gameTime = v["endTime"]
-        local time_str = os.date("%Y-%m-%d %H:%M:%S", gameTime/1000)    
+        local time_str = os.date("%Y-%m-%d %H:%M:%S", math.floor((tonumber(gameTime) or 0) / 1000))    
          
         _itemW["time_txt"]:setString(time_str)
     	--dump(userinfo,"------------金币场战绩2----------------")
@@ -137,7 +137,7 @@ function morra_score:initMorraScoreTable(data)
     		
     			_itemW["player_name"..o]:setString(p["nickName"])
     			require("hall.GameCommon"):getUserHead(p["photoUrl"], "", "", _itemW["player_head"..o], 70, false, p["nickName"])
-    			local score = p["score"]
+    			local score = tonumber(p and p["score"]) or 0
     			if score >0 then
     				score = "+"..score
     				_itemW["player_score"..o]:setColor(cc.c3b(0, 128, 0))

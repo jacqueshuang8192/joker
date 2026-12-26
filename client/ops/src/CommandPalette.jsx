@@ -13,6 +13,7 @@ const ROUTE_CATALOG = [
   { id: "players-cohorts", title: "玩家留存与 LTV 队列", group: "玩家与牌局", page: "players", state: { tab: "cohorts" }, perm: "players", keywords: "留存 队列 ltv 复购 转化" },
   { id: "players-churn", title: "VIP 流失预警雷达", group: "玩家与牌局", page: "players", state: { tab: "vipChurn" }, perm: ["players", "orders|ledger"], keywords: "vip 流失 沉睡 召回 预警" },
   { id: "rooms-live", title: "牌桌监控 · 实时态势", group: "玩家与牌局", page: "rooms", state: { tab: "live" }, perm: "rooms", keywords: "牌桌 实时 监控 在线 百人 好友" },
+  { id: "rooms-hundred-ecology", title: "百人场庄家生态与门区限红利用率", group: "玩家与牌局", page: "rooms", state: { tab: "hundredEcology" }, perm: "rooms", keywords: "百人 庄家 生态 门区 限红 利用率 排庄 龙虎 神兽 百家乐" },
   { id: "rooms-search", title: "牌桌与局单核查", group: "玩家与牌局", page: "rooms", state: { tab: "search" }, perm: "rooms", keywords: "房号 邀请码 局单 牌谱 复核" },
   { id: "rooms-diag", title: "玩法热度与解散诊断", group: "玩家与牌局", page: "rooms", state: { tab: "diagnostics" }, perm: "rooms", keywords: "玩法 热度 解散 空房 耗卡 诊断 高峰" },
   { id: "rooms-daily", title: "游戏经营日报", group: "玩家与牌局", page: "rooms", state: { tab: "daily" }, perm: "rooms", keywords: "经营 日报 活跃 完局" },
@@ -26,17 +27,21 @@ const ROUTE_CATALOG = [
   { id: "tickets-sla", title: "客服 SLA 响应效能", group: "客服与支持", page: "tickets", state: { tab: "sla" }, perm: "tickets", keywords: "sla 效能 响应 时长" },
   { id: "tickets-quality", title: "客服质量、重开率与反馈转单漏斗", group: "客服与支持", page: "tickets", state: { tab: "quality" }, perm: "tickets", keywords: "客服 质量 重开 乒乓 转派 话术 反馈 投诉 漏斗" },
   { id: "orders", title: "充值订单中心", group: "商业与账务", page: "orders", perm: "orders", keywords: "订单 充值 支付 补单 改价" },
+  { id: "orders-first-pay", title: "首充破冰转化与商品阶梯升级（订单）", group: "商业与账务", page: "orders", state: { tab: "firstPay" }, perm: "orders", keywords: "首充 破冰 转化 复购 阶梯 升级 sku" },
   { id: "ledger-summary", title: "账务 · 营收汇总", group: "商业与账务", page: "ledger", state: { tab: "summary" }, perm: "ledger", keywords: "营收 汇总 财务 收入" },
   { id: "ledger-economy", title: "虚拟经济产消平衡", group: "商业与账务", page: "ledger", state: { tab: "economy" }, perm: "ledger", keywords: "经济 产消 存量 房卡 金币 筹码 大户" },
   { id: "ledger-funnel", title: "支付转化与掉单诊断", group: "商业与账务", page: "ledger", state: { tab: "funnel" }, perm: "ledger", keywords: "支付 转化 漏斗 掉单 超时" },
+  { id: "ledger-first-pay", title: "账务 · 玩家首充破冰与商品阶梯升级", group: "商业与账务", page: "ledger", state: { tab: "firstPay" }, perm: "ledger", keywords: "首充 破冰 复购 周期 商品 阶梯 升级 ltv" },
   { id: "ledger-risk", title: "牌局盈亏与洗分风控", group: "商业与账务", page: "ledger", state: { tab: "gameRisk" }, perm: "ledger", keywords: "洗分 伙牌 输血 盈亏 风控 互赠" },
   { id: "ledger-recon", title: "支付渠道对账", group: "商业与账务", page: "ledger", state: { tab: "recon" }, perm: "ledger", keywords: "对账 差异 渠道 账单" },
   { id: "ledger-recon-sla", title: "对账覆盖率、结算 SLA 与代理库存周转", group: "商业与账务", page: "ledger", state: { tab: "reconSla" }, perm: "ledger", keywords: "对账 覆盖率 差异 sla 结算 积压 代理 房卡 库存 周转" },
   { id: "ledger-rebate-yield", title: "房主返利 ROI、筹码留存与未领收益负债", group: "商业与账务", page: "ledger", state: { tab: "rebateYield" }, perm: "ledger", keywords: "房主 返利 roi 筹码 兑回 留存 未领 负债" },
   { id: "ledger-settlements", title: "代理分佣结算审批", group: "商业与账务", page: "ledger", state: { tab: "settlements" }, perm: "ledger", keywords: "分佣 提现 兑卡 结算 审批" },
   { id: "ledger-agent-health", title: "账务 · 代理留存衰减与三级分佣结构", group: "商业与账务", page: "ledger", state: { tab: "agentHealth" }, perm: "ledger", keywords: "代理 留存 衰减 三级 分佣 净留存 复投" },
+  { id: "ledger-agent-card-burn", title: "账务 · 代理会员房卡耗损与派卡动销", group: "商业与账务", page: "ledger", state: { tab: "agentCardBurn" }, perm: "ledger", keywords: "代理 会员 房卡 耗损 补卡 商机 派卡 动销 囤卡" },
   { id: "agents", title: "代理管理与团队架构", group: "商业与账务", page: "agents", state: { tab: "agents" }, perm: "agents", keywords: "代理 团队 架构 拓扑 分佣" },
   { id: "agents-health", title: "代理留存衰减、冷启动与分佣效率", group: "商业与账务", page: "agents", state: { tab: "health" }, perm: "agents", keywords: "代理 留存 衰减 冷启动 分佣 复投 效率" },
+  { id: "agents-member-burn", title: "代理会员补卡商机与派卡动销诊断", group: "商业与账务", page: "agents", state: { tab: "memberBurn" }, perm: "agents", keywords: "代理 会员 补卡 商机 房卡 耗损 派卡 动销 囤卡" },
   { id: "agents-apps", title: "待审代理申请", group: "商业与账务", page: "agents", state: { tab: "applications" }, perm: "agents", keywords: "待审 代理 申请 审批" },
   { id: "issue", title: "手工派发房卡", group: "商业与账务", page: "issue", perm: "issue", keywords: "派卡 房卡 充值 库存" },
   { id: "issueReview", title: "大额派卡双人复核", group: "商业与账务", page: "issueReview", perm: "issueReview", keywords: "复核 大额 派卡 审核" },
@@ -191,9 +196,19 @@ export function CommandPalette({ identity, navigate, open, setOpen }) {
     };
   }, [text, open]);
 
+  const canRevenue = perms.has("orders") || perms.has("ledger");
   const permittedRoutes = useMemo(
-    () => ROUTE_CATALOG.filter((item) => hasRulePerm(perms, item.perm)),
-    [perms],
+    () =>
+      ROUTE_CATALOG.filter((item) => hasRulePerm(perms, item.perm)).map((item) =>
+        item.id === "players-cohorts" && !canRevenue
+          ? {
+              ...item,
+              title: "玩家注册队列与活跃留存",
+              keywords: "留存 队列 活跃 注册 滚存",
+            }
+          : item,
+      ),
+    [perms, canRevenue],
   );
 
   const routeById = useMemo(

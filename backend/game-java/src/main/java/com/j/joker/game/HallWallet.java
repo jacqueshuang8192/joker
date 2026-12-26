@@ -122,9 +122,14 @@ record HallWallet(Connection db, Jedis redis, String shard, int uid, List<String
         if (delta == 0) return;
         if (delta > 0) ensureShardRow();
         var current = zeroIfMissing("money");
-        var guard = delta > 0
-                ? field("mid").eq(uid).and(current.ge(0L)).and(current.le(Long.MAX_VALUE - delta))
-                : field("mid").eq(uid).and(current.ge(-(long) delta));
+        QueryCondition guard;
+        if (delta > 0) {
+            long maxMoney = GiftLedger.moneyColumnLimit(db, shard);
+            require(delta <= maxMoney, "金币余额不足或超限");
+            guard = field("mid").eq(uid).and(current.ge(0L)).and(current.le(maxMoney - delta));
+        } else {
+            guard = field("mid").eq(uid).and(current.ge(-(long) delta));
+        }
         require(
                 update(
                                 db,
@@ -324,9 +329,14 @@ record HallWallet(Connection db, Jedis redis, String shard, int uid, List<String
             if (action == 0) ensureShardRow();
             int delta = action == 0 ? count : -count;
             var currentVault = zeroIfMissing("money_repository");
-            var vaultGuard = delta > 0
-                    ? field("mid").eq(uid).and(currentVault.ge(0L)).and(currentVault.le(Long.MAX_VALUE - delta))
-                    : field("mid").eq(uid).and(currentVault.ge(-(long) delta));
+            QueryCondition vaultGuard;
+            if (delta > 0) {
+                long maxVault = GiftLedger.columnLimit(db, shard, "money_repository");
+                require(delta <= maxVault, "保险柜余额超限或账户未就绪");
+                vaultGuard = field("mid").eq(uid).and(currentVault.ge(0L)).and(currentVault.le(maxVault - delta));
+            } else {
+                vaultGuard = field("mid").eq(uid).and(currentVault.ge(-(long) delta));
+            }
             require(
                     update(
                                     db,

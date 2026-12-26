@@ -188,6 +188,7 @@ function ReminderView:ctor(family_id)
 end
 
 function ReminderView:createEmptyState()
+    if not (remIsAlive(self.root) and remIsAlive(self.ListView_1) and ccui and ccui.Text) then return end
     local theme = require("hall.Theme")
     local list = self.ListView_1
     local posX = list.getPositionX and list:getPositionX() or 0

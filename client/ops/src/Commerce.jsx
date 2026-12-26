@@ -15,6 +15,8 @@ import PromotionFunnel from "./PromotionFunnel";
 import ReconSettlementSla from "./ReconSettlementSla";
 import RoomOwnerRebateCenter from "./RoomOwnerRebateCenter";
 import AgentNetworkHealth from "./AgentNetworkHealth";
+import FirstPayLifecycle from "./FirstPayLifecycle";
+import AgentMemberCardBurn from "./AgentMemberCardBurn";
 import React, { useEffect, useState, useSyncExternalStore } from "react";
 import {
   Action,
@@ -205,6 +207,10 @@ function OrderSummaryBar({ currentKey, status, day, refresh }) {
 }
 
 export function Orders({ identity, navigate, initialFilter }) {
+  const canFirstPay = allowed(identity, "orders") || allowed(identity, "ledger");
+  const [orderTab, setOrderTab] = useState(() =>
+    canFirstPay && initialFilter?.tab === "firstPay" ? "firstPay" : "orders",
+  );
   const [edit, setEdit] = useState(null),
     [inspectUid, setInspectUid] = useState(null),
     [refresh, setRefresh] = useState(0),
@@ -216,11 +222,16 @@ export function Orders({ identity, navigate, initialFilter }) {
   useEffect(() => {
     if (prevInitialRef.current === initialFilter) return;
     prevInitialRef.current = initialFilter;
+    if (canFirstPay && initialFilter?.tab === "firstPay") {
+      setOrderTab("firstPay");
+    } else if (initialFilter?.tab === "orders" || initialFilter?.status || initialFilter?.day || initialFilter?.today || initialFilter?.key) {
+      setOrderTab("orders");
+    }
     setOrderStatus(initialFilter?.status || "all");
     setOrderDay(
       initialFilter?.day || (initialFilter?.today ? beijingToday() : ""),
     );
-  }, [initialFilter]);
+  }, [initialFilter, canFirstPay]);
   const canWrite = allowed(identity, "orderWrite");
   const canViewPlayers = allowed(identity, "players");
   const roomLookup = allowed(identity, "rooms") ? RoomLookup : undefined;
@@ -246,8 +257,26 @@ export function Orders({ identity, navigate, initialFilter }) {
     notify("订单操作已登记。");
   }
   return (
-    <>
-      <Report
+    <div className="op-stack">
+      {canFirstPay && (
+        <Tabs
+          label="订单与首充分析视图"
+          items={{ orders: "充值订单台账", firstPay: "首充与复购阶梯" }}
+          value={orderTab}
+          onChange={setOrderTab}
+        />
+      )}
+      {orderTab === "firstPay" && canFirstPay ? (
+        <FirstPayLifecycle
+          identity={identity}
+          navigate={navigate}
+          RoomLookup={roomLookup}
+          Tickets={Tickets}
+          ClubOverview={ClubOverview}
+        />
+      ) : (
+        <>
+          <Report
         List={OrderRecords}
         title="充值订单列表"
         labels={{
@@ -472,7 +501,9 @@ export function Orders({ identity, navigate, initialFilter }) {
           />
         </Dialog>
       )}
-    </>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -552,7 +583,7 @@ const agentStatusLabels = {
 
 export function Agents({ identity, navigate, initialTab, initialKey = "", navSeq }) {
   const [tab, setTab] = useState(() =>
-    initialTab && ["agents", "applications", "health", "rates"].includes(initialTab)
+    initialTab && ["agents", "applications", "health", "memberBurn", "rates"].includes(initialTab)
       ? initialTab
       : "agents",
   ),
@@ -561,7 +592,7 @@ export function Agents({ identity, navigate, initialTab, initialKey = "", navSeq
     [treeAgentId, setTreeAgentId] = useState(null),
     [tick, setTick] = useState(0);
   useEffect(() => {
-    if (initialTab && ["agents", "applications", "health", "rates"].includes(initialTab)) {
+    if (initialTab && ["agents", "applications", "health", "memberBurn", "rates"].includes(initialTab)) {
       setTab(initialTab);
     }
   }, [initialTab, navSeq]);
@@ -579,6 +610,7 @@ export function Agents({ identity, navigate, initialTab, initialKey = "", navSeq
           agents: "代理列表",
           applications: "待审申请",
           health: "留存衰减与分佣效率",
+          memberBurn: "会员耗卡与派卡动销",
           rates: "三级分佣",
         }}
         value={tab}
@@ -590,6 +622,15 @@ export function Agents({ identity, navigate, initialTab, initialKey = "", navSeq
           identity={identity}
           navigate={navigate}
           onOpenTree={(id) => setTreeAgentId(Number(id))}
+        />
+      ) : tab === "memberBurn" ? (
+        <AgentMemberCardBurn
+          mode="ops"
+          identity={identity}
+          navigate={navigate}
+          RoomLookup={RoomLookup}
+          Tickets={Tickets}
+          ClubOverview={ClubOverview}
         />
       ) : tab === "rates" ? (
         <Panel
@@ -1023,9 +1064,11 @@ export function Ledger({ identity, initialTab, navSeq, navigate }) {
         economy: "虚拟经济产消",
         gameRisk: "牌局盈亏与洗分",
         funnel: "支付转化与掉单",
+        firstPay: "首充与复购阶梯",
         cohorts: "留存与 LTV 队列",
         leaderboard: "代理排行与漏斗",
         agentHealth: "代理留存与分佣",
+        agentCardBurn: "会员耗卡与派卡动销",
         vipChurn: "VIP 流失预警",
         ledger: "按单查询",
         settlements: "分佣结算审批",
@@ -1075,10 +1118,27 @@ export function Ledger({ identity, initialTab, navSeq, navigate }) {
             Tickets={Tickets}
             ClubOverview={ClubOverview}
           />
+        ) : kind === "firstPay" ? (
+          <FirstPayLifecycle
+            identity={identity}
+            navigate={navigate}
+            RoomLookup={RoomLookup}
+            Tickets={Tickets}
+            ClubOverview={ClubOverview}
+          />
         ) : kind === "leaderboard" ? (
           <AgentLeaderboard />
         ) : kind === "agentHealth" ? (
           <AgentNetworkHealth mode="ops" identity={identity} navigate={navigate} />
+        ) : kind === "agentCardBurn" ? (
+          <AgentMemberCardBurn
+            mode="ops"
+            identity={identity}
+            navigate={navigate}
+            RoomLookup={RoomLookup}
+            Tickets={Tickets}
+            ClubOverview={ClubOverview}
+          />
         ) : kind === "vipChurn" ? (
           <VipChurnRadar
             identity={identity}

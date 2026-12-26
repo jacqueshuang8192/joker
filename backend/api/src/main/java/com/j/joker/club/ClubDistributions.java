@@ -64,8 +64,7 @@ final class ClubDistributions {
         }
     }
 
-    Map<Integer, Option> options(ClubRoster roster, int target) {
-        roster.partner(target);
+    private Map<Integer, Amount> activeLimits(ClubRoster roster) {
         var limits = new LinkedHashMap<Integer, Amount>();
         for (var row : db.rows(select("t_group_gameconfig", "id", "level", "config")
                 .where(field("group_id").eq(roster.club())).and(field("status").eq(1)).orderBy(field("id").asc()))) {
@@ -79,6 +78,12 @@ final class ClubDistributions {
                         .warn("跳过非牛牛历史玩法收费模板 id={} level={}", configId, level);
             }
         }
+        return limits;
+    }
+
+    Map<Integer, Option> options(ClubRoster roster, int target) {
+        roster.partner(target);
+        var limits = activeLimits(roster);
         var shares = new HashMap<Integer, Map<Integer, Amount>>();
         for (var row : db.rows(select("joker_club_distribution", "config_id", "uid", "fixed_share", "extra_share")
                 .where(field("club_id").eq(roster.club())))) {
@@ -128,6 +133,7 @@ final class ClubDistributions {
 
     void change(ClubRoster roster, int target, String encoded, boolean special) {
         var options = options(roster, target);
+        var templateLimits = activeLimits(roster);
         require(encoded != null && encoded.length() <= 65535 && !encoded.isBlank(), "请先选择玩法");
         var seen = new HashSet<Integer>();
         try {
@@ -148,19 +154,18 @@ final class ClubDistributions {
                                 && extra <= o.superFixedMaxProfit(),
                         "固定分成超过可分余额");
                 if (inherit == 1) {
+                    // 恢复默认比例前，先校验下级合伙人已有固定分成不超过回退后的有效基础上限与 0 附加分成
+                    var template = templateLimits.get(id);
+                    int inheritedBase = template == null
+                            ? 0
+                            : Math.min(o.myFixedMaxProfit(),
+                                    (int) ((long) template.base() * roster.member(target).percent() / 100));
+                    verifyDescendantCaps(roster, id, target, inheritedBase, 0);
                     db.delete("joker_club_distribution", field("club_id").eq(roster.club())
                             .and(field("config_id").eq(id)).and(field("uid").eq(target)));
                 } else {
                     // 校验下级合伙人已有固定分成不超过本次下调后的新上限，避免库中残留超额子配置
-                    for (var row : db.rows(select("joker_club_distribution", "uid", "fixed_share", "extra_share")
-                            .where(field("club_id").eq(roster.club())).and(field("config_id").eq(id)))) {
-                        int childUid = row.getInt("uid");
-                        if (childUid == target || !roster.members().containsKey(childUid)) continue;
-                        if (isDescendant(roster, childUid, target)) {
-                            require(row.getInt("fixed_share") <= base && row.getInt("extra_share") <= extra,
-                                    "存在下级合伙人固定分成高于新上限，请先调低下级分成");
-                        }
-                    }
+                    verifyDescendantCaps(roster, id, target, base, extra);
                     queries.setShare(roster.club(), id, target, base, extra);
                 }
             }
@@ -168,6 +173,18 @@ final class ClubDistributions {
             throw new com.j.joker.utils.InfServerException("1", "固定分成须为整数");
         }
         require(!seen.isEmpty(), "请选择玩法");
+    }
+
+    private void verifyDescendantCaps(ClubRoster roster, int configId, int target, int newBase, int newExtra) {
+        for (var row : db.rows(select("joker_club_distribution", "uid", "fixed_share", "extra_share")
+                .where(field("club_id").eq(roster.club())).and(field("config_id").eq(configId)))) {
+            int childUid = row.getInt("uid");
+            if (childUid == target || !roster.members().containsKey(childUid)) continue;
+            if (isDescendant(roster, childUid, target)) {
+                require(row.getInt("fixed_share") <= newBase && row.getInt("extra_share") <= newExtra,
+                        "存在下级合伙人固定分成高于新上限，请先调低下级分成");
+            }
+        }
     }
 
     /** 调配成员至新上级合伙人前，校验被迁移子树中所有合伙人的固定分成不超过新上级在各启用玩法下的有效上限。 */

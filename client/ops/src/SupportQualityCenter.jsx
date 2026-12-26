@@ -1,8 +1,9 @@
 import React, { useState } from "react";
 import { query, request } from "./api";
-import { Action, Badge, Load, Panel, SummaryStrip, Table, useLoad, useTask } from "./ui";
+import { Action, Badge, Load, Message, Panel, SummaryStrip, Table, useLoad, useTask } from "./ui";
 import { allowed, Dialog, Tabs } from "./controls";
 import { notify } from "./feedback";
+import { broadcastSupportChange } from "./supportConstants";
 import { PlayerProfile } from "./PlayerProfile";
 
 const WINDOWS = { "7": "近 7 天", "14": "近 14 天", "30": "近 30 天" };
@@ -57,11 +58,12 @@ export default function SupportQualityCenter({
   async function convertSourceToCase(row) {
     await convertTask.run(async () => {
       const res = await request("workbench/cases/from-source", {
-        sourceKind: row.sourceKind,
-        sourceId: row.sourceId,
+        kind: row.sourceKind,
+        id: Number(row.sourceId),
       });
       const cid = res?.id || res?.caseId;
       notify(cid ? `已转为工单 #${cid}。` : "已成功转为跟进工单。");
+      broadcastSupportChange();
       forceRefresh();
       if (cid && onOpenCase) onOpenCase(cid);
     });
@@ -86,6 +88,7 @@ export default function SupportQualityCenter({
           </div>
         }
       >
+        <Message value={convertTask.message} onClose={convertTask.clearMessage} />
         <Load state={state}>
           {(data) => {
             const sum = data.summary || {};
@@ -102,8 +105,12 @@ export default function SupportQualityCenter({
               (r) => !onlyRisk || Boolean(r.zeroUseAlert),
             );
 
-            const reworkHasAction = Boolean(onOpenCase) || canPlayers;
-            const repeatHasAction = Boolean(onOpenCase) || canPlayers;
+            const reworkHasAction = reworkRows.some(
+              (r) => Boolean(onOpenCase) || (canPlayers && Boolean(r.uid)),
+            );
+            const repeatHasAction = repeatRows.some(
+              (r) => (Boolean(onOpenCase) && Boolean(r.latestCaseId)) || canPlayers,
+            );
             const intakeHasAction = intakeRows.some(
               (r) => (!r.converted) || (r.converted && Boolean(onOpenCase)),
             );

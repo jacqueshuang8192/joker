@@ -14,7 +14,8 @@ local EVENTNAME = {
 }
 
 function GameResult:ctor(data)
-    ReqMgr:addHandle("GameResult", EVENTNAME)
+    self._reqKey = "GameResult_" .. tostring(self)
+    ReqMgr:addHandle(self._reqKey, EVENTNAME)
     local csbPath = TpackageName.."/res/GameResult/GameResult.csb"
     GameResult.super.ctor(self, csbPath)
 	GameUtils.setNodeNameBindObj(self._csbNode)
@@ -349,7 +350,7 @@ function GameResult:onClickBtnClose(event)
 end
 
 function GameResult:onExit()
-	ReqMgr:delHandle("GameResult", EVENTNAME)
+	ReqMgr:delHandle(self._reqKey or "GameResult", EVENTNAME)
 	XGKWX_ENDING_DATA = nil
 
 	if self.handle then

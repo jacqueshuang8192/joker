@@ -27,6 +27,9 @@ local EVENTNAME = {
 
 function ShopLayer:onExit()
     ReqMgr:delHandle(self._reqKey or ShopLayer._reqKey or "ShopLayer", EVENTNAME)
+    if ShopLayer.super and ShopLayer.super.onExit then
+        ShopLayer.super.onExit(self)
+    end
 end
 
 function ShopLayer:showShop()
@@ -56,7 +59,7 @@ function ShopLayer:query_goods_list(event)
         end
     else
         ReqMgr:delHandle(self._reqKey or "ShopLayer", EVENTNAME)
-        viewMgr:showTip({text = netData.error})
+        viewMgr:showTip({text = netData.error or "加载商城商品失败，请稍后重试"})
     end
 end
 
@@ -131,17 +134,17 @@ end
 function ShopLayer:openOrder(goodsId)
     local userId = USER_INFO.uid
     local payType = 1
-    local table = {}
-    table["userId"] = userId
-    table["goodsId"] = goodsId
-    table["amount"] = "1"
-    table["payType"] = "Z"--支付宝
-    -- table["payType"] = "W"--微信
-    -- table["interfaceType"] = "J"
+    local params = {}
+    params["userId"] = userId
+    params["goodsId"] = goodsId
+    params["amount"] = "1"
+    params["payType"] = "Z"--支付宝
+    -- params["payType"] = "W"--微信
+    -- params["interfaceType"] = "J"
 
     local url = HttpAddr .. "/sfPay/rongZhouPayOrder".."?"
 
-    for k,v in pairs(table) do
+    for k,v in pairs(params) do
         url=url..k.."="..v.."&"
     end
 

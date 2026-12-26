@@ -110,12 +110,11 @@ public class SupportQualityService {
             }
         }
 
-        // 2. 工单一次性解决率 (FCR)、返工工单清单与分类统计
+        // 2. 工单一次性解决率 (FCR)、返工工单清单
         long resolvedTotal = 0L;
         long fcrCount = 0L;
         long reopenedCaseCount = 0L;
         long pingPongCaseCount = 0L;
-        Map<String, long[]> catStats = new LinkedHashMap<>(); // [total, resolved, reopened, pingPong]
         Map<Long, List<Map<String, Object>>> casesByUid = new HashMap<>();
         List<Map<String, Object>> reworkRows = new ArrayList<>();
         Set<Long> uidsToLookup = new LinkedHashSet<>();
@@ -132,20 +131,15 @@ public class SupportQualityService {
             boolean isReopened = reopens > 0;
             boolean isPingPong = bounces >= 2;
 
-            long[] cs = catStats.computeIfAbsent(cat, k -> new long[4]);
-            cs[0]++;
             if (resolved) {
                 resolvedTotal++;
-                cs[1]++;
                 if (!isReopened) fcrCount++;
             }
             if (isReopened) {
                 reopenedCaseCount++;
-                cs[2]++;
             }
             if (isPingPong) {
                 pingPongCaseCount++;
-                cs[3]++;
             }
 
             if (uid > 0L) {
@@ -235,7 +229,6 @@ public class SupportQualityService {
             boolean converted = caseId > 0L;
             if (converted) feedbackConverted++;
             long uid = asLong(fb.get("uid"));
-            if (uid > 0L && intakeRows.size() < 200) uidsToLookup.add(uid);
             intakeRows.add(buildIntakeRow("feedback", "玩家反馈", asLong(fb.get("id")), uid,
                     "", Objects.toString(fb.get("content"), ""), fb.get("created_at"),
                     caseId, Objects.toString(fb.get("case_state"), "")));
@@ -245,15 +238,18 @@ public class SupportQualityService {
             boolean converted = caseId > 0L;
             if (converted) complaintConverted++;
             long uid = asLong(cp.get("uid"));
-            if (uid > 0L && intakeRows.size() < 200) uidsToLookup.add(uid);
             intakeRows.add(buildIntakeRow("complaints", "玩家投诉", asLong(cp.get("id")), uid,
                     Objects.toString(cp.get("complaint_type"), ""), Objects.toString(cp.get("content"), ""),
                     cp.get("created_at"), caseId, Objects.toString(cp.get("case_state"), "")));
         }
-        // 未转单的优先置顶，再按时间倒序
+        // 未转单的优先置顶，再按时间倒序；仅在排序切片后采集最终展示行的 UID 回填昵称
         intakeRows.sort(Comparator.comparing((Map<String, Object> r) -> Boolean.TRUE.equals(r.get("converted")) ? 1 : 0)
                 .thenComparing(Comparator.comparing((Map<String, Object> r) -> Objects.toString(r.get("createdAt"), "")).reversed()));
         if (intakeRows.size() > 150) intakeRows = new ArrayList<>(intakeRows.subList(0, 150));
+        for (var r : intakeRows) {
+            long uid = asLong(r.get("uid"));
+            if (uid > 0L) uidsToLookup.add(uid);
+        }
 
         // 5. 快捷回复话术库采纳率与沉睡模板审计
         long totalStaffReplies = staffReplyTexts.size();

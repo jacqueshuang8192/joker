@@ -419,8 +419,20 @@ export default function PlayerRelationGraph({
                     },
                     ledgerSummary: (_, r) => {
                       const parts = [];
-                      if (r.giftOutCount > 0) parts.push(`转出 ${r.giftOutCount}笔(${fmtNum(r.giftOutAmount)})`);
-                      if (r.giftInCount > 0) parts.push(`转入 ${r.giftInCount}笔(${fmtNum(r.giftInAmount)})`);
+                      if (r.giftOutCount > 0) {
+                        const outDetails = [];
+                        if (Number(r.giftOutGold) > 0) outDetails.push(`${fmtNum(r.giftOutGold)}金`);
+                        if (Number(r.giftOutCards) > 0) outDetails.push(`${fmtNum(r.giftOutCards)}卡`);
+                        const detailText = outDetails.length ? outDetails.join("+") : fmtNum(r.giftOutAmount);
+                        parts.push(`转出 ${r.giftOutCount}笔(${detailText})`);
+                      }
+                      if (r.giftInCount > 0) {
+                        const inDetails = [];
+                        if (Number(r.giftInGold) > 0) inDetails.push(`${fmtNum(r.giftInGold)}金`);
+                        if (Number(r.giftInCards) > 0) inDetails.push(`${fmtNum(r.giftInCards)}卡`);
+                        const detailText = inDetails.length ? inDetails.join("+") : fmtNum(r.giftInAmount);
+                        parts.push(`转入 ${r.giftInCount}笔(${detailText})`);
+                      }
                       if (r.rebateOrders > 0) parts.push(`返利 ${r.rebateOrders}单(${fmtNum(r.rebateGold)})`);
                       return parts.length ? parts.join(" · ") : "—";
                     },
