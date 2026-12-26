@@ -14,6 +14,7 @@ public interface PublicationMapper {
                         @JsonProperty("start_date") LocalDateTime start, @JsonProperty("end_date") LocalDateTime end,
                         String status, @JsonProperty("rich_content") String richContent, String phase) {}
 
-    List<Announcement> announcements(@Param("before") long before, @Param("phase") String phase, @Param("now") Date now);
+    List<Announcement> announcements(@Param("before") long before, @Param("phase") String phase, @Param("now") Date now,
+                                     @Param("key") String key, @Param("category") String category);
     int visit(@Param("article") long article, @Param("token") String token);
 }

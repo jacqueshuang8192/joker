@@ -106,8 +106,8 @@ function HallServer:onAfterConnected()
     if SCENENOW["name"] == "hall.hallScene" then
         -- SCENENOW["scene"]:onConnected()
     else
-        require("hall.HallUpdate"):landLoading(true)
-        require("hall.HallUpdate"):queryVersion(2)
+        require("app.HallUpdate"):landLoading(true)
+        require("app.HallUpdate"):queryVersion(2)
     end
 end
 
@@ -214,9 +214,7 @@ function HallServer:loginGameNew(level, tid, activityId, baseChip,isWatch,juli)
     bm.server:send(pack)
     print("===== [DEBUG] 数据包已发送 =====")
     
-    if HallServer.loginGameTimeoutScheduler then
-        scheduler.unscheduleGlobal(HallServer.loginGameTimeoutScheduler)
-    end
+    self:clearLoginGameTimeout()
     
     local loginTimeout = 60
     
@@ -234,6 +232,13 @@ function HallServer:loginGameNew(level, tid, activityId, baseChip,isWatch,juli)
     end, loginTimeout)
     
             --:setParameter("isWatch", USER_INFO["isWatch"] or 1)
+end
+
+function HallServer:clearLoginGameTimeout()
+    if HallServer.loginGameTimeoutScheduler then
+        scheduler.unscheduleGlobal(HallServer.loginGameTimeoutScheduler)
+        HallServer.loginGameTimeoutScheduler = nil
+    end
 end
 
 --新登录游戏
@@ -354,7 +359,6 @@ function HallServer:broadcastHallMsg(type,msg)
 end
 
 --获取联盟信息
---[[ 临时注释，等待服务器修复 CLUB_DATA 协议
 function HallServer:sendClubData(club_id, groupType, page, num, gameType, configId)
     if groupType == nil then
         groupType = 2
@@ -386,7 +390,6 @@ function HallServer:sendClubData(club_id, groupType, page, num, gameType, config
                    :build()
     bm.server:send(pack)
 end
---]]
 --获取联盟信息
 function HallServer:CLIENT_REMOVE_GROUP(tid)
 

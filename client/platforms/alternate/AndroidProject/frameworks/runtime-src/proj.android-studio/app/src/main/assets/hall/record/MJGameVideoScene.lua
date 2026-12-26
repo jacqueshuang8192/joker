@@ -115,11 +115,14 @@ function ZZMJVideoScene:ctor(data, level)
     -- SCREEN_HEIGHT = cc.Director:getInstance():getOpenGLView():getDesignResolutionSize().height
     -- self._scene:setScale(SCREEN_WIDTH/DESIGN_SCREEN_WIDTH,SCREEN_HEIGHT/DESIGN_SCREEN_HEIGHT)
 
-    SCREEN_WIDTH = cc.Director:getInstance():getOpenGLView():getFrameSize().width
-    SCREEN_HEIGHT = cc.Director:getInstance():getOpenGLView():getFrameSize().height
+    local glView = cc.Director:getInstance():getOpenGLView()
+    self._origDesignSize = glView:getDesignResolutionSize()
+    self._origResolutionPolicy = glView.getResolutionPolicy and glView:getResolutionPolicy() or cc.ResolutionPolicy.SHOW_ALL
+    SCREEN_WIDTH = glView:getFrameSize().width
+    SCREEN_HEIGHT = glView:getFrameSize().height
     local scaleY=SCREEN_HEIGHT/DESIGN_SCREEN_HEIGHT
-    cc.Director:getInstance():getOpenGLView():setFrameSize(SCREEN_WIDTH, SCREEN_HEIGHT)
-    cc.Director:getInstance():getOpenGLView():setDesignResolutionSize(SCREEN_WIDTH/scaleY, DESIGN_SCREEN_HEIGHT, cc.ResolutionPolicy.SHOW_ALL)--cc
+    glView:setFrameSize(SCREEN_WIDTH, SCREEN_HEIGHT)
+    glView:setDesignResolutionSize(SCREEN_WIDTH/scaleY, DESIGN_SCREEN_HEIGHT, cc.ResolutionPolicy.SHOW_ALL)--cc
 
 	ZZMJ_SCENE = self._scene
     -- self._hall = self._scene.hall
@@ -220,7 +223,8 @@ end
 
 function ZZMJVideoScene:bindMsgProc()
     if self.level == 308 or self.level == 387 or self.level == 329 or self.level == 370 or self.level == 399
-        or self.level == 390 or self.level == 393  or self.level == 394 or self.level == 400 then
+        or self.level == 390 or self.level == 393 or self.level == 394 or self.level == 400
+        or self.level == 403 or self.level == 404 then
         self.func_ = {
             --展示所有用户
             [1001] = {handler(self, self.showAllUserInfo)},
@@ -1828,6 +1832,19 @@ end
 
 function ZZMJVideoScene:onExit()
     dump("---------------退出快乐麻将")
+    if ZZMJVideoScene.super and ZZMJVideoScene.super.onExit then
+        ZZMJVideoScene.super.onExit(self)
+    end
+    if self._origDesignSize then
+        local glView = cc.Director:getInstance():getOpenGLView()
+        if glView then
+            glView:setDesignResolutionSize(
+                self._origDesignSize.width,
+                self._origDesignSize.height,
+                self._origResolutionPolicy or cc.ResolutionPolicy.SHOW_ALL
+            )
+        end
+    end
     -- GamePlaneOperator:clearGameDatas()
     G_game = nil
     TpackageName = nil

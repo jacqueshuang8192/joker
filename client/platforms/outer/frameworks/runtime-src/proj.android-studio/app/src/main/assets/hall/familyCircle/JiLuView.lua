@@ -67,7 +67,9 @@ function JiLuView:initUI()
     elseif self.roleType == 3 then-- 普通玩家
     end
 
-    local show_member = (self.config.show_member or 1) == 1 or self.owerId == USER_INFO.uid or self.parent.data.isManager == 1
+    local cfgShowMember = (self.config and self.config.show_member ~= nil) and tonumber(self.config.show_member) or 1
+    local isMgr = self.parent and self.parent.data and tonumber(self.parent.data.isManager) == 1
+    local show_member = cfgShowMember == 1 or tonumber(self.owerId) == tonumber(USER_INFO and USER_INFO.uid) or isMgr
     self.btn_tab_3:setVisible(show_member)
 
 end
@@ -85,7 +87,7 @@ function JiLuView:onClickBtnJf()
 	self:hideBtn()
 
     local IntegralManagement = require("hall.familyCircle.IntegralManagement")
-	self.jfView = IntegralManagement.new(self.family_id, self.parent, USER_INFO["uid"], self.ishehuoren, nil, self.roleType):addTo(self.root)
+	self.jfView = IntegralManagement.new(self.family_id, self.parent, self.owerId, self.ishehuoren, nil, self.roleType):addTo(self.root)
     local size = self.root:getContentSize()
 	self.jfView.root:setPositionX(size.width / 2)
     self.jfView.bg:setPositionX(size.width / 2)
@@ -102,7 +104,7 @@ function JiLuView:onClickBtnCy()
 		self.cyView:show()
 	else
 		local FamilyMember = require("hall.familyCircle.FamilyMember")
-		self.cyView = FamilyMember.new(self.family_id , USER_INFO["uid"], self.parent):addTo(self.root)
+		self.cyView = FamilyMember.new(self.family_id, self.owerId, self.parent, self.roleType):addTo(self.root)
 		local size = self.root:getContentSize()
         self.cyView.root:setPositionX(size.width / 2)
         self.cyView.bg:setPositionX(size.width / 2)

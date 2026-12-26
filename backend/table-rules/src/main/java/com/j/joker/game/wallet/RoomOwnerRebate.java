@@ -37,12 +37,16 @@ public final class RoomOwnerRebate {
         }
     }
 
-    public static long purchaseCost(int chips) { return chips * 1200L / 1000; }
+    /** 按千分之 1200 计算购买筹码所需金币（向上取整，防止小额拆单零手续费套利）。 */
+    public static long purchaseCost(int chips) {
+        if (chips <= 0) throw new IllegalArgumentException("购买筹码必须为正数");
+        return (Math.multiplyExact((long) chips, 1200L) + 999L) / 1000L;
+    }
 
     public static Quote quote(Connection db, int uid, int chips, int activity, boolean settle) throws SQLException {
         int rate;
         try (var q = GameSql.mapped(db, MAPPER + "rate", Map.of("settle", settle)); var r = q.executeQuery()) {
-            if (!r.next() || (rate = r.getInt(1)) > 100) throw new SQLException("房主收益费率无效");
+            if (!r.next() || (rate = r.getInt(1)) < 0 || rate > 100) throw new SQLException("房主收益费率无效");
         }
         int fee = Math.toIntExact(purchaseCost(chips) - chips);
         if (activity == 0) return new Quote(rate != 0, rate, fee, 0, 0, 0, "");
@@ -59,6 +63,7 @@ public final class RoomOwnerRebate {
     }
 
     public static boolean credit(Connection db, Quote quote) throws SQLException {
+        if (quote == null || quote.rebateGold() <= 0 || quote.rebateOwnerId() <= 0) return false;
         var parameters = Map.of("gold", quote.rebateGold(), "owner", quote.rebateOwnerId(),
                 "cap", Integer.MAX_VALUE - quote.rebateGold());
         try (var q = GameSql.mapped(db, MAPPER + "credit", parameters)) {

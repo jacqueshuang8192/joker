@@ -41,12 +41,6 @@ public class TokenInterceptor implements HandlerInterceptor{
 		try {
 			cache = CacheManager.getCache();
             String uid = req.getParameter(XYUid);
-            boolean requiresPlayerSession = arg2 instanceof HandlerMethod handler
-                    && (handler.hasMethodAnnotation(PlayerSessionRequired.class)
-                        || handler.getBeanType().isAnnotationPresent(PlayerSessionRequired.class));
-            if (!requiresPlayerSession && ("1".equals(cache.hget(SYSCONFIG, DEBUG))
-                    || (uid != null && Boolean.TRUE.equals(cache.sismember(SYSCONFIGUSERS, uid))))) return true;
-
             if (loginCacheController.isTokenValid(cache, uid, req.getParameter(XYToken))) return true;
             Response invalid = new Response();
             invalid.setReturnCode(Constants.RETURN_CODE_TOKEN_INVALID);

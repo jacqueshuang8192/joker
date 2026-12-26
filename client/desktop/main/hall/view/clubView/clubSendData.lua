@@ -64,29 +64,41 @@ local function commonRequest(interfaceName, data, callback, httpType, errorHandl
         url = HttpAddr .. interfaceName,
         date = data,
         type_= httpType,
-        callBack = function(data)
-
-	        local responseData = data.netData
-	        if responseData then
-	            responseData = json.decode(responseData)
-
-	            if callback then
-	            	print("commonRequest________excuteCallBack")
-		            local returnCode = tonumber(responseData.returnCode)
-		            local data = responseData.data
-		            local error = responseData.error
-                    callback(returnCode, data, error, param)
-            	end
-
-            else
-
-            	if errorHandle and type(errorHandle) == "function" then
-            		errorHandle()
-            	end
-
-            	-- dump(responseData,"netData不存在")
+        onFailure = function()
+            if type(errorHandlen) == "function" then
+                errorHandlen()
+            elseif callback then
+                callback(-1, nil, "网络异常，请稍后重试", param)
             end
-    	end })
+        end,
+        onUncertain = function()
+            if type(errorHandlen) == "function" then
+                errorHandlen()
+            elseif callback then
+                callback(-1, nil, "请求超时，请检查结果后重试", param)
+            end
+        end,
+        callBack = function(data)
+            local rawNet = data and data.netData
+            local ok, responseData = false, nil
+            if type(rawNet) == "string" and rawNet ~= "" then
+                ok, responseData = pcall(json.decode, rawNet)
+            elseif type(rawNet) == "table" then
+                ok, responseData = true, rawNet
+            end
+            if ok and type(responseData) == "table" then
+                if callback then
+                    local returnCode = tonumber(responseData.returnCode)
+                    callback(returnCode, responseData.data, responseData.error, param)
+                end
+            else
+                if type(errorHandlen) == "function" then
+                    errorHandlen()
+                elseif callback then
+                    callback(-1, nil, "服务响应异常，请重试", param)
+                end
+            end
+        end })
 end
 
 function clubSendData:requestDeleteMember(data, callback)
@@ -279,6 +291,9 @@ function clubSendData:requestChangeClubScore(clubId, owners, pId, moudle, score,
     local httpType = "POST"
     if clubId == nil or owners == nil or pId == nil or moudle == nil or score == nil then
         print("requestChangeClubScore para is error !")
+        if type(callback) == "function" then
+            callback(-1, nil, "参数异常")
+        end
         return
     end
     local signStr = crypto.md5(string.format("addCoins%d_%d&%dtype%d%d", clubId, owners, pId, moudle, score), false)

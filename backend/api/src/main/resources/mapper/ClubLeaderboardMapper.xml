@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.mapper.ClubLeaderboardMapper">
+
+  <!-- Phase 1a: 窗口内牛牛完局数 TOP-500 俱乐部（走 ix_rebate_recent_round(level, end_time, activity_id)） -->
+  <select id="findTopRoundClubIds" resultType="java.lang.Integer">
+    SELECT r.group_id
+    FROM t_free_game_round r
+    WHERE r.level = 302
+      AND r.end_time &gt;= #{sinceLocal}
+      AND r.end_time &lt; #{untilLocal}
+      AND r.group_id &gt; 0
+    GROUP BY r.group_id
+    ORDER BY COUNT(*) DESC, r.group_id DESC
+    LIMIT 500
+  </select>
+
+  <!-- Phase 1b: 窗口内有开桌的俱乐部（走 ix_activity_business_day(level, create_date)） -->
+  <select id="findRecentTableClubIds" resultType="java.lang.Integer">
+    SELECT DISTINCT a.group_id
+    FROM t_activity a
+    WHERE a.level = 302
+      AND a.create_date &gt;= #{sinceLocal}
+      AND a.create_date &lt; #{untilLocal}
+      AND a.group_id &gt; 0
+    LIMIT 500
+  </select>
+
+  <!-- Phase 1c: 补充近期创建的俱乐部以暴露低活跃/沉睡俱乐部（PK 倒序） -->
+  <select id="findRecentClubIds" resultType="java.lang.Integer">
+    SELECT group_id
+    FROM t_group_player
+    ORDER BY group_id DESC
+    LIMIT #{limit}
+  </select>
+
+  <!-- Phase 1d: 关键词精准/模糊定位俱乐部（上限 500） -->
+  <select id="searchClubIds" resultType="java.lang.Integer">
+    SELECT group_id
+    FROM t_group_player
+    WHERE group_name LIKE CONCAT('%', #{key}, '%') ESCAPE '\\'
+      <if test="numericKey != null">
+        OR group_id = #{numericKey}
+        OR show_group_id = #{numericKey}
+        OR ower_id = #{numericKey}
+      </if>
+    ORDER BY group_id DESC
+    LIMIT 500
+  </select>
+
+  <!-- Phase 2a: 成员结构与成员保险箱余额（走 idx_t_player_group_group_player） -->
+  <select id="aggregateClubMembers" resultType="java.util.LinkedHashMap">
+    SELECT group_id,
+           COUNT(*) AS member_count,
+           SUM(CASE WHEN COALESCE(is_robot, 0) = 0 THEN 1 ELSE 0 END) AS real_member_count,
+           SUM(CASE WHEN player_type = 2 THEN 1 ELSE 0 END) AS partner_count,
+           SUM(CASE WHEN create_time &gt;= #{sinceLocal} THEN 1 ELSE 0 END) AS new_members,
+           COALESCE(SUM(COALESCE(repository_point, 0)), 0) AS member_vault_points
+    FROM t_player_group
+    WHERE group_id IN
+      <foreach collection="clubIds" item="cid" open="(" separator="," close=")">#{cid}</foreach>
+    GROUP BY group_id
+  </select>
+
+  <!-- Phase 2b: 窗口完局数与开桌数（走 joker_club_round_time(group_id, end_time)） -->
+  <select id="aggregateClubRounds" resultType="java.util.LinkedHashMap">
+    SELECT group_id,
+           COUNT(*) AS completed_rounds,
+           COUNT(DISTINCT activity_id) AS active_tables,
+           MAX(end_time) AS last_round_at
+    FROM t_free_game_round
+    WHERE group_id IN
+      <foreach collection="clubIds" item="cid" open="(" separator="," close=")">#{cid}</foreach>
+      AND end_time &gt;= #{sinceLocal}
+      AND end_time &lt; #{untilLocal}
+    GROUP BY group_id
+  </select>
+
+  <!-- Phase 2c: 近 48 小时当前进行中/候局桌数（走 ix_activity_business_day(level, create_date)） -->
+  <select id="countLiveClubTables" resultType="java.util.LinkedHashMap">
+    SELECT group_id,
+           COUNT(*) AS live_tables
+    FROM t_activity
+    WHERE level = 302
+      AND create_date &gt;= #{recentLocal}
+      AND status IN (0, 1)
+      AND group_id IN
+      <foreach collection="clubIds" item="cid" open="(" separator="," close=")">#{cid}</foreach>
+    GROUP BY group_id
+  </select>
+
+  <!-- Phase 2d: 窗口俱乐部扣费营收（走 ix_club_bill_club_time(club_id, created_at)） -->
+  <select id="aggregateClubFees" resultType="java.util.LinkedHashMap">
+    SELECT club_id AS group_id,
+           COUNT(*) AS bill_count,
+           COALESCE(SUM(COALESCE(fee_total, 0)), 0) AS fee_revenue
+    FROM joker_douniu_club_bill
+    WHERE club_id IN
+      <foreach collection="clubIds" item="cid" open="(" separator="," close=")">#{cid}</foreach>
+      AND created_at &gt;= FROM_UNIXTIME(#{fromSec})
+      AND created_at &lt; FROM_UNIXTIME(#{untilSec})
+    GROUP BY club_id
+  </select>
+
+  <!-- Phase 2e: 窗口会长保险箱清分额（走 PK 前导列 club_id） -->
+  <select id="aggregateClubVaultCleared" resultType="java.util.LinkedHashMap">
+    SELECT club_id AS group_id,
+           COALESCE(SUM(COALESCE(amount, 0)), 0) AS vault_cleared
+    FROM joker_club_vault_receipt
+    WHERE club_id IN
+      <foreach collection="clubIds" item="cid" open="(" separator="," close=")">#{cid}</foreach>
+      AND created_at &gt;= FROM_UNIXTIME(#{fromSec})
+      AND created_at &lt; FROM_UNIXTIME(#{untilSec})
+    GROUP BY club_id
+  </select>
+</mapper>

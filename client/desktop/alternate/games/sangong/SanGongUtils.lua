@@ -139,7 +139,7 @@ function SanGongUtils:showResult(pack)
             chips = v.chips
         else
             --获取用户信息以及结算情况
-            local user_info = json.decode(v.user_info)
+            local user_info = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(v.user_info)
             local oriChips = user_info.oriChips or initialChip
             --获取用户分数
             chips = user_info.chips - oriChips
@@ -186,7 +186,7 @@ function SanGongUtils:showResult(pack)
                 nick_name = v.nickName
                 chips  = v.chips
             else
-                local user_info = json.decode(v.user_info)
+                local user_info = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(v.user_info)
 
                 photo_url = user_info.photo_url
                 nick_name = user_info.nick_name
@@ -314,7 +314,7 @@ function SanGongUtils:collectPlayerData(data)
 
     if  GROUP_MODE == 2 then 
     else
-        info= json.decode(data["user_info"])
+        info= (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(data["user_info"])
     end
 
     --data数据是直接获得的，金币场
@@ -360,7 +360,7 @@ function SanGongUtils:collectPlayerData(data)
     end
 
     if  data.otherInfo and data.otherInfo ~= "" then
-        updateUserInfoData["city"] = json.decode(data.otherInfo)["city"]
+        updateUserInfoData["city"] = ((function(s) local ok, t = pcall(json.decode, s); return ok and type(t) == "table" and t["city"] or "" end)(data.otherInfo))
     end
 
     updateUserInfoData["nickName"] = userInfo["nick"]

@@ -37,11 +37,32 @@ local function skinButton(node, face, down, w, h)
     node.setHallPressed = function() end
 end
 
--- 重构大厅顶栏视觉与布局：左侧玩家名片+钱包概览，右侧消息/客服成对按钮与自适应广播条
+-- 重构大厅顶栏视觉与布局：一体半透明黑曜漆面顶栏 + 左侧玩家名片与钱包概览 + 右侧消息/客服成对按钮与自适应广播条
 function M.apply(hall)
     local user = hall.userName:getParent()
     local width = CONFIG_DESIGN_WIDTH * hall:_getScaleParam2()
-    local left, right, centerY = 46, width - 46, 667
+    local left = math.max(36, math.min(58, math.floor((width - 1140) / 2)))
+    local right, centerY = width - left, 678
+
+    -- 在顶栏最底层铺设贯穿全屏宽度的半透明暗金漆面玻璃顶栏（与牌桌顶栏一脉相承）
+    local topHost = user:getParent()
+    if topHost and ccui and ccui.ImageView and ccui.ImageView.create
+        and cc and cc.FileUtils and cc.FileUtils.getInstance
+        and pcall(function() return cc.FileUtils:getInstance():isFileExist("hall/res/qiangyun/hall/hall-top-bar.png") end)
+        and cc.FileUtils:getInstance():isFileExist("hall/res/qiangyun/hall/hall-top-bar.png")
+        and not topHost:getChildByName("qiangyunHallTopBar") then
+        local bar = ccui.ImageView:create("hall/res/qiangyun/hall/hall-top-bar.png")
+        if bar then
+            bar:setName("qiangyunHallTopBar")
+            bar:ignoreContentAdaptWithSize(false)
+            bar:setAnchorPoint(cc.p(0, 1))
+            bar:setContentSize(cc.size(width, 98))
+            bar:setPosition(0, 720)
+            bar:setTouchEnabled(false)
+            topHost:addChild(bar, -5)
+        end
+    end
+
     user:setPosition(left, centerY)
     user:getChildByName("userinfo_bg"):setVisible(false)
     user:getChildByName("headkuang"):setVisible(false)

@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.mapper.OpsGovernanceMapper">
+
+  <!-- 1. 岗位列表 -->
+  <select id="listRoles" resultType="java.util.LinkedHashMap">
+    SELECT id, title, permissions
+    FROM joker_ops_role
+    ORDER BY id ASC
+    LIMIT #{limit}
+  </select>
+
+  <!-- 2. 运营账号元数据（严禁查询 password_hash） -->
+  <select id="listAccounts" resultType="java.util.LinkedHashMap">
+    SELECT a.id, a.login, a.role_id, r.title AS role_title, r.permissions AS role_permissions,
+           a.enabled, a.revision,
+           CASE WHEN a.operator_key IS NOT NULL AND a.operator_key &lt;&gt; '' THEN 1 ELSE 0 END AS has_operator_key
+    FROM joker_ops_account a
+    INNER JOIN joker_ops_role r ON r.id = a.role_id
+    ORDER BY a.id ASC
+    LIMIT #{limit}
+  </select>
+
+  <!-- 3. 账号最新审计 ID（命中 idx_audit_operator_id(operator_name, id)） -->
+  <select id="findLatestAuditIdsByOperators" resultType="java.util.LinkedHashMap">
+    SELECT operator_name, MAX(id) AS max_id
+    FROM joker_ops_audit
+    WHERE operator_name IN
+    <foreach collection="operators" item="op" open="(" separator="," close=")">#{op}</foreach>
+    GROUP BY operator_name
+  </select>
+
+  <!-- 4. 主键批量回查最新审计时间戳 -->
+  <select id="lookupAuditTimesByIds" resultType="java.util.LinkedHashMap">
+    SELECT id, operator_name, action, UNIX_TIMESTAMP(created_at) AS created_sec
+    FROM joker_ops_audit
+    WHERE id IN
+    <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+  </select>
+
+  <!-- 5. 窗口内按操作人聚合审计态势与北京时间 00:00-05:59 高危操作（命中 idx_audit_created_id(created_at, id)） -->
+  <select id="aggregateOperatorAuditPosture" resultType="java.util.LinkedHashMap">
+    SELECT operator_name,
+           COUNT(*) AS total_actions,
+           SUM(CASE WHEN action = '登录' THEN 1 ELSE 0 END) AS login_count,
+           SUM(CASE WHEN action IN
+             <foreach collection="highRiskActions" item="act" open="(" separator="," close=")">#{act}</foreach>
+             THEN 1 ELSE 0 END) AS high_risk_count,
+           SUM(CASE WHEN action IN
+             <foreach collection="exportActions" item="act" open="(" separator="," close=")">#{act}</foreach>
+             THEN 1 ELSE 0 END) AS export_count,
+           SUM(CASE WHEN action IN
+             <foreach collection="highRiskActions" item="act" open="(" separator="," close=")">#{act}</foreach>
+             AND MOD(FLOOR((UNIX_TIMESTAMP(created_at) + 28800) / 3600), 24) &lt; 6
+             THEN 1 ELSE 0 END) AS off_hours_high_risk,
+           MAX(UNIX_TIMESTAMP(created_at)) AS last_action_sec
+    FROM joker_ops_audit
+    WHERE created_at &gt;= FROM_UNIXTIME(#{fromSec})
+      AND created_at &lt; FROM_UNIXTIME(#{untilSec})
+    GROUP BY operator_name
+    ORDER BY high_risk_count DESC, total_actions DESC
+  </select>
+
+  <!-- 6. 派卡复核门槛（PK=1） -->
+  <select id="readCardReviewThreshold" resultType="java.lang.Integer">
+    SELECT threshold_cards FROM joker_ops_card_policy WHERE id = 1
+  </select>
+
+  <!-- 7. 当前待复核大额派卡积压（命中 ix_card_review_queue(review_state, created_at, request_id)） -->
+  <select id="summarizePendingCardReviews" resultType="java.util.LinkedHashMap">
+    SELECT COUNT(*) AS pending_count,
+           COALESCE(SUM(COALESCE(cards, 0)), 0) AS pending_cards,
+           COALESCE(SUM(CASE WHEN UNIX_TIMESTAMP(created_at) &lt;= #{cutoff24hSec} THEN 1 ELSE 0 END), 0) AS pending_over_24h,
+           COALESCE(SUM(CASE WHEN UNIX_TIMESTAMP(created_at) &lt;= #{cutoff72hSec} THEN 1 ELSE 0 END), 0) AS pending_over_72h,
+           MIN(UNIX_TIMESTAMP(created_at)) AS oldest_pending_sec
+    FROM joker_ops_card_issue
+    WHERE review_state = 'pending'
+  </select>
+
+  <!-- 8. 窗口内大额派卡流转样本（4 分支 UNION ALL 严格命中 ix_card_review_queue；返回 created_sec 与 reviewed_at 由 Java 按北京时间计算耗时） -->
+  <select id="listWindowCardIssues" resultType="java.util.LinkedHashMap">
+    SELECT request_id, operator_name, reviewer_name, kind, cards, review_state,
+           UNIX_TIMESTAMP(created_at) AS created_sec,
+           reviewed_at
+    FROM (
+      (SELECT request_id, operator_name, reviewer_name, kind, cards, review_state, created_at, reviewed_at
+       FROM joker_ops_card_issue
+       WHERE review_state = 'issued'
+         AND created_at &gt;= FROM_UNIXTIME(#{fromSec}) AND created_at &lt; FROM_UNIXTIME(#{untilSec})
+       ORDER BY created_at DESC LIMIT #{limit})
+      UNION ALL
+      (SELECT request_id, operator_name, reviewer_name, kind, cards, review_state, created_at, reviewed_at
+       FROM joker_ops_card_issue
+       WHERE review_state = 'pending'
+         AND created_at &gt;= FROM_UNIXTIME(#{fromSec}) AND created_at &lt; FROM_UNIXTIME(#{untilSec})
+       ORDER BY created_at DESC LIMIT #{limit})
+      UNION ALL
+      (SELECT request_id, operator_name, reviewer_name, kind, cards, review_state, created_at, reviewed_at
+       FROM joker_ops_card_issue
+       WHERE review_state = 'approved'
+         AND created_at &gt;= FROM_UNIXTIME(#{fromSec}) AND created_at &lt; FROM_UNIXTIME(#{untilSec})
+       ORDER BY created_at DESC LIMIT #{limit})
+      UNION ALL
+      (SELECT request_id, operator_name, reviewer_name, kind, cards, review_state, created_at, reviewed_at
+       FROM joker_ops_card_issue
+       WHERE review_state = 'rejected'
+         AND created_at &gt;= FROM_UNIXTIME(#{fromSec}) AND created_at &lt; FROM_UNIXTIME(#{untilSec})
+       ORDER BY created_at DESC LIMIT #{limit})
+    ) scoped
+    ORDER BY created_sec DESC
+    LIMIT #{limit}
+  </select>
+</mapper>

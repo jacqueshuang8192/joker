@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 --[[
 * author:   zwm
 * date:     2020-06-23
@@ -41,7 +52,7 @@ function TotalCell:initItem(obj, info, winUid)
     cell:getChildByName("bombScore"):setString(info.bombScore or "0")
     cell:getChildByName("pickScore"):setString(info.pickScore or "0")
     cell:getChildByName("effectiveScore"):setString(self:getEffectPickScore(info.pickScore))
-    local data = json.decode(g_mainScene._roomConfigStr)
+    local data = _w40SafeJsonDecode(g_mainScene._roomConfigStr)
     if info.uid == winUid then
         cell:getChildByName("winRewardScore"):setString(data.winReward or "0")
     else

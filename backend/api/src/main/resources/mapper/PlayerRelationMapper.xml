@@ -1,0 +1,216 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.mapper.PlayerRelationMapper">
+
+  <!-- 1. 中心锚点玩家档案（PK 关联 t_user + t_player） -->
+  <select id="findAnchor" resultType="java.util.LinkedHashMap">
+    SELECT u.userid AS uid,
+           COALESCE(u.nick_name, '') AS nick_name,
+           COALESCE(u.state, '1') AS state,
+           COALESCE(u.agent_id, 0) AS agent_id,
+           u.create_date,
+           u.last_login,
+           COALESCE(TRIM(p.LastLogonIP), '') AS last_ip,
+           COALESCE(NULLIF(TRIM(p.RegisterIP), ''), NULLIF(TRIM(u.RegisterIP), ''), '') AS register_ip
+    FROM t_user u
+    LEFT JOIN t_player p ON p.player_id = u.userid
+    WHERE u.userid = #{uid}
+    LIMIT 1
+  </select>
+
+  <!-- 2. 同 IP 关联小号（沿用 O(20000) 有界近期活跃+注册样本池，严禁无界全表扫） -->
+  <select id="findSameIpAlts" resultType="java.util.LinkedHashMap">
+    SELECT u.userid AS uid,
+           COALESCE(TRIM(p.LastLogonIP), '') AS last_ip,
+           COALESCE(NULLIF(TRIM(p.RegisterIP), ''), NULLIF(TRIM(u.RegisterIP), ''), '') AS register_ip
+    FROM (
+      SELECT user_id AS uid FROM (SELECT user_id FROM t_login_history WHERE user_id &gt; 0 ORDER BY id DESC LIMIT 10000) l
+      UNION
+      SELECT userid AS uid FROM (SELECT userid FROM t_user ORDER BY userid DESC LIMIT 10000) nu
+    ) pool
+    INNER JOIN t_user u ON u.userid = pool.uid
+    LEFT JOIN t_player p ON p.player_id = pool.uid
+    WHERE u.userid &lt;&gt; #{uid}
+      AND (
+        TRIM(p.LastLogonIP) IN <foreach collection="ips" item="ip" open="(" separator="," close=")">#{ip}</foreach>
+        OR TRIM(p.RegisterIP) IN <foreach collection="ips" item="ip" open="(" separator="," close=")">#{ip}</foreach>
+        OR TRIM(u.RegisterIP) IN <foreach collection="ips" item="ip" open="(" separator="," close=")">#{ip}</foreach>
+      )
+    LIMIT 100
+  </select>
+
+  <!-- 3a. 好友桌最近牌桌编号（命中 ix_friend_history(uid, level)） -->
+  <select id="listRecentFriendCodes" resultType="java.lang.Long">
+    SELECT code
+    FROM joker_friend_seat
+    WHERE uid = #{uid}
+    ORDER BY code DESC
+    LIMIT 200
+  </select>
+
+  <!-- 3b. 好友桌高频同桌对手（命中 PRIMARY(code, uid)） -->
+  <select id="findFriendCoPeers" resultType="java.util.LinkedHashMap">
+    SELECT uid AS peer_uid,
+           COUNT(DISTINCT code) AS shared_tables
+    FROM joker_friend_seat
+    WHERE code IN <foreach collection="codes" item="code" open="(" separator="," close=")">#{code}</foreach>
+      AND uid &lt;&gt; #{uid}
+    GROUP BY uid
+    ORDER BY shared_tables DESC
+    LIMIT 30
+  </select>
+
+  <!-- 4a. 百人场最近参与局号（命中 ix_hundred_order_uid_round(uid, round_id)） -->
+  <select id="listRecentHundredRoundIds" resultType="java.lang.String">
+    SELECT DISTINCT round_id
+    FROM joker_hundred_order
+    WHERE uid = #{uid}
+    ORDER BY round_id DESC
+    LIMIT 150
+  </select>
+
+  <!-- 4b. 百人场同局行为相关性（仅统计同局数/同区/对向押注频次，绝不暴露筹码或金额） -->
+  <select id="findHundredCoPeers" resultType="java.util.LinkedHashMap">
+    SELECT o2.uid AS peer_uid,
+           COUNT(DISTINCT o2.round_id) AS shared_rounds,
+           SUM(CASE WHEN o1.area = o2.area THEN 1 ELSE 0 END) AS same_area_orders,
+           SUM(CASE WHEN o1.area &lt;&gt; o2.area THEN 1 ELSE 0 END) AS opp_area_orders
+    FROM joker_hundred_order o1
+    INNER JOIN joker_hundred_order o2
+      ON o2.round_id = o1.round_id
+     AND o2.uid &lt;&gt; o1.uid
+    WHERE o1.uid = #{uid}
+      AND o1.round_id IN <foreach collection="roundIds" item="rid" open="(" separator="," close=")">#{rid}</foreach>
+    GROUP BY o2.uid
+    ORDER BY shared_rounds DESC, opp_area_orders DESC
+    LIMIT 30
+  </select>
+
+  <!-- 5a. 斗牛 302 分表最近活动编号（命中 KEY playerid(player_id)） -->
+  <select id="listRecentDouniuActivityIds" resultType="java.lang.Long">
+    SELECT DISTINCT activity_id
+    FROM player_result_activityid${shard}
+    WHERE player_id = #{uid}
+    ORDER BY activity_id DESC
+    LIMIT 80
+  </select>
+
+  <!-- 5b. 斗牛 302 对局参与人解析源（命中 KEY activity_id(activity_id)） -->
+  <select id="listFreeGameResults" resultType="java.util.LinkedHashMap">
+    SELECT activity_id, content
+    FROM t_free_game_result
+    WHERE activity_id IN <foreach collection="activityIds" item="aid" open="(" separator="," close=")">#{aid}</foreach>
+  </select>
+
+  <!-- 6a. 玩家所属俱乐部与上级/会长（命中 idx_t_player_group_player_id） -->
+  <select id="listPlayerClubs" resultType="java.util.LinkedHashMap">
+    SELECT pg.group_id,
+           COALESCE(g.group_name, '') AS group_name,
+           COALESCE(g.ower_id, 0) AS owner_uid,
+           COALESCE(pg.up_player_id, 0) AS up_player_id,
+           COALESCE(pg.player_type, 3) AS player_type
+    FROM t_player_group pg
+    INNER JOIN t_group_player g ON g.group_id = pg.group_id
+    WHERE pg.player_id = #{uid}
+    ORDER BY pg.id DESC
+    LIMIT 10
+  </select>
+
+  <!-- 6b. 玩家在同俱乐部的直属下级（命中 idx_t_player_group_group_player） -->
+  <select id="listClubDownlines" resultType="java.util.LinkedHashMap">
+    SELECT group_id, player_id AS peer_uid, COALESCE(player_type, 3) AS player_type
+    FROM t_player_group
+    WHERE group_id IN <foreach collection="groupIds" item="gid" open="(" separator="," close=")">#{gid}</foreach>
+      AND up_player_id = #{uid}
+      AND player_id &lt;&gt; #{uid}
+    LIMIT 50
+  </select>
+
+  <!-- 7a. 邀请关系：谁邀请了该玩家（命中 idx_user_id） -->
+  <select id="listInviteUpline" resultType="java.util.LinkedHashMap">
+    SELECT promoter_id AS peer_uid, date
+    FROM t_yaoqing_bangding
+    WHERE user_id = #{uid}
+      AND promoter_id &gt; 0
+    ORDER BY id DESC
+    LIMIT 5
+  </select>
+
+  <!-- 7b. 邀请关系：该玩家邀请的下级（命中 idx_yaoqing_promoter） -->
+  <select id="listInviteDownlines" resultType="java.util.LinkedHashMap">
+    SELECT user_id AS peer_uid, date
+    FROM t_yaoqing_bangding
+    WHERE promoter_id = #{uid}
+      AND user_id &gt; 0
+    ORDER BY id DESC
+    LIMIT 50
+  </select>
+
+  <!-- 8a. P2P 转赠转出（仅 ledger 权限调用，命中 idx_gift_card_user(user_id, id)） -->
+  <select id="listGiftOut" resultType="java.util.LinkedHashMap">
+    SELECT to_user_id AS peer_uid, type, roomcard_num
+    FROM t_gift_room_card
+    WHERE user_id = #{uid}
+      AND to_user_id &gt; 0
+      AND roomcard_num &gt; 0
+    ORDER BY id DESC
+    LIMIT 500
+  </select>
+
+  <!-- 8b. P2P 转赠转入（仅 ledger 权限调用，命中 idx_gift_card_to_user(to_user_id, id)） -->
+  <select id="listGiftIn" resultType="java.util.LinkedHashMap">
+    SELECT user_id AS peer_uid, type, roomcard_num
+    FROM t_gift_room_card
+    WHERE to_user_id = #{uid}
+      AND user_id &gt; 0
+      AND roomcard_num &gt; 0
+    ORDER BY id DESC
+    LIMIT 500
+  </select>
+
+  <!-- 9a. 玩家买筹码产生的房主返利边（仅 ledger 权限调用，命中 ix_chip_purchase_uid_activity） -->
+  <select id="listRebatePaidByBuyer" resultType="java.util.LinkedHashMap">
+    SELECT rebate_owner AS peer_uid,
+           COUNT(*) AS rebate_orders,
+           COALESCE(SUM(rebate_gold), 0) AS rebate_gold
+    FROM (
+      SELECT rebate_owner, rebate_gold
+      FROM joker_chip_purchase
+      WHERE uid = #{uid}
+        AND rebate_owner &gt; 0
+        AND accepted = 1
+      ORDER BY activity DESC
+      LIMIT 500
+    ) p
+    GROUP BY rebate_owner
+  </select>
+
+  <!-- 9b. 作为房主收取的买筹码返利边（仅 ledger 权限调用，命中 ix_purchase_owner_income） -->
+  <select id="listRebateReceivedByOwner" resultType="java.util.LinkedHashMap">
+    SELECT uid AS peer_uid,
+           COUNT(*) AS rebate_orders,
+           COALESCE(SUM(rebate_gold), 0) AS rebate_gold
+    FROM (
+      SELECT uid, rebate_gold
+      FROM joker_chip_purchase
+      WHERE rebate_owner = #{uid}
+        AND accepted = 1
+      ORDER BY rebate_time DESC
+      LIMIT 500
+    ) p
+    GROUP BY uid
+  </select>
+
+  <!-- 10. 批量 PK 补齐关联账号档案 -->
+  <select id="lookupPeerProfiles" resultType="java.util.LinkedHashMap">
+    SELECT u.userid AS uid,
+           COALESCE(u.nick_name, '') AS nick_name,
+           COALESCE(u.state, '1') AS state,
+           COALESCE(u.agent_id, 0) AS agent_id,
+           u.last_login,
+           COALESCE(TRIM(p.LastLogonIP), '') AS last_ip
+    FROM t_user u
+    LEFT JOIN t_player p ON p.player_id = u.userid
+    WHERE u.userid IN <foreach collection="uids" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+  </select>
+</mapper>

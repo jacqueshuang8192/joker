@@ -175,8 +175,9 @@ local function createRubCardEffectLayer(pList, szBack, szFont, scale)
 
     -- 退出时，释放glProgram程序
     local function onNodeEvent(event)
-        if 'exit' == event then
+        if ('exit' == event or 'cleanup' == event) and glProgram then
             glProgram:release()
+            glProgram = nil
         end
     end
     layer:registerScriptHandler(onNodeEvent)

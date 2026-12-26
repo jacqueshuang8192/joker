@@ -1,5 +1,6 @@
 import { CardPolicy } from "./CardReviews";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import GovernancePosture from "./GovernancePosture";
 import {
   Action,
   Button,
@@ -13,7 +14,7 @@ import {
 } from "./ui";
 import { request } from "./api";
 import { confirmAction, notify } from "./feedback";
-import { Dialog, Form, numberField, Tabs } from "./controls";
+import { allowed, Dialog, Form, numberField, Tabs } from "./controls";
 import { WechatSettingsPanel } from "./WechatSettingsPanel";
 import { SupportSettingsPanel } from "./SupportSettingsPanel";
 import "./settings.css";
@@ -81,7 +82,7 @@ function ChannelSettings() {
             ))
           }
         </Load>
-        <Message value={task.message} />
+        <Message value={task.message} onClose={task.clearMessage} />
       </Panel>
       <WechatSettingsPanel onUpdated={state.reload} />
     </div>
@@ -96,6 +97,7 @@ function HallShareSettings() {
       <Load state={state}>
         {(data) => (
           <Form
+            key={JSON.stringify(data)}
             initial={data}
             fields={[
               { name: "title", label: "分享标题", maxLength: 64 },
@@ -110,7 +112,8 @@ function HallShareSettings() {
             ]}
             onSave={async (content) => {
               await request("hall-share", content);
-              return "大厅分享已保存。";
+              state.reload();
+              notify("大厅分享配置已保存。");
             }}
           />
         )}
@@ -163,7 +166,7 @@ export function Settings() {
           <Load state={state}>
             {(data) => (
               <Form
-                key={tab}
+                key={tab + ":" + JSON.stringify(data)}
                 initial={data}
                 fields={
                   tab === "assets"
@@ -179,7 +182,8 @@ export function Settings() {
                       Object.entries(d).map(([k, v]) => [k, Number(v)]),
                     ),
                   );
-                  return "配置已保存。";
+                  state.reload();
+                  notify("配置已保存。");
                 }}
               />
             )}
@@ -199,8 +203,9 @@ const grantNames = Object.fromEntries(
   }).filter(([k]) => k !== "overview"),
 );
 
-/** 自定义岗位编辑表单：处理读写权限联动勾选（勾选写权限自动携带对应查看权限）。 */
-function RoleForm({ record, onClose, onDone }) {
+/** 自定义岗位编辑表单：处理读写权限联动勾选，并按当前操作员所持权限范围限定可授权项。 */
+function RoleForm({ record, identity, onClose, onDone }) {
+  const heldPerms = new Set(identity?.permissions || []);
   const [perms, setPerms] = useState(
     () =>
       new Set(
@@ -208,6 +213,9 @@ function RoleForm({ record, onClose, onDone }) {
           .split(",")
           .filter(Boolean),
       ),
+  );
+  const visibleEntries = Object.entries(grantNames).filter(
+    ([id]) => heldPerms.size === 0 || heldPerms.has(id) || perms.has(id),
   );
   return (
     <Form
@@ -227,28 +235,34 @@ function RoleForm({ record, onClose, onDone }) {
       <div>
         <h3 className="op-subhead">允许访问的功能</h3>
         <div className="op-checks">
-          {Object.entries(grantNames).map(([id, title]) => (
-            <label key={id}>
-              <input
-                type="checkbox"
-                checked={perms.has(id)}
-                onChange={(e) => {
-                  const next = new Set(perms);
-                  if (e.target.checked) {
-                    next.add(id);
-                    if (id === "orderWrite") next.add("orders");
-                    if (id === "financeWrite") next.add("ledger");
-                  } else {
-                    next.delete(id);
-                    if (id === "orders") next.delete("orderWrite");
-                    if (id === "ledger") next.delete("financeWrite");
-                  }
-                  setPerms(next);
-                }}
-              />
-              {title}
-            </label>
-          ))}
+          {visibleEntries.map(([id, title]) => {
+            const canGrant = heldPerms.size === 0 || heldPerms.has(id);
+            return (
+              <label key={id}>
+                <input
+                  type="checkbox"
+                  checked={perms.has(id)}
+                  disabled={!canGrant}
+                  onChange={(e) => {
+                    if (!canGrant) return;
+                    const next = new Set(perms);
+                    if (e.target.checked) {
+                      next.add(id);
+                      if (id === "orderWrite") next.add("orders");
+                      if (id === "financeWrite") next.add("ledger");
+                    } else {
+                      next.delete(id);
+                      if (id === "orders") next.delete("orderWrite");
+                      if (id === "ledger") next.delete("financeWrite");
+                    }
+                    setPerms(next);
+                  }}
+                />
+                {title}
+                {!canGrant ? "（超出当前账号权限）" : ""}
+              </label>
+            );
+          })}
         </div>
       </div>
     </Form>
@@ -259,13 +273,23 @@ function RoleForm({ record, onClose, onDone }) {
  * 运营权限管理总入口：
  * 管理自定义运营账号（登录名、密码、绑定岗位、启停状态）及自定义岗位权限集。
  */
-export function Access() {
-  const [tab, setTab] = useState("accounts");
+const ACCESS_TABS = new Set(["accounts", "roles", "governance"]);
+
+export function Access({ identity, navigate, initialTab, navSeq }) {
+  const [tab, setTab] = useState(() =>
+    initialTab && ACCESS_TABS.has(initialTab) ? initialTab : "accounts",
+  );
   const [record, setRecord] = useState(null);
-  const [notice, setNotice] = useState("");
+  useEffect(() => {
+    if (initialTab && ACCESS_TABS.has(initialTab)) {
+      setTab(initialTab);
+      setRecord(null);
+    }
+  }, [initialTab, navSeq]);
   const state = useLoad("access");
   const task = useTask();
   const roles = state.data?.roles ?? [];
+  const canAudit = allowed(identity, "audit") && Boolean(navigate);
 
   function finish(message) {
     setRecord(null);
@@ -289,19 +313,36 @@ export function Access() {
     });
   }
 
+  async function revokeSessions(row) {
+    const ok = await confirmAction({
+      title: "强制下线该账号所有会话",
+      message: `确认撤销运营账号「${row.login}」当前所有已登录浏览器会话？`,
+      confirmLabel: "确认撤销会话",
+      danger: true,
+    });
+    if (!ok) return;
+    task.run(async () => {
+      await request("access/accounts/" + row.id + "/revoke-sessions", {});
+      notify(`已撤销「${row.login}」的旧会话。`);
+    });
+  }
+
   const roleOptions = Object.fromEntries(roles.map((r) => [r.id, r.title]));
 
   return (
     <>
       <Tabs
-        items={{ accounts: "运营账号", roles: "岗位与权限" }}
+        items={{ accounts: "运营账号", roles: "岗位与权限", governance: "安全与治理态势" }}
         value={tab}
         onChange={(t) => {
           setTab(t);
           setRecord(null);
-          setNotice("");
+          task.clearMessage();
         }}
       />
+      {tab === "governance" ? (
+        <GovernancePosture identity={identity} navigate={navigate} />
+      ) : (
       <Panel
         title={tab === "roles" ? "自定义岗位" : "自定义运营账号"}
         hint={
@@ -337,18 +378,36 @@ export function Access() {
                           .map((k) => grantNames[k] || k)
                           .join("、"),
                       }
-                    : row,
+                    : {
+                        ...row,
+                        state: Number(row.enabled) ? "正常" : "已停用",
+                      },
                 )}
                 columns={
                   tab === "roles"
                     ? ["id", "title", "permissionTitles"]
-                    : ["id", "login", "title", "enabled"]
+                    : ["id", "login", "title", "state"]
                 }
-                labels={{ permissionTitles: "功能权限", title: "岗位" }}
+                labels={{ permissionTitles: "功能权限", title: "岗位", state: "账号状态" }}
                 action={(r) => (
                   <div className="op-inline">
                     <Action onClick={() => setRecord(r)}>编辑</Action>
-                    <Action disabled={task.busy} onClick={() => remove(r)}>
+                    {tab === "accounts" && canAudit && (
+                      <Action
+                        onClick={() => navigate("audit", { operator: r.login })}
+                      >
+                        操作记录
+                      </Action>
+                    )}
+                    {tab === "accounts" && (
+                      <Action
+                        disabled={task.busy}
+                        onClick={() => revokeSessions(r)}
+                      >
+                        撤销会话
+                      </Action>
+                    )}
+                    <Action danger disabled={task.busy} onClick={() => remove(r)}>
                       删除
                     </Action>
                   </div>
@@ -357,9 +416,10 @@ export function Access() {
             </>
           )}
         </Load>
-        <Message value={task.message || (notice && { text: notice })} />
+        <Message value={task.message} onClose={task.clearMessage} />
       </Panel>
-      {record && (
+      )}
+      {record && tab !== "governance" && (
         <Dialog
           title={
             (record.id ? "编辑" : "添加") + (tab === "roles" ? "岗位" : "账号")
@@ -369,6 +429,7 @@ export function Access() {
           {tab === "roles" ? (
             <RoleForm
               record={record}
+              identity={identity}
               onClose={() => setRecord(null)}
               onDone={() => finish("岗位权限已保存。")}
             />
@@ -384,6 +445,7 @@ export function Access() {
                   name: "login",
                   label: "登录名",
                   pattern: "[a-z][a-z0-9_]{2,31}",
+                  maxLength: 32,
                   placeholder: "小写字母开头，3 至 32 位",
                 },
                 {
@@ -393,6 +455,7 @@ export function Access() {
                     : "密码（12 至 128 位）",
                   type: "password",
                   pattern: ".{12,128}",
+                  maxLength: 128,
                   optional: !!record.id,
                   autocomplete: "new-password",
                 },

@@ -522,6 +522,14 @@ function GamePlaneOperator:showSingleResult(info)
 	end
 end
 
+function GamePlaneOperator:clearDelayHandler()
+    if self.delayHandler then
+        local sched = require("framework.scheduler")
+        sched.unscheduleGlobal(self.delayHandler)
+        self.delayHandler = nil
+    end
+end
+
 function GamePlaneOperator:openTotalResult(pack,time)
 	self.totalRankingPack = pack
 
@@ -556,8 +564,17 @@ function GamePlaneOperator:showCheatSurpCards(cards)
 end
 
 function GamePlaneOperator:onExit()
-	scheduler.unscheduleGlobal(self.readyCountDowmHandler)
-	self.readyCountDowmHandler = nil
+	if self.readyCountDowmHandler then
+		scheduler.unscheduleGlobal(self.readyCountDowmHandler)
+		self.readyCountDowmHandler = nil
+	end
+	if self.delayHandler then
+		scheduler.unscheduleGlobal(self.delayHandler)
+		self.delayHandler = nil
+	end
+	if ControlPlaneOperator and ControlPlaneOperator.clearTimer then
+		ControlPlaneOperator:clearTimer()
+	end
 end
 
 return  GamePlaneOperator

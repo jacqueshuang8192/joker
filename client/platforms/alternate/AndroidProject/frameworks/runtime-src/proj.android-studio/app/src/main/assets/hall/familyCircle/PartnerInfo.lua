@@ -3,14 +3,15 @@ local PartnerInfo = class("PartnerInfo", NewViewBaseLayer)
 local AddNumber = require("hall.familyCircle.addNumber")
 
 function PartnerInfo:ctor(family_id,data,parent)
-    local time = os.now()
-     self.EVENTNAME = {
+    local time = tostring(os.now()) .. "_" .. tostring(self)
+    self._reqKey = "PartnerInfo_" .. tostring(self)
+    self.EVENTNAME = {
         SET_BONUS = "/setBonus",
         SELECT_MY_SON_CONFIG_DIST = "/selectMySonConfigDistSpe".."__"..time,
     }
-    ReqMgr:addHandle("PartnerInfo", self.EVENTNAME)
+    ReqMgr:addHandle(self._reqKey, self.EVENTNAME)
     self.parent = parent
-    self.data = data
+    self.data = type(data) == "table" and data or {}
     dump(data,"PartnerInfo")
     local csbPath = "hall/res/FriendScircle/PartnerInfo/PartnerInfo.csb"
     PartnerInfo.super.ctor(self, csbPath)
@@ -30,75 +31,85 @@ function PartnerInfo:ctor(family_id,data,parent)
 end
 
 function PartnerInfo:onClickSure()
-    dump(self.bonus,"self.bonus=====>>>>>")
+    if self._submitting then return end
+    local bonusNum = tonumber(self.bonus)
+    if not bonusNum or bonusNum < 0 or bonusNum > 100 then
+        viewMgr:showTip({text = "请输入 0 到 100 之间的点位"})
+        return
+    end
+    self._submitting = true
     local data = {
         playerId1 = USER_INFO.uid,
         playerId2 = self.data.playerId,
-        groupId = self.data.groupId,
-        bonus = self.bonus
+        groupId = self.data.groupId or self.family_id,
+        bonus = bonusNum
     }
     ReqMgr:request(self.EVENTNAME.SET_BONUS, data, handler(self, self.SET_BONUS))
 end
 
 function PartnerInfo:onClickSpeSet()
-
     local newdata = {}
-    newdata.groupId = self.data.groupId
+    newdata.groupId = self.data.groupId or self.family_id
     newdata.XYUid = USER_INFO.uid
     newdata.searchUid = self.data.playerId
     self.curPlayerId = self.data.playerId
     ReqMgr:request(self.EVENTNAME.SELECT_MY_SON_CONFIG_DIST, newdata, handler(self, self.SELECT_MY_SON_CONFIG_DIST))
-
 end
 
 function PartnerInfo:SELECT_MY_SON_CONFIG_DIST(event)
-    local netData = event.netData
-    local param = event.param
-    local returnCode = netData.returnCode
-    if netData.returnCode ~= 0 then
+    if tolua and tolua.isnull and tolua.isnull(self) then
+        return
+    end
+    local netData = event and event.netData or {}
+    if tonumber(netData.returnCode) ~= 0 or type(netData.data) ~= "table" then
         viewMgr:showTip({text = netData.error or "读取分成失败"})
         return
     end
-    local data = netData.data.distMap or {}
-    local roleType = netData.data.roleType or 3
-    local error = netData.error
+    local data = type(netData.data.distMap) == "table" and netData.data.distMap or {}
+    local roleType = tonumber(netData.data.roleType) or 3
     local PointSetView = require("hall.familyCircle.PointSetViewSpe")
     local newData = {}
-    for k,v in pairs(data) do
-        newData[tonumber(k)] = v
+    for k, v in pairs(data) do
+        if tonumber(k) then
+            newData[tonumber(k)] = v
+        end
     end
-    local view = PointSetView.new(self.data.groupId, self.curPlayerId, newData, roleType)
+    local view = PointSetView.new(self.data.groupId or self.family_id, self.curPlayerId, newData, roleType)
     view:addTo(self)
 end
 
 
 function PartnerInfo:SET_BONUS(event )
-    local netData = event.netData
-    local param = event.param
-    local returnCode = netData.returnCode
-    local data = netData.data
+    self._submitting = false
+    if tolua and tolua.isnull and tolua.isnull(self) then
+        return
+    end
+    local netData = event and event.netData or {}
     local error = netData.error
-    if netData.returnCode == 0 and self then
+    if tonumber(netData.returnCode) == 0 then
         self.def_text:setString(self.bonus.."%")
-        self.parent:InitGame()
+        if self.parent and not (tolua and tolua.isnull and tolua.isnull(self.parent)) and self.parent.InitGame then
+            self.parent:InitGame()
+        end
         viewMgr:showTip({text = "操作成功！"})
     else
-        viewMgr:showTip({text = error})
+        viewMgr:showTip({text = error or "设置失败"})
     end
 end
 
 function PartnerInfo:setData(data)
-    self.bonus = data.bonus or 0
+    data = type(data) == "table" and data or {}
+    self.bonus = tonumber(data.bonus) or 0
     self.def_text:setString(self.bonus.."%")
-    self.id:setString(data.playerId)
+    self.id:setString(data.playerId or "")
     local strName = require("hall.GameCommon"):formatNick(data.nickName or "0")
     self.name:setString(strName)
     
-    local xiaohaoToday = string.format("%0.2f", data.xiaohaoToday/100)--今日积分
-	local xiaohaoYesterday = string.format("%0.2f", data.xiaohaoYesterday/100)--昨日积分
+    local xiaohaoToday = string.format("%0.2f", (tonumber(data.xiaohaoToday) or 0) / 100)--今日积分
+	local xiaohaoYesterday = string.format("%0.2f", (tonumber(data.xiaohaoYesterday) or 0) / 100)--昨日积分
     self.z_jifen:setString(xiaohaoYesterday)
-    self.j_jifen:setString( xiaohaoToday)
-    require("hall.GameCommon"):getUserHead(data.photo, "", "", self.head, 70 , false, "", true)
+    self.j_jifen:setString(xiaohaoToday)
+    require("hall.GameCommon"):getUserHead(data.photo or "", "", "", self.head, 70 , false, "", true)
 end
 
 function PartnerInfo:onClickBtnUpdate()
@@ -120,9 +131,13 @@ function PartnerInfo:onClickBtnUpdate()
 end
 
 function PartnerInfo:setBonus( callData )
-    local number = callData.number or ""
-    self.bonus = number
-    self.def_text:setString(self.bonus.."%")
+    if tolua and tolua.isnull and tolua.isnull(self) then
+        return
+    end
+    local parsed = type(callData) == "table" and tonumber(callData.number) or nil
+    if parsed == nil then return end
+    self.bonus = parsed
+    self.def_text:setString(tostring(self.bonus) .. "%")
 end
 
 function PartnerInfo:onClickBtnReturn()
@@ -130,7 +145,11 @@ function PartnerInfo:onClickBtnReturn()
 end
 
 function PartnerInfo:onExit()
-    ReqMgr:delHandle("PartnerInfo", self.EVENTNAME)
+    self._submitting = false
+    ReqMgr:delHandle(self._reqKey or "PartnerInfo", self.EVENTNAME)
+    if PartnerInfo.super and PartnerInfo.super.onExit then
+        PartnerInfo.super.onExit(self)
+    end
 end
 
 return PartnerInfo

@@ -452,8 +452,8 @@ function DDZgameVideoScene:getExchangeHandlerCards(cards)
         newCards[card] = newCards[card] + 1
     end
     local clientCards = {}
-    for card,num in pairs(newCards) do
-        card = tonumber(card)
+    for rawCard,num in pairs(newCards) do
+        local card = tonumber(rawCard)
         local clientCard, huase = Card:init(card)
         local tab = {}
         tab.card = card

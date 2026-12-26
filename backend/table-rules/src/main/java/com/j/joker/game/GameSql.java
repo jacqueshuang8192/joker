@@ -91,8 +91,12 @@ public final class GameSql {
             int i = 1;
             for (var group : groups) for (Object value : group) statement.setObject(i++, value);
             return statement;
-        } catch (SQLException | RuntimeException failure) {
-            statement.close();
+        } catch (Throwable failure) {
+            try {
+                statement.close();
+            } catch (Throwable closeErr) {
+                failure.addSuppressed(closeErr);
+            }
             throw failure;
         }
     }
@@ -100,15 +104,21 @@ public final class GameSql {
     /** 复杂联表及 MySQL 专有写法保存在具名 XML，沿用 MyBatis 类型处理器和 foreach 绑定。 */
     public static PreparedStatement mapped(Connection db, String id, Map<String, ?> values)
             throws SQLException {
-        String namespace = id.substring(0, id.lastIndexOf('.'));
+        int dot = id == null ? -1 : id.lastIndexOf('.');
+        if (dot <= 0) throw new IllegalArgumentException("无效的游戏账本映射标识: " + id);
+        String namespace = id.substring(0, dot);
         var mapper = MAPPERS.computeIfAbsent(namespace, GameSql::loadMapper).getMappedStatement(id);
         var bound = mapper.getBoundSql(values);
         var statement = db.prepareStatement(bound.getSql());
         try {
             new DefaultParameterHandler(mapper, values, bound).setParameters(statement);
             return statement;
-        } catch (RuntimeException failure) {
-            statement.close();
+        } catch (Throwable failure) {
+            try {
+                statement.close();
+            } catch (Throwable closeErr) {
+                failure.addSuppressed(closeErr);
+            }
             throw failure;
         }
     }

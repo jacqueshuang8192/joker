@@ -28,7 +28,7 @@ function statistical_fjjl_replay:ctor(family_id, roleType,level,activityId,invit
     self.roleType = roleType
     self.activityId = activityId
     self.inviteCode = inviteCode
-    self.level = level
+    self.level = tonumber(level) or level
     
     self.clickRoomNumb = nil
 
@@ -50,7 +50,8 @@ function statistical_fjjl_replay:ctor(family_id, roleType,level,activityId,invit
     if recordVideoStr == nil or recordVideoStr == "" then
         self.recordVideo = {}
     else
-        self.recordVideo = json.decode(recordVideoStr)
+        local okRv, parsedRv = pcall(json.decode, recordVideoStr)
+        self.recordVideo = (okRv and type(parsedRv) == "table") and parsedRv or {}
     end
 
     self:initUI()
@@ -97,7 +98,8 @@ function statistical_fjjl_replay:initUI()
 end
 
 function statistical_fjjl_replay:initEvent()
-    ReqMgr:addHandle("statistical_fjjl_replay", EVENTNAME)
+    self._reqKey = "statistical_fjjl_replay_" .. tostring(self)
+    ReqMgr:addHandle(self._reqKey, EVENTNAME)
 
     -- self.btnDate1:onClick(handler(self, self.onClickDateSelect), true)
     self.btnClose:onClick(handler(self, self.onClickBtnClose), true)
@@ -157,8 +159,8 @@ function statistical_fjjl_replay:reqInfo()
 end
 
 function statistical_fjjl_replay:resultVideo( event )
-
-    local netData = event.netData
+    if tolua and tolua.isnull and tolua.isnull(self) then return end
+    local netData = event.netData or {}
     -- dump(netData, '===成功返回战绩详情===')
 
     if netData.returnCode == 0 then
@@ -212,7 +214,13 @@ function statistical_fjjl_replay:refreshList()
 end
 
 function statistical_fjjl_replay:setRecordInfo(recordNode,recordInfo)
-    local contInfo = json.decode(recordInfo.content)
+    local contInfo = recordInfo and recordInfo.content
+    if type(contInfo) == "string" then
+        local okC, parsedC = pcall(json.decode, contInfo)
+        contInfo = (okC and type(parsedC) == "table") and parsedC or {}
+    elseif type(contInfo) ~= "table" then
+        contInfo = {}
+    end
 
     recordNode:getChildByName("nameText"):setString(contInfo.gameName)
     -- recordNode:getChildByName("circleIdText"):setString("亲友圈:"..self.family_id)
@@ -221,7 +229,7 @@ function statistical_fjjl_replay:setRecordInfo(recordNode,recordInfo)
     recordNode:getChildByName("videoText"):setString(contInfo.roomNumb)
     recordNode:getChildByName("videoText"):setVisible(false)
 
-    recordNode:getChildByName("timeText"):setString(os.date("%Y/%m/%d %H:%M:%S", recordInfo.endTime/1000))
+    recordNode:getChildByName("timeText"):setString(os.date("%Y/%m/%d %H:%M:%S", math.floor((tonumber(recordInfo.endTime) or 0) / 1000)))
     recordNode:getChildByName("checkBox"):setVisible(false)
 
     if DOWN_LOAD_RECORD[self.level] then
@@ -237,7 +245,7 @@ function statistical_fjjl_replay:setRecordInfo(recordNode,recordInfo)
         roleNodes[i]:setVisible(false)
     end
 
-    for i, role in ipairs(contInfo.userinfos) do
+    for i, role in ipairs(type(contInfo.userinfos) == "table" and contInfo.userinfos or {}) do
         if roleNodes[i] then
             roleNodes[i]:setVisible(true)
             self:setRoleInfo(roleNodes[i],role)
@@ -409,37 +417,37 @@ function statistical_fjjl_replay:getRecoreContent(url, fileName, callback)
     end
     local imgFullPath = path..fileName
 
-    local file, fileErr = io.open(imgFullPath)
-    if fileErr == nil then
-        local fileContent = file:read()
+    local file, fileErr = io.open(imgFullPath, "rb")
+    if file and fileErr == nil then
+        local fileContent = file:read("*a")
+        file:close()
         if callback then
             callback(fileContent)
         end
     else
         local function onRequestFinished(event, filename)
+            if tolua and tolua.isnull and tolua.isnull(self) then return end
             local ok = (event.name == 'completed')
             local request = event.request
             if not ok then
-                -- 请求失败，显示错误代码和错误消息
                 print(request:getErrorCode(), request:getErrorMessage())
                 return
             end
 
             local code = request:getResponseStatusCode()
             if code ~= 200 then
-                -- 请求结束，但没有返回 200 响应代码
                 print(code)
                 return
             end
 
-            --保存下载数据到本地文件，如果不成功，重试30次。
             local times = 1
-            while (not request:saveResponseData(imgFullPath)) and times < 30 do --filename
+            while (not request:saveResponseData(imgFullPath)) and times < 30 do
                 times = times + 1
             end
-            file, fileErr = io.open(imgFullPath)
-            if fileErr == nil then
-                local fileContent = file:read()
+            file, fileErr = io.open(imgFullPath, "rb")
+            if file and fileErr == nil then
+                local fileContent = file:read("*a")
+                file:close()
                 if callback then
                     callback(fileContent)
                 end
@@ -468,21 +476,22 @@ function statistical_fjjl_replay:setRoleInfo(roleNode,roleInfo)
     
     roleNode:getChildByName("Text_3"):setString(roleInfo.uid)
     
-    if roleInfo.score > 0 then
+    local sc = tonumber(roleInfo.score) or 0
+    if sc > 0 then
         roleNode:getChildByName("Text_1"):setTextColor(cc.c3b(60,191,146))
-        roleNode:getChildByName("Text_1"):setString("+" .. string.format("%.2f", roleInfo.score/100))
-    elseif roleInfo.score < 0 then
+        roleNode:getChildByName("Text_1"):setString("+" .. string.format("%.2f", sc / 100))
+    elseif sc < 0 then
         roleNode:getChildByName("Text_1"):setTextColor(cc.c3b(226,60,60))
-        roleNode:getChildByName("Text_1"):setString(string.format("%.2f", roleInfo.score/100))
-    elseif roleInfo.score == 0 then
+        roleNode:getChildByName("Text_1"):setString(string.format("%.2f", sc / 100))
+    else
         roleNode:getChildByName("Text_1"):setTextColor(cc.c3b(60,191,146))
-        roleNode:getChildByName("Text_1"):setString(string.format("%.2f", roleInfo.score/100))
+        roleNode:getChildByName("Text_1"):setString(string.format("%.2f", 0))
     end
     require("hall.GameCommon"):getUserHead(roleInfo.photoUrl, "", "", roleNode:getChildByName("headImg"), 69, false, "", true)
 end
 
 function statistical_fjjl_replay:onExit()
-    ReqMgr:delHandle("statistical_fjjl_replay", EVENTNAME)
+    ReqMgr:delHandle(self._reqKey or "statistical_fjjl_replay", EVENTNAME)
 end
 
 return statistical_fjjl_replay

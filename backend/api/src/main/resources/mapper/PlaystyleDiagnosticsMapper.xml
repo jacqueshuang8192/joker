@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.mapper.PlaystyleDiagnosticsMapper">
+
+  <!-- 1. 好友房开房生命周期统计（走 ix_friend_created(created_ms, level)） -->
+  <select id="friendTableWindowStats" resultType="java.util.LinkedHashMap">
+    SELECT level,
+           COUNT(*) AS opened_rooms,
+           SUM(CASE WHEN phase = 'FINISHED' THEN 1 ELSE 0 END) AS finished_rooms,
+           SUM(CASE WHEN phase = 'CLOSED' THEN 1 ELSE 0 END) AS closed_rooms,
+           COALESCE(AVG(round_limit), 0) AS avg_round_limit,
+           COALESCE(AVG(round_no), 0) AS avg_rounds_reached
+    FROM joker_friend_table
+    WHERE created_ms &gt;= #{fromMs}
+      AND created_ms &lt; #{untilMs}
+    GROUP BY level
+  </select>
+
+  <!-- 2. 好友房牌谱结算/解散/流局统计（走 ix_replay_business_day(archived_at, outcome) + PK 关联） -->
+  <select id="friendReplayWindowStats" resultType="java.util.LinkedHashMap">
+    SELECT t.level,
+           COUNT(DISTINCT CASE WHEN r.outcome = 'SETTLED' THEN CONCAT(r.code, ':', r.round_no) END) AS settled_rounds,
+           COUNT(DISTINCT CASE WHEN r.outcome = 'SETTLED' THEN r.code END) AS active_rooms,
+           COUNT(DISTINCT CASE WHEN r.outcome = 'DISSOLVED' THEN r.code END) AS dissolved_rooms,
+           SUM(CASE WHEN r.outcome = 'REDEAL' THEN 1 ELSE 0 END) AS redeal_count
+    FROM joker_friend_replay r
+    INNER JOIN joker_friend_table t ON t.code = r.code
+    WHERE r.archived_at &gt;= #{fromUtc}
+      AND r.archived_at &lt; #{untilUtc}
+    GROUP BY t.level
+  </select>
+
+  <!-- 3. 斗牛 302 开房、耗卡与俱乐部占比（走 ix_activity_business_day(level, create_date)） -->
+  <select id="douniuActivityWindowStats" resultType="java.util.LinkedHashMap">
+    SELECT COUNT(*) AS opened_rooms,
+           SUM(CASE WHEN is_deduct = 1 THEN 1 ELSE 0 END) AS deducted_rooms,
+           COALESCE(SUM(CASE WHEN is_deduct = 1 THEN GREATEST(COALESCE(cards, 0), 0) ELSE 0 END), 0) AS burned_cards,
+           SUM(CASE WHEN group_id IS NOT NULL AND group_id &gt; 0 THEN 1 ELSE 0 END) AS club_rooms,
+           SUM(CASE WHEN group_id IS NULL OR group_id &lt;= 0 THEN 1 ELSE 0 END) AS public_rooms
+    FROM t_activity
+    WHERE level = 302
+      AND create_date &gt;= #{fromLocal}
+      AND create_date &lt; #{untilLocal}
+  </select>
+
+  <!-- 4. 斗牛 302 已结对局与有局活跃房（走 ix_rebate_recent_round(level, end_time, activity_id)） -->
+  <select id="douniuRoundWindowStats" resultType="java.util.LinkedHashMap">
+    SELECT COUNT(*) AS settled_rounds,
+           COUNT(DISTINCT activity_id) AS active_rooms
+    FROM t_free_game_round
+    WHERE level = 302
+      AND end_time &gt;= #{fromLocal}
+      AND end_time &lt; #{untilLocal}
+  </select>
+
+  <!-- 5. 百人场封盘局有界扫描（走 ix_hundred_business_day(closed_at, tid)，严禁 SELECT cards） -->
+  <select id="listClosedHundredRounds" resultType="java.util.LinkedHashMap">
+    SELECT id, tid, receipt, closed_at
+    FROM joker_hundred_round
+    WHERE closed_at &gt;= #{fromMs}
+      AND closed_at &lt; #{untilMs}
+      AND receipt IS NOT NULL
+    ORDER BY closed_at DESC
+    LIMIT #{rowCap}
+  </select>
+
+  <!-- 6. 好友房 24 小时北京时间开房分布（走 ix_friend_created） -->
+  <select id="friendHourlyProfile" resultType="java.util.LinkedHashMap">
+    SELECT MOD(FLOOR((created_ms / 1000 + 28800) / 3600), 24) AS hour_bj,
+           COUNT(*) AS opens
+    FROM joker_friend_table
+    WHERE created_ms &gt;= #{fromMs}
+      AND created_ms &lt; #{untilMs}
+    GROUP BY hour_bj
+  </select>
+
+  <!-- 7. 斗牛 302 24 小时北京时间开房分布（走 ix_activity_business_day） -->
+  <select id="douniuHourlyProfile" resultType="java.util.LinkedHashMap">
+    SELECT HOUR(create_date) AS hour_bj,
+           COUNT(*) AS opens
+    FROM t_activity
+    WHERE level = 302
+      AND create_date &gt;= #{fromLocal}
+      AND create_date &lt; #{untilLocal}
+    GROUP BY hour_bj
+  </select>
+</mapper>

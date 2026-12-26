@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 local ddzSettings  = class("ddzSettings")
 
 local GamePlaneOperator = require("puchengdazha.operator.GamePlaneOperator")
@@ -77,7 +88,7 @@ function ddzSettings:collectPlayerData(pack)
     end
 
     if  pack.otherInfo then
-        local otherInfo = json.decode(pack.otherInfo)
+        local otherInfo = _w40SafeJsonDecode(pack.otherInfo)
         if otherInfo then
             updateUserInfoData["city"] = otherInfo["city"]
         end

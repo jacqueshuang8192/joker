@@ -14,7 +14,9 @@ import com.j.joker.service.common.UserService;
 import com.j.joker.service.common.UsernameService;
 import com.j.joker.service.player.PlayerService;
 import com.j.joker.utils.InfServerException;
+import com.j.joker.utils.RateLimiter;
 import com.j.joker.vo.response.Response;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
@@ -26,6 +28,7 @@ import javax.imageio.ImageIO;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.env.Environment;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.crypto.password.Pbkdf2PasswordEncoder;
@@ -111,19 +114,23 @@ public class PlayerIdentityController {
     }
 
     @PostMapping(value = "/phone/requestCode", consumes = "application/json")
-    public Response send(@RequestBody Phone input) {
-        if (!validPhone(input.phone())) return fail("请输入正确手机号");
+    public Response send(@RequestBody Phone input, jakarta.servlet.http.HttpServletRequest request) {
+        if (input == null || !validPhone(input.phone())) return fail("请输入正确手机号");
+        if (!com.j.joker.utils.RateLimiter.allow("id:sms", request, input.phone(), 10, 3, 60_000L)) {
+            return fail("请求过于频繁，请稍后再试");
+        }
         String key = env.getProperty("sms.APPKEY", ""), template = env.getProperty("sms.tpl_id", "");
         if (key.isBlank() || template.isBlank()) return fail("短信渠道尚未配置");
         String code = String.format(Locale.ROOT, "%06d", RANDOM.nextInt(1000000));
+        // 先在事务外计算 PBKDF2 摘要，避免在行锁内执行高开销哈希
+        String precomputedDigest = HASH.encode(code);
         record Delivery(long uid, String digest) {}
         Delivery delivery = tx.execute(s -> {
             Long id = identities.lockPhone(input.phone());
             if (id == null) return null;
             if (identities.recentlyIssued(id)) return null;
-            String digest = HASH.encode(code);
-            identities.issueCode(id, digest);
-            return new Delivery(id, digest);
+            identities.issueCode(id, precomputedDigest);
+            return new Delivery(id, precomputedDigest);
         });
         if (delivery != null) {
             try {
@@ -138,12 +145,20 @@ public class PlayerIdentityController {
     }
 
     @PostMapping(value = "/phone/changePassword", consumes = "application/json")
-    public Response change(@RequestBody Phone input) {
+    public Response change(@RequestBody Phone input, jakarta.servlet.http.HttpServletRequest request) {
+        if (input == null) return fail("请核对手机号，新密码须为 8 至 64 字节");
+        if (!com.j.joker.utils.RateLimiter.allow("id:chgpwd", request, input.phone(), 20, 8, 60_000L)) {
+            return fail("操作过于频繁，请稍后再试");
+        }
         return replace(input, false);
     }
 
     @PostMapping(value = "/phone/resetPassword", consumes = "application/json")
-    public Response reset(@RequestBody Phone input) {
+    public Response reset(@RequestBody Phone input, jakarta.servlet.http.HttpServletRequest request) {
+        if (input == null) return fail("请核对手机号，新密码须为 8 至 64 字节");
+        if (!com.j.joker.utils.RateLimiter.allow("id:rstpwd", request, input.phone(), 20, 8, 60_000L)) {
+            return fail("操作过于频繁，请稍后再试");
+        }
         return replace(input, true);
     }
 
@@ -153,6 +168,7 @@ public class PlayerIdentityController {
                 || password.getBytes(StandardCharsets.UTF_8).length < 8
                 || password.getBytes(StandardCharsets.UTF_8).length > 64)
             return fail("请核对手机号，新密码须为 8 至 64 字节");
+        String encodedNewPassword = PhonePasswords.encode(password);
         return tx.execute(s -> {
             Long uid = identities.lockPhone(input.phone());
             if (uid == null) return fail("手机号或验证信息无效");
@@ -167,7 +183,7 @@ public class PlayerIdentityController {
             } else if (!PhonePasswords.matches(input.oldPassword(), identities.password(uid))) {
                 return fail("手机号或验证信息无效");
             }
-            identities.changePassword(uid, PhonePasswords.encode(password));
+            identities.changePassword(uid, encodedNewPassword);
             var cache = CacheManager.getCache();
             try {
                 cache.del("TOKEN_" + uid);
@@ -180,12 +196,15 @@ public class PlayerIdentityController {
 
     /** 官方微信移动应用 SDK 登录。 */
     @PostMapping(value = "/wechat/login", consumes = "application/json")
-    public Response wechat(@RequestBody Wechat input) {
+    public Response wechat(@RequestBody(required = false) Wechat input, HttpServletRequest req) {
+        if (!RateLimiter.allow("id:wxlogin", req, null, 20, 0, 60_000L)) {
+            return fail("操作过于频繁，请稍后再试");
+        }
         channels.requireOpen("wechatLogin");
         var cfg = wechatConfig.current();
         if (!cfg.allowsOfficial()) return fail("当前未启用官方微信登录方式");
         if (!cfg.officialReady()) return fail("微信渠道尚未配置");
-        if (input.code() == null || !input.code().matches("[a-zA-Z0-9_-]{4,256}")) return fail("微信授权码无效");
+        if (input == null || input.code() == null || !input.code().matches("[a-zA-Z0-9_-]{4,256}")) return fail("微信授权码无效");
         String open;
         try {
             open = provider.openId(cfg.officialAppId(), cfg.officialAppSecret(), input.code());
@@ -253,7 +272,10 @@ public class PlayerIdentityController {
 
     /** 第三方微信无限回调 API：发起登录授权（返回二维码矩阵、授权链接与轮询凭证）。 */
     @PostMapping(value = "/wechat/relay/start", consumes = "application/json")
-    public Response startRelayLogin(@RequestBody(required = false) RelayStartRequest input) {
+    public Response startRelayLogin(@RequestBody(required = false) RelayStartRequest input, jakarta.servlet.http.HttpServletRequest request) {
+        if (!com.j.joker.utils.RateLimiter.allow("id:relay", request, null, 20, 0, 60_000L)) {
+            return fail("请求过于频繁，请稍后再试");
+        }
         channels.requireOpen("wechatLogin");
         int device = input == null || input.device() == null ? 1 : input.device();
         return createRelayFlow("login", null, device);
@@ -317,10 +339,14 @@ public class PlayerIdentityController {
             @RequestParam(name = "state", required = false) String state,
             @RequestParam(name = "ticket", required = false) String ticket,
             @RequestParam(name = "error", required = false) String error,
+            HttpServletRequest req,
             HttpServletResponse res) {
         res.setHeader("Cache-Control", "no-store");
         res.setHeader("Referrer-Policy", "no-referrer");
         res.setHeader("X-Frame-Options", "DENY");
+        if (!RateLimiter.allow("id:relaycb", req, state, 60, 10, 60_000L)) {
+            return htmlPage(false, "请求过于频繁", "微信授权回调频率过高，请稍后重试。");
+        }
         if (state == null || !state.matches("[A-Za-z0-9_-]{16,128}")) {
             return htmlPage(false, "授权链接无效", "未识别本次登录请求，请返回强运客户端重新发起微信授权。");
         }
@@ -385,10 +411,13 @@ public class PlayerIdentityController {
 
     /** 第三方微信登录结果轮询（未登录状态，按 flowId + pollToken 一次性领取会话）。 */
     @PostMapping(value = "/wechat/relay/poll", consumes = "application/json")
-    public Response pollRelayLogin(@RequestBody RelayPoll input) {
+    public Response pollRelayLogin(@RequestBody(required = false) RelayPoll input, HttpServletRequest req) {
         if (input == null || input.flowId() == null || input.pollToken() == null
                 || !input.flowId().matches("[0-9a-f]{32}")) {
             return fail("授权会话参数无效");
+        }
+        if (!RateLimiter.allow("id:relaypoll", req, input.flowId(), 120, 60, 60_000L)) {
+            return fail("轮询过于频繁，请稍候");
         }
         byte[] presentedHash = sha256(input.pollToken());
         PlayerIdentityStore.RelayFlow ready = tx.execute(s -> {
@@ -432,9 +461,13 @@ public class PlayerIdentityController {
 
     /** 可选二维码 PNG 端点，供网页或扫码器直接展示。 */
     @GetMapping(value = "/wechat/relay/qr/{flowId}", produces = MediaType.IMAGE_PNG_VALUE)
-    public ResponseEntity<byte[]> relayQrImage(@PathVariable String flowId, @RequestParam("pollToken") String pollToken) {
+    public ResponseEntity<byte[]> relayQrImage(@PathVariable String flowId, @RequestParam("pollToken") String pollToken,
+                                               HttpServletRequest req) {
         if (!flowId.matches("[0-9a-f]{32}") || pollToken == null || pollToken.isBlank()) {
             return ResponseEntity.badRequest().build();
+        }
+        if (!RateLimiter.allow("id:relayqr", req, flowId, 60, 20, 60_000L)) {
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).build();
         }
         var flow = identities.findRelayById(flowId);
         if (flow == null || flow.expired() || !MessageDigest.isEqual(flow.pollTokenHash(), sha256(pollToken))) {
@@ -591,11 +624,16 @@ public class PlayerIdentityController {
             Map<String, Object> data = new LinkedHashMap<>();
             data.put("status", "completed");
             data.put("wechatBound", true);
-            if (flow.resultNickname() != null && !flow.resultNickname().isBlank()) {
-                data.put("nickName", flow.resultNickname());
+            TUser current = users.findById(uid);
+            String persistedNick = current != null && current.getNickName() != null && !current.getNickName().isBlank()
+                    ? current.getNickName() : flow.resultNickname();
+            String persistedAvatar = current != null && current.getSmallIcon() != null && !current.getSmallIcon().isBlank()
+                    ? current.getSmallIcon() : flow.resultAvatar();
+            if (persistedNick != null && !persistedNick.isBlank()) {
+                data.put("nickName", persistedNick);
             }
-            if (flow.resultAvatar() != null && !flow.resultAvatar().isBlank()) {
-                data.put("avatar", flow.resultAvatar());
+            if (persistedAvatar != null && !persistedAvatar.isBlank()) {
+                data.put("avatar", persistedAvatar);
             }
             return ok(data);
         }
@@ -622,12 +660,26 @@ public class PlayerIdentityController {
                 return "该微信已绑定其他游戏账号";
             }
             identities.bindWechat(appKey, openId, uid);
-            if (wxAvatar != null && !wxAvatar.isBlank()
-                    && (user.getSmallIcon() == null || user.getSmallIcon().isBlank())) {
+            boolean applyNick = wxNick != null && !wxNick.isBlank()
+                    && (user.getNickName() == null || user.getNickName().isBlank() || "微信玩家".equals(user.getNickName().trim()));
+            boolean applyAvatar = wxAvatar != null && !wxAvatar.isBlank()
+                    && (user.getSmallIcon() == null || user.getSmallIcon().isBlank());
+            if (applyNick || applyAvatar) {
                 TUser update = new TUser();
                 update.setUserid(uid);
-                update.setSmallIcon(wxAvatar);
+                if (applyNick) update.setNickName(wxNick.trim());
+                if (applyAvatar) update.setSmallIcon(wxAvatar.trim());
                 users.updateSelective(update);
+                var cache = CacheManager.getCache();
+                try {
+                    String key = com.j.joker.constants.Constants.PLAYER_ + uid;
+                    if (cache.exist(key)) {
+                        if (applyNick) cache.hset(key, "nickName", wxNick.trim());
+                        if (applyAvatar) cache.hset(key, "photoUrl", wxAvatar.trim());
+                    }
+                } finally {
+                    CacheManager.releaseCache(cache);
+                }
             }
             return null;
         });

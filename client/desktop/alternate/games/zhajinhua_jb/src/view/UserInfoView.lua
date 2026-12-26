@@ -10,6 +10,15 @@ function UserInfoView:initUI(player, reload)
     self.player = player
     self.name = player:getName()
     player:scheduleUpdateWithPriorityLua(handler(self, self.update), 0)
+    if player.registerScriptHandler then
+        player:registerScriptHandler(function(ev)
+            if ev == "exit" or ev == "cleanup" then
+                if player and not (tolua and tolua.isnull and tolua.isnull(player)) and player.unscheduleUpdate then
+                    pcall(function() player:unscheduleUpdate() end)
+                end
+            end
+        end)
+    end
     self.txt_score = player.txt_score:setString("")
     self.txt_score1 = player.txt_score1:hide()--小局积分
     self.txt_name = player.txt_name:setString("")

@@ -544,17 +544,19 @@ end
 
 function SanGongRoomScene:modifyConfig()
     local file, msg = io.open('sangong/gameConfig.txt')
+    if not file then return end
     local s = file:read('*all')
-    local gameConfig = json.decode(s)
+    file:close()
+    local gameConfig = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(s)
+    if type(gameConfig) ~= 'table' then return end
     gameConfig['level'] = 42
     gameConfig['gameId'] = 42
-
     local news = json.encode(gameConfig)
-    file:close()
-
     local newfile = io.open('D:/work/hellouniverse/gameClient/trunk/sangong/gameConfig1.txt', 'w')
-    newfile:write(news)
-    newfile:close()
+    if newfile then
+        newfile:write(news)
+        newfile:close()
+    end
 end
 
 function SanGongRoomScene:quitRoom()
@@ -582,7 +584,7 @@ function SanGongRoomScene:quitRoom()
     --            local responseData = data.netData
     --            responseData = json.decode(responseData)
     --            local returnCode = responseData.returnCode
-    --            if returnCode == "0" then
+    --            if tostring(returnCode or "") == "0" then
     --                require("hall.GameCommon"):gExitGroupGame(USER_INFO["enter_mode"])
     --            end
     --
@@ -659,9 +661,9 @@ function SanGongRoomScene:disbandGroup()
             type_ = 'POST',
             callBack = function(data)
                 local responseData = data.netData
-                responseData = json.decode(responseData)
+                responseData = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(responseData)
                 local returnCode = responseData.returnCode
-                if returnCode == '0' then
+                if tostring(returnCode or "") == "0" then
                     local data = tonumber(responseData.data)
                     if data == 1 then
                         --创建组局
@@ -785,6 +787,8 @@ function LuaSplit(str, split_char)
 end
 
 function SanGongRoomScene:onExit()
+    local _okH, _hdl = pcall(require, "sangong_new.handle.SanGongReceiveHandle")
+    if _okH and _hdl and _hdl.clearTimers then pcall(function() _hdl:clearTimers() end) end
     GamePlaneOperator:clearGameDatas()
     g_isWatch = nil
 end

@@ -53,6 +53,14 @@ final class RoundLedger {
         try (var db = database.connect()) { return hold(db, uid) != null; }
     }
 
+    private static boolean matchesCachedChips(String live, int expected) {
+        try {
+            return Integer.parseInt(live.trim()) == expected;
+        } catch (NumberFormatException badCache) {
+            return false;
+        }
+    }
+
     int reserve(DataGame game, Jedis redis, ByteBuf in) throws SQLException {
         String id = UUID.fromString(DataPacket.string(in)).toString();
         if (in.readableBytes() != 8) return 1;
@@ -66,7 +74,7 @@ final class RoundLedger {
                 var player = game.find(redis, uid);
                 if (player == null || player.chips() != before) return 1;
                 String live = redis.hget("MEMDATA_" + uid, "CHIPS");
-                if (live != null && Integer.parseInt(live) != before) return 1;
+                if (live != null && !matchesCachedChips(live, before)) return 1;
                 String table = "bullfight_gameinfo" + Math.floorMod(uid, database.shards);
                 try (var q = prepare(db, select(table, "chip").where(field("mid").eq(uid)).forUpdate())) {
                     try (var rs = q.executeQuery()) { if (!rs.next() || rs.getInt(1) != before) return 1; }
@@ -140,6 +148,7 @@ final class RoundLedger {
         String payload = balances.stream().map(Balance::encode).collect(Collectors.joining(","));
         try (var db = database.connect()) {
             db.setAutoCommit(false);
+            boolean committed = false;
             try {
                 try (var lookup = prepare(db, select(SETTLEMENT, "game_id", "balances").where(field("round_id").eq(id)))) {
                     try (var rows = lookup.executeQuery()) {
@@ -154,6 +163,7 @@ final class RoundLedger {
                             }
                             saveRecord(db, id, record);
                             db.commit();
+                            committed = true;
                             return 0;
                         }
                     }
@@ -164,14 +174,12 @@ final class RoundLedger {
                     if (locked == null ? sidePlayer : !locked.round.equals(id) || locked.chips != b.before) return 2;
                     var player = game.find(redis, b.uid);
                     String live = redis.hget("MEMDATA_" + b.uid, "CHIPS");
-                    if (player == null || player.chips() != b.before || (live != null && Integer.parseInt(live) != b.before)) {
-                        db.rollback();
+                    if (player == null || player.chips() != b.before || (live != null && !matchesCachedChips(live, b.before))) {
                         return 2;
                     }
                     String table = "bullfight_gameinfo" + Math.floorMod(b.uid, database.shards);
                     if (GameSql.update(db, table, Row.of("chip", b.after), field("mid").eq(b.uid)
                             .and(coalesce(field("chip"), number(0)).eq(b.before))) != 1) {
-                        db.rollback();
                         return 2;
                     }
                 }
@@ -191,9 +199,10 @@ final class RoundLedger {
                 GameSql.delete(db, HOLD, field("round_id").eq(id));
                 needsRecovery = true;
                 db.commit();
-            } catch (Exception failure) {
-                db.rollback();
-                throw failure;
+                committed = true;
+            } finally {
+                if (!committed) try { db.rollback(); } catch (SQLException ignored) {}
+                try { db.setAutoCommit(true); } catch (SQLException ignored) {}
             }
         }
         recover(game, redis);
@@ -213,6 +222,57 @@ final class RoundLedger {
             write.executeUpdate();
         }
         upsertActivityResult(db, record);
+    }
+
+    private static String truncateCodePoints(String text, int maxCodePoints) {
+        if (text == null || text.isEmpty() || maxCodePoints <= 0) return "";
+        int count = text.codePointCount(0, text.length());
+        if (count <= maxCodePoints) return text;
+        int end = text.offsetByCodePoints(0, maxCodePoints);
+        return text.substring(0, end);
+    }
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper SUMMARY_JSON =
+            new com.fasterxml.jackson.databind.ObjectMapper();
+
+    /**
+     * 渐进压缩 t_free_game_result.content JSON 使其严格不超过 VARCHAR(2000)（上限 1950 字符），
+     * 避免轮换玩家较多的长局活动在结算事务内因字段截断报错导致整桌永久卡结算。
+     */
+    public static String formatSummaryJson(String gameName, String roomNum, List<Map<String, Object>> userList)
+            throws com.fasterxml.jackson.core.JsonProcessingException {
+        var mapper = SUMMARY_JSON;
+        var items = new ArrayList<Map<String, Object>>(userList.size());
+        for (var src : userList) {
+            items.add(new java.util.LinkedHashMap<>(src));
+        }
+        var payload = new java.util.LinkedHashMap<String, Object>();
+        payload.put("gameName", gameName == null ? "" : gameName);
+        payload.put("roomNum", roomNum == null ? "" : roomNum);
+        payload.put("userinfos", items);
+        String json = mapper.writeValueAsString(payload);
+        if (json.length() <= 1950) return json;
+        for (var item : items) item.put("photo_url", "");
+        json = mapper.writeValueAsString(payload);
+        if (json.length() <= 1950) return json;
+        for (var item : items) {
+            Object nick = item.get("nickName");
+            item.put("nickName", nick == null ? "" : truncateCodePoints(String.valueOf(nick), 8));
+        }
+        json = mapper.writeValueAsString(payload);
+        if (json.length() <= 1950) return json;
+        for (var item : items) item.put("nickName", "");
+        json = mapper.writeValueAsString(payload);
+        if (json.length() <= 1950) return json;
+        // 极端轮换场景（>45 人）：按输赢绝对值降序保留核心成员直至严格 <= 1950 字符
+        items.sort((a, b) -> Long.compare(
+                Math.abs(b.get("score") instanceof Number n ? n.longValue() : 0L),
+                Math.abs(a.get("score") instanceof Number n ? n.longValue() : 0L)));
+        while (!items.isEmpty() && json.length() > 1950) {
+            items.remove(items.size() - 1);
+            json = mapper.writeValueAsString(payload);
+        }
+        return json;
     }
 
     /** 同步写入大厅与亲友圈战绩汇总表（t_free_game_result 与 player_result_activityid0..9）。 */
@@ -251,7 +311,6 @@ final class RoundLedger {
             }
         }
         if (totals.isEmpty()) return;
-        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
         var userList = new ArrayList<Map<String, Object>>(totals.size());
         for (var s : totals.values()) {
             var item = new java.util.LinkedHashMap<String, Object>();
@@ -261,17 +320,9 @@ final class RoundLedger {
             item.put("score", s.score);
             userList.add(item);
         }
-        var payload = new java.util.LinkedHashMap<String, Object>();
-        payload.put("gameName", gameName);
-        payload.put("roomNum", roomNum);
-        payload.put("userinfos", userList);
         String json;
         try {
-            json = mapper.writeValueAsString(payload);
-            if (json.length() > 1950) {
-                for (var item : userList) item.put("photo_url", "");
-                json = mapper.writeValueAsString(payload);
-            }
+            json = formatSummaryJson(gameName, roomNum, userList);
         } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
             throw new SQLException("战绩汇总编码失败", e);
         }
@@ -335,6 +386,7 @@ final class RoundLedger {
         if (activity <= 0 || club <= 0 || level <= 0 || round <= 0 || uid <= 0 || amount <= 0 || before < amount) return 1;
         try (var db = database.connect()) {
             db.setAutoCommit(false);
+            boolean committed = false;
             try {
                 try (var receipt = GameSql.mapped(db, MAPPER + "matchesCharge",
                         Map.of("activity", activity, "club", club, "level", level, "round", round, "kind", kind,
@@ -356,7 +408,11 @@ final class RoundLedger {
                 ClubLedger.distribute(db,club,activity,level,owner,plan);
                 needsRecovery = true;
                 db.commit();
-            } catch (Exception failure) { db.rollback(); throw failure; }
+                committed = true;
+            } finally {
+                if (!committed) try { db.rollback(); } catch (SQLException ignored) {}
+                try { db.setAutoCommit(true); } catch (SQLException ignored) {}
+            }
         }
         recover(game,redis);
         return 0;
@@ -378,6 +434,7 @@ final class RoundLedger {
                 fee.winners(), fee.share(), fee.additional(), fee.partnerFunded(), new java.util.TreeMap<>(fee.tiers())).toString();
         try (var db=database.connect()) {
             db.setAutoCommit(false);
+            boolean committed = false;
             try {
                 ClubLedger.owner(db,club);
                 try (var q = GameSql.mapped(db, MAPPER + "matchesClose", Map.of("terms", terms, "activity", activity))) {
@@ -418,7 +475,11 @@ final class RoundLedger {
                 }
                 needsRecovery=true;
                 db.commit();
-            } catch(Exception failure) { db.rollback(); throw failure; }
+                committed = true;
+            } finally {
+                if (!committed) try { db.rollback(); } catch (SQLException ignored) {}
+                try { db.setAutoCommit(true); } catch (SQLException ignored) {}
+            }
         }
         recover(game,redis);
         return 0;
@@ -433,19 +494,21 @@ final class RoundLedger {
         if (in.readableBytes() != 12) throw new IllegalArgumentException("总战绩请求长度无效");
         int activity = in.readInt(), level = in.readInt(), expected = in.readInt();
         var board = new com.j.joker.game.niuniu.application.history.RoomBillboard();
-        try (var db = database.connect(); var read = prepare(db, roundHistory(activity, level))) {
-            try (var rows = read.executeQuery()) {
+        try (var db = database.connect()) {
+            try (var read = prepare(db, roundHistory(activity, level)); var rows = read.executeQuery()) {
                 while (rows.next()) board.add(RoundRecord.parse(rows.getString(1)));
             }
-        }
-        try (var db = database.connect(); var read = prepare(db, select(DEBIT, "uid", "base_fee", "additional_fee")
-                .where(field("activity_id").eq(activity)).and(field("round_index").eq(0)))) {
-            try (var rows=read.executeQuery()) { while(rows.next()) board.deduct(rows.getInt(1),rows.getLong(2)+rows.getLong(3)); }
-        }
-        try (var db = database.connect(); var q = prepare(db, QueryWrapper.create()
-                .select(field("uid"), sum(field("amount"))).from(CHARGE)
-                .where(field("activity_id").eq(activity)).groupBy(field("uid")))) {
-            try (var rs=q.executeQuery()) { while (rs.next()) board.deduct(rs.getInt(1),rs.getLong(2)); }
+            try (var read = prepare(db, select(DEBIT, "uid", "base_fee", "additional_fee")
+                    .where(field("activity_id").eq(activity)).and(field("round_index").eq(0)));
+                 var rows = read.executeQuery()) {
+                while (rows.next()) board.deduct(rows.getInt(1), rows.getLong(2) + rows.getLong(3));
+            }
+            try (var q = prepare(db, QueryWrapper.create()
+                    .select(field("uid"), sum(field("amount"))).from(CHARGE)
+                    .where(field("activity_id").eq(activity)).groupBy(field("uid")));
+                 var rs = q.executeQuery()) {
+                while (rs.next()) board.deduct(rs.getInt(1), rs.getLong(2));
+            }
         }
         var reply = new DataPacket(0x2013);
         var fields = board.packet(expected);
@@ -486,7 +549,9 @@ final class RoundLedger {
                                 local t = redis.call('TYPE',k).ok
                                 if t ~= 'none' and t ~= 'hash' then return redis.error_reply('invalid player cache') end
                             end
-                            for i,k in ipairs(KEYS) do redis.call('HSET',k,'CHIPS',ARGV[i]) end
+                            for i,k in ipairs(KEYS) do
+                                if redis.call('EXISTS',k) == 1 then redis.call('HSET',k,'CHIPS',ARGV[i]) end
+                            end
                             return 1
                             """, keys, values);
                     GameSql.update(db, SETTLEMENT, Row.of("projected", 1), field("round_id").eq(rows.getString(1)));
@@ -497,7 +562,7 @@ final class RoundLedger {
                  var rs=q.executeQuery()) {
                 while(rs.next()) {
                     int uid=rs.getInt(2);
-                    redis.hset("MEMDATA_"+uid,"CHIPS",rs.getString(3));
+                    if (redis.exists("MEMDATA_"+uid)) redis.hset("MEMDATA_"+uid,"CHIPS",rs.getString(3));
                     game.players.remove(uid);
                     GameSql.update(db, DEBIT, Row.of("projected", 1), field("activity_id").eq(rs.getInt(1))
                             .and(field("round_index").eq(0)).and(field("uid").eq(uid)));
@@ -508,7 +573,7 @@ final class RoundLedger {
                  var rs = q.executeQuery()) {
                 while (rs.next()) {
                     int uid = rs.getInt(2);
-                    redis.hset("MEMDATA_"+uid, "CHIPS", rs.getString(3));
+                    if (redis.exists("MEMDATA_"+uid)) redis.hset("MEMDATA_"+uid, "CHIPS", rs.getString(3));
                     game.players.remove(uid);
                     GameSql.update(db, CHARGE, Row.of("projected", 1), field("event_id").eq(rs.getString(1)));
                 }

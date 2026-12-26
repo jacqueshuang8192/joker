@@ -45,7 +45,7 @@ public enum TimesRule {
     public int multiplier(CardType type) {
         int id = type.id();
         if (type == CardType.GOLD_NIU) {
-            return 1;
+            return Math.max(CardType.GOLD_NIU.defaultMultiplier(), multiplier(CardType.NIU_NIU));
         }
         if (this == CRAZY) {
             if (id >= 2 && id <= 11) {
@@ -97,7 +97,7 @@ public enum TimesRule {
             case TONG_HUA, HU_LU -> 6;
             case SI_ZHA, SI_SHI_DA -> 7;
             case WU_XIAO -> 8;
-            case TONG_HUA_SHUN -> 10;
+            case TONG_HUA_SHUN -> 20;
             default -> 1;
         };
     }

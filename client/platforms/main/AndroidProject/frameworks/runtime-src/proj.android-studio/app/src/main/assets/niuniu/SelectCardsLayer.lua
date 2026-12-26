@@ -37,7 +37,7 @@ function SelectCardsLayer:ctor()
 end
 
 function SelectCardsLayer:showAllCards()
-    local data = json.decode(g_mainScene._gameConfingStr)
+    local data = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(g_mainScene._gameConfingStr)
     dump(g_mainScene.gameConfigTable, "shun -----------------")
     local cards = {}
     if string.find(g_mainScene.gameConfigTable.gaoji, "6") then

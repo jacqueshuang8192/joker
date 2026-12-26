@@ -61,7 +61,8 @@ public class AgentDailyReports {
         if (!overwrite && run.get("generated_at") != null) return;
         db.delete(TOTAL, filter);
         db.delete(DETAIL, filter);
-        mapper.buildDetail(day, start(day), start(day.plusDays(1)));
+        mapper.buildDetail(day, start(day), start(day.plusDays(1)),
+                day.atStartOfDay(), day.plusDays(1).atStartOfDay());
         mapper.buildTotal(day);
         db.update(DAY, Row.of("generated_by",operator).set("generated_at",com.mybatisflex.core.query.QueryMethods.now()),filter);
     }

@@ -37,14 +37,17 @@ public class CardDispatch {
     private final OperationsWriteMapper writes;
     private final OperationsController auth;
     private final RoomCardAccounts wallet;
+    private final org.springframework.core.env.Environment env;
     private final boolean pureJava;
 
     CardDispatch(FlexStore db, OperationsWriteMapper writes, OperationsController auth, RoomCardAccounts wallet,
+                 org.springframework.core.env.Environment env,
                  @Value("${JOKER_PURE_JAVA:false}") boolean pureJava) {
         this.db = db;
         this.writes = writes;
         this.auth = auth;
         this.wallet = wallet;
+        this.env = env;
         this.pureJava = pureJava;
     }
 
@@ -134,8 +137,12 @@ public class CardDispatch {
         }
         long agent = "stock".equals(issue.kind) ? issue.uid : issue.agentId;
         if (agent != 0) {
-            var source = select("ims_tpuser","id").where(field("id").eq(agent)).and(field("status").eq(1));
-            if (applicantKey.startsWith("agency:")) source.and(field("typeid").eq(0));
+            // 代理补库与代理库存派发均仅允许作用于有效代理行（id > 1 且 typeid = 0），防止误充管理员保留行。
+            var source = select("ims_tpuser","id")
+                    .where(field("id").eq(agent))
+                    .and(field("id").gt(1))
+                    .and(field("typeid").eq(0))
+                    .and(field("status").eq(1));
             if (db.rows(source.forUpdate()).isEmpty()) throw new ResponseStatusException(CONFLICT,"代理不存在或未启用");
         }
     }
@@ -190,6 +197,14 @@ public class CardDispatch {
     }
 
     private void checkApplicant(String key) {
+        if (key == null) return;
+        if (key.startsWith("builtin:")) {
+            String login = key.substring("builtin:".length());
+            if (!"admin".equals(login) || env.getProperty("JOKER_OPS_ADMIN_PASSWORD", "").length() < 12) {
+                throw new ResponseStatusException(CONFLICT, "原内置申请账号未启用或无派发权限");
+            }
+            return;
+        }
         if (!key.startsWith("ops:")) return;
         var grants = db.rows(select("joker_ops_account","joker_ops_role.permissions").innerJoin("joker_ops_role")
                 .on(field("joker_ops_role.id").eq(field("joker_ops_account.role_id")))
@@ -209,8 +224,12 @@ public class CardDispatch {
         if (mine) query.and(field("applicant_key").eq(who.key));
         if (!state.equals("all")) query.and(field("review_state").eq(state));
         if (!key.isBlank()) {
-            var filter = field("request_id").eq(key.trim());
-            if (key.trim().matches("[0-9]{1,18}")) filter = filter.or(field("uid").eq(Long.parseLong(key.trim())));
+            String trimmed = key.trim();
+            var filter = field("request_id").like(SupportText.escapeLike(trimmed));
+            if (trimmed.matches("[0-9]{1,18}")) {
+                long num = Long.parseLong(trimmed);
+                filter = filter.or(field("uid").eq(num)).or(field("agent_id").eq(num));
+            }
             query.and(filter);
         }
         var result = db.list(query.orderBy(field("created_at").desc(),field("request_id").desc()).limit((long)page * 50,51));
@@ -219,6 +238,54 @@ public class CardDispatch {
             row.put("canReview", !mine && "pending".equals(row.get("review_state")) && !who.key.equals(applicant));
         }
         return result;
+    }
+
+    /** 导出大额房卡派发复核记录 CSV（最多导出最近 5000 条匹配记录）。 */
+    @GetMapping("/card-reviews.csv")
+    @Transactional(readOnly = true)
+    public void exportReviewsCsv(HttpServletRequest req, HttpServletResponse res,
+                                 @RequestParam(defaultValue = "false") boolean mine,
+                                 @RequestParam(defaultValue = "all") String state,
+                                 @RequestParam(defaultValue = "") String key) throws java.io.IOException {
+        Actor who = operator(req, mine ? "issue" : "issueReview");
+        require(Set.of("all", "pending", "approved", "rejected").contains(state) && key.length() <= 64, "查询条件无效");
+        var query = select(ISSUES, COLUMNS).where(field("review_state").ne("issued"));
+        if (mine) query.and(field("applicant_key").eq(who.key));
+        if (!state.equals("all")) query.and(field("review_state").eq(state));
+        if (!key.isBlank()) {
+            String trimmed = key.trim();
+            var filter = field("request_id").like(SupportText.escapeLike(trimmed));
+            if (trimmed.matches("[0-9]{1,18}")) {
+                long num = Long.parseLong(trimmed);
+                filter = filter.or(field("uid").eq(num)).or(field("agent_id").eq(num));
+            }
+            query.and(filter);
+        }
+        var rows = db.list(query.orderBy(field("created_at").desc(), field("request_id").desc()).limit(5000));
+        var out = CsvExport.begin(res, "card-reviews-" + state + ".csv");
+        CsvExport.writeRow(out, "申请单号", "类型", "目标UID/代理ID", "代理ID", "张数", "门槛张数", "状态", "申请人", "申请原因", "复核人", "复核意见", "到账后余额", "申请时间", "复核时间");
+        for (var r : rows) {
+            String rawKind = Objects.toString(r.get("kind"), "");
+            String kindLabel = switch (rawKind) {
+                case "direct" -> "玩家直派";
+                case "agent" -> "代理派发";
+                case "stock" -> "代理补库";
+                default -> rawKind;
+            };
+            String rawState = Objects.toString(r.get("review_state"), "");
+            String stateLabel = switch (rawState) {
+                case "pending" -> "待复核";
+                case "approved" -> "已批准";
+                case "rejected" -> "已退回";
+                default -> rawState;
+            };
+            CsvExport.writeRow(out,
+                    r.get("request_id"), kindLabel, r.get("uid"), r.get("agent_id"),
+                    r.get("cards"), r.get("threshold_cards"), stateLabel,
+                    r.get("operator_name"), r.get("reason"), r.get("reviewer_name"),
+                    r.get("review_reason"), r.get("balance_after"), r.get("created_at"), r.get("reviewed_at"));
+        }
+        auth.auditNewTx(who.name, "导出大额派卡复核", state, "mine=" + mine + " · 条数=" + rows.size());
     }
 
     @GetMapping("/card-policy")

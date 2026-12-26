@@ -127,7 +127,6 @@ function CardPlaneOperator:showCardsBack(plane, callback)
         card:setScale(OtherCardScale)
         card:setPosition(cc.p(center_point_x, center_point_y))
         card:flipCard()
-        card:retain()
         if CHECK_SCHEDULER_GLOBAL then
             SCHEDULER.unscheduleGlobal(CHECK_SCHEDULER_GLOBAL)
         end

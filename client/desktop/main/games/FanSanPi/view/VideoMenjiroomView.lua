@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 --[[
 * author:   zwm
 * date:     2020-11-17
@@ -86,7 +97,7 @@ end
 function MenjiroomView:ctor(data, level)
 	MenjiroomView.super.ctor(self, data, {}, level, true)
 	self._data = data
-	local tableData = json.decode(data)
+	local tableData = _w40SafeJsonDecode(data)
 	self._baseChip = tableData.base
 	collectgarbage("collect")
 	print(collectgarbage("count"),"collectgarbage——ctor1")  --用于检测内存占用

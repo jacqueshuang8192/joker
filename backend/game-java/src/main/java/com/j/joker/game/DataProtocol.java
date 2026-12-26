@@ -52,13 +52,17 @@ final class DataProtocol extends SimpleChannelInboundHandler<ByteBuf> {
             if (game.balances != null) game.balances.recover(game, redis);
             DataPacket response = switch (command) {
                 case 0x101e -> {
-                    if (game.balances == null) yield null;
+                    if (game.balances == null) {
+                        yield new DataPacket(0x201e).utf8Text("{\"ok\":false,\"message\":\"余额服务未启用\"}");
+                    }
                     var result=game.balances.hallOperation(game,redis,input);
                     game.balances.recover(game,redis);
                     yield new DataPacket(0x201e).utf8Text(com.j.joker.game.niuniu.util.Json.write(result));
                 }
                 case 0x101d -> {
-                    if (game.hundred == null) yield null;
+                    if (game.hundred == null) {
+                        yield new DataPacket(0x201d).utf8Text("{\"ok\":false,\"message\":\"百人场未启用\"}");
+                    }
                     var result = game.hundred.handle(redis, input);
                     game.balances.recover(game, redis);
                     yield new DataPacket(0x201d).utf8Text(com.j.joker.game.niuniu.util.Json.write(result));
@@ -134,6 +138,9 @@ final class DataProtocol extends SimpleChannelInboundHandler<ByteBuf> {
         int exp = in.readInt(), score = in.readInt(), wins = in.readInt(), losses = in.readInt();
         String client = string(in);
         int chips = in.readInt();
+        if (uid <= 0 || money < 0 || exp < 0 || score < 0 || wins < 0 || losses < 0 || chips < 0) {
+            return new DataPacket(0x2001).ints(uid, 1);
+        }
         boolean duplicate = game.players.containsKey(uid) || game.rounds.held(uid);
         if (!duplicate) duplicate = !game.save(redis, uid, new DataGame.Player(money, exp, score, wins, losses, chips),
                 null, false, source, reason, client, null, false);
@@ -171,18 +178,30 @@ final class DataProtocol extends SimpleChannelInboundHandler<ByteBuf> {
         if (chips == -1) chips = 0;
         var before = game.find(redis, uid);
         if (before == null) return null;
-        boolean shortfall = before.money() + money < 0;
+        long effectiveMoney = money;
+        boolean moneyShortfall = effectiveMoney < 0 && before.money() < -effectiveMoney;
         var out = new DataPacket(0x2002).ints(uid);
         if (chips != 0 && chipsLocked(redis, uid)) return out.ints(2);
-        if (moneyOnly && shortfall) return out.ints(2);
-        if (shortfall) money = (int) -before.money();
-        else if (before.score() + score < 0) { score = -before.score(); shortfall = true; }
-        else if (before.chips() + chips < 0) { chips = -before.chips(); shortfall = true; }
-        var p = before.delta(money, exp, score, wins, losses, chips);
+        if (moneyOnly && moneyShortfall) return out.ints(2);
+        boolean shortfall = false;
+        if (moneyShortfall) {
+            effectiveMoney = -before.money();
+            shortfall = true;
+        }
+        if (!moneyOnly && (long) before.score() + score < 0) {
+            score = -before.score();
+            shortfall = true;
+        }
+        if (!moneyOnly && (long) before.chips() + chips < 0) {
+            chips = -before.chips();
+            shortfall = true;
+        }
+        var p = before.delta(effectiveMoney, exp, score, wins, losses, chips);
         if (!game.save(redis, uid, p, before, moneyOnly, source, reason, client, null, true)) return out.ints(2);
         out.ints(shortfall ? 2 : 0).number(p.money()).ints(p.exp(), p.score(), p.wins(), p.losses());
+        int reportedMoney = (int) Math.clamp(effectiveMoney, Integer.MIN_VALUE, Integer.MAX_VALUE);
         // Native DUpdateProcess appends the status again on a partial debit.
-        return shortfall ? out.ints(money, score, p.chips(), 2) : out.ints(p.chips());
+        return shortfall ? out.ints(reportedMoney, score, p.chips(), 2) : out.ints(p.chips());
     }
 
     private DataPacket buyChips(Jedis redis, ByteBuf in) throws SQLException {
@@ -206,37 +225,54 @@ final class DataProtocol extends SimpleChannelInboundHandler<ByteBuf> {
                     chipsLocked(redis, uid), game.find(redis, uid));
             game.balances.recover(game, redis);
             if (receipt.newlyApplied()) game.logBalance(uid,game.find(redis,uid),false,0,"","");
-            return new DataPacket(0x301a).ints(receipt.accepted() ? 1 : 0, receipt.chips(), (int)receipt.money(), wanted);
+            return new DataPacket(0x301a).ints(receipt.accepted() ? 1 : 0, receipt.chips(),
+                    (int) Math.min(Integer.MAX_VALUE, Math.max(0L, receipt.money())), wanted);
         }
         var p = game.find(redis, uid);
         if (p == null) return null;
-        int cost = (int) ((float) wanted * 1200 / 1000);
-        if (wanted < 0 || cost < 0) throw new IllegalArgumentException("Invalid chip purchase");
-        boolean allowed = cost <= p.money() && !chipsLocked(redis, uid);
+        if (wanted <= 0) throw new IllegalArgumentException("Invalid chip purchase");
+        long cost = RoomOwnerRebate.purchaseCost(wanted);
+        boolean allowed = cost <= p.money() && (long) p.chips() + wanted <= Integer.MAX_VALUE && !chipsLocked(redis, uid);
         if (allowed) {
             var next = p.balance(p.money() - cost, Math.addExact(p.chips(), wanted));
             allowed = game.save(redis, uid, next, p, false, 0, "", "",
                     new GoldStore.Chips(uid, activity, next.chips(), bring), false);
             if (allowed) p = next;
         }
-        return new DataPacket(0x301a).ints(allowed ? 1 : 0, p.chips(), (int) p.money(), wanted);
+        return new DataPacket(0x301a).ints(allowed ? 1 : 0, p.chips(), (int) Math.min(Integer.MAX_VALUE, p.money()), wanted);
     }
 
     private DataPacket redeemChips(Jedis redis, ByteBuf in) throws SQLException {
         int uid = in.readInt(), rate = in.readInt();
+        // v2 扩展兑回协议：尾随 magic(-1) + wantedChips(0=全额, >0=部分) + requestId(BY 字符串)，返回 64 位金币余额。
+        if (game.balances != null && in.readableBytes() >= 12 && in.getInt(in.readerIndex()) == -1) {
+            in.readInt();
+            int wanted = in.readInt();
+            String key = string(in);
+            if (in.isReadable() || wanted < 0 || rate <= 0 || rate > 10000
+                    || (!key.isEmpty() && !key.matches("[a-zA-Z0-9_-]{8,64}"))) {
+                throw new IllegalArgumentException("筹码兑回参数或订单号无效");
+            }
+            var receipt = game.balances.redeem(uid, wanted, rate, key, chipsLocked(redis, uid), game.find(redis, uid));
+            game.balances.recover(game, redis);
+            return new DataPacket(0x301d)
+                    .ints(receipt.accepted() ? 0 : 1, receipt.redeemedChips(), receipt.chipsAfter())
+                    .number(receipt.moneyAfter());
+        }
         var p = game.find(redis, uid);
         if (p == null) return null;
         if (rate != 0 && in.readableBytes() >= 8) in.skipBytes(8); // Bring and activity have no persistent effect here.
         if (rate < 0 || rate > 10000) throw new IllegalArgumentException("Invalid exchange rate");
-        if (p.chips() <= 0 || chipsLocked(redis, uid)) return new DataPacket(0x301d).ints(1, (int)p.money());
+        int cappedMoney = (int) Math.min(Integer.MAX_VALUE, p.money());
+        if (p.chips() <= 0 || chipsLocked(redis, uid)) return new DataPacket(0x301d).ints(1, cappedMoney);
         // 使用精确长整型先乘后除，避免 rate < 1000 时整数除法截断为 0。
         long credit = rate == 0 ? p.chips() : Math.multiplyExact((long) p.chips(), (long) rate) / 1000L;
-        if (credit <= 0) return new DataPacket(0x301d).ints(1, (int) p.money());
-        var next = p.balance(Math.addExact(p.money(), credit), 0);
+        if (credit <= 0 || Long.MAX_VALUE - p.money() < credit) return new DataPacket(0x301d).ints(1, cappedMoney);
+        var next = p.balance(p.money() + credit, 0);
         if (!game.save(redis, uid, next, p, false, 0, "", "", null, false))
-            return new DataPacket(0x301d).ints(1, (int)p.money());
+            return new DataPacket(0x301d).ints(1, cappedMoney);
         p = next;
-        return new DataPacket(0x301d).ints(0, (int) p.money());
+        return new DataPacket(0x301d).ints(0, (int) Math.min(Integer.MAX_VALUE, p.money()));
     }
 
     private DataPacket tables(Jedis redis, ByteBuf in) {

@@ -17,12 +17,11 @@ local EVENTNAME = {
 }
 
 function FamilyParnterFrofit:initEvent()
-    -- ReqMgr:addHandle("FamilyMember", EVENTNAME)
- --    self.r_page:onClick(handler(self, self.btn_r_page))
-	-- self.l_page:onClick(handler(self, self.btn_l_page))
+    self._reqKey = "FamilyPartnerProfit_" .. tostring(self)
+    ReqMgr:addHandle(self._reqKey, EVENTNAME)
 end
 function FamilyParnterFrofit:onExit()
-    ReqMgr:delHandle("FamilyMember", EVENTNAME)
+    ReqMgr:delHandle(self._reqKey or "FamilyPartnerProfit", EVENTNAME)
 end
 
 function FamilyParnterFrofit:ctor(family_id , parent)
@@ -66,32 +65,36 @@ end
 
 function FamilyParnterFrofit:initCellInfo(_node, data)
     _node:getChildByName("name"):setString(data.playerId or "0")
-    _node:getChildByName("times"):setString(os.date("%Y-%m-%d %H:%M:%S", math.ceil(tonumber(data.profitTime or "0")/1000)))
-    _node:getChildByName("score"):setString(tonumber(data.profit or "0")/100)
+    _node:getChildByName("times"):setString(os.date("%Y-%m-%d %H:%M:%S", math.ceil((tonumber(data.profitTime) or 0) / 1000)))
+    _node:getChildByName("score"):setString((tonumber(data.profit) or 0) / 100)
 end
 
 function FamilyParnterFrofit:RefushMemberList(event)
-    local netData = event.netData
-    local param = event.param
-    local returnCode = netData.returnCode
+    if tolua and tolua.isnull and tolua.isnull(self) then
+        return
+    end
+    local netData = event and event.netData or {}
+    local returnCode = tonumber(netData.returnCode)
     local data = netData.data
     local error = netData.error
     if returnCode ~= 0 then
-        viewMgr:showTip({text = error})
+        viewMgr:showTip({text = error or "加载返利列表失败"})
         return
     end
-    if not data then
+    if type(data) ~= "table" then
         return 
     end
-    local players = data.list
+    local players = type(data.list) == "table" and data.list or {}
 	self.AllList = players
     self:reloadData(players)
     
-    self.tatolPage = math.ceil(data.listCount / self.page_num)
+    self.tatolPage = math.ceil((tonumber(data.listCount) or #players) / self.page_num)
 	if self.tatolPage == 0 then
         self.tatolPage = 1
     end
-	self.curPage = self.curPage + self._toChange
+	local paramPage = event and event.param and tonumber(event.param.page)
+	self.curPage = paramPage or math.max(1, math.min(self.tatolPage, (tonumber(self.curPage) or 1) + (tonumber(self._toChange) or 0)))
+	self._toChange = 0
 	self.r_text:setString(self.curPage.."/"..self.tatolPage)
 end
 

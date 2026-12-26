@@ -9,7 +9,7 @@
   </resultMap>
 
     <insert id="insertPlayerRound">
-        insert into player_round_activityid${l}(player_id,activity_id,round_index,type,create_time,group_id) values(${uid},${activityId},${index},${is_gold},now(),#{groupId})
+        insert into player_round_activityid${l}(player_id,activity_id,round_index,type,create_time,group_id) values(#{uid},#{activityId},#{index},#{is_gold},now(),#{groupId})
     </insert>
     <insert id="insertFreeGameRound">
         insert into t_free_game_round(activity_id,content,replay_url,level,round_index,end_time, group_id) values(#{activityId},#{toJSONString},#{replayUrl},#{level},#{index},#{time},#{groupId})
@@ -21,7 +21,7 @@
         insert into t_free_game_result(activity_id,content,level,end_date,round_index,group_id) values(#{activityId},#{toJSONString},#{level},#{groupGameTime},#{index},#{groupId})
     </insert>
     <update id="updatePlayerResult">
-        update player_result_activityid${l} set round_index=${index} where player_id=#{uid} and activity_id=#{activityId}
+        update player_result_activityid${l} set round_index=#{index} where player_id=#{uid} and activity_id=#{activityId}
     </update>
     <update id="updateFreeGameResult">
         update t_free_game_result set content=#{toJSONString},round_index=#{index} where activity_id=#{activityId}
@@ -87,7 +87,7 @@
                 and pra.type = #{type}
             </if>
             order by tfr.end_date desc
-            limit ${startPage},${pageSize}
+            limit #{startPage},#{pageSize}
     </select>
     <select id="queryActivitiesResultCount" resultType="java.lang.Integer">
         SELECT count(1) from player_result_activityid${l} pra RIGHT JOIN t_free_game_result tfr on pra.activity_id = tfr.activity_id

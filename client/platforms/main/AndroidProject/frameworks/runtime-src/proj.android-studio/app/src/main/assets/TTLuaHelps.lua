@@ -152,7 +152,7 @@ function cct.luataoPrint(...)
         if type(v)=="table" then
             dump(v)
         else
-            str=str..v.."  "
+            str=str..tostring(v).."  "
         end
     end
 
@@ -164,9 +164,10 @@ function cct.luataoPrint(...)
     else
         file = io.open("./taoLog.log","a")
     end
-    io.output(file)
-    io.write(str.."\n")
-    io.close(file)
+    if file then
+        file:write(str.."\n")
+        file:close()
+    end
 end
 
 
@@ -304,10 +305,21 @@ function cct.httpReq(parm)
     end
     pcall(function() xhr.timeout = timeoutSec end)
 
+    local function urlEncodeComponent(raw)
+        return (tostring(raw):gsub("([^%w._~-])", function(c)
+            return string.format("%%%02X", string.byte(c))
+        end))
+    end
+
     if type_ == "GET" then
-        url=url.."?"
+        local parts = {}
         for k,v in pairs(date) do
-            url=url..k.."="..v.."&"
+            local keyStr = parm.encodeForm and urlEncodeComponent(k) or tostring(k)
+            local valStr = parm.encodeForm and urlEncodeComponent(v) or tostring(v)
+            parts[#parts + 1] = keyStr .. "=" .. valStr
+        end
+        if #parts > 0 then
+            url = url .. (url:find("?", 1, true) and "&" or "?") .. table.concat(parts, "&")
         end
     end
     xhr:open(type_, url)
@@ -337,8 +349,8 @@ function cct.httpReq(parm)
                     print("[httpReq] oldapi callBack finished")
                 else
                     if requType==cc.XMLHTTPREQUEST_RESPONSE_JSON then
-                        --todo
-                        output = json.decode(response,1)
+                        local ok, parsed = pcall(json.decode, response, 1)
+                        output = ok and parsed or nil
                     end
                     print("[httpReq] calling newapi callBack, output type=", type(output))
                     if callBack then callBack(output,parm) end
@@ -378,16 +390,13 @@ function cct.httpReq(parm)
     print("[httpReq] scriptHandler registered for", url)
 
     if type_ == "POST" then
-        local postData = ""
+        local parts = {}
         for k,v in pairs(date) do
-            if postData ~= "" then postData = postData .. "&" end
-            local value = tostring(v)
-            if parm.encodeForm then
-                value = value:gsub("([^%w._~-])", function(c) return string.format("%%%02X", string.byte(c)) end)
-            end
-            postData = postData .. k .. "=" .. value
+            local keyStr = parm.encodeForm and urlEncodeComponent(k) or tostring(k)
+            local valStr = parm.encodeForm and urlEncodeComponent(v) or tostring(v)
+            parts[#parts + 1] = keyStr .. "=" .. valStr
         end
-        xhr:send(postData)
+        xhr:send(table.concat(parts, "&"))
     else
         xhr:send()
     end
@@ -792,12 +801,13 @@ cct.runErrorScene=function (msg)
  end
 
 
-function cct.tableSplice(table,start,endin)
-    endin=endin or #table
+function cct.tableSplice(tbl,start,endin)
+    if type(tbl) ~= "table" then return {} end
+    endin=endin or #tbl
     start=start or 1
     local tab={}
     for i=start,endin do
-        table.insert(tab,table[i])
+        table.insert(tab,tbl[i])
     end
     return tab
 end

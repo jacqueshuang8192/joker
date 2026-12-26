@@ -98,11 +98,23 @@ export function SelectControl({
       ? String(defaultValue)
       : (items[0]?.value ?? "");
   const [innerValue, setInnerValue] = useState(initialFallback);
+  const dirtyRef = useRef(false);
 
-  // 当异步选项（例如游戏列表或商品列表）加载完成后，同步未设默认值的非受控初始项
+  useEffect(() => {
+    dirtyRef.current = false;
+  }, [defaultValue]);
+
+  // 当异步选项（例如游戏列表或商品列表）加载完成后，保留未手动修改前的 defaultValue 初始项
   useEffect(() => {
     if (isControlled || items.length === 0) return;
     setInnerValue((prev) => {
+      if (
+        !dirtyRef.current &&
+        defaultValue !== undefined &&
+        items.some((it) => it.value === String(defaultValue))
+      ) {
+        return String(defaultValue);
+      }
       if (items.some((it) => it.value === prev)) return prev;
       if (defaultValue !== undefined && items.some((it) => it.value === String(defaultValue))) {
         return String(defaultValue);
@@ -157,6 +169,7 @@ export function SelectControl({
           ? String(defaultValue)
           : (items[0]?.value ?? ""),
       );
+      dirtyRef.current = false;
       setInvalid(false);
     }
     form.addEventListener("reset", onReset);
@@ -166,6 +179,10 @@ export function SelectControl({
   function computePosition() {
     const trigger = triggerRef.current;
     if (!trigger) return;
+    if (disabled || trigger.matches(":disabled")) {
+      setOpen(false);
+      return;
+    }
     const rect = trigger.getBoundingClientRect();
     if (rect.bottom < 0 || rect.top > window.innerHeight) {
       setOpen(false);
@@ -178,9 +195,10 @@ export function SelectControl({
     const openUp = spaceBelow < 210 && spaceAbove > spaceBelow;
     const width = Math.max(rect.width, 152);
     const maxWidth = Math.min(window.innerWidth - margin * 2, Math.max(rect.width, 340));
+    const renderedWidth = Math.min(maxWidth, Math.max(width, menuRef.current?.offsetWidth || maxWidth));
     const clampedLeft = Math.max(
       margin,
-      Math.min(rect.left, window.innerWidth - Math.min(width, maxWidth) - margin),
+      Math.min(rect.left, window.innerWidth - renderedWidth - margin),
     );
     const maxHeight = Math.max(120, Math.min(312, (openUp ? spaceAbove : spaceBelow)));
     setPlacement(openUp ? "top" : "bottom");
@@ -204,7 +222,7 @@ export function SelectControl({
   }
 
   function openMenu() {
-    if (disabled || triggerRef.current?.disabled) return;
+    if (disabled || triggerRef.current?.disabled || triggerRef.current?.matches(":disabled")) return;
     computePosition();
     const selIdx = items.findIndex((it) => it.value === currentValue && !it.disabled);
     const firstEnabled = items.findIndex((it) => !it.disabled);
@@ -212,8 +230,19 @@ export function SelectControl({
     setOpen(true);
   }
 
+  // 组件或外层 <fieldset disabled> 变为禁用态时立即收起已展开的浮层
+  useEffect(() => {
+    if (open && (disabled || triggerRef.current?.matches(":disabled"))) {
+      closeMenu(false);
+    }
+  }, [disabled, open]);
+
+  // 裁剪旧选项 DOM 引用，避免筛选缩小时残留已卸载节点引用
+  optionRefs.current.length = visibleItems.length;
+
   function commitValue(opt) {
     if (!opt || opt.disabled) return;
+    dirtyRef.current = true;
     if (!isControlled) setInnerValue(opt.value);
     setInvalid(false);
     if (onChange) {
@@ -236,6 +265,8 @@ export function SelectControl({
       } catch {
         // 旧版浏览器降级为 fixed 定位
       }
+      // Top Layer 展示后按真实渲染宽度二次校准右边界，避免贴右窄下拉被视口裁切
+      requestAnimationFrame(() => computePosition());
       if (showSearch) {
         requestAnimationFrame(() => searchRef.current?.focus());
       } else {
@@ -300,11 +331,11 @@ export function SelectControl({
     );
     const firstEnabled = visibleItems.findIndex((it) => !it.disabled);
     setActiveIndex(selIdx >= 0 ? selIdx : firstEnabled);
-  }, [queryText]);
+  }, [queryText, visibleItems.length]);
 
   function moveActive(delta) {
     if (!visibleItems.length) return;
-    let next = activeIndex;
+    let next = activeIndex < 0 ? (delta > 0 ? -1 : 0) : activeIndex;
     for (let step = 0; step < visibleItems.length; step++) {
       next = (next + delta + visibleItems.length) % visibleItems.length;
       if (!visibleItems[next].disabled) {
@@ -323,20 +354,21 @@ export function SelectControl({
       }
       return;
     }
+    const inSearch = e.target === searchRef.current;
     if (e.key === "ArrowDown") {
       e.preventDefault();
       moveActive(1);
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       moveActive(-1);
-    } else if (e.key === "Home") {
+    } else if (e.key === "Home" && !inSearch) {
       e.preventDefault();
       const first = visibleItems.findIndex((it) => !it.disabled);
       if (first >= 0) {
         setActiveIndex(first);
         optionRefs.current[first]?.scrollIntoView?.({ block: "nearest" });
       }
-    } else if (e.key === "End") {
+    } else if (e.key === "End" && !inSearch) {
       e.preventDefault();
       for (let i = visibleItems.length - 1; i >= 0; i--) {
         if (!visibleItems[i].disabled) {
@@ -345,7 +377,7 @@ export function SelectControl({
           break;
         }
       }
-    } else if (e.key === "Enter") {
+    } else if (e.key === "Enter" || (e.key === " " && !showSearch && !inSearch)) {
       e.preventDefault();
       const target = visibleItems[activeIndex];
       if (target && !target.disabled) commitValue(target);
@@ -379,7 +411,10 @@ export function SelectControl({
           required={required}
           disabled={disabled}
           onChange={() => {}}
-          onInvalid={() => setInvalid(true)}
+          onInvalid={() => {
+            setInvalid(true);
+            triggerRef.current?.focus();
+          }}
         />
       )}
 
@@ -391,6 +426,7 @@ export function SelectControl({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listboxId : undefined}
+        aria-activedescendant={open && activeIndex >= 0 ? `${listboxId}-opt-${activeIndex}` : undefined}
         aria-label={ariaLabel}
         disabled={disabled}
         className={"op-select-trigger" + (isPlaceholder ? " is-placeholder" : "")}
@@ -421,11 +457,16 @@ export function SelectControl({
                 <input
                   ref={searchRef}
                   type="text"
+                  role="combobox"
+                  aria-expanded={open}
+                  aria-controls={listboxId}
+                  aria-autocomplete="list"
                   value={queryText}
                   onChange={(e) => setQueryText(e.target.value)}
                   onKeyDown={handleKeyNav}
                   placeholder="搜索选项…"
                   aria-label="筛选下拉选项"
+                  aria-activedescendant={activeIndex >= 0 ? `${listboxId}-opt-${activeIndex}` : undefined}
                 />
                 {queryText && (
                   <button
@@ -462,6 +503,7 @@ export function SelectControl({
                         ref={(el) => {
                           optionRefs.current[idx] = el;
                         }}
+                        id={`${listboxId}-opt-${idx}`}
                         type="button"
                         role="option"
                         aria-selected={isSelected}

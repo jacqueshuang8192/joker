@@ -62,11 +62,13 @@ function M.sendRequest(owner, method, path, payload, callback)
     end
     xhr.timeout = 15
     xhr:registerScriptHandler(function()
-        if xhr.readyState ~= 4 and xhr.status ~= 0 then return end
+        if xhr.readyState ~= nil and xhr.readyState ~= 4 then return end
         xhr:unregisterScriptHandler()
-        -- 弹窗已关闭或宿主节点已脱离场景树时直接丢弃回包，避免操作悬空对象
+        -- 弹窗已关闭或宿主节点已脱离场景树时直接丢弃回包，避免操作悬空对象（保留大厅主层初始化期间的摘要请求）
+        local ownerName = owner and ((owner.getName and owner:getName()) or owner.name)
         if owner and ((tolua and tolua.isnull and tolua.isnull(owner))
-                or (owner.getParent and owner:getParent() == nil and owner.name ~= "stage")) then
+                or (owner.getParent and owner:getParent() == nil
+                    and owner ~= g_hallMainLayer and ownerName ~= "stage")) then
             return
         end
         if xhr.status ~= 200 then
@@ -158,6 +160,8 @@ function M.ensureUi(ui)
                     btn:setTitleFontSize(18)
                 else
                     btn:setTitleText(title)
+                    if btn.setTitleFontSize then btn:setTitleFontSize(18) end
+                    if btn.setTitleColor then btn:setTitleColor(style == "primary" and theme.brass or theme.paper) end
                 end
                 btn:setTouchEnabled(true)
                 btn:addClickEventListener(action)
@@ -203,13 +207,47 @@ function M.fitLabelWidth(lbl, maxW)
     end
 end
 
--- 统计 UTF-8 字符数（中英文均按 1 字计），用于表单最小字数校验
+-- 统计 UTF-8 字符数（中英文均按 1 字计），用于表单最小/最大字数校验
 function M.countUtf8Chars(text)
     local count = 0
     for _ in tostring(text or ""):gmatch("[^\128-\191][\128-\191]*") do
         count = count + 1
     end
     return count
+end
+
+-- 按完整 UTF-8 字符边界安全截断文本，杜绝按字节 sub 切碎多字节汉字产生乱码框
+function M.truncateUtf8(text, maxChars)
+    local s = tostring(text or "")
+    local limit = tonumber(maxChars) or 40
+    if limit <= 0 or s == "" then return "" end
+    local out = {}
+    local count = 0
+    for ch in s:gmatch("[^\128-\191][\128-\191]*") do
+        count = count + 1
+        if count > limit then
+            return table.concat(out) .. "…"
+        end
+        out[count] = ch
+    end
+    return s
+end
+
+-- 复制文本至系统剪贴板（Android 原生桥接安全封装）
+function M.copyToClipboard(title, toastText, value)
+    local str = tostring(value or "")
+    if str == "" then return false end
+    if device and device.platform == "android" then
+        local ok, res = pcall(function()
+            return require("cocos.cocos2d.luaj").callStaticMethod(
+                "com/j/joker/mobile/PlayerShare", "send",
+                {"copy", title or "客服中心", toastText or "已复制到剪贴板", str, ""},
+                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"
+            )
+        end)
+        return ok and res == true
+    end
+    return false
 end
 
 -- 按 UTF-8 字符估算宽度并手动折行，返回：折行后文本、行数、最长行估算像素宽
@@ -317,8 +355,12 @@ function M.makeEditBox(parent, ui, x, y, w, h, placeholder, maxLen, numeric)
         }
     end
     local function setText(val)
-        field:setText(val or "")
-        hint:setVisible((val or "") == "")
+        if field and not (tolua and tolua.isnull and tolua.isnull(field)) then
+            field:setText(val or "")
+        end
+        if hint and not (tolua and tolua.isnull and tolua.isnull(hint)) then
+            hint:setVisible((val or "") == "")
+        end
     end
     return field, setText, frame
 end
@@ -336,6 +378,11 @@ function M.makePillButton(parent, name, caption, w, h, x, y, active, onClick)
         skin.pill(btn, active, caption)
     else
         btn:setTitleText(caption)
+        if btn.setTitleFontSize then btn:setTitleFontSize(17) end
+        if btn.setTitleColor then
+            local theme = M.loadTheme()
+            btn:setTitleColor(active and theme.brass or theme.paper)
+        end
     end
     btn:setTouchEnabled(true)
     btn:addClickEventListener(onClick)

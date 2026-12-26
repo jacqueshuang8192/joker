@@ -98,8 +98,10 @@ end
 
 
 function SocketService:reConnect()
-    self.socket_:_disconnect()
-    self.socket_:_reconnect()
+    if self.socket_ then
+        self.socket_:_disconnect()
+        self.socket_:_reconnect()
+    end
 end
 
 function SocketService:onConnected(evt)

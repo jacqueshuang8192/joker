@@ -8,23 +8,29 @@ local SoundUtils = import("xupuphz.src.SoundUtils")
 function gameScene:ctor(data, level, roleType)
     self.roleType = roleType
     self.level = level
-	self.data = json.decode(data) or {}
-	if not self.data.frame then
-		return
-	end
+    local ok, decoded = true, data
+    if type(data) ~= "table" then
+        ok, decoded = pcall(json.decode, data)
+    end
+    self.data = (ok and type(decoded) == "table") and decoded or {}
+    self:setNodeEventEnabled(true)
+    if not self.data.frame then
+        return
+    end
     self.Config = Config.new()
-	self.GameSceneView = GameSceneView.new():addTo(self)
-	self.diPaiCards = {}
+    self.GameSceneView = GameSceneView.new():addTo(self)
+    self.diPaiCards = {}
     gameScene.super.ctor(self, data, {}, level, true)
-	self:setNodeEventEnabled(true)
-	self:setData()
+    self:setData()
     self:bindMsgProc()
-	self:loadVideoLayer()
+    self:loadVideoLayer()
 end
 
 function gameScene:onExit()
-	self:stopUserOpt()
-	self.Config:onExit()
+    self:stopUserOpt()
+    if self.Config and self.Config.onExit then
+        self.Config:onExit()
+    end
 end
 
 --------------------------------------init UI --------------------------------
@@ -37,14 +43,15 @@ function gameScene:setData()
 	for idx,value in ipairs(settlements) do
 		tab[value.uid] = value
 	end
-	g_392.TOTAL_PLAYERNUM = #data.userinfos
-	for idx,userInfo in ipairs(data.userinfos) do
+	local userinfos = type(data.userinfos) == "table" and data.userinfos or {}
+	g_392.TOTAL_PLAYERNUM = #userinfos
+	for idx,userInfo in ipairs(userinfos) do
 		if userInfo.uid == USER_INFO.uid then
 			g_392.my_seat_id = userInfo.seatID
 		end
 	end
-	self.diPaiCards = gameScene:getTabCards( data.diPai )
-	for idx,userInfo in ipairs(data.userinfos) do
+	self.diPaiCards = self:getTabCards( data.diPai )
+	for idx,userInfo in ipairs(userinfos) do
 		local uid = userInfo.uid
 		local seatID = userInfo.seatID
 		local viewId = self:getViewIdBySeatId(seatID)
@@ -53,13 +60,11 @@ function gameScene:setData()
 		local UserInfoView = self:getPlayerBySeatId( seatID )
 		local settlement = tab[userInfo.uid] or {}
 		userInfo.score = settlement.turnBlc or 0
-		UserInfoView:setData(userInfo)
-
-		local cards = string.split(userInfo.cards,",")
-		for idx,card in ipairs(cards) do
-			cards[idx] = tonumber(card)
+		local cards = self:getTabCards(userInfo.cards)
+		if UserInfoView then
+			UserInfoView:setData(userInfo)
+			UserInfoView:setCurHandCards(cards)
 		end
-		UserInfoView:setCurHandCards(cards)
 	end
 	
 end
@@ -287,11 +292,12 @@ function gameScene:SVR_PLAYER_HU_CARD( pack )
 	--0x1208 uid:UserID,-1表示黄庄
 	dumpW(pack)
 	local uid = pack.uid
-	if uid ~= -1 then
+	if uid ~= -1 and g_392 and g_392.userInfos and g_392.userInfos[uid] then
 		local seat_id = g_392.userInfos[uid].seatID
 		local UserInfoView = self:getPlayerBySeatId( seat_id )
-		-- UserInfoView:showImgTxt( g_392.t_hu )
-        UserInfoView:showZiMoOrHu("hu")
+		if UserInfoView then
+			UserInfoView:showZiMoOrHu("hu")
+		end
 	end
 end
 
@@ -302,13 +308,14 @@ function gameScene:SVR_PLAYER_GUCHOU(pack)
 end
 
 function gameScene:getViewIdBySeatId(seat)
+	local totalPlayers = math.max(1, tonumber(g_392.TOTAL_PLAYERNUM) or 1)
 	if g_392.my_seat_id < 0 or g_392.my_seat_id == 0 then
 		return seat + 1
 	else
-        local num = 0 - g_392.my_seat_id
-		local viewId = (seat + num) % g_392.TOTAL_PLAYERNUM
-		if seat + num == g_392.TOTAL_PLAYERNUM then
-			return g_392.TOTAL_PLAYERNUM
+		local num = 0 - g_392.my_seat_id
+		local viewId = (seat + num) % totalPlayers
+		if seat + num == totalPlayers then
+			return totalPlayers
 		end
 		return viewId + 1
 	end
@@ -320,9 +327,14 @@ function gameScene:getPlayerBySeatId( seatId )
 end
 
 function gameScene:getTabCards( StrCards )
-	local cards = string.split(StrCards,",") or {}
-	for idx, card in ipairs(cards) do
-		cards[idx] = tonumber(card)
+	if type(StrCards) ~= "string" or StrCards == "" then
+		return {}
+	end
+	local cards = {}
+	for _, card in ipairs(string.split(StrCards, ",") or {}) do
+		if tonumber(card) then
+			table.insert(cards, tonumber(card))
+		end
 	end
 	return cards
 end

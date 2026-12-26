@@ -18,23 +18,16 @@ public class Base64Util {
     //图片转化成base64字符串
     public static String getImageStr(String imgFile)
     {
-        InputStream in = null;
-        byte[] data = null;
-        //读取图片字节数组
-        try 
+        try
         {
-            in = new FileInputStream(imgFile);        
-            data = new byte[in.available()];
-            in.read(data);
-            in.close();
-        } 
-        catch (IOException e) 
+            byte[] data = java.nio.file.Files.readAllBytes(java.nio.file.Path.of(imgFile));
+            return Base64Util.encodeLines(data);
+        }
+        catch (IOException e)
         {
         	logger.error(e.getMessage());
         	return "";
         }
-        //对字节数组Base64编码
-        return Base64Util.encodeLines(data);//返回Base64编码过的字节数组字符串
     }
     
 	/**
@@ -82,10 +75,10 @@ public class Base64Util {
                     dir.mkdirs();  
                 }  
                 logger.warn("文件路径:"+filePath+"/"+fileName);
-                OutputStream out = new FileOutputStream(filePath+"/"+fileName);    
-	            out.write(b);
-	            out.flush();
-	            out.close();
+                try (OutputStream out = new FileOutputStream(new File(dir, fileName))) {
+                    out.write(b);
+                    out.flush();
+                }
 	            
               /*  file = new File(filePath+"\\"+fileName);  
                 logger.warn("文件名称:"+filePath+"\\"+fileName);

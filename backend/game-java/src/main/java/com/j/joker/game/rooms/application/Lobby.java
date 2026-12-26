@@ -8,6 +8,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class Lobby {
     public interface Connection {
         default void membershipChanged(int club) {}
+        default boolean active() { return true; }
         void disconnect();
         void notice(int command, byte[] payload);
     }
@@ -23,6 +24,8 @@ public final class Lobby {
     public interface Tables {
         RoomRoute route(int tid);
         boolean select(int uid, int tid, int activity, boolean invited);
+        /** 当房间快照恢复完毕但 Redis 路由指向已不存在或活动号失配的旧桌时自愈清理。 */
+        default void reconcileRoute(int uid, int tid, int activity) {}
     }
 
     private final Accounts accounts;
@@ -55,16 +58,16 @@ public final class Lobby {
 
     public void location(int uid,String key,Connection connection,String latitude,String longitude) {
         if (!currentSession(uid,key,connection)) return;
+        if (latitude == null || longitude == null || latitude.isBlank() || longitude.isBlank()) return;
         try {
-            double lat=Double.parseDouble(latitude), lon=Double.parseDouble(longitude);
-            if (Math.abs(lat)<=90 && Math.abs(lon)<=180) {
+            double lat=Double.parseDouble(latitude.trim()), lon=Double.parseDouble(longitude.trim());
+            if (Double.isFinite(lat) && Double.isFinite(lon)
+                    && Math.abs(lat)<=90 && Math.abs(lon)<=180 && (lat != 0.0 || lon != 0.0)) {
                 accounts.location(uid,lat,lon);
-                return;
             }
         } catch (NumberFormatException invalid) {
-            // 老客户端定位失败时可能上报空串。
+            // 老客户端定位失败时可能上报空串或非数值，保留原有效坐标避免覆盖清零。
         }
-        accounts.location(uid,0,0);
     }
 
     public boolean currentSession(int uid,String key,Connection connection) {
@@ -103,7 +106,9 @@ public final class Lobby {
         var assignment = accounts.assignment(uid);
         if (assignment == null || assignment.level() != level) return null;
         var route = tables.route(assignment.tid());
-        return route != null && route.activity() == assignment.activity() ? route : null;
+        if (route != null && route.activity() == assignment.activity()) return route;
+        tables.reconcileRoute(uid, assignment.tid(), assignment.activity());
+        return null;
     }
 
     public int mode(int uid, RoomRoute route) { return accounts.watches(uid, route.activity()) ? 0 : 1; }

@@ -12,18 +12,18 @@ function settingScene:showScene(flag, bChangeUser, bDismiss, sDisband, disbandCa
     local showDisband = sDisband or false
     local buttonName = buttonShowName or "解散房间"
 
-    if SCENENOW["scene"] ~= nil then
+    if SCENENOW and SCENENOW["scene"] ~= nil then
 
     	if flag == false then
 		    self:removeScene()
 		    return
 		end
 
+    	self:removeScene()
     	local layout = cc.CSLoader:createNode(SettingCsb_filePath):addTo(SCENENOW["scene"])
 	    layout:setName("layout_settings")
 
-	    action = cc.CSLoader:createTimeline(SettingCsb_filePath)
-        action:retain()
+	    local action = cc.CSLoader:createTimeline(SettingCsb_filePath)
         layout:runAction(action)
         action:gotoFrameAndPlay(0,25,false)
 	    if cc.Director:getInstance():getOpenGLView():getDesignResolutionSize().width == 960 then
@@ -450,8 +450,7 @@ function settingScene:showSceneForCustom(flag, bChangeUser, bDismiss, sDisband, 
     	local layout = cc.CSLoader:createNode("hall/scene/res/"..resFolder .. "/setting/LayerSettingExtend.csb"):addTo(SCENENOW["scene"])
 	    layout:setName("layout_settings")
 
-	    action = cc.CSLoader:createTimeline("hall/scene/res/"..resFolder .. "/setting/LayerSettingExtend.csb")
-        action:retain()
+	    local action = cc.CSLoader:createTimeline("hall/scene/res/"..resFolder .. "/setting/LayerSettingExtend.csb")
         layout:runAction(action)
         action:gotoFrameAndPlay(0,25,false)
 	    if cc.Director:getInstance():getOpenGLView():getDesignResolutionSize().width == 960 then

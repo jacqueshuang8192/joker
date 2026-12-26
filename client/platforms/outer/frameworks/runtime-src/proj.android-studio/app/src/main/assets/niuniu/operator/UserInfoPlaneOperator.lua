@@ -262,7 +262,7 @@ function UserInfoPlaneOperator:showPlayerInfo(playerType, plane, userInfo)
     nick_txt:setString(nickname)
     head:loadTexture(defaultHead) --先加载默认头像，解决头像请求超时会显示错的问题
     headSize = plane:getChildByName('head_img_bg'):getContentSize().width - 20
-    local otherInfo = json.decode(userInfo.otherInfo) or {}
+    local otherInfo = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(userInfo.otherInfo) or {}
     local addres = otherInfo.addres
     local ip = otherInfo.ip
     require('hall.GameCommon'):getUserHead(
@@ -658,7 +658,8 @@ end
 function UserInfoPlaneOperator:getUserHeadLight(url, uid, sex, head, headSize, isCircle, nick, userInfo)
     local url_str = self:getUrlPicture(url)
     local imgFullPath = device.writablePath .. url_str
-    file, fileErr = io.open(imgFullPath)
+    local file, fileErr = io.open(imgFullPath, "rb")
+    if file then file:close() end
 
 
     if fileErr == nil then
@@ -671,7 +672,7 @@ function UserInfoPlaneOperator:getUserHeadLight(url, uid, sex, head, headSize, i
             -- end
 
             head:loadTexture(imgFullPath)
-            head:setContentSize(cc.size(size, size))
+            head:setContentSize(cc.size(headSize, headSize))
             head:setTouchEnabled(true)
             head:addTouchEventListener(
                 function(sender, event)
@@ -684,6 +685,7 @@ function UserInfoPlaneOperator:getUserHeadLight(url, uid, sex, head, headSize, i
         end
     else
         local function onRequestFinished(event, filename)
+            if not head or (tolua and tolua.isnull and tolua.isnull(head)) then return end
             -- body
             local ok = (event.name == 'completed')
             local request = event.request
@@ -693,18 +695,18 @@ function UserInfoPlaneOperator:getUserHeadLight(url, uid, sex, head, headSize, i
                 return
             end
 
-            local code = request:getReheadonseStatusCode()
+            local code = request:getResponseStatusCode()
             if code ~= 200 then
                 -- 请求结束，但没有返回 200 响应代码
                 return
             end
 
             -- 请求成功，显示服务端返回的内容
-            local reheadonse = request:getReheadonseString()
+            local reheadonse = request:getResponseString()
 
             --保存下载数据到本地文件，如果不成功，重试3次。
             local times = 1
-            while (not request:saveReheadonseData(filename)) and times < 3 do
+            while (not request:saveResponseData(filename)) and times < 3 do
                 times = times + 1
             end
             local isOvertime = (times == 3) --是否超时
@@ -714,13 +716,18 @@ function UserInfoPlaneOperator:getUserHeadLight(url, uid, sex, head, headSize, i
             if isCircle then
                 self:setCirleHead(head, imgFullPath, headSize, uid, sex, url, nick, userInfo)
             else
-                local x = file:seek('end')
+                local x = 0
+                local fCheck = io.open(imgFullPath, 'rb')
+                if fCheck then
+                    x = fCheck:seek('end') or 0
+                    fCheck:close()
+                end
                 if x > 4000000 or x <= 0 then
                     imgFullPath = DefaultHead_filePath
                 end
 
                 head:loadTexture(imgFullPath)
-                head:setContentSize(cc.size(size, size))
+                head:setContentSize(cc.size(headSize, headSize))
                 head:setTouchEnabled(true)
                 head:addTouchEventListener(
                     function(sender, event)
@@ -793,29 +800,35 @@ function UserInfoPlaneOperator:setCirleHead(head, strIco, size, uid, sex, url, n
     local stencil = cc.Node:create()
     clipnode:setStencil(stencil)
 
-    local headStnecil = diheadlay.newheadrite(Stnecil_filePath)
-    headStnecil:setScale(size / headStnecil:getContentSize().width)
+    local headStnecil = display.newSprite(Stnecil_filePath)
+    if headStnecil and headStnecil:getContentSize().width > 0 then headStnecil:setScale(size / headStnecil:getContentSize().width) end
     stencil:addChild(headStnecil)
 
     local content
-    file, fileErr = io.open(strIco)
+    local file, fileErr = io.open(strIco, "rb")
     if fileErr == nil then
-        local x = file:seek('end')
+        local x = file and file:seek('end') or 0
+        if file then file:close() end
         if x > 0 then
             if x > 4000000 then
-                content = diheadlay.newheadrite(DefaultHead_filePath)
+                content = display.newSprite(DefaultHead_filePath)
             else
-                content = diheadlay.newheadrite(strIco)
+                content = display.newSprite(strIco)
             end
         else
-            content = diheadlay.newheadrite(DefaultHead_filePath)
+            content = display.newSprite(DefaultHead_filePath)
         end
     else
-        content = diheadlay.newheadrite(DefaultHead_filePath)
+        content = display.newSprite(DefaultHead_filePath)
     end
-    -- local content = diheadlay.newheadrite(strIco)
-    content:setScaleX(size / content:getContentSize().width)
-    content:setScaleY(size / content:getContentSize().height)
+    -- local content = display.newSprite(strIco)
+    if content then
+        local _csz = content:getContentSize()
+        if _csz and _csz.width > 0 and _csz.height > 0 then
+            content:setScaleX(size / _csz.width)
+            content:setScaleY(size / _csz.height)
+        end
+    end
     clipnode:addChild(content)
 
     clipnode:setPosition(clipnode:getContentSize().width / 2, clipnode:getContentSize().height / 2)

@@ -111,7 +111,9 @@
   justify-content: space-between;
   margin-bottom: 14px;
 }
-.op-subbar > .op-tabs {
+.op-subbar > .op-tabs,
+.op-inline > .op-tabs,
+.split-line > .op-tabs {
   margin-bottom: 0;
 }
 .panel > .op-filter,
@@ -501,8 +503,10 @@ body:has(.op-dialog[open]) {
     max-width: none;
   }
   .case-filter > .field:has(.filter-input),
+  .case-filter > .field:has(input[type="search"]),
   .case-filter > .op-actions,
-  .op-filter > .op-actions {
+  .op-filter > .op-actions,
+  .op-filter > :not(.field) {
     grid-column: 1 / -1;
   }
   .op-query > fieldset {

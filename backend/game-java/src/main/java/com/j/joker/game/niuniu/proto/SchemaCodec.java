@@ -71,7 +71,10 @@ public final class SchemaCodec {
                 case STRINGBYTES -> out.put(f.name(), r.stringBytes(r.remaining()));
                 case ARRAY -> {
                     int count = f.fixedLengthParser() == null ? 0 : asInt(out.get(f.fixedLengthParser()));
-                    List<Object> list = new ArrayList<>(Math.max(0, Math.min(count, 4096)));
+                    if (count < 0 || count > 4096) {
+                        throw new IllegalArgumentException("数组字段长度无效: " + count);
+                    }
+                    List<Object> list = new ArrayList<>(count);
                     for (int i = 0; i < count; i++) {
                         if (f.sub().isEmpty()) {
                             list.add(r.u8());

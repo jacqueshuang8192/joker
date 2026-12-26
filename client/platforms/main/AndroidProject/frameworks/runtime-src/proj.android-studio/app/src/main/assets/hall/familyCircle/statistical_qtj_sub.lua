@@ -67,7 +67,8 @@ function statistical_qtj_sub:initUI()
 end
 
 function statistical_qtj_sub:initEvent()
-    ReqMgr:addHandle("statistical_qtj_sub", EVENTNAME)
+    self._reqKey = "statistical_qtj_sub_" .. tostring(self)
+    ReqMgr:addHandle(self._reqKey, EVENTNAME)
 
     self.btnDate1:onClick(handler(self, self.onClickDateSelect), true)
     self.btnClose:onClick(handler(self, self.onClickBtnClose), true)
@@ -86,29 +87,30 @@ function statistical_qtj_sub:onClickDateSelect()
 end
 
 function statistical_qtj_sub:onClickcytjBtn()
+    local host = (self.qtjNode and self.qtjNode:getParent()) or self:getParent()
     local statistical_cytj = require("hall.familyCircle.statistical_cytj").new(self.family_id,self.roleType)
-    statistical_cytj:addTo(self.qtjNode:getParent())
-    self.qtjNode:removeSelf()
+    if host then statistical_cytj:addTo(host) end
+    if self.qtjNode and not tolua.isnull(self.qtjNode) then self.qtjNode:removeSelf() end
     self:removeSelf()
 end
 
 function statistical_qtj_sub:onClickjyztBtn()
+    local host = (self.qtjNode and self.qtjNode:getParent()) or self:getParent()
     local statistical_jy = require("hall.familyCircle.statistical_jy").new(self.family_id,self.roleType)
-    statistical_jy:addTo(self.qtjNode:getParent())
-    self.qtjNode:removeSelf()
-    
+    if host then statistical_jy:addTo(host) end
+    if self.qtjNode and not tolua.isnull(self.qtjNode) then self.qtjNode:removeSelf() end
     self:removeSelf()
 end
 
 function statistical_qtj_sub:onClickqtjBtn()
-    
+    self:removeSelf()
 end
 
 function statistical_qtj_sub:onClickfjjlBtn()
+    local host = (self.qtjNode and self.qtjNode:getParent()) or self:getParent()
     local statistical_fjjl = require("hall.familyCircle.statistical_fjjl").new(self.family_id,self.roleType)
-    statistical_fjjl:addTo(self.qtjNode:getParent())
-    self.qtjNode:removeSelf()
-
+    if host then statistical_fjjl:addTo(host) end
+    if self.qtjNode and not tolua.isnull(self.qtjNode) then self.qtjNode:removeSelf() end
     self:removeSelf()
 end
 
@@ -128,7 +130,8 @@ function statistical_qtj_sub:reqInfo()
     data["resultDate"] = self.dateText:getString()
     data["interfaceType"] = "J"
     data["searchId"] = self.reqUid
-    if self.family_id and tonumber(self.family_id) > 0 then
+    local fid = tonumber(self.family_id)
+    if fid and fid > 0 then
         data["groupId"] = self.family_id
     end
     dump(data)
@@ -137,13 +140,14 @@ function statistical_qtj_sub:reqInfo()
 end
 
 function statistical_qtj_sub:resultInfo( event )
-    local netData = event.netData
+    if tolua and tolua.isnull and tolua.isnull(self) then return end
+    local netData = event and event.netData or {}
     local data = netData.data
     dump(netData)
 
-    if netData.returnCode == 0 then
+    if tonumber(netData.returnCode) == 0 then
 
-        self.infoList = data
+        self.infoList = type(data) == "table" and data or {}
         self:refreshList()
     else
         -- 返回错误
@@ -255,9 +259,9 @@ function statistical_qtj_sub:setRecordInfo(recordNode,recordInfo)
     recordNode:getChildByName("Text_2"):setString(strName)
     
     recordNode:getChildByName("Text_3"):setString(recordInfo.uid)
-    recordNode:getChildByName("Text_4"):setString(string.format("%.2f", recordInfo.myAllProfit/100))
-    recordNode:getChildByName("Text_5"):setString(recordInfo.myAllSonDYJCount)
-    recordNode:getChildByName("Text_6"):setString(recordInfo.myAllSonPlayCount)
+    recordNode:getChildByName("Text_4"):setString(recordInfo.myAllSonPlayCount or 0)
+    recordNode:getChildByName("Text_5"):setString(recordInfo.myAllSonDYJCount or 0)
+    recordNode:getChildByName("Text_6"):setString(string.format("%.2f", (tonumber(recordInfo.myAllProfit) or 0) / 100))
     recordNode:getChildByName("btnmem"):addClickEventListener(function(sender)
         self:reqSubInfo(recordInfo.uid)
     end)
@@ -267,10 +271,10 @@ function statistical_qtj_sub:onClickBtnmem()
 end
 
 function statistical_qtj_sub:reqSubInfo(uid)
-    ReqMgr:delHandle("statistical_qtj_sub", EVENTNAME)
+    ReqMgr:delHandle(self._reqKey or "statistical_qtj_sub", EVENTNAME)
     self.reqUid = uid
-    local statistical_qtj = require("hall.familyCircle.statistical_qtj_sub").new(self.family_id,self.roleType,data,uid)
-    statistical_qtj:addTo(self:getParent())
+    local nextSub = require("hall.familyCircle.statistical_qtj_sub").new(self.family_id,self.roleType,nil,uid,self.qtjNode)
+    nextSub:addTo(self:getParent())
     self:removeSelf()
 
     -- 
@@ -305,7 +309,7 @@ end
 
 
 function statistical_qtj_sub:onExit()
-    ReqMgr:delHandle("statistical_qtj_sub", EVENTNAME)
+    ReqMgr:delHandle(self._reqKey or "statistical_qtj_sub", EVENTNAME)
 end
 
 

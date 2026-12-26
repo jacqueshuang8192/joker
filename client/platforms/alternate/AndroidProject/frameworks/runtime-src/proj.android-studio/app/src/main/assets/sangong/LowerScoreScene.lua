@@ -57,16 +57,11 @@ function LowerScoreScene:init()
             sender:setScale(1.0)
             if sender.type == 1 then
                 if self.text_gold then
-                    local number = self.text_gold:getString()
+                    local number = tonumber(self.text_gold:getString()) or 0
                     dump(number,"number")
                     dump(seat_uid,"seat_uid")
-                    local value = 0
-                    if isRide then
-                        value = number*100
-                    else
-                        value = number
-                    end
-                    if tonumber(GAME_UID_YA) > 0 and tonumber(value) > 0 then
+                    local value = isRide and (number * 100) or number
+                    if (tonumber(GAME_UID_YA) or 0) > 0 and value > 0 then
                         SanGongSendHandle:CLIENT_CMD_YA(GAME_UID_YA,value)
                     end
 
@@ -74,15 +69,16 @@ function LowerScoreScene:init()
             elseif sender.type == 2 then
                 gold = sender.gold
                 chip_position = sender:getPosition()
-                local number = tonumber(self.text_gold:getString())
-                local gold = SanGongUtils:goldMath(sender.gold)
+                local number = tonumber(self.text_gold:getString()) or 0
+                local gold = tonumber(SanGongUtils:goldMath(sender.gold)) or 0
                 self.text_gold:setString(gold+number)
             elseif sender.type == 3 then
                 self:removeScene()
             elseif sender.type == 4 then
                 self.text_gold:setString(0)
             elseif sender.type == 6 then
-                local gold = math.floor(SANGONG_USERINFO_TABLE[USER_INFO["uid"]].gold)
+                local me = SANGONG_USERINFO_TABLE and USER_INFO and SANGONG_USERINFO_TABLE[USER_INFO["uid"]]
+                local gold = math.floor(tonumber(me and me.gold) or 0)
                 self.text_gold:setString(gold)
             end
 

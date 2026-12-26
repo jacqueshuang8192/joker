@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 
 
 local HttpNet  = class("HttpNet")
@@ -35,7 +46,7 @@ function HttpNet:land()
 		 
 		local strResponse = string.trim(request:getResponseString())
 		print("response:"..strResponse)
-		local gameList  = json.decode(strResponse)
+		local gameList  = _w40SafeJsonDecode(strResponse)
 
 		if  SCENENOW["name"] == "hall.Hall" then
 			SCENENOW["scene"]:loadGame(gameList["data"])

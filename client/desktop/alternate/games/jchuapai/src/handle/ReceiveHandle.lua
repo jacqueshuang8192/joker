@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 require("framework.init")
 local hallHandle = require("hall.HallHandle")
 local ReceiveHandle = class("ReceiveHandle", hallHandle)
@@ -228,7 +239,7 @@ function ReceiveHandle:SVR_LOGIN_ROOM_OK(pack)
     HEART_BEAT_TID = USER_INFO.tid--大厅用必要
     require(NetworkLoadingView_filePath):removeView(888)
     g_388.TOTAL_PLAYERNUM = pack.max_mount
-    pack.RoomInfo = json.decode(pack.RoomInfo)
+    pack.RoomInfo = _w40SafeJsonDecode(pack.RoomInfo)
     g_388.gameConfig = pack.RoomInfo
     g_388.OwnerID = pack.OwnerID
     self.GameSceneView:showGameConfig(pack.RoomInfo)
@@ -349,7 +360,7 @@ function ReceiveHandle:SVR_RELOAD_ROOM(pack)
     self.banker_seat_id = pack.banker_seat_id
     self.GAME_STATE = pack.GAME_STATE
     self.GameSceneView:clearData()
-    pack.RoomInfo = json.decode(pack.RoomInfo)
+    pack.RoomInfo = _w40SafeJsonDecode(pack.RoomInfo)
     g_388.gameConfig = pack.RoomInfo
     self.GameSceneView:showGameConfig(pack.RoomInfo)
     self.GameSceneView:setRoomId( pack.inviteCode )
@@ -557,7 +568,7 @@ function ReceiveHandle:SERVER_CMD_MESSAGE(pack)
     if bm.isInGame == false then
         return
     end
-    local msg = json.decode(pack.msg)
+    local msg = _w40SafeJsonDecode(pack.msg)
     if msg ~= nil then
         local msgType = msg.msgType
         local uid = msg.uid

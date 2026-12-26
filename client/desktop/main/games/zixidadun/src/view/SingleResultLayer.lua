@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 --[[
 * author:   zwm
 * date:     2020-05-28
@@ -109,7 +120,7 @@ function SingleResultLayer:showResult(data)
         --self.content:addChild(item)
     end
     --self:showOtherCard(self._data.otherCards)
-    local dataSig = json.decode(g_mainScene._gameConfingStr)
+    local dataSig = _w40SafeJsonDecode(g_mainScene._gameConfingStr)
     local conf_str=dataSig.round.."局 "..dataSig.maxSeatCount.."人 "
     local canPickStr= string.split(dataSig.canpick, ",")
     for i,v in ipairs(canPickStr) do

@@ -239,7 +239,7 @@ function SanGongLogic:setLoginRoom(pack)
     -- pack.outCardAniTime
     -- pack.gold
 
-    self.gameConfigTable = json.decode(self.gameConfig) --g_360.anCard
+    self.gameConfigTable = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(self.gameConfig) --g_360.anCard
     if self.gameConfigTable['times'] then
         self.baseChip = self.gameConfigTable['times']
     end

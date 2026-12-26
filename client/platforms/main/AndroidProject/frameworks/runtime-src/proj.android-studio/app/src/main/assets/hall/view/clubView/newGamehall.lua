@@ -23,14 +23,14 @@ function MoreGameslayer:initGetValidNode()
    self.returnButton:addTouchEventListener(handler(self, self.onTouchEvent))
 end
 
-function AddCludList:onTouchEvent(sender, event)
+function MoreGameslayer:onTouchEvent(sender, event)
 
 	if event == TOUCH_EVENT_BEGAN then
         sender:setScale(0.9)
     elseif event == TOUCH_EVENT_ENDED then
         sender:setScale(1)
         local touchName = sender:getName()
-        if touchName == returnButton then
+        if touchName == "returnButton" then
         	self:removeSelf()
         end
     end

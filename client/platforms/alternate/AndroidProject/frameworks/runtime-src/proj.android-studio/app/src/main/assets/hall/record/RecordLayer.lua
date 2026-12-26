@@ -44,11 +44,12 @@ function RecordLayer:ctor(family_id, searchId, roleType)
 end
 
 function RecordLayer:onExit()
-    ReqMgr:delHandle("RecordLayer", EVENTNAME)
+    ReqMgr:delHandle(self._reqKey or "RecordLayer", EVENTNAME)
 end
 
 function RecordLayer:initEvent()
-    ReqMgr:addHandle("RecordLayer", EVENTNAME)
+    self._reqKey = "RecordLayer_" .. tostring(self)
+    ReqMgr:addHandle(self._reqKey, EVENTNAME)
     self.r_page:onClick(handler(self, self.btn_r_page))
     self.l_page:onClick(handler(self, self.btn_l_page))
     self.img_by_invitecode:onClick(handler(self, self.selectGameResultByInviteCode))
@@ -109,7 +110,8 @@ function RecordLayer:getZJData(page)
         data["type"] = self.type
         data["searchId"] = self.searchId
         data["interfaceType"] = "J"
-        if self.family_id and tonumber(self.family_id) > 0 then
+        local fid = tonumber(self.family_id)
+        if fid and fid > 0 then
             data["groupId"] = self.family_id
         end
         ReqMgr:request(EVENTNAME.QUERY_ACTIVITIES_RESULT, data, handler(self, self.resultZJ), {page = page, type = self.type})
@@ -117,16 +119,19 @@ function RecordLayer:getZJData(page)
 end
 
 function RecordLayer:resultZJ( event )
-    local netData = event.netData
-    local param = event.param
+    if tolua and tolua.isnull and tolua.isnull(self) then return end
+    local netData = event.netData or {}
+    local param = event.param or {}
+    if param.type ~= nil and self.type ~= nil and param.type ~= self.type then return end
     local returnCode = netData.returnCode
     local data = netData.data
     local error = netData.error
-    if netData.returnCode == 0 then
-        if data.listCount >= 1 then
+    if tonumber(netData.returnCode) == 0 and type(data) == "table" then
+        local count = tonumber(data.listCount) or 0
+        if count >= 1 then
             self.txt_message:hide()
         end
-        self.tatolPage = math.ceil(data.listCount / self.page_num)
+        self.tatolPage = math.ceil(count / self.page_num)
         if self.tatolPage == 0 then
             self.tatolPage = 1
         end
@@ -134,10 +139,19 @@ function RecordLayer:resultZJ( event )
         -- self.type = param.type
         -- self:setBtns(false)
 
-        if data ~= nil then
-            self.AllHeHuoRenList = data.list
-            self.userList:reloadData()
-            self.r_text:setString(self.curPage.."/"..self.tatolPage)
+        self.AllHeHuoRenList = type(data.list) == "table" and data.list or {}
+        if count == 0 and self.txt_message and not tolua.isnull(self.txt_message) then
+            self.txt_message:setString("暂无战绩记录")
+            self.txt_message:show()
+        end
+        self.userList:reloadData()
+        self.r_text:setString(self.curPage.."/"..self.tatolPage)
+    else
+        self.AllHeHuoRenList = {}
+        if self.userList and not tolua.isnull(self.userList) then self.userList:reloadData() end
+        if self.txt_message and not tolua.isnull(self.txt_message) then
+            self.txt_message:setString(error or "战绩加载失败，请稍后重试")
+            self.txt_message:show()
         end
     end
  end
@@ -200,32 +214,31 @@ function RecordLayer:initCellInfo(ly, data, index)
     if self.type == type_bairen then
         item.roomIdStr:hide()
         item.state_0:hide()
-        score = data.changePoint / 100
-        time_str = os.date("%Y-%m-%d %H:%M:%S", data.changeTime/1000)
-        local remarkInfo = json.decode(data["remarkInfo"])
-        item.gameTypeStr:setString(remarkInfo.gameName)
+        score = (tonumber(data.changePoint) or 0) / 100
+        time_str = os.date("%Y-%m-%d %H:%M:%S", math.floor((tonumber(data.changeTime) or 0) / 1000))
+        local okRem, parsedRem = pcall(json.decode, data and data["remarkInfo"])
+        local remarkInfo = (okRem and type(parsedRem) == "table") and parsedRem or {}
+        item.gameTypeStr:setString(tostring(remarkInfo.gameName or "百人场"))
     else
-        time_str = os.date("%Y-%m-%d %H:%M:%S", data.endDate/1000)
+        time_str = os.date("%Y-%m-%d %H:%M:%S", math.floor((tonumber(data.endDate) or 0) / 1000))
         item.id = data.activityId
         item.level = data.level
-        local content = json.decode(data["content"])
-        item.gameTypeStr:setString(content.gameName)
-        local roomCode = "战绩码："..content.roomNum
+        local okCont, parsedCont = pcall(json.decode, data and data["content"])
+        local content = (okCont and type(parsedCont) == "table") and parsedCont or {}
+        item.gameTypeStr:setString(tostring(content.gameName or "牌局"))
+        local roomCode = "战绩码：" .. tostring(content.roomNum or data.activityId or "")
         if PURE_JAVA_HALL and tonumber(data.level)==302 and data.activityId and require("hall.ChipPurchase").showActivityIds() then
             roomCode = roomCode.."\n活动号："..data.activityId
         end
         item.roomIdStr:setString(roomCode)
         item.roomIdStr:show()
         item.state_0:show()
-        for k, userInfo in ipairs(content.userinfos) do
-            if userInfo.uid == USER_INFO.uid then
-                score = userInfo.score / 100
-                break
-            elseif self.searchId ~= nil and userInfo.uid == self.searchId then
-                score = userInfo.score / 100
+        local targetUid = (self.searchId ~= nil and tonumber(self.searchId)) or tonumber(USER_INFO and USER_INFO.uid)
+        for k, userInfo in ipairs(content.userinfos or {}) do
+            if targetUid ~= nil and tonumber(userInfo and userInfo.uid) == targetUid then
+                score = (tonumber(userInfo.score) or 0) / 100
                 break
             end
-
         end
     end
 
@@ -282,7 +295,7 @@ function RecordLayer:cellSizeForTable()
 end
 
 function RecordLayer:numberOfCellsInTableView()
-    if not (self and self.AllHeHuoRenList) then return end
+    if not (self and self.AllHeHuoRenList) then return 0 end
     return #self.AllHeHuoRenList or 0
 end
 
@@ -324,13 +337,16 @@ function RecordLayer:selectGameResultByInviteCode(event)
 end
 
 function RecordLayer:addNumberCallback(data)
+    if tolua and tolua.isnull and tolua.isnull(self) then return end
     dump(data,'addNumberCallback----')
-    local inviteCode = data.strNumber
+    local inviteCode = type(data) == "table" and tostring(data.strNumber or "") or ""
     if string.len(inviteCode) < 6 then
         viewMgr:showTip({text = "请输入有效的战绩码..."})
         return
     end
-    require("hall.record.RecordLayerInfo").new(nil, nil, inviteCode, self.roleType):addTo(SCENENOW.scene)
+    if SCENENOW and SCENENOW.scene then
+        require("hall.record.RecordLayerInfo").new(nil, nil, inviteCode, self.roleType):addTo(SCENENOW.scene)
+    end
 end
 
 return RecordLayer

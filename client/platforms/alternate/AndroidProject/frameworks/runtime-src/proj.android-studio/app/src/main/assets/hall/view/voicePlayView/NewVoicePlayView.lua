@@ -46,7 +46,7 @@ function NewVoicePlayView:showView(pos, time)
                                 x = 0
                             end
                             nowtime = nowtime + speed
-                            if nowtime >= tonumber(time) then
+                            if nowtime >= (tonumber(time) or 0) then
                                 voice_iv:stopAllActions()
                                 self:removeView()
                                 --恢复背景音乐

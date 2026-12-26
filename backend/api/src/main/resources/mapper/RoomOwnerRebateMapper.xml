@@ -1,0 +1,161 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.mapper.RoomOwnerRebateMapper">
+
+  <!-- 1. 当前全局房主返利比例策略（PK=1） -->
+  <select id="findPolicyRate" resultType="java.lang.Integer">
+    SELECT rate_percent
+    FROM joker_room_owner_rebate_policy
+    WHERE id = 1
+  </select>
+
+  <!-- 2. 窗口内每日筹码买入、服务费与房主返利（双分支 UNION ALL 命中 ix_purchase_owner_income；rebate_time 为北京时间 DATETIME） -->
+  <select id="aggregateDailyChipPurchases" resultType="java.util.LinkedHashMap">
+    SELECT DATEDIFF(DATE(cp.rebate_time), #{fromDay}) AS day_idx,
+           COUNT(*) AS purchase_count,
+           SUM(CASE WHEN cp.rebate_owner &gt; 0 THEN 1 ELSE 0 END) AS rebate_eligible_count,
+           COUNT(DISTINCT cp.uid) AS unique_buyers,
+           COUNT(DISTINCT CASE WHEN cp.rebate_owner &gt; 0 THEN cp.rebate_owner ELSE NULL END) AS unique_owners,
+           COALESCE(SUM(cp.wanted), 0) AS chips_bought,
+           COALESCE(SUM(cp.fee_gold), 0) AS fee_gold,
+           COALESCE(SUM(cp.rebate_gold), 0) AS rebate_gold,
+           COALESCE(SUM(cp.expected_rebate_gold), 0) AS expected_rebate_gold
+    FROM (
+      SELECT uid,
+             rebate_owner,
+             COALESCE(wanted, 0) AS wanted,
+             COALESCE(fee_gold, 0) AS fee_gold,
+             COALESCE(rebate_gold, 0) AS rebate_gold,
+             COALESCE(expected_rebate_gold, 0) AS expected_rebate_gold,
+             rebate_time
+      FROM joker_chip_purchase
+      WHERE rebate_owner = 0
+        AND accepted = 1
+        AND rebate_time &gt;= #{sinceLocal}
+        AND rebate_time &lt; #{untilLocal}
+      UNION ALL
+      SELECT uid,
+             rebate_owner,
+             COALESCE(wanted, 0) AS wanted,
+             COALESCE(fee_gold, 0) AS fee_gold,
+             COALESCE(rebate_gold, 0) AS rebate_gold,
+             COALESCE(expected_rebate_gold, 0) AS expected_rebate_gold,
+             rebate_time
+      FROM joker_chip_purchase
+      WHERE rebate_owner &gt; 0
+        AND accepted = 1
+        AND rebate_time &gt;= #{sinceLocal}
+        AND rebate_time &lt; #{untilLocal}
+    ) cp
+    GROUP BY day_idx
+    ORDER BY day_idx ASC
+  </select>
+
+  <!-- 3. 窗口内每日筹码兑回金币流水（created_at 为北京时间 DATETIME，严禁混用 FROM_UNIXTIME） -->
+  <select id="aggregateDailyChipRedemptions" resultType="java.util.LinkedHashMap">
+    SELECT DATEDIFF(DATE(created_at), #{fromDay}) AS day_idx,
+           COUNT(*) AS redeem_count,
+           COUNT(DISTINCT uid) AS unique_redeemers,
+           COALESCE(SUM(COALESCE(redeemed_chips, 0)), 0) AS chips_redeemed,
+           COALESCE(SUM(COALESCE(gold_credited, 0)), 0) AS gold_credited
+    FROM joker_chip_redemption
+    WHERE accepted = 1
+      AND created_at &gt;= #{sinceLocal}
+      AND created_at &lt; #{untilLocal}
+    GROUP BY day_idx
+    ORDER BY day_idx ASC
+  </select>
+
+  <!-- 4. 窗口内房主返利每日提取汇总（repository_access_record type=3，主键倒序尾窗封顶防全表扫描） -->
+  <select id="aggregateDailyRebateClaims" resultType="java.util.LinkedHashMap">
+    SELECT DATEDIFF(DATE(r.create_time), #{fromDay}) AS day_idx,
+           COUNT(*) AS claim_count,
+           COUNT(DISTINCT r.player_id) AS unique_claimers,
+           COALESCE(SUM(GREATEST(COALESCE(r.gold_count, 0), 0)), 0) AS claimed_gold
+    FROM (
+      SELECT player_id, type, gold_count, create_time
+      FROM repository_access_record
+      ORDER BY id DESC
+      LIMIT #{limit}
+    ) r
+    WHERE r.type = 3
+      AND r.create_time &gt;= #{sinceLocal}
+      AND r.create_time &lt; #{untilLocal}
+    GROUP BY day_idx
+    ORDER BY day_idx ASC
+  </select>
+
+  <!-- 5. 窗口内返利贡献 Top 房主（命中 ix_purchase_owner_income(rebate_owner, rebate_time)） -->
+  <select id="aggregateTopRebateOwners" resultType="java.util.LinkedHashMap">
+    SELECT rebate_owner AS owner_uid,
+           COUNT(*) AS purchase_count,
+           COUNT(DISTINCT uid) AS unique_buyers,
+           COUNT(DISTINCT rebate_activity) AS room_count,
+           COALESCE(SUM(COALESCE(wanted, 0)), 0) AS chips_bought,
+           COALESCE(SUM(COALESCE(fee_gold, 0)), 0) AS fee_gold,
+           COALESCE(SUM(COALESCE(rebate_gold, 0)), 0) AS rebate_gold,
+           COALESCE(SUM(COALESCE(expected_rebate_gold, 0)), 0) AS expected_rebate_gold,
+           MAX(rebate_time) AS last_rebate_at
+    FROM joker_chip_purchase
+    WHERE rebate_owner &gt; 0
+      AND accepted = 1
+      AND rebate_time &gt;= #{sinceLocal}
+      AND rebate_time &lt; #{untilLocal}
+    GROUP BY rebate_owner
+    ORDER BY rebate_gold DESC, owner_uid ASC
+    LIMIT #{limit}
+  </select>
+
+  <!-- 6. Top 房主窗口内提取汇总（直接命中 INDEX(player_id, create_time)，杜绝尾窗漏单） -->
+  <select id="aggregateOwnerClaimsInWindow" resultType="java.util.LinkedHashMap">
+    SELECT player_id AS owner_uid,
+           COUNT(*) AS claim_count,
+           COALESCE(SUM(GREATEST(COALESCE(gold_count, 0), 0)), 0) AS claimed_gold
+    FROM repository_access_record
+    WHERE player_id IN
+      <foreach collection="ownerUids" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+      AND create_time &gt;= #{sinceLocal}
+      AND create_time &lt; #{untilLocal}
+      AND type = 3
+    GROUP BY player_id
+  </select>
+
+  <!-- 7. 全服房主待领取收益负债总览（排除机器人） -->
+  <select id="summarizeUnclaimedLiability" resultType="java.util.LinkedHashMap">
+    SELECT COUNT(*) AS unclaimed_owner_count,
+           COALESCE(SUM(GREATEST(COALESCE(gift_gold, 0), 0)), 0) AS total_unclaimed_gold,
+           COALESCE(SUM(GREATEST(COALESCE(gift_gold_count, 0), 0)), 0) AS total_lifetime_rebate_gold,
+           SUM(CASE WHEN COALESCE(gift_gold, 0) &gt;= 10000 THEN 1 ELSE 0 END) AS high_liability_owners
+    FROM t_user
+    WHERE COALESCE(is_robot, 0) = 0
+      AND COALESCE(gift_gold, 0) &gt; 0
+  </select>
+
+  <!-- 8. 待领返利负债最高房主榜 -->
+  <select id="listTopUnclaimedOwners" resultType="java.util.LinkedHashMap">
+    SELECT userid AS uid,
+           COALESCE(nick_name, '') AS nick_name,
+           COALESCE(state, '1') AS state,
+           COALESCE(gift_gold, 0) AS gift_gold,
+           COALESCE(gift_gold_count, 0) AS gift_gold_count,
+           last_login
+    FROM t_user
+    WHERE COALESCE(is_robot, 0) = 0
+      AND COALESCE(gift_gold, 0) &gt; 0
+    ORDER BY gift_gold DESC, userid ASC
+    LIMIT #{limit}
+  </select>
+
+  <!-- 9. 房主基础资料回填（主键 IN 查询） -->
+  <select id="lookupOwnerProfiles" resultType="java.util.LinkedHashMap">
+    SELECT userid AS uid,
+           COALESCE(nick_name, '') AS nick_name,
+           COALESCE(state, '1') AS state,
+           COALESCE(gift_gold, 0) AS gift_gold,
+           COALESCE(gift_gold_count, 0) AS gift_gold_count,
+           last_login
+    FROM t_user
+    WHERE userid IN
+    <foreach collection="uids" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+  </select>
+</mapper>

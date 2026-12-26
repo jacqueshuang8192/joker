@@ -29,6 +29,7 @@ final class GiftLedger {
             }
             String owner = UUID.randomUUID().toString();
             if (!GiftLock.acquire(redis,sender,owner)) return 2;
+            boolean committed = false;
             try {
                 db.setAutoCommit(false);
                 long from=0, to=0, maxFrom=0, maxTo=0;
@@ -60,9 +61,17 @@ final class GiftLedger {
                         .set("recipient_after", to + count).set("projected", 0));
                 if (!owner.equals(redis.get(GiftLock.key(sender)))) return 2;
                 db.commit();
+                committed = true;
                 return 0;
-            } catch (Exception failure) { db.rollback(); throw failure; }
-            finally { GiftLock.release(redis,sender,owner); }
+            } catch (Throwable failure) {
+                try { db.rollback(); } catch (Throwable rb) { failure.addSuppressed(rb); }
+                throw failure;
+            } finally {
+                if (!committed) {
+                    try { db.rollback(); } catch (Throwable ignored) {}
+                }
+                try { GiftLock.release(redis, sender, owner); } catch (RuntimeException ignored) {}
+            }
         }
     }
 
@@ -73,8 +82,8 @@ final class GiftLedger {
             while (rs.next()) {
                 int sender=rs.getInt(2), recipient=rs.getInt(3);
                 redis.eval("""
-                        redis.call('HSET',KEYS[1],'MONEY',ARGV[1])
-                        redis.call('HSET',KEYS[2],'MONEY',ARGV[2])
+                        if redis.call('EXISTS',KEYS[1]) == 1 then redis.call('HSET',KEYS[1],'MONEY',ARGV[1]) end
+                        if redis.call('EXISTS',KEYS[2]) == 1 then redis.call('HSET',KEYS[2],'MONEY',ARGV[2]) end
                         """,java.util.List.of("MEMDATA_"+sender,"MEMDATA_"+recipient),
                             java.util.List.of(rs.getString(4),rs.getString(5)));
                 game.players.remove(sender);

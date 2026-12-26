@@ -35,18 +35,72 @@ end
 function M.button(parent,caption,w,h,x,y,style,size,icon)
     local node = ccui.Button:create()
     node:setScale9Enabled(true)
-    node:loadTextures(path.."button-"..style..".png",path.."button-"..style.."-down.png",path.."button-ink-down.png")
-    node:setCapInsets(cc.rect(18,18,92,60))
+    local tBase = "hall/res/qiangyun/table/"
+    local hasTableBtn = cc and cc.FileUtils and cc.FileUtils.getInstance
+        and pcall(function() return cc.FileUtils:getInstance():isFileExist(tBase .. "btn-primary.png") end)
+        and cc.FileUtils:getInstance():isFileExist(tBase .. "btn-primary.png")
+    local normalTex, downTex, cap
+    if hasTableBtn and style == "red" then
+        normalTex, downTex, cap = tBase .. "btn-primary.png", tBase .. "btn-primary-down.png", cc.rect(20, 14, 88, 20)
+    elseif hasTableBtn and style == "dark" then
+        normalTex, downTex, cap = tBase .. "btn-ghost-navy.png", tBase .. "btn-ghost-navy-down.png", cc.rect(20, 14, 88, 20)
+    elseif hasTableBtn and style == "jade" then
+        normalTex, downTex, cap = tBase .. "btn-jade.png", tBase .. "btn-jade-down.png", cc.rect(20, 14, 88, 20)
+    else
+        local s = (style == "dark" and "ink") or (style == "jade" and "green") or style
+        normalTex, downTex, cap = path .. "button-" .. s .. ".png", path .. "button-" .. s .. "-down.png", cc.rect(18, 18, 92, 60)
+    end
+    node:loadTextures(normalTex, downTex, path .. "button-ink-down.png")
+    node:setCapInsets(cap)
     node:setContentSize(cc.size(w,h))
     node:setPosition(x,y)
     node:setPressedActionEnabled(false)
     parent:addChild(node)
     local color = style == "cream" and theme.ink or theme.paper
+    local iconColor = style == "dark" and theme.brass or color
     if icon then
-        local d = math.min(34,h*0.52)
-        M.image(node,icon,d,d,caption == "" and w/2 or 30,h/2,color)
+        local d = math.min(30,h*0.48)
+        M.image(node,icon,d,d,caption == "" and w/2 or 30,h/2,iconColor)
     end
     return node,M.label(node,caption,size,w/2+(icon and caption ~= "" and 14 or 0),h/2,color)
+end
+
+-- 新中式暗金漆面主弹窗底板（与大厅弹窗和牌桌风格一脉相承，替代刺眼亮白纸板）
+function M.lacquerPanel(parent,w,h,x,y)
+    if ccui and ccui.ImageView and ccui.ImageView.create then
+        local sheet = ccui.ImageView:create("hall/res/qiangyun/popup/panel.png")
+        sheet:ignoreContentAdaptWithSize(false)
+        sheet:setScale9Enabled(true)
+        sheet:setCapInsets(cc.rect(24,24,48,48))
+        sheet:setContentSize(cc.size(w,h))
+        sheet:setAnchorPoint(cc.p(0.5,0.5))
+        sheet:setPosition(x,y)
+        parent:addChild(sheet)
+        M.box(sheet,w-36,2,w/2,h-10,theme.brass)
+        M.box(sheet,w-36,1,w/2,10,theme.line)
+        return sheet
+    end
+    local sheet = M.box(parent,w,h,x,y,theme.brass)
+    M.box(sheet,w-4,h-4,w/2,h/2,theme.ink)
+    return sheet
+end
+
+function M.lacquerInset(parent,w,h,x,y)
+    if ccui and ccui.ImageView and ccui.ImageView.create then
+        local hasNav = cc and cc.FileUtils and cc.FileUtils.getInstance
+            and pcall(function() return cc.FileUtils:getInstance():isFileExist("hall/res/qiangyun/table/inset-navy.png") end)
+            and cc.FileUtils:getInstance():isFileExist("hall/res/qiangyun/table/inset-navy.png")
+        local img = ccui.ImageView:create(hasNav and "hall/res/qiangyun/table/inset-navy.png" or "hall/res/qiangyun/popup/inset.png")
+        img:ignoreContentAdaptWithSize(false)
+        img:setScale9Enabled(true)
+        img:setCapInsets(cc.rect(24,24,48,48))
+        img:setContentSize(cc.size(w,h))
+        img:setAnchorPoint(cc.p(0.5,0.5))
+        img:setPosition(x,y)
+        parent:addChild(img)
+        return img
+    end
+    return M.box(parent,w,h,x,y,theme.surface)
 end
 
 function M.station(parent,w,h,x,y,caption)

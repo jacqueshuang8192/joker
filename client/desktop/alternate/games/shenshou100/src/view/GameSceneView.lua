@@ -969,12 +969,14 @@ end
 function GameSceneView:update( dt )
     self:updateXZ( dt )
     if self.timing and #self.timing >= 1 then
-        for idx, timing in ipairs(self.timing) do
-            timing.time = timing.time - dt
-            self.timing[idx].time = timing.time
-            if timing.time <= 0 then
-                timing.func(timing.time)
-                table.remove(self.timing, idx)
+        for idx = #self.timing, 1, -1 do
+            local timing = self.timing[idx]
+            if timing then
+                timing.time = timing.time - dt
+                if timing.time <= 0 then
+                    table.remove(self.timing, idx)
+                    if timing.func then timing.func(timing.time) end
+                end
             end
         end
     end
@@ -988,6 +990,7 @@ function GameSceneView:setTimingFun( func, time, isTimeEnd )
 end
 
 function GameSceneView:onExit( )
+    if self.unscheduleUpdate then pcall(function() self:unscheduleUpdate() end) end
     self:stopAllActions()
 end
 

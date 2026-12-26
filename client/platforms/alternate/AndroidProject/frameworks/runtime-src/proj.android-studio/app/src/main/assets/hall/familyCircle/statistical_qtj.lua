@@ -74,7 +74,8 @@ function statistical_qtj:initUI()
 end
 
 function statistical_qtj:initEvent()
-    ReqMgr:addHandle("statistical_qtj", EVENTNAME)
+    self._reqKey = "statistical_qtj_" .. tostring(self)
+    ReqMgr:addHandle(self._reqKey, EVENTNAME)
 
     self.btnDate1:onClick(handler(self, self.onClickDateSelect), true)
     self.btnClose:onClick(handler(self, self.onClickBtnClose), true)
@@ -135,7 +136,8 @@ function statistical_qtj:reqInfo()
     data["XYUid"] = USER_INFO["uid"]
     data["resultDate"] = self.dateText:getString()
     data["interfaceType"] = "J"
-    if self.family_id and tonumber(self.family_id) > 0 then
+    local fid = tonumber(self.family_id)
+        if fid and fid > 0 then
         data["groupId"] = self.family_id
     end
     -- dump(data)
@@ -143,16 +145,15 @@ function statistical_qtj:reqInfo()
 end
 
 function statistical_qtj:resultInfo( event )
-    
-    local netData = event.netData
+    if tolua.isnull(self) then return end
+    local netData = event and event.netData or {}
     local data = netData.data
-    -- dump(data)
 
-    if netData.returnCode == 0 then
-        self.infoList = data
+    if tonumber(netData.returnCode) == 0 then
+        self.infoList = type(data) == "table" and data or {}
         self:refreshList()
     else
-        -- 返回错误
+        viewMgr:showTip({text = netData.error or "获取团队统计失败，请重试"})
     end
 
     -- 测试数据
@@ -176,7 +177,7 @@ end
 
 function statistical_qtj:addEventListenerScrollView(target, selector)
 
-    if #self.infoList < 20 then
+    if type(self.infoList) ~= "table" or #self.infoList < 20 then
         return
     end
 
@@ -293,7 +294,7 @@ function statistical_qtj:setRecordInfo(recordNode,recordInfo)
     recordNode:getChildByName("Text_3"):setString(recordInfo.uid)
     recordNode:getChildByName("Text_4"):setString(recordInfo.myAllSonPlayCount)
     recordNode:getChildByName("Text_5"):setString(recordInfo.myAllSonDYJCount)
-    recordNode:getChildByName("Text_6"):setString(string.format("%.2f", recordInfo.myAllProfit/100))
+    recordNode:getChildByName("Text_6"):setString(string.format("%.2f", (tonumber(recordInfo.myAllProfit) or 0) / 100))
 
     -- recordNode:getChildByName("btnmem").param = recordInfo.uid
     -- recordNode:getChildByName("btnmem"):addClickEventListener(handler(self, self.openSubInfo))
@@ -304,7 +305,7 @@ function statistical_qtj:setRecordInfo(recordNode,recordInfo)
 end
 
 function statistical_qtj:reqSubInfo(uid)
-    ReqMgr:delHandle("statistical_qtj", EVENTNAME)
+    ReqMgr:delHandle(self._reqKey or "statistical_qtj", EVENTNAME)
     self.reqUid = uid
     local statistical_qtj = require("hall.familyCircle.statistical_qtj_sub").new(self.family_id,self.roleType,data,uid,self)
     statistical_qtj:addTo(self)
@@ -314,7 +315,7 @@ function statistical_qtj:resultSubInfo(event)
     local netData = event.netData
     local data = netData.data
     dump(data)
-    if netData.returnCode == 0 then
+    if tonumber(netData and netData.returnCode) == 0 then
         local statistical_qtj = require("hall.familyCircle.statistical_qtj_sub").new(self.family_id,self.roleType,data,self.reqUid)
         statistical_qtj:addTo(self)
     else
@@ -342,7 +343,7 @@ end
 
 
 function statistical_qtj:onExit()
-    ReqMgr:delHandle("statistical_qtj", EVENTNAME)
+    ReqMgr:delHandle(self._reqKey or "statistical_qtj", EVENTNAME)
 end
 
 

@@ -383,6 +383,9 @@ public class PlayerCacheController {
             throws Exception {
         // 更新主播详情
         String playerDetailKey = PLAYER_KEY_PREFIX + player.getPlayerId();
+        if (!cache.exist(playerDetailKey)) {
+            return;
+        }
         if (StringUtils.isNotBlank(player.getUser().getSmallIcon())) {
             cache.hset(playerDetailKey, PLAYER_FIELD_PHOTOURL,
                     player.getUser().getSmallIcon());
@@ -428,8 +431,8 @@ public class PlayerCacheController {
                 for (TProvince province : provinces) {
                     if (isAddressMatched) {
                         break;
-                    } else if (player.getProvinceId() == province
-                            .getProvinceId()) {
+                    } else if (java.util.Objects.equals(player.getProvinceId(), province
+                            .getProvinceId())) {
                         cache.hset(playerDetailKey, PLAYER_FIELD_PROVINCE,
                                 province.getName());
                         List<TCity> cities = province.getCities();
@@ -437,15 +440,15 @@ public class PlayerCacheController {
                             for (TCity city : cities) {
                                 if (isAddressMatched) {
                                     break;
-                                } else if (player.getCityId() == city
-                                        .getCityId()) {
+                                } else if (java.util.Objects.equals(player.getCityId(), city
+                                        .getCityId())) {
                                     cache.hset(playerDetailKey,
                                             PLAYER_FIELD_CITY, city.getName());
                                     List<TTown> towns = city.getTowns();
                                     if (!CollectionUtils.isEmpty(towns)) {
                                         for (TTown town : towns) {
-                                            if (player.getTownId() == town
-                                                    .getTownId()) {
+                                            if (java.util.Objects.equals(player.getTownId(), town
+                                                    .getTownId())) {
                                                 cache.hset(playerDetailKey,
                                                         PLAYER_FIELD_TOWN,
                                                         town.getName());

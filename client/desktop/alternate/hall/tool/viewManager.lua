@@ -18,7 +18,6 @@ end
 ]]
 function viewMgr:showTip(params, pos)
     dump(params)
-    print(debug.traceback("", 2))
     local Tip = require("hall.tool.tip")
     local tip = Tip.new(params)
     local tipPos = pos or display.CENTER
@@ -37,23 +36,8 @@ function viewMgr:runTipAction(target)
     local moveBy2 = cc.MoveBy:create(0.7, cc.p(0, 70))
     local fadeOut = cc.FadeOut:create(0.7)
     local easeIn2 = cc.EaseIn:create(cc.Spawn:create({fadeOut, moveBy2}), 1)
-    local callFunc =
-        cc.CallFunc:create(
-        function()
-            target:release()
-            target:removeFromParent()
-            -- for pos, tip in pairs(self.tipTb) do
-            --     if tip == target then
-            --         tip.tipNode:release()
-            --         tip.tipNode:removeFromParent()
-            --         table.remove(self.tipTb, pos)
-            --         break
-            --     end
-            -- end
-        end
-    )
-
-    target:runAction(cc.Sequence:create({easeIn1, easeIn2, callFunc}))
+    -- 提示由场景托管，动画结束移除一次即可。
+    target:runAction(cc.Sequence:create({easeIn1, easeIn2, cc.RemoveSelf:create()}))
 end
 
 --[[
@@ -82,9 +66,11 @@ function viewMgr:clearTips()
 end
 
 function viewMgr:setSceneScale(scene)
-    local scenenow = SCENENOW["scene"]
+    local scenenow = SCENENOW and SCENENOW["scene"]
+    if not scenenow or not scene then return end
     local csize = scenenow:getContentSize()
     local size = scene:getContentSize()
+    if not csize or not size or csize.width <= 0 or csize.height <= 0 or size.width <= 0 or size.height <= 0 then return end
     local scale = 1
     if size.width > csize.width then
         scale = csize.width / size.width
@@ -97,7 +83,7 @@ function viewMgr:setSceneScale(scene)
         scale = size.height / csize.height
     end
     scene:setScale(scale)
-    if not tolua.isnull(scene.mask) then
+    if scale > 0 and not tolua.isnull(scene.mask) then
         scene.mask:setScale(1 / scale)
     end
     scene:setAnchorPoint(0.5, 0.5)

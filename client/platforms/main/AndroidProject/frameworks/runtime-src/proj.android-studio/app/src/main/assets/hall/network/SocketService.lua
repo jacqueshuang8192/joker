@@ -98,8 +98,10 @@ end
 
 
 function SocketService:reConnect()
-    self.socket_:_disconnect()
-    self.socket_:_reconnect()
+    if self.socket_ then
+        self.socket_:_disconnect()
+        self.socket_:_reconnect()
+    end
 end
 
 function SocketService:onConnected(evt)
@@ -133,7 +135,7 @@ function SocketService:onData(evt)
         print("socket receive raw data:", cc.utils.ByteArray.toString(evt.data, 16))
     end
 
-    local buf = cc.utils.ByteArray.new(cc.utils.ByteArray.ENDIAN_LITTLE)
+    local buf = cc.utils.ByteArray.new(cc.utils.ByteArray.ENDIAN_BIG)
     buf:writeBuf(evt.data)
     buf:setPos(1)
     local success, packets = self.parser_:read(buf)

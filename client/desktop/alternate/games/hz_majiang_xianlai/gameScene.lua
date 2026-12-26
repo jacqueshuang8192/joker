@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 local GamePlaneOperator = require(TpackageName..".operator.GamePlaneOperator")
 local PROTOCOL = import(TpackageName..".handle.HZMJProtocol")
 local sendHandle = require(TpackageName..".handle.HZMJSendHandle")
@@ -427,10 +438,10 @@ function HZMJScene:disbandGroup()
         type_= "POST",
         callBack = function(data)
             local responseData = data.netData
-            responseData = json.decode(responseData)
+            responseData = _w40SafeJsonDecode(responseData)
             local returnCode = responseData.returnCode
             dump(responseData,"ggggggggggggggggggg")
-            if returnCode == "0" then
+            if tostring(returnCode or "") == "0" then
             	local data = tonumber(responseData.data)
             	--dump(data, "检查当前组局状态")
             	if data == 1 then

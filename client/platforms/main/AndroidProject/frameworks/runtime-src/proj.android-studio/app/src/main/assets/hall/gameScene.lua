@@ -156,10 +156,11 @@ function gameScene:queryRoomCardCount(afterRefresh)
         isshowfailTip = false,
         callBack = function(data)
             dump(data, "-----查询房卡数量-----")
-            data_netData = json.decode(data["netData"])
-            if data_netData.returnCode == "0" then
+            if not this or tolua.isnull(this) then return end
+            local ok, data_netData = pcall(json.decode, data and data["netData"])
+            if ok and type(data_netData) == "table" and tostring(data_netData.returnCode) == "0" then
                 local sData = data_netData.data
-                if sData  then
+                if type(sData) == "table" then
 
                     if sData.cardCount ~= nil then
                         USER_INFO["cardCount"] = sData.cardCount
@@ -177,8 +178,7 @@ function gameScene:queryRoomCardCount(afterRefresh)
                         USER_INFO["owerIncome"] = sData.owerIncome
                     end
                     dump(this.hallMainLayer,"===ggggg65757gg")
-                    if this.hallMainLayer then
-
+                    if this.hallMainLayer and not tolua.isnull(this.hallMainLayer) then
                         this.hallMainLayer:updateGold()
                     end
 

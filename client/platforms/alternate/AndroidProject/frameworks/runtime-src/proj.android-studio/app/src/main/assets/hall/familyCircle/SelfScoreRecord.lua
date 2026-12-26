@@ -26,14 +26,14 @@ function SelfScoreRecord:ctor(family_id)
     self:InitGame()
 end
 function SelfScoreRecord:initEvent()
-	
-    ReqMgr:addHandle("SelfScoreRecord", EVENTNAME)
+    self._reqKey = "SelfScoreRecord_" .. tostring(self)
+    ReqMgr:addHandle(self._reqKey, EVENTNAME)
     self.r_page:onClick(handler(self, self.btn_r_page))
 	self.l_page:onClick(handler(self, self.btn_l_page))
 end
 
 function SelfScoreRecord:onExit()
-    ReqMgr:delHandle("SelfScoreRecord", EVENTNAME)
+    ReqMgr:delHandle(self._reqKey or "SelfScoreRecord", EVENTNAME)
 end
 --test
 function SelfScoreRecord:createTableView()
@@ -73,73 +73,81 @@ function SelfScoreRecord:tableCellAtIndex(view, idx)
 end
 
 function SelfScoreRecord:initCellInfo(_node, userItem, index)
-    local coins = userItem.coins or ""
+    userItem = userItem or {}
+    local coins = tonumber(userItem.coins) or 0
     
     local nickName = require("hall.GameCommon"):formatNick(userItem.nickName or "")
     local opeNickName = require("hall.GameCommon"):formatNick(userItem.opeNickName or "")
 
-    local ownerId = userItem.ownerId
-    local playerId = userItem.playerId
+    local ownerId = userItem.ownerId or ""
+    local playerId = userItem.playerId or ""
+    local myUid = tonumber(USER_INFO and USER_INFO['uid'])
+    local isOwnerOp = tonumber(ownerId) == myUid
+    local isTargetMe = tonumber(playerId) == myUid
 
     nickName = nickName .. " ("..playerId..")"
     opeNickName = opeNickName .. " (" .. ownerId .. ")"
-    local createTime = os.date("%Y-%m-%d %H:%M:%S", userItem.createTime/1000)
+    local createTime = os.date("%Y-%m-%d %H:%M:%S", (tonumber(userItem.createTime) or 0)/1000)
     local type = tonumber(userItem.type)
     local useType = tonumber(userItem.useType)
     local descNode = _node.desc
+    if _node._defaultDescColor == nil and descNode.getTextColor then
+        _node._defaultDescColor = descNode:getTextColor()
+    end
+    if _node._defaultDescColor ~= nil and descNode.setTextColor then
+        descNode:setTextColor(_node._defaultDescColor)
+    end
     if type == 0 then
-        --type = "-"
-        if ownerId == USER_INFO['uid'] then
-            descNode:setTextColor(cc.c3b(255, 0, 0))
-        end
-        if playerId == USER_INFO['uid'] then
+        if isOwnerOp then
             descNode:setTextColor(cc.c3b(0, 128, 0))
+        end
+        if isTargetMe then
+            descNode:setTextColor(cc.c3b(255, 0, 0))
         end
     else
-        --type = "+"
-        if ownerId == USER_INFO['uid'] then
-            descNode:setTextColor(cc.c3b(0, 128, 0))
-        end
-        if playerId == USER_INFO['uid'] then
+        if isOwnerOp then
             descNode:setTextColor(cc.c3b(255, 0, 0))
+        end
+        if isTargetMe then
+            descNode:setTextColor(cc.c3b(0, 128, 0))
         end
     end
     _node.desc:setString(nickName)
-    --_node.score:setString(type..coins/100)
     _node.time:setString(createTime)
+    _node.score:setString(tostring(coins / 100))
 
     if useType == 1  then
         _node.txt_handType:setString('上下分')
-        if ownerId == USER_INFO['uid'] then
+        if isOwnerOp then
             if type == 0 then
                 _node.txt_handType:setString('下分')
-                _node.score:setString('+' .. coins/100)
+                _node.score:setString('+' .. (coins/100))
             else
                 _node.txt_handType:setString('上分')
-                _node.score:setString('-' .. coins/100)
+                _node.score:setString('-' .. (coins/100))
             end
             _node.desc:setString(nickName)
         end
-        if playerId == USER_INFO['uid'] then
+        if isTargetMe then
             if type == 0 then
                 _node.txt_handType:setString('被下分')
-                _node.score:setString('-' .. coins/100)
+                _node.score:setString('-' .. (coins/100))
             else
                 _node.txt_handType:setString('被上分')
-                _node.score:setString('+' .. coins/100)
+                _node.score:setString('+' .. (coins/100))
             end
             _node.desc:setString(opeNickName)
         end
     else
         _node.txt_handType:setString('赠送')
-        if ownerId == USER_INFO['uid'] then
+        if isOwnerOp then
             _node.txt_handType:setString('赠送')
-            _node.score:setString('-' .. coins/100)
+            _node.score:setString('-' .. (coins/100))
             _node.desc:setString(nickName)
         end
-        if playerId == USER_INFO['uid'] then
+        if isTargetMe then
             _node.txt_handType:setString('被赠送')
-            _node.score:setString('+' .. coins/100)
+            _node.score:setString('+' .. (coins/100))
             _node.desc:setString(opeNickName)
         end
     end
@@ -166,7 +174,7 @@ function SelfScoreRecord:cellSizeForTable()
 end
 
 function SelfScoreRecord:numberOfCellsInTableView()
-    if not (self and self.AllHeHuoRenList) then return end
+    if not (self and self.AllHeHuoRenList) then return 0 end
     return #self.AllHeHuoRenList or 0
 end
 
@@ -178,37 +186,32 @@ function SelfScoreRecord:InitGame(page)
 end
 
 function SelfScoreRecord:FlushPartnerInfo(event)
-
-    local netData = event.netData
-	local param = event.param
-	local returnCode = netData.returnCode
-	local data = netData.data
-    local error = netData.error
-    if not (returnCode == 0) then
-        viewMgr:showTip({text = error})
+    if tolua and tolua.isnull and tolua.isnull(self) then
         return
     end
-    dump(data,"FlushPartnerInfo_data")
-    self.AllHeHuoRenList = {}
-    self.AllHeHuoRenList = data.list
-	self.allPartnerList = data
-    if #(self.AllHeHuoRenList) >= 1 then
+    local netData = event and event.netData or {}
+    local param = event and event.param or {}
+    local data = netData.data
+    if tonumber(netData.returnCode) ~= 0 or type(data) ~= "table" then
+        viewMgr:showTip({text = netData.error})
+        return
+    end
+    self.AllHeHuoRenList = type(data.list) == "table" and data.list or {}
+    self.allPartnerList = data
+    if #self.AllHeHuoRenList >= 1 then
         self.desc:hide()
     else
         self.desc:show()
     end
-    self.tatolPage = math.ceil(data.listCount / self.page_num)
-	if self.tatolPage == 0 then
-        self.tatolPage = 1
-    end
-	self.curPage = param.page
-    self.r_text:setString(self.curPage.."/"..self.tatolPage)
-    
+    local totalCount = tonumber(data.listCount) or tonumber(data.count) or #self.AllHeHuoRenList
+    self.tatolPage = math.max(1, math.ceil(totalCount / self.page_num))
+    self.curPage = tonumber(param.page) or 1
+    self.r_text:setString(self.curPage .. "/" .. self.tatolPage)
+
     self:FlushPartnerList_new(data)
 end
 
 function SelfScoreRecord:FlushPartnerList_new(data)
-    if not data.list then return end
     self.userList:reloadData()
 end
 

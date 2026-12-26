@@ -22,15 +22,22 @@ public final class BinaryReader {
         return data.length - pos;
     }
 
+    private void need(int n) {
+        if (n < 0 || n > remaining()) throw new IllegalArgumentException("无效字段长度");
+    }
+
     public int u8() {
+        need(1);
         return data[pos++] & 0xFF;
     }
 
     public int i8() {
+        need(1);
         return data[pos++];
     }
 
     public int u16() {
+        need(2);
         int v = ((data[pos] & 0xFF) << 8) | (data[pos + 1] & 0xFF);
         pos += 2;
         return v;
@@ -41,6 +48,7 @@ public final class BinaryReader {
     }
 
     public int i32() {
+        need(4);
         int v = ((data[pos] & 0xFF) << 24) | ((data[pos + 1] & 0xFF) << 16)
                 | ((data[pos + 2] & 0xFF) << 8) | (data[pos + 3] & 0xFF);
         pos += 4;
@@ -48,6 +56,7 @@ public final class BinaryReader {
     }
 
     public long i64() {
+        need(8);
         long v = 0;
         for (int i = 0; i < 8; i++) {
             v = (v << 8) | (data[pos++] & 0xFFL);
@@ -56,7 +65,7 @@ public final class BinaryReader {
     }
 
     public byte[] bytes(int n) {
-        if (n < 0 || n > remaining()) throw new IllegalArgumentException("无效字段长度");
+        need(n);
         byte[] b = new byte[n];
         System.arraycopy(data, pos, b, 0, n);
         pos += n;
@@ -69,7 +78,8 @@ public final class BinaryReader {
      */
     public String string() {
         int len = i32();
-        if (len <= 0) {
+        if (len < 0) throw new IllegalArgumentException("无效字符串长度: " + len);
+        if (len == 0) {
             return "";
         }
         byte[] raw = bytes(len);

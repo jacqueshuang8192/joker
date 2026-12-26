@@ -500,17 +500,20 @@ function CardPlaneOperator:showCardsBack(plane,callback)
         card:setScale(OtherCardScale)
         card:setPosition(cc.p(center_point_x,center_point_y))
         card:flipCard()
-        card:retain()
         if CHECK_SCHEDULER_GLOBAL then
             SCHEDULER.unscheduleGlobal(CHECK_SCHEDULER_GLOBAL)
         end
-        CHECK_SCHEDULER_GLOBAL =SCHEDULER.performWithDelayGlobal(function ()
-            callback()
-            if tolua.isnull(card) then
+        CHECK_SCHEDULER_GLOBAL = SCHEDULER.performWithDelayGlobal(function ()
+            CHECK_SCHEDULER_GLOBAL = nil
+            if not card or (tolua and tolua.isnull and tolua.isnull(card)) then
                 return
             end
-            card:removeSelf()
-
+            if type(callback) == "function" then
+                callback()
+            end
+            if card and not (tolua and tolua.isnull and tolua.isnull(card)) then
+                card:removeSelf()
+            end
         end, 1)
     end
 end

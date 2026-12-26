@@ -49,7 +49,7 @@ function ShareLayer:showShareLayerInHall(title, url, imagePath, desc)
     scene:setName("shareLayer")
     scene:setLocalZOrder(9999)
 
-    action = cc.CSLoader:createTimeline(ShareCsb_filePath)
+    local action = cc.CSLoader:createTimeline(ShareCsb_filePath)
     scene:runAction(action)
     action:gotoFrameAndPlay(0,25,false)
 
@@ -245,7 +245,7 @@ function ShareLayer:showShareLayer(title, url, imagePath, desc)
     scene:setName("shareLayer")
     scene:setLocalZOrder(9999)
 
-    action = cc.CSLoader:createTimeline(ShareCsb_filePath)
+    local action = cc.CSLoader:createTimeline(ShareCsb_filePath)
     scene:runAction(action)
     action:gotoFrameAndPlay(0,25,false)
 
@@ -604,7 +604,7 @@ function ShareLayer:showShareLayerWithDaiKai(title, invote_code, activity_id, le
     local scene = cc.CSLoader:createNode(ShareCsb_filePath):addTo(SCENENOW["scene"])
     scene:setName("shareLayer")
     scene:setLocalZOrder(9999)
-    action = cc.CSLoader:createTimeline(ShareCsb_filePath)
+    local action = cc.CSLoader:createTimeline(ShareCsb_filePath)
     scene:runAction(action)
     action:gotoFrameAndPlay(0,25,false)
 
@@ -832,7 +832,7 @@ function ShareLayer:shareGroupResultForIOS()
     local scene = cc.CSLoader:createNode(ShareCsb_filePath):addTo(SCENENOW["scene"])
     scene:setName("shareLayer")
     scene:setLocalZOrder(9999)
-    action = cc.CSLoader:createTimeline(ShareCsb_filePath)
+    local action = cc.CSLoader:createTimeline(ShareCsb_filePath)
     scene:runAction(action)
     action:gotoFrameAndPlay(0,25,false)
     if cc.Director:getInstance():getOpenGLView():getDesignResolutionSize().width == 960 then

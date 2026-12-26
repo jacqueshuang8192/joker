@@ -111,7 +111,7 @@ public class GoldController {
         } catch (Exception e) {
             LOGGER.error("实名认证：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.toString());
+            response.setError("系统繁忙，请稍后再试");
         }
         if (Constants.RETURN_TYPE_JSONP.equalsIgnoreCase(interfaceType)) {
             String method = Thread.currentThread().getStackTrace()[1].getMethodName();
@@ -195,7 +195,11 @@ public class GoldController {
             HttpServletRequest request) {
         Response response = new Response();
         try {
-            goldService.saveSigName(XYUid,context);
+            String normalized = context == null ? "" : context.replaceAll("[\\p{Cntrl}]", "").trim();
+            if (normalized.length() > 100) {
+                throw new InfServerException(Constants.RETURN_CODE_PARAM_ERROR, "个性签名最多100个字符");
+            }
+            goldService.saveSigName(XYUid, normalized);
             response.setReturnCode(Constants.RETURN_CODE_SUCCESS);
             response.setData("保存成功");
 
@@ -204,9 +208,9 @@ public class GoldController {
             response.setReturnCode(ie.getErrorCode());
             response.setError(ie.getErrorMsg());
         } catch (Exception e) {
-            LOGGER.error("获取用户信息：", e);
+            LOGGER.error("保存个性签名：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.toString());
+            response.setError("系统繁忙，请稍后再试");
         }
         if (Constants.RETURN_TYPE_JSONP.equalsIgnoreCase(interfaceType)) {
             String method = Thread.currentThread().getStackTrace()[1].getMethodName();
@@ -232,9 +236,9 @@ public class GoldController {
             response.setReturnCode(ie.getErrorCode());
             response.setError(ie.getErrorMsg());
         } catch (Exception e) {
-            LOGGER.error("获取用户信息：", e);
+            LOGGER.error("查询游戏分场详情：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.toString());
+            response.setError("系统繁忙，请稍后再试");
         }
         if (Constants.RETURN_TYPE_JSONP.equalsIgnoreCase(interfaceType)) {
             String method = Thread.currentThread().getStackTrace()[1].getMethodName();
@@ -255,13 +259,13 @@ public class GoldController {
             response = goldService.getGameConfigByLevel(level);
             if (response.getData() instanceof String catalog) response.setData(roomOptions.forClient(level, catalog));
         } catch (InfServerException ie) {
-            LOGGER.error("获取用户信息：", ie);
+            LOGGER.error("查询游戏配置：", ie);
             response.setReturnCode(ie.getErrorCode());
             response.setError(ie.getErrorMsg());
         } catch (Exception e) {
-            LOGGER.error("获取用户信息：", e);
+            LOGGER.error("查询游戏配置：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.toString());
+            response.setError("系统繁忙，请稍后再试");
         }
         if (Constants.RETURN_TYPE_JSONP.equalsIgnoreCase(interfaceType)) {
             String method = Thread.currentThread().getStackTrace()[1].getMethodName();
@@ -445,7 +449,7 @@ public class GoldController {
         }catch (Exception e) {
             LOGGER.error("获取支付类型：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.toString());
+            response.setError("系统繁忙，请稍后再试");
             return response;
         }
     }

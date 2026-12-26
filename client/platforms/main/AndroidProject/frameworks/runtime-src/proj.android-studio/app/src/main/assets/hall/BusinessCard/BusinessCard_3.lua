@@ -9,7 +9,11 @@ local EVENTNAME = {
 }
 
 function BusinessCard_3:onExit()
-    ReqMgr:delHandle("BusinessCard_3", EVENTNAME)
+    if self.unscheduleUpdate then
+        pcall(function() self:unscheduleUpdate() end)
+    end
+    self.time = nil
+    ReqMgr:delHandle(self._reqKey or "BusinessCard_3", EVENTNAME)
 end
 
 function BusinessCard_3:initGame( )
@@ -21,7 +25,8 @@ function BusinessCard_3:initGame( )
 end
 
 function BusinessCard_3:ctor(family_id, groupName, owerUrl)
-    ReqMgr:addHandle("BusinessCard_3", EVENTNAME)
+    self._reqKey = "BusinessCard_3_" .. tostring(self)
+    ReqMgr:addHandle(self._reqKey, EVENTNAME)
     self.family_id = family_id
     self.groupName = groupName
     self.owerUrl = owerUrl
@@ -77,9 +82,12 @@ function BusinessCard_3:initUI()
     self.lianmeng_txt:setString("")
     self.id_txt:setString(USER_INFO.uid or "")
    
-    if g_hallMainLayer then
-        local texture = g_hallMainLayer.bg:getTexture():getPath()
-        self.bg:loadTexture(texture)
+    if g_hallMainLayer and not (tolua and tolua.isnull and tolua.isnull(g_hallMainLayer)) and g_hallMainLayer.bg then
+        local okTex, tex = pcall(function() return g_hallMainLayer.bg:getTexture() end)
+        local texPath = okTex and tex and tex.getPath and tex:getPath()
+        if type(texPath) == "string" and texPath ~= "" then
+            self.bg:loadTexture(texPath)
+        end
     end
     local size = cc.Director:getInstance():getOpenGLView():getDesignResolutionSize()
     
@@ -90,13 +98,13 @@ function BusinessCard_3:initEvent()
 end
 
 function BusinessCard_3:GET_MY_ID_CARD(event)
-    local netData = event.netData
-    local param = event.param
-    local returnCode = netData.returnCode
+    if tolua and tolua.isnull and tolua.isnull(self) then
+        return
+    end
+    local netData = event and event.netData or {}
     local data = netData.data
-    local error = netData.error
-    if not (returnCode == 0) then
-        viewMgr:showTip({text = error})
+    if tonumber(netData.returnCode) ~= 0 or type(data) ~= "table" or type(data.myIdCard) ~= "table" then
+        viewMgr:showTip({text = netData.error or "没有获得有效的名片数据"})
         return
     end
     local size = self.haed:getSize()
@@ -105,7 +113,7 @@ function BusinessCard_3:GET_MY_ID_CARD(event)
     local wxchat = data.myIdCard.wxchat or ""
     local qq = data.myIdCard.qq or ""
     local xianliao = data.myIdCard.xianliao or ""
-    local inviteIcon = data.myIdCard.inviteIcon
+    local inviteIcon = data.myIdCard.inviteIcon or ""
     local domain = data.domain or ""
 
     self.urlTxt:setString(domain)
@@ -113,14 +121,12 @@ function BusinessCard_3:GET_MY_ID_CARD(event)
     self.weixin:setString(wxchat)
     self.qq:setString(qq)
     self.xianliao:setString(xianliao)
-    self.lianmeng_txt:setString(self.groupName)
-    --upIdCard  还有一个同级的  myidcard
+    self.lianmeng_txt:setString(self.groupName or "")
 
-    require("hall.GameCommon"):getUserHead(self.owerUrl, "", "", self.haed, size.width , false, "", true)
+    require("hall.GameCommon"):getUserHead(self.owerUrl or "", "", "", self.haed, size.width , false, "", true)
 
-    local size = self.erweima:getSize()
-    require("hall.GameCommon"):getUserHead(inviteIcon, "", "", self.erweima, size.width , false, "", true)
-
+    local qrSize = self.erweima:getSize()
+    require("hall.GameCommon"):getUserHead(inviteIcon, "", "", self.erweima, qrSize.width , false, "", true)
 end
 
 function BusinessCard_3:onClickCopy(event)

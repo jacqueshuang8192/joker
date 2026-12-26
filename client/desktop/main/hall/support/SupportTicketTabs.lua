@@ -14,6 +14,7 @@ function M.create(ctx)
     local COLORS = api.COLORS
 
     local renderDetail, renderList, loadList, loadDetail
+    local activeReplyField = nil
 
     -- ==================== Tab 2: 提交工单 ====================
     local function renderSubmit()
@@ -33,8 +34,13 @@ function M.create(ctx)
         local function refreshCatPills()
             for _, cat in ipairs(api.CATEGORIES) do
                 local btn = catPills[cat]
-                if btn and skin.pill then
-                    skin.pill(btn, state.submitCategory == cat, cat)
+                if btn then
+                    local isActive = state.submitCategory == cat
+                    if skin.pill then
+                        skin.pill(btn, isActive, cat)
+                    elseif btn.setTitleColor then
+                        btn:setTitleColor(isActive and ui.gold or ui.theme.paper)
+                    end
                 end
             end
         end
@@ -65,8 +71,13 @@ function M.create(ctx)
         local function refreshRkPills()
             for _, rk in ipairs(api.ROOM_KINDS) do
                 local btn = rkPills[rk.key]
-                if btn and skin.pill then
-                    skin.pill(btn, state.submitRoomKind == rk.key, rk.label)
+                if btn then
+                    local isActive = state.submitRoomKind == rk.key
+                    if skin.pill then
+                        skin.pill(btn, isActive, rk.label)
+                    elseif btn.setTitleColor then
+                        btn:setTitleColor(isActive and ui.gold or ui.theme.paper)
+                    end
                 end
             end
         end
@@ -82,6 +93,7 @@ function M.create(ctx)
         end
         local roomField, setRoomText = api.makeEditBox(tray, ui, 478, bh - 178, 420, 44,
             "关联 8 位房号 / 邀请码 / 桌号（选填，纯数字）", 18, true)
+        if opts.prefillRoomCode then setRoomText(tostring(opts.prefillRoomCode)) end
 
         -- 4. 问题描述正文
         ui.label(tray, "问题描述 *", 26, bh - 220, 17, ui.gold):setAnchorPoint(cc.p(0, 0.5))
@@ -93,11 +105,14 @@ function M.create(ctx)
 
         local formFeedback = ui.label(tray, "", bw / 2, 108, 16, ui.gold)
         local function setFormMsg(msg, isErr)
-            formFeedback:setColor(isErr and ui.theme.accent or ui.gold)
-            formFeedback:setString(msg or "")
+            if formFeedback and not (tolua and tolua.isnull and tolua.isnull(formFeedback)) then
+                formFeedback:setColor(isErr and ui.theme.accent or ui.gold)
+                formFeedback:setString(msg or "")
+            end
         end
 
         local resetBtn = ui.button(tray, "清空重填", 154, 48, bw / 2 - 120, 50, function()
+            state.pendingTicketReq = nil
             setTitleText("")
             setContactText("")
             setRoomText("")
@@ -120,6 +135,11 @@ function M.create(ctx)
                 setFormMsg("关联牌桌编号只能填写数字", true)
                 return
             end
+            -- 同一表单内容在网络抖动后重提时复用相同 requestId，防止重复创建多张工单
+            local sig = table.concat({tostring(state.submitCategory), title, contact, tostring(state.submitRoomKind), roomCode, desc}, "|")
+            if not state.pendingTicketReq or state.pendingTicketReq.sig ~= sig then
+                state.pendingTicketReq = {sig = sig, id = api.makeRequestId("tkt")}
+            end
             state.submitBusy = true
             setFormMsg("正在提交工单…")
             api.sendRequest(ctx.root, "POST", "/support/tickets/create", {
@@ -129,7 +149,7 @@ function M.create(ctx)
                 roomKind = state.submitRoomKind,
                 roomCode = roomCode ~= "" and roomCode or nil,
                 description = desc,
-                requestId = api.makeRequestId("tkt"),
+                requestId = state.pendingTicketReq.id,
             }, function(created, err)
                 state.submitBusy = false
                 if not ctx.isAlive() then return end
@@ -137,6 +157,7 @@ function M.create(ctx)
                     setFormMsg(err or "提交工单失败，请稍后重试", true)
                     return
                 end
+                state.pendingTicketReq = nil
                 setTitleText("")
                 setContactText("")
                 setRoomText("")
@@ -146,6 +167,7 @@ function M.create(ctx)
                 state.selectedEvents = {}
                 state.tab = "tickets"
                 ctx.updateTabCaptions()
+                if ctx.startSupportPolling then ctx.startSupportPolling() end
                 loadDetail(created.id)
             end)
         end, "primary")
@@ -154,12 +176,22 @@ function M.create(ctx)
 
     -- ==================== Tab 3A: 工单详情与玩家补充说明 ====================
     renderDetail = function()
-        ctx.bodyHost:removeAllChildren()
         local t = state.selectedTicket
+        if activeReplyField and activeReplyField.getText and state.ticketReplyCaseId == tostring(t and t.id or "") then
+            local okDraft, curDraft = pcall(function() return activeReplyField:getText() end)
+            if okDraft and type(curDraft) == "string" then
+                state.ticketReplyDraft = curDraft
+            end
+        end
+        activeReplyField = nil
+        ctx.bodyHost:removeAllChildren()
         local tray = api.createSurface(ctx.bodyHost, "inset", bw, bh - 6, 0, 6, cc.p(0, 0), 1)
         if not tray then tray = ui.box(ctx.bodyHost, bw, bh - 6, 0, 6, ui.rail) end
 
         local backBtn = ui.button(tray, "‹ 返回工单列表", 156, 36, 94, bh - 34, function()
+            activeReplyField = nil
+            state.ticketReplyDraft = ""
+            state.ticketReplyCaseId = nil
             state.selectedTicket = nil
             state.selectedEvents = {}
             loadList()
@@ -171,7 +203,13 @@ function M.create(ctx)
             .. (t.roomCode and t.roomCode ~= "" and ("  ·  牌桌 " .. tostring(t.roomCode)) or "")
         local headLbl = ui.label(tray, headInfo, 188, bh - 34, 18, ui.gold)
         headLbl:setAnchorPoint(cc.p(0, 0.5))
-        api.fitLabelWidth(headLbl, 560)
+        api.fitLabelWidth(headLbl, 464)
+
+        local copyBtn = ui.button(tray, "复制单号", 88, 30, bw - 160, bh - 34, function()
+            local copied = api.copyToClipboard("工单编号", "工单号已复制", "#" .. tostring(t.id))
+            ctx.setGlobalStatus(copied and ("已复制工单号 #" .. tostring(t.id)) or ("工单号：#" .. tostring(t.id)))
+        end)
+        copyBtn:setName("btnCopyTicketId")
 
         local badge = ui.box(tray, 88, 30, bw - 106, bh - 49, isResolved and COLORS.JADE or ui.theme.accent)
         ui.label(badge, isResolved and "已结单" or "待处理", 44, 15, 15, ui.theme.paper)
@@ -234,27 +272,40 @@ function M.create(ctx)
             api.pinScrollBottom(sv, ctx.isAlive)
         end
 
-        -- 待处理工单允许玩家继续补充说明
+        -- 待处理工单允许玩家继续补充说明（保留后台轮询刷新前已输入的草稿，避免打断输入）
         if not isResolved then
             local replyField, setReplyText = api.makeEditBox(tray, ui, 16, 12, bw - 178, 48, "继续补充说明或回复客服…", 500, false)
-            local replyBusy = false
+            local cidStr = tostring(t.id)
+            if state.ticketReplyCaseId == cidStr and type(state.ticketReplyDraft) == "string" and state.ticketReplyDraft ~= "" then
+                setReplyText(state.ticketReplyDraft)
+            else
+                state.ticketReplyCaseId = cidStr
+                state.ticketReplyDraft = ""
+            end
+            activeReplyField = replyField
             local replyBtn = ui.button(tray, "补充说明", 136, 48, bw - 84, 36, function()
-                if replyBusy then return end
+                if state.replyBusy then return end
                 local text = (replyField:getText() or ""):match("^%s*(.-)%s*$")
                 if text == "" then
                     ctx.setGlobalStatus("请输入要补充的说明内容", true)
                     return
                 end
-                replyBusy = true
+                if api.countUtf8Chars and api.countUtf8Chars(text) > 500 then
+                    ctx.setGlobalStatus("补充说明内容请控制在 500 字以内", true)
+                    return
+                end
+                state.replyBusy = true
                 ctx.setGlobalStatus("正在提交补充说明…")
                 api.sendRequest(ctx.root, "POST", "/support/tickets/" .. tostring(t.id) .. "/reply",
                     {content = text}, function(res, err)
-                        replyBusy = false
+                        state.replyBusy = false
                         if not ctx.isAlive() then return end
                         if not res then
                             ctx.setGlobalStatus(err or "补充失败，请重试", true)
                             return
                         end
+                        state.ticketReplyDraft = ""
+                        activeReplyField = nil
                         setReplyText("")
                         ctx.setGlobalStatus("补充说明已发送")
                         state.scrollTicketBottom = true
@@ -302,6 +353,14 @@ function M.create(ctx)
             ui.label(sv, "正在加载您的工单记录…", sw / 2, sh / 2, 19, ui.theme.lightMuted)
             return
         end
+        if state.ticketError and #state.tickets == 0 then
+            ui.label(sv, "工单列表加载失败", sw / 2, sh / 2 + 44, 22, ui.theme.paper)
+            ui.label(sv, tostring(state.ticketError), sw / 2, sh / 2 + 10, 15, ui.theme.lightMuted)
+            ui.button(sv, "点击重试", 148, 42, sw / 2, sh / 2 - 36, function()
+                loadList()
+            end, "primary")
+            return
+        end
         if #state.tickets == 0 then
             ui.label(sv, "暂无工单记录", sw / 2, sh / 2 + 24, 22, ui.theme.paper)
             ui.label(sv, "遇到账号、充值、兑换核销或牌局问题，可点击右上角提交工单", sw / 2, sh / 2 - 14, 15, ui.theme.lightMuted)
@@ -327,8 +386,7 @@ function M.create(ctx)
             tl:setAnchorPoint(cc.p(0, 0.5))
             api.fitLabelWidth(tl, sw - 260)
 
-            local descText = tostring(t.description or ""):gsub("\n", " ")
-            if #descText > 90 then descText = descText:sub(1, 90) .. "…" end
+            local descText = api.truncateUtf8(tostring(t.description or ""):gsub("[\r\n]+", " "), 46)
             local dl = ui.label(card, descText, 28, 30, 14, ui.theme.lightMuted)
             dl:setAnchorPoint(cc.p(0, 0.5))
             api.fitLabelWidth(dl, sw - 280)
@@ -355,47 +413,85 @@ function M.create(ctx)
         end
     end
 
-    -- 拉取单条工单详情与公开回复，并同步清零本地列表缓存中的未读计数
-    loadDetail = function(caseId)
-        ctx.setGlobalStatus("正在加载工单详情…")
+    local detailReqSeq = 0
+    local listReqSeq = 0
+
+    -- 拉取单条工单详情与公开回复，并精确扣减该工单已读数（避免静默轮询或切页后旧回调把玩家拉回旧工单）
+    loadDetail = function(caseId, silent)
+        detailReqSeq = detailReqSeq + 1
+        local reqSeq = detailReqSeq
+        if not silent then ctx.setGlobalStatus("正在加载工单详情…") end
         api.sendRequest(ctx.root, "GET", "/support/tickets/" .. tostring(caseId), nil, function(data, err)
-            if not ctx.isAlive() then return end
+            if not ctx.isAlive() or reqSeq ~= detailReqSeq then return end
             if not data or type(data.ticket) ~= "table" then
-                ctx.setGlobalStatus(err or "加载工单详情失败", true)
+                if not silent then ctx.setGlobalStatus(err or "加载工单详情失败", true) end
                 return
             end
+            if silent and (state.tab ~= "tickets" or not state.selectedTicket
+                    or tostring(state.selectedTicket.id) ~= tostring(caseId)) then
+                return
+            end
+            local prevEventsCount = #(state.selectedEvents or {})
+            local prevState = state.selectedTicket and state.selectedTicket.state
             state.selectedTicket = data.ticket
             state.selectedEvents = type(data.events) == "table" and data.events or {}
+            local cleared = 0
             local totalU = 0
+            local foundInList = false
             for _, item in ipairs(state.tickets) do
-                if item.id == caseId then item.playerUnread = 0 end
+                if tostring(item.id) == tostring(caseId) then
+                    cleared = tonumber(item.playerUnread) or 0
+                    item.playerUnread = 0
+                    item.state = data.ticket.state or item.state
+                    item.resolution = data.ticket.resolution or item.resolution
+                    foundInList = true
+                end
                 totalU = totalU + (tonumber(item.playerUnread) or 0)
             end
-            state.ticketUnread = totalU
+            if state.ticketFilter == "all" and #state.tickets > 0 and foundInList then
+                state.ticketUnread = totalU
+            elseif cleared > 0 then
+                state.ticketUnread = math.max(0, (tonumber(state.ticketUnread) or 0) - cleared)
+            end
             ctx.updateTabCaptions()
-            ctx.setGlobalStatus("")
-            if state.tab == "tickets" then renderDetail() end
+            if not silent then
+                ctx.setGlobalStatus("")
+                if state.tab == "tickets" then renderDetail() end
+            elseif state.tab == "tickets" and state.selectedTicket
+                    and tostring(state.selectedTicket.id) == tostring(caseId)
+                    and (#state.selectedEvents ~= prevEventsCount or state.selectedTicket.state ~= prevState) then
+                state.scrollTicketBottom = true
+                renderDetail()
+            end
         end)
     end
 
     -- 拉取当前筛选条件下的玩家工单列表
     loadList = function()
+        listReqSeq = listReqSeq + 1
+        local reqSeq = listReqSeq
+        local reqFilter = state.ticketFilter
         state.ticketLoading = true
+        state.ticketError = nil
         if state.tab == "tickets" and not state.selectedTicket then renderList() end
-        api.sendRequest(ctx.root, "GET", "/support/tickets?state=" .. tostring(state.ticketFilter),
+        api.sendRequest(ctx.root, "GET", "/support/tickets?state=" .. tostring(reqFilter),
             nil, function(data, err)
+                if reqSeq ~= listReqSeq then return end
                 state.ticketLoading = false
                 if not ctx.isAlive() then return end
                 if not data then
-                    ctx.setGlobalStatus(err or "加载工单列表失败", true)
+                    state.ticketError = err or "加载工单列表失败，请检查网络后重试"
+                    ctx.setGlobalStatus(state.ticketError, true)
+                    if state.tab == "tickets" and not state.selectedTicket then renderList() end
                     return
                 end
+                state.ticketError = nil
                 state.tickets = type(data.tickets) == "table" and data.tickets or {}
                 local unreadSum = 0
                 for _, item in ipairs(state.tickets) do
                     unreadSum = unreadSum + (tonumber(item.playerUnread) or 0)
                 end
-                if state.ticketFilter == "all" then state.ticketUnread = unreadSum end
+                if reqFilter == "all" then state.ticketUnread = unreadSum end
                 ctx.updateTabCaptions()
                 ctx.setGlobalStatus("")
                 if state.tab == "tickets" and not state.selectedTicket then renderList() end

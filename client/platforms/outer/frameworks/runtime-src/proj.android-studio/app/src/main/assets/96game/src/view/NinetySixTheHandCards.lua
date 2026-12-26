@@ -370,7 +370,8 @@ function NinetySixTheHandCards:arrangeCards(tween)
         for i = 1, 13 do
             group = temp_list[i]
             if group and #group > 3 then
-                for aa = 1, #group do
+                local aa = 1
+                while aa <= #group do
                     local av1 = (group[aa] and group[aa]:getCardValue()) or -1
                     local av2 = (group[aa + 1] and group[aa + 1]:getCardValue()) or -1
                     local av3 = (group[aa + 2] and group[aa + 2]:getCardValue()) or -1
@@ -378,6 +379,8 @@ function NinetySixTheHandCards:arrangeCards(tween)
                     if is_three and #group > 3 then
                         local new_group = {table.remove(group, aa), table.remove(group, aa), table.remove(group, aa)}
                         table.insert(temp_list, i + 1, new_group)
+                    else
+                        aa = aa + 1
                     end
                 end
             end
@@ -422,12 +425,15 @@ function NinetySixTheHandCards:arrangeCards(tween)
             end
 
             if group and #group > 3 then
-                for aa = 1, #group do
+                local aa = 1
+                while aa <= #group do
                     local av1 = (group[aa] and group[aa]:getCardValue()) or -1
                     local av2 = (group[aa + 1] and group[aa + 1]:getCardValue()) or -1
                     if av1 ~= -1 and av1 == av2 and #group > 3 then
                         local new_group = {table.remove(group, aa), table.remove(group, aa)}
                         table.insert(temp_list, i + 1, new_group)
+                    else
+                        aa = aa + 1
                     end
                 end
             end

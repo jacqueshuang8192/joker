@@ -11,6 +11,154 @@ local EVENTNAME = {
 	UPDATE_APPLY_FOR_STATUS = "/updateApplyForStatus",
 }
 
+-- ==================== Wave 46 UX Upgrade #2: 文件顶部声明全部局部常量与纯函数（杜绝前向引用） ====================
+local REM_REFRESH_COOLDOWN = 3
+local REM_BATCH_CONFIRM_WINDOW_SEC = 5
+
+local function remIsAlive(node)
+    return node ~= nil and not (tolua and tolua.isnull and tolua.isnull(node))
+end
+
+local function remPalette()
+    local okT, theme = pcall(require, "hall.Theme")
+    if okT and type(theme) == "table" and theme.brass and theme.ink then
+        return {
+            barBg     = cc.c3b(20, 38, 34),
+            chipIdle  = cc.c3b(32, 54, 48),
+            chipOn    = theme.brass,
+            btnBg     = cc.c3b(44, 76, 68),
+            agreeBg   = cc.c3b(36, 114, 76),
+            refuseBg  = cc.c3b(156, 56, 50),
+            warnBg    = cc.c3b(198, 128, 38),
+            textMain  = theme.paper or cc.c3b(245, 240, 228),
+            textDark  = theme.ink or cc.c3b(22, 26, 24),
+            mutedTxt  = theme.lightMuted or cc.c3b(205, 215, 208),
+            font      = theme.font or "Arial",
+        }
+    end
+    return {
+        barBg     = cc.c3b(24, 42, 38),
+        chipIdle  = cc.c3b(36, 58, 54),
+        chipOn    = cc.c3b(218, 174, 92),
+        btnBg     = cc.c3b(46, 78, 70),
+        agreeBg   = cc.c3b(36, 114, 76),
+        refuseBg  = cc.c3b(156, 56, 50),
+        warnBg    = cc.c3b(198, 128, 38),
+        textMain  = cc.c3b(245, 240, 228),
+        textDark  = cc.c3b(22, 26, 24),
+        mutedTxt  = cc.c3b(210, 220, 214),
+        font      = "Arial",
+    }
+end
+
+local function remMakePillBtn(parent, name, label, x, y, w, h, bgColor, txtColor, fontName, fontSize, onTap)
+    local box = ccui.Layout:create()
+    box:setName(name .. "_box")
+    box:setContentSize(cc.size(w, h))
+    box:setAnchorPoint(cc.p(0, 0.5))
+    box:setPosition(x, y)
+    if box.setBackGroundColorType then
+        box:setBackGroundColorType(ccui.LayoutBackGroundColorType and ccui.LayoutBackGroundColorType.solid or 1)
+        box:setBackGroundColor(bgColor)
+        box:setBackGroundColorOpacity(235)
+    end
+    parent:addChild(box, 105)
+
+    local btn = ccui.Button:create()
+    btn:setName(name)
+    if btn.setScale9Enabled then btn:setScale9Enabled(true) end
+    if btn.ignoreContentAdaptWithSize then btn:ignoreContentAdaptWithSize(false) end
+    btn:setContentSize(cc.size(w, h))
+    btn:setAnchorPoint(cc.p(0.5, 0.5))
+    btn:setPosition(w * 0.5, h * 0.5)
+    btn:setTitleText(label)
+    btn:setTitleFontName(fontName or "Arial")
+    btn:setTitleFontSize(fontSize or 17)
+    btn:setTitleColor(txtColor)
+    btn:setTouchEnabled(true)
+    if btn.addTouchEventListener then
+        btn:addTouchEventListener(function(_, ev)
+            if ev == (ccui.TouchEventType and ccui.TouchEventType.ended or 2) then
+                if onTap then onTap() end
+            end
+        end)
+    elseif btn.addClickEventListener then
+        btn:addClickEventListener(function() if onTap then onTap() end end)
+    end
+    box:addChild(btn, 1)
+    return box, btn
+end
+
+function ReminderView.classifyMessage(row)
+    if type(row) ~= "table" then return "other" end
+    local st = tonumber(row.status)
+    if st == 0 then return "apply" end
+    if st == 5 then return "invite" end
+    return "other"
+end
+
+-- 严格映射协议状态码，彻底消除 Refuse 默认落入 status=6(同意) 的致命缺陷
+function ReminderView.resolveActionStatus(rawStatus, action)
+    local st = tonumber(rawStatus)
+    if action == "agree" then
+        if st == 5 then return 6 end
+        if st == 0 then return 1 end
+        return nil
+    elseif action == "refuse" then
+        if st == 5 then return 7 end
+        if st == 0 then return 3 end
+        return nil
+    end
+    return nil
+end
+
+function ReminderView.computeMessageStats(rows)
+    local out = { total = 0, applyCount = 0, inviteCount = 0, otherCount = 0 }
+    if type(rows) ~= "table" then return out end
+    for _, row in ipairs(rows) do
+        if type(row) == "table" then
+            out.total = out.total + 1
+            local cls = ReminderView.classifyMessage(row)
+            if cls == "apply" then
+                out.applyCount = out.applyCount + 1
+            elseif cls == "invite" then
+                out.inviteCount = out.inviteCount + 1
+            else
+                out.otherCount = out.otherCount + 1
+            end
+        end
+    end
+    return out
+end
+
+function ReminderView.filterMessages(rows, filterKey)
+    local out = {}
+    if type(rows) ~= "table" then return out end
+    local key = (filterKey == "apply" or filterKey == "invite") and filterKey or "all"
+    for _, row in ipairs(rows) do
+        if type(row) == "table" then
+            if key == "all" or ReminderView.classifyMessage(row) == key then
+                out[#out + 1] = row
+            end
+        end
+    end
+    return out
+end
+
+-- 1-based 精确分页切片，彻底修复第 2 页重复第 10 条并永久丢失第 20 条的 off-by-one 缺陷
+function ReminderView.slicePage(rows, page, pageSize)
+    local out = {}
+    if type(rows) ~= "table" then return out end
+    local ps = math.max(1, tonumber(pageSize) or 10)
+    local pg = math.max(1, tonumber(page) or 1)
+    local firstIdx = (pg - 1) * ps + 1
+    local lastIdx = math.min(#rows, pg * ps)
+    for i = firstIdx, lastIdx do
+        out[#out + 1] = rows[i]
+    end
+    return out
+end
+
 function ReminderView:ctor(family_id)
     self.family_id = family_id
     self.hall = g_hallMainLayer
@@ -21,12 +169,19 @@ function ReminderView:ctor(family_id)
     self:setClickMaskClose()
     self:initEvent()
     self.dataList = {}
-	self.allData = {}
+    self.allData = {}
+    self.filteredData = {}
     self.curPage = 1
-	self.page_num = 10
-	self.tatolPage = 1
+    self.page_num = 10
+    self.tatolPage = 1
     self.handlingMsg = false
+    self.closed = false
+    self._msgFilter = "all"
+    self._lastRefreshAt = 0
+    self._batchArmed = nil
+    self._batchQueue = nil
     self:createEmptyState()
+    self:initReminderToolbar()
     self:createTableView()
     self:updatePager()
     self:InitGame()
@@ -45,24 +200,299 @@ function ReminderView:createEmptyState()
     self.emptyLabel:setColor(theme.lightMuted)
     self.emptyLabel:setPosition(centerX, centerY)
     self.root:addChild(self.emptyLabel, 100)
+
+    -- 若当前有未读在线客服/工单回复，在消息列表右上提供一键跳转提示，避免玩家在消息盒内漏看客服通知
+    local supUnread = PURE_JAVA_HALL and (tonumber(USER_INFO and USER_INFO.supportUnread) or 0) or 0
+    if supUnread > 0 and ccui and ccui.Button and ccui.Button.create then
+        local okSkin, popupSkin = pcall(require, "hall.PopupSkin")
+        local supBtn = ccui.Button:create()
+        supBtn:setName("btnSupportUnreadShortcut")
+        pcall(function() supBtn:ignoreContentAdaptWithSize(false) end)
+        supBtn:setContentSize(cc.size(268, 40))
+        supBtn:setPosition(centerX + size.width / 2 - 134, centerY + size.height / 2 + 26)
+        if okSkin and popupSkin and popupSkin.pill then
+            popupSkin.pill(supBtn, true, "客服新回复 (" .. tostring(supUnread) .. ") · 点击查看")
+        else
+            supBtn:setTitleText("客服新回复 (" .. tostring(supUnread) .. ") · 点击查看")
+            supBtn:setTitleFontSize(18)
+        end
+        supBtn:addClickEventListener(function()
+            local okSup, hallSup = pcall(require, "hall.HallSupport")
+            if okSup and hallSup and hallSup.open then
+                local tab = (tonumber(USER_INFO and USER_INFO.supportTicketUnread) or 0) > 0 and "tickets" or "chat"
+                self:removeSelf()
+                hallSup.open(SCENENOW and SCENENOW.scene, nil, tab)
+            end
+        end)
+        self.root:addChild(supBtn, 102)
+        self.supportShortcutBtn = supBtn
+    end
 end
 
 function ReminderView:updatePager()
     require("hall.PopupSkin").pager(self.btn_l, self.btn_r, self.curPage, self.tatolPage)
 end
 
+function ReminderView:initReminderToolbar()
+    if not remIsAlive(self.root) or not (ccui and ccui.Layout and ccui.Text and ccui.Button) then
+        return
+    end
+    local pal = remPalette()
+    self._remPalette = pal
+
+    -- 1. 顶部左侧待处理统计条 (48, 656, 486x34) -> [48..534, 639..673]
+    local bar = ccui.Layout:create()
+    bar:setName("panelReminderSummary")
+    bar:setContentSize(cc.size(486, 34))
+    bar:setAnchorPoint(cc.p(0, 0.5))
+    bar:setPosition(48.0, 656.0)
+    if bar.setBackGroundColorType then
+        bar:setBackGroundColorType(ccui.LayoutBackGroundColorType and ccui.LayoutBackGroundColorType.solid or 1)
+        bar:setBackGroundColor(pal.barBg)
+        bar:setBackGroundColorOpacity(228)
+    end
+    self.root:addChild(bar, 105)
+    self._panelReminderSummary = bar
+
+    local lblSum = ccui.Text:create("正在加载待处理消息…", pal.font, 17)
+    lblSum:setName("lblReminderSummary")
+    lblSum:setAnchorPoint(cc.p(0, 0.5))
+    lblSum:setPosition(12, 17)
+    lblSum:setColor(pal.textMain)
+    bar:addChild(lblSum, 1)
+    self._lblRemSummary = lblSum
+
+    -- 2. 顶部右侧分类筛选芯片与刷新按钮（严格避让 Text_1 / btnReturn / btnSupportUnreadShortcut）
+    self._remFilterChips = {}
+    local chipDefs = {
+        { key = "all",    name = "btnRemFilterAll",    label = "全部",     x = 742.0, w = 82 },
+        { key = "apply",  name = "btnRemFilterApply",  label = "入群申请", x = 834.0, w = 116 },
+        { key = "invite", name = "btnRemFilterInvite", label = "联盟邀请", x = 960.0, w = 116 },
+    }
+    for _, cfg in ipairs(chipDefs) do
+        local box, btn = remMakePillBtn(
+            self.root, cfg.name, cfg.label, cfg.x, 656.0, cfg.w, 34,
+            pal.chipIdle, pal.textMain, pal.font, 17,
+            function() self:setMessageFilter(cfg.key) end
+        )
+        self._remFilterChips[cfg.key] = { box = box, btn = btn }
+    end
+
+    self._btnRemRefreshBox, self._btnRemRefresh = remMakePillBtn(
+        self.root, "btnRemRefresh", "刷新", 1086.0, 656.0, 92, 34,
+        pal.btnBg, pal.textMain, pal.font, 17,
+        function() self:onClickRefreshMessages() end
+    )
+
+    -- 3. 底部左侧批量审批与进度提示（严格避让 image_di 与右下翻页器）
+    self._btnRemBatchAgreeBox, self._btnRemBatchAgree = remMakePillBtn(
+        self.root, "btnRemBatchAgree", "全部同意本页", 50.0, 53.0, 182, 36,
+        pal.agreeBg, pal.textMain, pal.font, 17,
+        function() self:onClickBatchAction("agree") end
+    )
+    self._btnRemBatchRefuseBox, self._btnRemBatchRefuse = remMakePillBtn(
+        self.root, "btnRemBatchRefuse", "全部拒绝本页", 244.0, 53.0, 182, 36,
+        pal.refuseBg, pal.textMain, pal.font, 17,
+        function() self:onClickBatchAction("refuse") end
+    )
+
+    local lblHint = ccui.Text:create("提示：批量操作需 5 秒内二次点击确认，按序逐条提交防误批", pal.font, 17)
+    lblHint:setName("lblRemHint")
+    lblHint:setAnchorPoint(cc.p(0, 0.5))
+    lblHint:setPosition(444.0, 53.0)
+    lblHint:setColor(pal.mutedTxt)
+    self.root:addChild(lblHint, 105)
+    self._lblRemHint = lblHint
+
+    self:refreshReminderToolbar()
+end
+
+function ReminderView:refreshReminderToolbar()
+    local pal = self._remPalette or remPalette()
+    local st = ReminderView.computeMessageStats(self.allData or {})
+    local curFilter = self._msgFilter or "all"
+    local pageCnt = #(self.dataList or {})
+
+    if remIsAlive(self._lblRemSummary) then
+        self._lblRemSummary:setString(string.format(
+            "待处理 %d 条 · 入群申请 %d · 联盟邀请 %d",
+            st.total, st.applyCount, st.inviteCount
+        ))
+    end
+
+    if type(self._remFilterChips) == "table" then
+        for k, chip in pairs(self._remFilterChips) do
+            local active = (k == curFilter)
+            if remIsAlive(chip.box) and chip.box.setBackGroundColor then
+                chip.box:setBackGroundColor(active and pal.chipOn or pal.chipIdle)
+            end
+            if remIsAlive(chip.btn) and chip.btn.setTitleColor then
+                chip.btn:setTitleColor(active and pal.textDark or pal.textMain)
+            end
+        end
+    end
+
+    local now = os.time()
+    local armedAgree = self._batchArmed and self._batchArmed.action == "agree" and (now - self._batchArmed.at <= REM_BATCH_CONFIRM_WINDOW_SEC)
+    local armedRefuse = self._batchArmed and self._batchArmed.action == "refuse" and (now - self._batchArmed.at <= REM_BATCH_CONFIRM_WINDOW_SEC)
+
+    if remIsAlive(self._btnRemBatchAgree) then
+        self._btnRemBatchAgree:setTitleText(armedAgree and ("确认同意 " .. tostring(pageCnt) .. " 条?") or "全部同意本页")
+    end
+    if remIsAlive(self._btnRemBatchAgreeBox) and self._btnRemBatchAgreeBox.setBackGroundColor then
+        self._btnRemBatchAgreeBox:setBackGroundColor(armedAgree and pal.warnBg or pal.agreeBg)
+    end
+    if remIsAlive(self._btnRemBatchRefuse) then
+        self._btnRemBatchRefuse:setTitleText(armedRefuse and ("确认拒绝 " .. tostring(pageCnt) .. " 条?") or "全部拒绝本页")
+    end
+    if remIsAlive(self._btnRemBatchRefuseBox) and self._btnRemBatchRefuseBox.setBackGroundColor then
+        self._btnRemBatchRefuseBox:setBackGroundColor(armedRefuse and pal.warnBg or pal.refuseBg)
+    end
+
+    if remIsAlive(self._lblRemHint) then
+        if self._batchQueue then
+            local q = self._batchQueue
+            local actLabel = q.action == "agree" and "同意" or "拒绝"
+            self._lblRemHint:setString(string.format("正在批量%s %d/%d…", actLabel, q.cursor, q.total))
+        elseif armedAgree then
+            self._lblRemHint:setString("再次点击「确认同意」将逐条同意本页 " .. tostring(pageCnt) .. " 条消息（5秒内有效）")
+        elseif armedRefuse then
+            self._lblRemHint:setString("再次点击「确认拒绝」将逐条拒绝本页 " .. tostring(pageCnt) .. " 条消息（5秒内有效）")
+        else
+            self._lblRemHint:setString("提示：批量操作需 5 秒内二次点击确认，按序逐条提交防误批")
+        end
+    end
+end
+
+function ReminderView:setMessageFilter(filterKey)
+    local valid = { all = true, apply = true, invite = true }
+    self._msgFilter = valid[filterKey] and filterKey or "all"
+    self._batchArmed = nil
+    self.filteredData = ReminderView.filterMessages(self.allData or {}, self._msgFilter)
+    self.tatolPage = math.max(1, math.ceil(#self.filteredData / self.page_num))
+    self.curPage = 1
+    self:handleData(self.curPage)
+    self:refreshReminderToolbar()
+    return self.filteredData
+end
+
+function ReminderView:onClickRefreshMessages()
+    if self.handlingMsg or self._batchQueue then
+        if viewMgr and viewMgr.showTip then
+            viewMgr:showTip({ text = "操作处理中，请稍候" })
+        end
+        return false
+    end
+    local now = os.time()
+    local last = tonumber(self._lastRefreshAt) or 0
+    if now - last < REM_REFRESH_COOLDOWN then
+        if viewMgr and viewMgr.showTip then
+            viewMgr:showTip({ text = "刷新过于频繁，请稍后再试" })
+        end
+        return false
+    end
+    self._lastRefreshAt = now
+    self._batchArmed = nil
+    self:InitGame()
+    return true
+end
+
+function ReminderView:dispatchNextBatchItem()
+    local q = self._batchQueue
+    if not q or self.closed or not remIsAlive(self) then
+        self._batchQueue = nil
+        self.handlingMsg = false
+        return
+    end
+    q.cursor = q.cursor + 1
+    if q.cursor > q.total then
+        local actLabel = q.action == "agree" and "同意" or "拒绝"
+        local okCnt, failCnt = q.okCount, q.failCount
+        self._batchQueue = nil
+        self.handlingMsg = false
+        self:refreshReminderToolbar()
+        if viewMgr and viewMgr.showTip then
+            viewMgr:showTip({ text = string.format("批量%s完成：成功 %d 条，失败 %d 条", actLabel, okCnt, failCnt) })
+        end
+        if self.hall and remIsAlive(self.hall) and self.hall.loadClub then
+            self.hall:loadClub()
+        end
+        self:InitGame()
+        return
+    end
+    local item = q.items[q.cursor]
+    self:refreshReminderToolbar()
+    ReqMgr:request(EVENTNAME.UPDATE_APPLY_FOR_STATUS, {
+        XYUid = USER_INFO["uid"],
+        msgId = item.msgId,
+        status = item.status,
+    }, handler(self, self.UPDATE_APPLY_FOR_STATUS))
+end
+
+function ReminderView:onClickBatchAction(action)
+    if action ~= "agree" and action ~= "refuse" then return false end
+    if self.handlingMsg or self._batchQueue then
+        if viewMgr and viewMgr.showTip then
+            viewMgr:showTip({ text = "操作处理中，请稍候" })
+        end
+        return false
+    end
+    local eligible = {}
+    for _, row in ipairs(self.dataList or {}) do
+        local targetStatus = ReminderView.resolveActionStatus(row and row.status, action)
+        if targetStatus and row.id ~= nil then
+            eligible[#eligible + 1] = { msgId = row.id, status = targetStatus }
+        end
+    end
+    if #eligible == 0 then
+        if viewMgr and viewMgr.showTip then
+            viewMgr:showTip({ text = "当前页没有可批量处理的消息" })
+        end
+        return false
+    end
+    local now = os.time()
+    if not self._batchArmed or self._batchArmed.action ~= action or (now - self._batchArmed.at > REM_BATCH_CONFIRM_WINDOW_SEC) then
+        self._batchArmed = { action = action, at = now }
+        self:refreshReminderToolbar()
+        if viewMgr and viewMgr.showTip then
+            local actLabel = action == "agree" and "同意" or "拒绝"
+            viewMgr:showTip({ text = string.format("再次点击确认批量%s本页 %d 条消息（5秒内有效）", actLabel, #eligible) })
+        end
+        return false
+    end
+    self._batchArmed = nil
+    self.handlingMsg = true
+    self._batchQueue = {
+        action = action,
+        items = eligible,
+        total = #eligible,
+        cursor = 0,
+        okCount = 0,
+        failCount = 0,
+    }
+    self:dispatchNextBatchItem()
+    return true
+end
+
 function ReminderView:initEvent()
     self.item:hide()
     self.btn_share:hide()
-	
-    ReqMgr:addHandle("ReminderView", EVENTNAME)
+
+    self._reqKey = "ReminderView_" .. tostring(self)
+    ReqMgr:addHandle(self._reqKey, EVENTNAME)
     self.btn_r:onClick(handler(self, self.btn_r_page))
     self.btn_l:onClick(handler(self, self.btn_l_page))
 end
 
 function ReminderView:onExit()
     self.closed = true
-    ReqMgr:delHandle("ReminderView", EVENTNAME)
+    self.handlingMsg = false
+    self._batchArmed = nil
+    self._batchQueue = nil
+    ReqMgr:delHandle(self._reqKey or "ReminderView", EVENTNAME)
+    if ReminderView.super and ReminderView.super.onExit then
+        ReminderView.super.onExit(self)
+    end
 end
 
 function ReminderView:createTableView()
@@ -75,8 +505,8 @@ function ReminderView:createTableView()
     self.userList:setAnchorPoint(getAnchorPoint)
     self.userList:setPosition(getPosition)
     self.userList:setDelegate()
-   
-    self.userList:addTo(self.root,99)
+
+    self.userList:addTo(self.root, 99)
     self.userList:registerScriptHandler(handler(self, self.tableCellAtIndex), cc.TABLECELL_SIZE_AT_INDEX)
     self.userList:registerScriptHandler(handler(self, self.tableCellTouched), cc.TABLECELL_TOUCHED)
     self.userList:registerScriptHandler(handler(self, self.cellSizeForTable), cc.TABLECELL_SIZE_FOR_INDEX)
@@ -84,33 +514,36 @@ function ReminderView:createTableView()
     self.userList:reloadData()
 end
 
---test
 function ReminderView:tableCellAtIndex(view, idx)
     local cell = view:dequeueCell()
-    local item = nil
     if nil == cell then
         cell = cc.TableViewCell:new()
         local userBar = self:createUser(self.dataList[idx+1], idx + 1)
         cell:addChild(userBar)
     else
         local node = cell:getChildByName("ly"):getChildByName("item")
-        self:initCellInfo(node,self.dataList[idx+1], idx + 1)
+        self:initCellInfo(node, self.dataList[idx+1], idx + 1)
     end
     return cell
 end
 
 function ReminderView:initCellInfo(item, data, index)
-    dump(data)
+    data = type(data) == "table" and data or {}
     local nickName = data.nickName or ""
     local playerId = data.playerId or ""
-    local str = string.format("%s（ID %s）", nickName, playerId)
-    if data.status == 0 then
+    local str = string.format("%s（ID %s）", tostring(nickName), tostring(playerId))
+    local st = tonumber(data.status)
+    if st == 0 then
         str = str .. "申请加入联盟，是否同意？"
-    elseif data.status == 5 then
+    elseif st == 5 then
         str = str .. "邀请你加入联盟，是否同意？"
     end
     item.nameAndId:setString(str)
-    require("hall.PopupSkin").readable(item.nameAndId,require("hall.Theme").ink)
+    local okSkin, popupSkin = pcall(require, "hall.PopupSkin")
+    local okTheme, theme = pcall(require, "hall.Theme")
+    if okSkin and popupSkin and popupSkin.readable and okTheme and theme then
+        popupSkin.readable(item.nameAndId, theme.ink)
+    end
     if item.btnAgree and item.nameAndId.getVirtualRendererSize then
         local left = item.nameAndId:getPositionX()
         local rightLimit = item.btnAgree:getPositionX() - item.btnAgree:getContentSize().width / 2 - 20
@@ -119,94 +552,101 @@ function ReminderView:initCellInfo(item, data, index)
         item.nameAndId:setScale(measured > maxWidth and (maxWidth / measured) or 1)
     end
     item.btnAgree.msgId = data.id
-    item.btnAgree.status = data.status
+    item.btnAgree.status = st
     item.btnAgree.playerId = data.playerId
     item.btnAgree:onClick(handler(self, self.onClickBtnAgree))
 
     item.btn_refuse.msgId = data.id
-    item.btn_refuse.status = data.status
+    item.btn_refuse.status = st
     item.btn_refuse.playerId = data.playerId
     item.btn_refuse:onClick(handler(self, self.onClickBtnRefuse))
 end
 
-function ReminderView:onClickBtnAgree( event )
-    if self.handlingMsg then return end
+function ReminderView:onClickBtnAgree(event)
+    if self.handlingMsg or self._batchQueue then return false end
+    local target = event and event.target
+    if not target then return false end
+    local nextStatus = ReminderView.resolveActionStatus(target.status, "agree")
+    if not nextStatus then
+        if viewMgr and viewMgr.showTip then viewMgr:showTip({ text = "不支持该消息状态的同意操作" }) end
+        return false
+    end
+    self._batchArmed = nil
     self.handlingMsg = true
-    local target = event.target
-    local msgId = target.msgId
-    --POST /updateApplyForStatus群主处理玩家的申请信息 0:待审核 1:通过 2:忽略 3:拒绝 4:已读 5:邀请 6:同意 7:拒绝
     local data = {
         XYUid = USER_INFO["uid"],
-        msgId = msgId,
-        status = 6,
+        msgId = target.msgId,
+        status = nextStatus,
     }
-    if target.status == 5 then
-        data.status = 6
-    elseif target.status == 0 then
-        data.status = 1
-    end
-    dump(data)
-    ReqMgr:request(EVENTNAME.UPDATE_APPLY_FOR_STATUS, data, handler(self , self.UPDATE_APPLY_FOR_STATUS))
+    ReqMgr:request(EVENTNAME.UPDATE_APPLY_FOR_STATUS, data, handler(self, self.UPDATE_APPLY_FOR_STATUS))
+    return true
 end
 
-function ReminderView:onClickBtnRefuse( event )
-    if self.handlingMsg then return end
+function ReminderView:onClickBtnRefuse(event)
+    if self.handlingMsg or self._batchQueue then return false end
+    local target = event and event.target
+    if not target then return false end
+    local nextStatus = ReminderView.resolveActionStatus(target.status, "refuse")
+    if not nextStatus then
+        if viewMgr and viewMgr.showTip then viewMgr:showTip({ text = "不支持该消息状态的拒绝操作" }) end
+        return false
+    end
+    self._batchArmed = nil
     self.handlingMsg = true
-    local target = event.target
-    local msgId = target.msgId
-    --POST /updateApplyForStatus群主处理玩家的申请信息 0:待审核 1:通过 2:忽略 3:拒绝 4:已读 5:邀请 6:同意 7:拒绝
     local data = {
         XYUid = USER_INFO["uid"],
-        msgId = msgId,
-        status = 6,
+        msgId = target.msgId,
+        status = nextStatus,
     }
-    if target.status == 5 then
-        data.status = 7
-    elseif target.status == 0 then
-        data.status = 3
-    end
-    dump(data)
-
-    ReqMgr:request(EVENTNAME.UPDATE_APPLY_FOR_STATUS, data, handler(self , self.UPDATE_APPLY_FOR_STATUS))
+    ReqMgr:request(EVENTNAME.UPDATE_APPLY_FOR_STATUS, data, handler(self, self.UPDATE_APPLY_FOR_STATUS))
+    return true
 end
 
-
-function ReminderView:UPDATE_APPLY_FOR_STATUS( event )
+function ReminderView:UPDATE_APPLY_FOR_STATUS(event)
     -- 请求管理器按场景广播同一个回调，处理成功的提示和刷新都只执行一次。
+    if type(event) ~= "table" then return end
     if event.reminderHandled then return end
-    event.reminderHandled=true
+    event.reminderHandled = true
+    local reply = event.netData or {}
+    local okCode = tonumber(reply.returnCode) == 0
+
+    if self._batchQueue then
+        if okCode then
+            self._batchQueue.okCount = self._batchQueue.okCount + 1
+        else
+            self._batchQueue.failCount = self._batchQueue.failCount + 1
+        end
+        self:dispatchNextBatchItem()
+        return
+    end
+
     self.handlingMsg = false
-    local hall=self.hall
-    if hall~=g_hallMainLayer or (hall and tolua.isnull(hall)) then return end
-    local reply=event.netData
-    local open=not self.closed and not tolua.isnull(self)
-    if tonumber(reply.returnCode)~=0 then
-        if open then viewMgr:showTip({text=reply.error}) end
+    local hall = self.hall or g_hallMainLayer
+    if hall ~= g_hallMainLayer or (hall and not remIsAlive(hall)) then return end
+    local open = not self.closed and remIsAlive(self)
+    if not okCode then
+        if open then viewMgr:showTip({ text = tostring(reply.error or "操作失败") }) end
         return
     end
     if hall and hall.loadClub then
         hall:loadClub()
     end
     if open then
-        viewMgr:showTip({text=reply.data})
+        local tipText = (type(reply.data) == "string" and reply.data ~= "") and reply.data or "操作成功"
+        viewMgr:showTip({ text = tipText })
         self:InitGame()
-    elseif PURE_JAVA_HALL and hall then
+    elseif PURE_JAVA_HALL and hall and hall.refreshPendingMessages then
         hall:refreshPendingMessages()
     end
 end
 
---test
 function ReminderView:createUser(userItem, index)
     local ly = ccui.Layout:create()
-    -- ly:setContentSize(cc.size(1183, 64.02))
-    -- ly:setBackGroundColorType(1)
-    -- ly:setBackGroundColor(cc.c3b(0, 0, 0))
-    -- ly:setBackGroundColorOpacity(200)
     local item = self.item:clone()
     item:setPosition(0, 0)
     item:setName("item")
     GameUtils.setNodeNameBindObj(item)
-    self:initCellInfo(item,userItem, index)
+    self:initCellInfo(item, userItem, index)
     ly:addChild(item)
     ly:setName("ly")
     item:show()
@@ -214,7 +654,6 @@ function ReminderView:createUser(userItem, index)
 end
 
 function ReminderView:tableCellTouched(view, cell)
-    print(222222222222)
 end
 
 function ReminderView:cellSizeForTable()
@@ -223,77 +662,71 @@ function ReminderView:cellSizeForTable()
 end
 
 function ReminderView:numberOfCellsInTableView()
-    if not (self and self.dataList) then return end
+    if not (self and self.dataList) then return 0 end
     return #self.dataList or 0
 end
 
 function ReminderView:InitGame(page, playerId)
-    if self.emptyLabel and #self.allData == 0 then
+    if remIsAlive(self.emptyLabel) and #(self.allData or {}) == 0 then
         self.emptyLabel:setString("正在加载消息…")
         self.emptyLabel:setVisible(true)
     end
-    if PURE_JAVA_HALL and self.hall then
-        self.hall:refreshPendingMessages(function(rows,message)
-            if self.closed or tolua.isnull(self) then return end
+    if PURE_JAVA_HALL and self.hall and remIsAlive(self.hall) and self.hall.refreshPendingMessages then
+        self.hall:refreshPendingMessages(function(rows, message)
+            if self.closed or not remIsAlive(self) then return end
             if rows then
                 self:setMessages(rows)
             else
-                if self.emptyLabel and #self.allData == 0 then
+                if remIsAlive(self.emptyLabel) and #(self.allData or {}) == 0 then
                     self.emptyLabel:setString(message or "消息加载失败，请重新打开重试")
                     self.emptyLabel:setVisible(true)
                 end
-                viewMgr:showTip({text=message})
+                viewMgr:showTip({text = message or "消息加载失败"})
             end
         end)
         return
     end
-	page = page or 1
-    -- local data = {groupId = self.family_id, playerId = USER_INFO.uid, pageSize = self.page_num, currentPage = page}
+    page = page or 1
     local data = {
-        playerId = USER_INFO["uid"] ,
-        -- groupId = self.family_id,
-        -- status = 0
+        playerId = USER_INFO["uid"],
     }
-    -- dump(data)
-    ReqMgr:request(EVENTNAME.GET_MSG_FOR_PLAYER_GROUP, data, handler(self , self.GET_MSG_FOR_PLAYER_GROUP), {page = page})
+    ReqMgr:request(EVENTNAME.GET_MSG_FOR_PLAYER_GROUP, data, handler(self, self.GET_MSG_FOR_PLAYER_GROUP), {page = page})
 end
 
 function ReminderView:GET_MSG_FOR_PLAYER_GROUP(event)
-    local netData = event.netData
-	local param = event.param
-	local returnCode = netData.returnCode
-	local data = netData.data
+    if self.closed or not remIsAlive(self) then return end
+    local netData = event and event.netData or {}
+    local returnCode = tonumber(netData.returnCode)
+    local data = netData.data
     local error = netData.error
-    dump(returnCode)
-    dump(error)
-    dump(data)
-    if not (returnCode == 0) then
-        viewMgr:showTip({text = error})
+    if returnCode ~= 0 then
+        viewMgr:showTip({ text = error or "消息加载失败" })
         return
     end
 
-    self:setMessages(data or {})
-    if self.hall and self.hall.btnMsgRed then
-        self.hall.btnMsgRed:setVisible(#self.allData>0)
+    self:setMessages(type(data) == "table" and data or {})
+    local hall = self.hall or g_hallMainLayer
+    if hall and remIsAlive(hall.btnMsgRed) then
+        hall.btnMsgRed:setVisible(#self.allData > 0)
     end
-    USER_INFO.msgCount=#self.allData
+    USER_INFO.msgCount = #self.allData
 end
 
 function ReminderView:setMessages(rows)
-    self.allData=rows
-    self.tatolPage=math.max(1,math.ceil(#rows/self.page_num))
-    self.curPage=math.min(self.curPage,self.tatolPage)
-    if self.emptyLabel then
-        self.emptyLabel:setString("暂无待处理消息")
-        self.emptyLabel:setVisible(#rows == 0)
-    end
+    self.allData = type(rows) == "table" and rows or {}
+    self.filteredData = ReminderView.filterMessages(self.allData, self._msgFilter or "all")
+    self.tatolPage = math.max(1, math.ceil(#self.filteredData / self.page_num))
+    self.curPage = math.max(1, math.min(self.curPage or 1, self.tatolPage))
     self:handleData(self.curPage)
+    self:refreshReminderToolbar()
 end
 
 function ReminderView:reloadData(data)
     if not data then return end
     self.dataList = data
-    self.userList:reloadData()
+    if remIsAlive(self.userList) then
+        self.userList:reloadData()
+    end
 end
 
 function ReminderView:onClickBtnReturn(...)
@@ -301,29 +734,50 @@ function ReminderView:onClickBtnReturn(...)
 end
 
 function ReminderView:handleData(curPage)
-    local startIdx = (self.curPage-1) * self.page_num
-    local data = table.slice(self.allData, startIdx, self.page_num, true)
+    local source = self.filteredData or self.allData or {}
+    local data = ReminderView.slicePage(source, self.curPage, self.page_num)
     self:reloadData(data)
-    self.txt_page:setString(self.curPage.."/"..self.tatolPage)
+    if remIsAlive(self.txt_page) then
+        self.txt_page:setString(self.curPage .. "/" .. self.tatolPage)
+    end
+    if remIsAlive(self.emptyLabel) then
+        if #data == 0 then
+            local msg = (self._msgFilter == "apply" and "暂无待处理的入群申请")
+                or (self._msgFilter == "invite" and "暂无待处理的联盟邀请")
+                or "暂无待处理消息"
+            self.emptyLabel:setString(msg)
+            self.emptyLabel:setVisible(true)
+        else
+            self.emptyLabel:setVisible(false)
+        end
+    end
     self:updatePager()
 end
 
 function ReminderView:btn_r_page()
-	local page = self.curPage + 1
-	if page <= 0 or page > self.tatolPage or self.curPage == page then
-		return
+    local cur = tonumber(self.curPage) or 1
+    local total = tonumber(self.tatolPage) or 1
+    local page = cur + 1
+    if page <= 0 or page > total or cur == page then
+        return
     end
+    self._batchArmed = nil
     self.curPage = page
     self:handleData(page)
+    self:refreshReminderToolbar()
 end
 
 function ReminderView:btn_l_page()
-	local page = self.curPage - 1
-	if page <= 0 or page > self.tatolPage or self.curPage == page then
-		return
-	end
+    local cur = tonumber(self.curPage) or 1
+    local total = tonumber(self.tatolPage) or 1
+    local page = cur - 1
+    if page <= 0 or page > total or cur == page then
+        return
+    end
+    self._batchArmed = nil
     self.curPage = page
     self:handleData(page)
+    self:refreshReminderToolbar()
 end
 
 return ReminderView

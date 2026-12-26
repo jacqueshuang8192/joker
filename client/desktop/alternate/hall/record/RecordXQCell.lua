@@ -3,7 +3,7 @@ local ViewBaseLayer = require("hall.ViewBaseLayer")
 local RecordXQCell = class("RecordXQCell", ViewBaseLayer)
 
 function RecordXQCell:ctor(data)
-    local csbPath = "hall/res/record/RecordXQCell.csb"
+    local csbPath = "hall/res/record/recordXQCell.csb"
     RecordXQCell.super.ctor(self, csbPath)
 
     print("=====RecordXQCell==ctor====")

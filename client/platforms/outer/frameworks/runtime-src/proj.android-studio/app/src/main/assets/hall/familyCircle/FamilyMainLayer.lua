@@ -1,3 +1,37 @@
+local function fmlSafeDecode(raw)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw)
+    if ok and type(parsed) == "table" then return parsed end
+    return nil
+end
+
+local function fmSafeDecode(raw)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, res = pcall(json.decode, raw)
+    if ok and type(res) == "table" then return res end
+    return nil
+end
+
+local function fmNormalizeUserList(user_list)
+    local out = {}
+    if type(user_list) ~= "table" then return out end
+    for _, item in pairs(user_list) do
+        if type(item) == "table" then
+            local inner = item.userinfo or item.userInfo
+            if inner ~= nil and inner ~= "" then
+                table.insert(out, inner)
+            elseif item.uid ~= nil then
+                table.insert(out, item)
+            end
+        elseif type(item) == "string" and item ~= "" then
+            table.insert(out, item)
+        end
+    end
+    return out
+end
+
 --[[
 * author:   zwm
 * date:     2019-03-21
@@ -52,7 +86,8 @@ familyType_fk = 3
 function FamilyMainLayer:ctor(data, parents, clickLevel)
     self.chooseWanFaType = {}
     is_club_scene = true
-    ReqMgr:addHandle("FamilyMainLayer", EVENTNAME)
+    self._reqKey = "FamilyMainLayer_" .. tostring(self)
+    ReqMgr:addHandle(self._reqKey, EVENTNAME)
     gameTypeTemp = 0
     local csbPath = "hall/res/FriendScircle/familyMainLayer.csb"
     FamilyMainLayer.super.ctor(self, csbPath)
@@ -96,6 +131,7 @@ function FamilyMainLayer:ctor(data, parents, clickLevel)
      --桌子刷新問題
     self.isTouth = true
     self.name:setString("")
+    self:initTableControlBar()
 end
 
 function FamilyMainLayer:getGameTypeIndex()
@@ -242,7 +278,7 @@ function FamilyMainLayer:onClickMingPian()
     if self.roleType == 0 or self.roleType == 2 then -- 盟主-- 合伙人
         local BusinessCard = require("hall.BusinessCard.BusinessCard")
         BusinessCard.new(self.data):addTo(self)
-    elseif self.roleType == 3 then -- 普通玩家
+    elseif self.roleType == 3 or self.roleType == 1 then -- 普通玩家与管理员
         local BusinessCard_2 = require("hall.BusinessCard.BusinessCard_2")
         local BusinessCard_2 = BusinessCard_2.new(self.data):addTo(self)
         BusinessCard_2:initGame()
@@ -270,8 +306,27 @@ function FamilyMainLayer:onClickFamilyOut()
     require("hall.tips.CommonTips"):showTips(commtip_data)
 end
 
+function FamilyMainLayer:playerExitGroupByGroupId(event)
+    if tolua and tolua.isnull and tolua.isnull(self) then
+        return
+    end
+    local netData = event and event.netData or {}
+    if tonumber(netData.returnCode) == 0 then
+        if self.parents and not (tolua and tolua.isnull and tolua.isnull(self.parents)) and self.parents.loadClub then
+            self.parents:loadClub()
+        end
+        viewMgr:showTip({text = "退出联盟成功"})
+        self:removeSelf()
+    else
+        viewMgr:showTip({text = netData.error or "退出联盟失败"})
+    end
+end
+
 function FamilyMainLayer:setvwbtns()
     local chids = self.vw_btns:getChildren()
+    if not chids or #chids == 0 then
+        return
+    end
     local size = self.vw_btns:getContentSize()
     local height = chids[1]:getContentSize().height
 
@@ -325,7 +380,8 @@ function FamilyMainLayer:setData(data)
     self.owerId = data.owerId
     self.roleType = data.roleType
     self.checkGameType = 0
-    self.config = json.decode(self.data.config)
+    local okSelfCfg, parsedSelfCfg = pcall(json.decode, self.data and self.data.config)
+    self.config = (okSelfCfg and type(parsedSelfCfg) == "table") and parsedSelfCfg or {}
     self.btn_familyOut:setVisible(self.roleType ~= 0 and ((self.config.auto_exit_club or 1) == 1))
 
     self.btn_mingPian:setVisible(true)
@@ -340,10 +396,14 @@ function FamilyMainLayer:setData(data)
 
     if self.parents and self.parents.configData then
         local configData = self.parents.configData[self.family_id]
-        if configData then
-            configData = json.decode(configData)
-            if configData and configData.config then
-                self.config = json.decode(configData.config)
+        if type(configData) == "string" then
+            local ok1, decoded1 = pcall(json.decode, configData)
+            configData = (ok1 and type(decoded1) == "table") and decoded1 or nil
+        end
+        if type(configData) == "table" and configData.config then
+            local ok2, decoded2 = pcall(json.decode, configData.config)
+            if ok2 and type(decoded2) == "table" then
+                self.config = decoded2
             end
         end
     end
@@ -376,19 +436,36 @@ function FamilyMainLayer:FreshData(data, parents, clickLevel)
     end
 end
 
+function FamilyMainLayer:refreshGameConfigs(keepLevel)
+    if tolua and tolua.isnull and tolua.isnull(self) then
+        return
+    end
+    local targetLevel = keepLevel ~= nil and keepLevel or self.curLevel
+    local datav = {groupId = self.family_id, playerId = USER_INFO["uid"]}
+    ReqMgr:request(EVENTNAME.GOTO_CLUB, datav, function(event2)
+        if tolua and tolua.isnull and tolua.isnull(self) then
+            return
+        end
+        self:select_game_config(event2, targetLevel)
+    end, nil, nil, false)
+end
+
 function FamilyMainLayer:select_game_config(event, keepLevel)
-    local netData = event.netData
-    local param = event.param
-    local returnCode = netData.returnCode
+    if tolua and tolua.isnull and tolua.isnull(self) then
+        return
+    end
+    local netData = event and event.netData or {}
+    local returnCode = tonumber(netData.returnCode)
     local data = netData.data
-    local error = netData.error
-    if returnCode == 0 then
+    if returnCode == 0 and type(data) == "table" then
         if STATUS_GAME then
             return
         end
-        print("=== select_game_config 被调用，keepLevel =", keepLevel)
-        --合并数据
-        if self.updateUserScore and data.point then
+        if keepLevel ~= nil then
+            self.clickLevel = keepLevel
+            self.curLevel = keepLevel
+        end
+        if self.updateUserScore and data.point ~= nil then
             self:updateUserScore(data.point)
             self.curPoint = data.point
         end
@@ -399,26 +476,26 @@ function FamilyMainLayer:select_game_config(event, keepLevel)
             end
         end
 
-        self.chooseWanFaType = {}
-        if data.gameLimits then --玩法选择的数据
-            self.chooseWanFaType = data.gameLimits
-        end
+        self.chooseWanFaType = type(data.gameLimits) == "table" and data.gameLimits or {}
+        self.left_listView:removeAllChildren()
+        self.ListViewSelect:removeAllChildren()
+        self.gameConfigList = {}
 
-        --需要拿到是否是限制了玩法的
         if self.InitGame then
             self:InitGame(USER_INFO["family_id"])
         end
 
-        if data.gameConfigs then
+        if type(data.gameConfigs) == "table" then
             for k, v in pairs(data.gameConfigs) do
                 local confg = {}
                 if type(v.config) == "string" then
-                    confg = json.decode(v.config) or {}
+                    local okC, parsedC = pcall(json.decode, v.config)
+                    confg = (okC and type(parsedC) == "table") and parsedC or {}
                 elseif type(v.config) == "table" then
                     confg = v.config
                 end
 
-                if gameTypes[v.gameType] and next(confg) then
+                if gameTypes[tonumber(v.gameType)] and next(confg) then
                     confg.name = v.name
                     confg.id = v.id
                     local FloorData = {}
@@ -438,62 +515,45 @@ function FamilyMainLayer:select_game_config(event, keepLevel)
             end
         end
 
-        if data.notice and data.notice.notice and self.showBroadcast then
+        if type(data.notice) == "table" and data.notice.notice and self.showBroadcast then
             braodComponentDefaulMessage = data.notice.notice or ""
-            self:showBroadcast(data.notice) --公告
+            self:showBroadcast(data.notice)
         end
-        
-        -- 如果传入了 keepLevel，就尝试选中这个 level
-        if keepLevel and keepLevel ~= 0 then
-            local children = self.left_listView:getChildren() or {}
-            print("=== select_game_config, children count =", #children)
-            for i, child in ipairs(children) do
-                print("  child", i, "level =", child.level)
-            end
-            
-            local foundTarget = nil
-            for i, child in ipairs(children) do
-                if child.level == keepLevel then
-                    foundTarget = child
-                    break
-                end
-            end
-            
-            if foundTarget then
-                print("=== 找到了 keepLevel =", keepLevel, "，准备选中")
-                -- 找到了，直接选中这个
-                for i, child in ipairs(children) do
-                    child.select = true
-                end
-                foundTarget.select = false
-                self.curCheckboxNode = foundTarget
-                self.clickLevel = keepLevel
-                self.curLevel = keepLevel
-                self.checkGameType = foundTarget.k
-                self.config_id = nil
-                self:initScrollViewData()
-                self:SendServer(0)
-                self:getWanFaData()
-                print("=== 完成选中 keepLevel")
-                return
-            else
-                print("=== 没有找到 keepLevel =", keepLevel, "，使用默认方式")
+        if not self.curCheckboxNode then
+            local chids = self.left_listView:getChildren() or {}
+            if chids[1] then
+                chids[1].select = false
+                self.curCheckboxNode = chids[1]
             end
         end
-        
-        -- 否则用原来的方式
-        print("=== 使用默认方式，curCheckboxNode.level =", self.curCheckboxNode and self.curCheckboxNode.level)
         self:onClickCheckbox({target = self.curCheckboxNode})
     end
 end
-
-
 
 function FamilyMainLayer:InitGame(family_id)
     require("hall.GameCommon"):formatNick(self.data.groupName or " ")
     local name = require("hall.GameCommon"):formatNick(self.data.groupName or " ")
     self.name:setString(name)
-    self.nameID:setString("ID:" .. USER_INFO["uid"])
+    local clubCode = tostring((self.data and self.data.clubCode) or family_id or "")
+    self.nameID:setString("ID:" .. tostring(USER_INFO["uid"]) .. (clubCode ~= "" and (" · 码:" .. clubCode) or ""))
+    if self.nameID.setTouchEnabled and self.nameID.onClick then
+        self.nameID:setTouchEnabled(true)
+        self.nameID:onClick(function()
+            local code = tostring((self.data and self.data.clubCode) or self.family_id or "")
+            if code == "" then return end
+            local copied = false
+            local okSup, supApi = pcall(require, "hall.support.SupportApi")
+            if okSup and supApi and supApi.copyToClipboard then
+                copied = supApi.copyToClipboard("联盟邀请码", "邀请码已复制：" .. code, code)
+            end
+            if not copied and GameSetting_filePath then
+                pcall(function() require(GameSetting_filePath):copyToClipboard(code); copied = true end)
+            end
+            if viewMgr and viewMgr.showTip then
+                viewMgr:showTip({text = copied and ("联盟邀请码已复制：" .. code) or ("联盟邀请码：" .. code)})
+            end
+        end, false)
+    end
     self.family_id = family_id
     self.lamp_word = "房主发布消息"
 
@@ -592,7 +652,7 @@ function FamilyMainLayer:InitGameAfterChoose(family_id)
         --showLevel = jifen_levels
     end
 
-    if showLevel == {} then
+    if type(showLevel) ~= "table" or #showLevel == 0 then
         viewMgr:showTip({text = "请至少选择一款游戏"})
     end
 
@@ -623,8 +683,10 @@ function FamilyMainLayer:InitGameAfterChoose(family_id)
     FamilyData:Init()
 
     local chids = self.left_listView:getChildren()
-    chids[1].select = false
-    self:onClickCheckbox({target = chids[1]})
+    if chids and chids[1] then
+        chids[1].select = false
+        self:onClickCheckbox({target = chids[1]})
+    end
 end
 
 function FamilyMainLayer:onClickCheckbox(event)
@@ -714,15 +776,15 @@ end
 
 --显示走马灯广播
 function FamilyMainLayer:GET_NOTICE(event)
-    local netData = event.netData
-    local param = event.param
-    local returnCode = netData.returnCode
+    if tolua and tolua.isnull and tolua.isnull(self) then
+        return
+    end
+    local netData = event and event.netData or {}
     local data = netData.data
-    local error = netData.error
-    if returnCode == 0 then
+    if tonumber(netData.returnCode) == 0 and type(data) == "table" then
         self:showBroadcast(data) --公告
     else
-        viewMgr:showTip({text = error})
+        viewMgr:showTip({text = netData.error})
     end
 end
 
@@ -782,7 +844,7 @@ function FamilyMainLayer:InitGameData(isManager)
         elseif name == "jifen" then --积分管理
             local ishehuoren = not (tonumber(self.owerId) == tonumber(USER_INFO["uid"]))
             local IntegralManagement = require("hall.familyCircle.IntegralManagement")
-            IntegralManagement.new(self.family_id, self, USER_INFO["uid"], ishehuoren, nil, self.roleType):addTo(self)
+            IntegralManagement.new(self.family_id, self, self.owerId, ishehuoren, nil, self.roleType):addTo(self)
         elseif name == "baoxiangui" then --保险柜
             Safe.new(self.family_id, self.roleType, self, self.curPoint):addTo(self)
         elseif name == "chengyuan" then
@@ -883,11 +945,16 @@ function FamilyMainLayer:set_bt_items(config)
         USER_INFO.family_data.config = json.encode(config)
         self.config = config
     end
-    if self.parents.configData then
+    if self.parents and self.parents.configData then
         local configData = self.parents.configData[self.family_id]
-        configData = json.decode(configData)
-        configData.config = json.encode(config)
-        self.parents.configData[self.family_id] = json.encode(configData)
+        if type(configData) == "string" then
+            local okCfg, parsedCfg = pcall(json.decode, configData)
+            configData = (okCfg and type(parsedCfg) == "table") and parsedCfg or nil
+        end
+        if type(configData) == "table" then
+            configData.config = json.encode(config)
+            self.parents.configData[self.family_id] = json.encode(configData)
+        end
     end
 
     local show_ranking = (config.show_ranking or 1) == 1 or self.owerId == USER_INFO.uid
@@ -977,7 +1044,7 @@ function FamilyMainLayer:set_bt_items(config)
 
     local size = self.bt_items:getSize()
     local childs = self.bt_items:getChildren()
-    local cardWidth = childs[1]:getWidth()
+    local cardWidth = (childs and childs[1]) and childs[1]:getWidth() or 0
     local oriX = size.width - 320
     local idx = 1
     for idx, node in ipairs(childs) do
@@ -1021,21 +1088,29 @@ function FamilyMainLayer:onClickBtnDel(...)
 end
 
 function FamilyMainLayer:SELECT_GROUP_PLAYER_BYDAYINGJIA(event)
-    local netData = event.netData
-    local param = event.param
-    local returnCode = netData.returnCode
+    if tolua and tolua.isnull and tolua.isnull(self) then
+        return
+    end
+    local netData = event and event.netData or {}
+    local param = event and event.param
+    local returnCode = tonumber(netData.returnCode)
     local data = netData.data
     local error = netData.error
     if returnCode == 0 then
         local pointCount = 0
-        for k, v in pairs(data) do
-            if v.pointCount / 100 >= 1 then
-                pointCount = v.pointCount / 100
-                break
+        for k, v in pairs(type(data) == "table" and data or {}) do
+            local uidVal = tonumber(v.userId or v.playerId)
+            if uidVal ~= tonumber(self.owerId) then
+                local livePt = (tonumber(v.pointCount) or 0) / 100
+                local repoPt = (tonumber(v.repositoryPoint) or 0) / 100
+                if livePt >= 1 or repoPt >= 1 then
+                    pointCount = math.max(livePt, repoPt)
+                    break
+                end
             end
         end
         if pointCount >= 1 then
-            viewMgr:showTip({text = "成员中积分大于或者等于1，不允许解散！"})
+            viewMgr:showTip({text = "成员积分或保险箱余额大于等于1，请先清零后再解散！"})
         else
             self:onClickBtnDel1()
         end
@@ -1063,17 +1138,19 @@ function FamilyMainLayer:DelectJLB(groupId, ownerId)
 end
 
 function FamilyMainLayer:handerDelectJLB(event)
-    local netData = event.netData
-    local param = event.param
-    local returnCode = netData.returnCode
-    local data = netData.data
-    local error = netData.error
+    if tolua and tolua.isnull and tolua.isnull(self) then
+        return
+    end
+    local netData = event and event.netData or {}
+    local returnCode = tonumber(netData.returnCode)
     if 0 == returnCode then
-        self.parents:loadClub()
+        if self.parents and not (tolua and tolua.isnull and tolua.isnull(self.parents)) and self.parents.loadClub then
+            self.parents:loadClub()
+        end
         self:removeSelf()
         viewMgr:showTip({text = "解散联盟成功"})
-    elseif 1 == returnCode then
-        viewMgr:showTip({text = "解散联盟失败"})
+    else
+        viewMgr:showTip({text = netData.error or "解散联盟失败"})
     end
 end
 
@@ -1106,7 +1183,7 @@ end
 function FamilyMainLayer:onClickBtnMember()
     --if self.roleType == 0 or self.roleType == 2 or self.data.isManager == 1 then
     local FamilyMember = require("hall.familyCircle.FamilyMember")
-    FamilyMember.new(self.family_id, USER_INFO["uid"], self):addTo(self)
+    FamilyMember.new(self.family_id, self.owerId, self, self.roleType):addTo(self)
     --else
     --    viewMgr:showTip({text = "您没有权限!"})
     --end
@@ -1118,7 +1195,11 @@ end
 
 function FamilyMainLayer:onClickBtnreturn(...)
     --require(HallServer_filePath):CLIENT_COMMAND_USER_ONLINE(self.family_id)  --返回大厅一定要给alloc发送自己退回大厅
-    SCENENOW["scene"]:queryRoomCardCount()
+    if SCENENOW and SCENENOW["scene"] and SCENENOW["scene"].queryRoomCardCount then
+        if SCENENOW and SCENENOW["scene"] and SCENENOW["scene"].queryRoomCardCount then
+        SCENENOW["scene"]:queryRoomCardCount()
+    end
+    end
     self:removeSelf()
 end
 
@@ -1258,16 +1339,19 @@ function FamilyMainLayer:InitTakeTable(configId, level, gameType)
 end
 
 function FamilyMainLayer:ShowHead(parents, game_data)
-    local user_list = game_data.config.user_list
+    local user_list = game_data and game_data.config and game_data.config.user_list
     local tempTable = {}
     local list = {}
     local zhuangList = {}
-    for k, v in pairs(user_list) do
-        tempTable[json.decode(v).uid] = v
+    for _, v in pairs(type(user_list) == "table" and user_list or {}) do
+        local raw = (type(v) == "table" and type(v.userinfo) == "string") and v.userinfo or v
+        local parsed = fmSafeDecode(raw)
+        if parsed and parsed.uid ~= nil then
+            tempTable[parsed.uid] = parsed
+        end
     end
-    for k, v in pairs(tempTable) do
-        v = json.decode(v)
-        table.insert(list, v)
+    for _, parsed in pairs(tempTable) do
+        table.insert(list, parsed)
     end
     for seat_id = 1, 20 do
         local head_img = parents:getChildByName("touxiang" .. seat_id)
@@ -1437,9 +1521,9 @@ function FamilyMainLayer:CreateGameTable(flag, data, total_data, isWatch, isGeng
 
         if data.config and data.config.juLi then
             local juLi = 0
-            local config1 = data.config1 or {}
+            local config1 = data.config1 or data.config or {}
             if type(config1.juLi) == "table" then
-                juLi = config1.juLi.optionValue
+                juLi = config1.juLi.optionValue or 0
             elseif type(config1.juLi) == "number" then
                 juLi = config1.juLi
             end
@@ -1474,15 +1558,21 @@ function FamilyMainLayer:CreateGameTable(flag, data, total_data, isWatch, isGeng
 
     if 2 == flag then
         local joincallback = function(event)
-            local netData = event.netData
-            local param = event.param
+            local netData = (event and event.netData) or {}
+            local param = event and event.param
             local returnCode = tostring(netData.returnCode)
             local data1 = netData.data or {}
             local error = netData.error
             if returnCode == "0" then
                 --加入房间
-                -- local table_info = json.decode(data.config.table_info)
-                local table_info = data.config.table_info or {}
+                local rawInfo = data.config and data.config.table_info
+                local table_info = type(rawInfo) == "table" and rawInfo or {}
+                if type(rawInfo) == "string" and rawInfo ~= "" then
+                    local okInfo, parsedInfo = pcall(json.decode, rawInfo)
+                    if okInfo and type(parsedInfo) == "table" then
+                        table_info = parsedInfo
+                    end
+                end
                 if data.config.isFlag == 1 and not watching then
                     viewMgr:showTip({text = "房间人数已满!"})
                     return
@@ -1492,15 +1582,14 @@ function FamilyMainLayer:CreateGameTable(flag, data, total_data, isWatch, isGeng
                 self:initSpeedjoinTxt()
                 local juLi = 0
 
-                local config1 = data.config1 or {}
+                local config1 = data.config1 or data.config or {}
                 if config1.juLi then
                     if type(config1.juLi) == "table" then
-                        juLi = config1.juLi.optionValue
+                        juLi = config1.juLi.optionValue or 0
                     elseif type(config1.juLi) == "number" then
                         juLi = config1.juLi
                     end
                 end
-                dump(juLi, "ggggggggggggg---")
                 local level = tonumber(data1.level) or tonumber(data.config.level)
                 local tableId = tonumber(data1.tableId) or tonumber(data.config.table_id)
                 local activityId = tonumber(data1.gameActivityId) or tonumber(data1.activityId) or tonumber(table_info.activityId) or tonumber(table_info.gameActivityId)
@@ -1517,7 +1606,7 @@ function FamilyMainLayer:CreateGameTable(flag, data, total_data, isWatch, isGeng
 
         local joinTableInfo = data.config.table_info or {}
         if type(joinTableInfo) == "string" then
-            joinTableInfo = json.decode(joinTableInfo) or {}
+            joinTableInfo = fmlSafeDecode(joinTableInfo) or {}
         end
         local invitationCode = data.config.m_strInviteCode or joinTableInfo.inviteCode
         if not invitationCode or invitationCode == "" then
@@ -1558,8 +1647,16 @@ function FamilyMainLayer:getGameNum(game_data)
         gamePlayerN = tonumber(self:getGamePlayerNum(game_data)) or 0
     end
     if 2 == game_data.flag or gamePlayerN == 0 then
-        local tableT = json.decode(game_data.config.table_info)
-        local tableT = game_data.config.table_info
+        local rawTableInfo = game_data.config and game_data.config.table_info
+        local tableT = nil
+        if type(rawTableInfo) == "table" then
+            tableT = rawTableInfo
+        elseif type(rawTableInfo) == "string" and rawTableInfo ~= "" then
+            local okT, parsedT = pcall(json.decode, rawTableInfo)
+            if okT and type(parsedT) == "table" then
+                tableT = parsedT
+            end
+        end
         if tableT then
             gamePlayerN = tonumber(tableT.maxSeatCount) or 0
         end
@@ -1631,23 +1728,23 @@ function FamilyMainLayer:RequestCludScore()
 end
 
 function FamilyMainLayer:goto_club(event)
-    local netData = event.netData
-    local param = event.param
-    local returnCode = netData.returnCode
-    local data = netData.data
-    local error = netData.error
-    if not (returnCode == 0) then
-        viewMgr:showTip({text = error})
+    if tolua and tolua.isnull and tolua.isnull(self) then
         return
     end
-    if self.updateUserScore then
+    local netData = event and event.netData or {}
+    local data = netData.data
+    if tonumber(netData.returnCode) ~= 0 or type(data) ~= "table" then
+        viewMgr:showTip({text = netData.error})
+        return
+    end
+    if self.updateUserScore and data.point ~= nil then
         self:updateUserScore(data.point)
         self.curPoint = data.point
     end
 end
 
 function FamilyMainLayer:updateUserScore(score)
-    self.name_jifen:setString(score / 100)
+    self.name_jifen:setString((tonumber(score) or 0) / 100)
 end
 
 function FamilyMainLayer:setTableNodeRundByTableId(data)
@@ -1824,19 +1921,6 @@ function FamilyMainLayer:DelarWith(pack, typ)
     self:TestData(pack, typ)
 end
 
-local function normalizeTableUserList(user_list)
-    local list = {}
-    for _, userInfo in pairs(user_list or {}) do
-        if type(userInfo) == "table" then
-            userInfo = userInfo.userinfo or userInfo.userInfo
-        end
-        if userInfo and userInfo ~= "" then
-            table.insert(list, userInfo)
-        end
-    end
-    return list
-end
-
 function FamilyMainLayer:TABLE_DATA_NEW_TEMP(data)
     if self.tableIds[data.table_id] then
         return
@@ -1854,7 +1938,7 @@ function FamilyMainLayer:TABLE_DATA_NEW_TEMP(data)
     tempItem.table_info = data.table_info
     tempItem.groupName = data.groupName
     tempItem.currRound = data.currRound
-    tempItem.user_list = normalizeTableUserList(data.user_list)
+    tempItem.user_list = fmNormalizeUserList(data.user_list)
     tempItem.m_strInviteCode = data.m_strInviteCode
     self:setTableData(tempItem)
     local temp = {["flag"] = 2, ["config"] = tempItem}
@@ -1920,7 +2004,7 @@ function FamilyMainLayer:TestData_New(data)
     tempItem.user_list = {}
 
     self:setTableData(tempItem)
-    for k, v in pairs(normalizeTableUserList(data.user_list)) do
+    for k, v in pairs(fmNormalizeUserList(data and data.user_list)) do
         table.insert(tempItem.user_list, v)
     end
     local temp = {["flag"] = 2, ["config"] = tempItem}
@@ -1938,7 +2022,8 @@ end
 
 function FamilyMainLayer:TestData(data, typ)
     if typ == 3 or typ == 6 then --不是正經的數據
-        if json.decode(data.userinfo) == nil or not next(json.decode(data.userinfo)) then
+        local _uiParsed = fmlSafeDecode(data and data.userinfo)
+        if _uiParsed == nil or not next(_uiParsed) then
             return
         end
     end
@@ -1980,14 +2065,16 @@ function FamilyMainLayer:TestData(data, typ)
         return
     end
     if typ == 3 or typ == 6 then --不是正經的數據
-        if json.decode(data.userinfo) == nil or not next(json.decode(data.userinfo)) then
+        local _uiParsed = fmlSafeDecode(data and data.userinfo)
+        if _uiParsed == nil or not next(_uiParsed) then
             return
         end
     end
     if typ == 7 then --解散
         self:delTableNode(data.table_id)
     elseif typ == 5 or typ == 6 then --用户退出
-        local tempUid = json.decode(data.userinfo).uid
+        local _uiParsed2 = fmlSafeDecode(data and data.userinfo)
+            local tempUid = _uiParsed2 and _uiParsed2.uid
         self:setTableUserImg(data.table_id, data.userinfo, tempUid)
     elseif typ == 4 then --用户加入桌子--加入，座子本來就有
         self:setTableUserImg(data.table_id, data.userinfo)
@@ -2020,6 +2107,7 @@ function FamilyMainLayer:initScrollViewData()
     self.addTableSize = 8
     self.tableMaxSize = self.tableInitSize
     self.ScrollRefreshSort = 0
+    if self.refreshTableSummary then self:refreshTableSummary() end
 end
 
 function FamilyMainLayer:addEventListenerScrollView(target, selector)
@@ -2047,6 +2135,7 @@ function FamilyMainLayer:setTableNodesPos(sortType)
     local childs = self.ScrollView_1:getChildren()
     local size = table.nums(childs)
     if size <= 0 then
+        if self.refreshTableSummary then self:refreshTableSummary() end
         return
     end
     local tableNodeSize = childs[1]:getContentSize()
@@ -2067,21 +2156,26 @@ function FamilyMainLayer:setTableNodesPos(sortType)
         pos.x = (width - scrollsize.width) * -1
     end
     self.ScrollView_1:setInnerContainerPosition(pos)
-    local col = 2
 
     local childs_1 = {}
     local childs_2 = {}
-    -- local asdf = {}
     for i, node in ipairs(childs) do
         if node.data.flag == 1 then
+            node:setVisible(true)
             table.insert(childs_1, node)
+        elseif self._onlyJoinable and not self:isTableJoinable(node) then
+            node:setVisible(false)
         else
-            -- if asdf[node.data.config.table_id] then
-            -- 	assert(false, "重复!!!")
-            -- end
-            -- asdf[node.data.config.table_id] = 1
+            node:setVisible(true)
             table.insert(childs_2, node)
         end
+    end
+    local visibleCount = #childs_1 + #childs_2
+    local visWidth = math.max(scrollsize.width, math.ceil(visibleCount / col) * tableNodeSize.width)
+    self.ScrollView_1:setInnerContainerSize(cc.size(visWidth, ssize.height))
+    if pos.x * -1 + scrollsize.width > visWidth then
+        pos.x = (visWidth - scrollsize.width) * -1
+        self.ScrollView_1:setInnerContainerPosition(pos)
     end
     self:wanFaTableSort(childs_1, 1)
     if sortType then
@@ -2149,6 +2243,7 @@ function FamilyMainLayer:setTableNodesPos(sortType)
         end
         node:setPosition(cc.p(x, y))
     end
+    if self.refreshTableSummary then self:refreshTableSummary() end
 end
 
 function FamilyMainLayer:setTableNode(game_data, tableNode)
@@ -2241,7 +2336,8 @@ function FamilyMainLayer:setTableUserImg(table_id, userinfo, tempUid)
         if tdata.config.table_id == table_id then
             if tempUid then --tempUid 有值 退出
                 for k, v in ipairs(tdata.config.user_list) do
-                    if tonumber(tempUid) == tonumber(json.decode(v).uid) then
+                    local _vParsed = fmlSafeDecode(v)
+                if _vParsed and tonumber(tempUid) == tonumber(_vParsed.uid) then
                         table.remove(self.tableDatas[idx].config.user_list, k)
                         tmpData = self.tableDatas[idx]
                         break
@@ -2266,6 +2362,11 @@ function FamilyMainLayer:setTableUserImg(table_id, userinfo, tempUid)
         if node.data.config.table_id == table_id then
             node.data = tmpData
             self:ShowHead(node, tmpData)
+            if self._onlyJoinable then
+                self:setTableNodesPos(false)
+            elseif self.refreshTableSummary then
+                self:refreshTableSummary()
+            end
             break
         end
     end
@@ -2276,7 +2377,9 @@ function FamilyMainLayer:delTableNode(table_id)
     for idx, data in ipairs(self.tableDatas) do
         if data.config.table_id == table_id then
             table.remove(self.tableDatas, idx)
-            self.dt_idx = self.dt_idx - 1
+            if self.dt_idx and idx < self.dt_idx then
+                self.dt_idx = math.max(1, self.dt_idx - 1)
+            end
             break
         end
     end
@@ -2286,6 +2389,7 @@ function FamilyMainLayer:delTableNode(table_id)
         if node.data.config.table_id == table_id then
             node:removeSelf()
             self:setTableNodesPos(true)
+            if self.refreshTableSummary then self:refreshTableSummary() end
             break
         end
     end
@@ -2311,8 +2415,10 @@ function FamilyMainLayer:tableSort(datas, _type)
                 local btable_info = bconfig.table_info or {}
                 local auser_list = aconfig.user_list or {}
                 local buser_list = bconfig.user_list or {}
-                local amaxSeatCount = atable_info.maxSeatCount or 1
-                local bmaxSeatCount = btable_info.maxSeatCount or 1
+                local amaxSeatCount = tonumber(atable_info.maxSeatCount) or 0
+                if amaxSeatCount <= 0 then amaxSeatCount = 1 end
+                local bmaxSeatCount = tonumber(btable_info.maxSeatCount) or 0
+                if bmaxSeatCount <= 0 then bmaxSeatCount = 1 end
                 local anum = #auser_list / amaxSeatCount
                 local bnum = #buser_list / bmaxSeatCount
                 if anum == bnum then
@@ -2328,8 +2434,10 @@ function FamilyMainLayer:tableSort(datas, _type)
                     local btable_info = bconfig.table_info or {}
                     local auser_list = aconfig.user_list or {}
                     local buser_list = bconfig.user_list or {}
-                    local amaxSeatCount = atable_info.maxSeatCount or 1
-                    local bmaxSeatCount = btable_info.maxSeatCount or 1
+                    local amaxSeatCount = tonumber(atable_info.maxSeatCount) or 0
+                    if amaxSeatCount <= 0 then amaxSeatCount = 1 end
+                    local bmaxSeatCount = tonumber(btable_info.maxSeatCount) or 0
+                    if bmaxSeatCount <= 0 then bmaxSeatCount = 1 end
                     local anum = #auser_list / amaxSeatCount
                     local bnum = #buser_list / bmaxSeatCount
                     return anum < bnum
@@ -2393,7 +2501,7 @@ function FamilyMainLayer:setTableData(data)
     else
         local serverTableInfo = data.table_info or {}
         if type(serverTableInfo) == "string" then
-            serverTableInfo = json.decode(serverTableInfo) or {}
+            serverTableInfo = fmlSafeDecode(serverTableInfo) or {}
         end
         local gameConfigList = self:getGameConfigListById(data.id)
         local gameConfig = gameConfigList.gameConfig or {}
@@ -2419,6 +2527,7 @@ function FamilyMainLayer:setTableData(data)
 end
 
 function FamilyMainLayer:update(dt)
+    if self.tickRefreshCooldown then self:tickRefreshCooldown() end
     self.dt_beginTime = self.dt_beginTime + dt
     self.time = self.time + dt
     if self.dt_beginTime >= self.dt_intervalTime then
@@ -2481,14 +2590,270 @@ function FamilyMainLayer:onChangeTableBg()
         self:onClickCheckbox({target = self.curCheckTableNode})
     else
         local chids = self.left_listView:getChildren()
-        chids[1].select = false
-        self:onClickCheckbox({target = chids[1]})
+        if chids and chids[1] then
+            chids[1].select = false
+            self:onClickCheckbox({target = chids[1]})
+        end
     end
 end
 
 function FamilyMainLayer:onExit()
-    ReqMgr:delHandle("FamilyMainLayer", EVENTNAME)
+    if self.unscheduleUpdate then
+        pcall(function() self:unscheduleUpdate() end)
+    end
+    is_club_scene = false
+    ReqMgr:delHandle(self._reqKey or "FamilyMainLayer", EVENTNAME)
     gameTypeTemp = nil
+    local okBroad, broad = pcall(require, "hall.familyCircle.FamilyBraodComponent")
+    if okBroad and broad and broad.stop then
+        broad:stop()
+    end
+    if g_hallMainLayer and g_hallMainLayer.familyMainlayer == self then
+        g_hallMainLayer.familyMainlayer = nil
+    end
+end
+
+
+local FAMILY_REFRESH_COOLDOWN_SEC = 3
+
+local function _fmlStyleColors()
+    local ok, theme = pcall(require, "hall.Theme")
+    if ok and type(theme) == "table" and theme.palette then
+        return {
+            barBg = cc.c3b(18, 34, 30),
+            pillBg = cc.c3b(28, 52, 46),
+            pillOnBg = cc.c3b(196, 148, 54),
+            text = cc.c3b(242, 236, 222),
+            textOn = cc.c3b(24, 24, 24),
+            refreshBg = cc.c3b(38, 72, 62),
+        }
+    end
+    return {
+        barBg = cc.c3b(20, 34, 42),
+        pillBg = cc.c3b(34, 54, 66),
+        pillOnBg = cc.c3b(202, 152, 52),
+        text = cc.c3b(244, 240, 230),
+        textOn = cc.c3b(26, 26, 26),
+        refreshBg = cc.c3b(42, 68, 82),
+    }
+end
+
+function FamilyMainLayer:isTableJoinable(nodeOrData)
+    local gdata = (nodeOrData and nodeOrData.data) or nodeOrData
+    if type(gdata) ~= "table" or gdata.flag == 1 then
+        return true
+    end
+    local cfg = gdata.config or {}
+    if tonumber(cfg.isFlag or 0) == 1 then
+        return false
+    end
+    local tinfo = cfg.table_info
+    if type(tinfo) == "string" then
+        tinfo = fmlSafeDecode(tinfo) or {}
+    end
+    tinfo = type(tinfo) == "table" and tinfo or {}
+    local maxSeat = tonumber(tinfo.maxSeatCount) or 0
+    local seated = #(cfg.user_list or {})
+    return maxSeat <= 0 or seated < maxSeat
+end
+
+function FamilyMainLayer:initTableControlBar()
+    if self._tableControlBar and not (tolua and tolua.isnull and tolua.isnull(self._tableControlBar)) then
+        return
+    end
+    if not self.root or (tolua and tolua.isnull and tolua.isnull(self.root)) then
+        return
+    end
+    local palette = _fmlStyleColors()
+    self._onlyJoinable = self._onlyJoinable == true
+    self._refreshReadyAt = self._refreshReadyAt or 0
+
+    local bar = ccui.Layout:create()
+    bar:setName("panelTableControlBar")
+    bar:setContentSize(cc.size(552, 46))
+    bar:setAnchorPoint(cc.p(0, 0))
+    bar:setPosition(cc.p(336, 15))
+    if bar.setBackGroundColorType then
+        bar:setBackGroundColorType(1)
+        bar:setBackGroundColor(palette.barBg)
+        bar:setBackGroundColorOpacity(210)
+    end
+    self.root:addChild(bar, 25)
+    self._tableControlBar = bar
+
+    local lbl = ccui.Text:create("当前暂无活跃牌桌", "", 20)
+    lbl:setName("lblTableSummary")
+    lbl:setAnchorPoint(cc.p(0, 0.5))
+    lbl:setPosition(cc.p(16, 23))
+    if lbl.setTextColor then lbl:setTextColor(cc.c4b(palette.text.r, palette.text.g, palette.text.b, 255)) end
+    bar:addChild(lbl, 1)
+    self._lblTableSummary = lbl
+
+    local filterBg = ccui.Layout:create()
+    filterBg:setName("btnFilterJoinableBg")
+    filterBg:setContentSize(cc.size(138, 36))
+    filterBg:setPosition(cc.p(274, 5))
+    if filterBg.setBackGroundColorType then
+        filterBg:setBackGroundColorType(1)
+        filterBg:setBackGroundColor(palette.pillBg)
+        filterBg:setBackGroundColorOpacity(235)
+    end
+    bar:addChild(filterBg, 1)
+    self._filterJoinableBg = filterBg
+
+    local btnFilter = ccui.Button:create()
+    btnFilter:setName("btnFilterJoinable")
+    btnFilter:setScale9Enabled(true)
+    btnFilter:setContentSize(cc.size(138, 36))
+    btnFilter:setPosition(cc.p(69, 18))
+    btnFilter:setTitleText("仅看可加入")
+    btnFilter:setTitleFontSize(18)
+    btnFilter:setTitleColor(palette.text)
+    btnFilter:addClickEventListener(function()
+        self:toggleOnlyJoinable()
+    end)
+    filterBg:addChild(btnFilter, 1)
+    self._btnFilterJoinable = btnFilter
+
+    local refreshBg = ccui.Layout:create()
+    refreshBg:setName("btnRefreshTablesBg")
+    refreshBg:setContentSize(cc.size(118, 36))
+    refreshBg:setPosition(cc.p(422, 5))
+    if refreshBg.setBackGroundColorType then
+        refreshBg:setBackGroundColorType(1)
+        refreshBg:setBackGroundColor(palette.refreshBg)
+        refreshBg:setBackGroundColorOpacity(235)
+    end
+    bar:addChild(refreshBg, 1)
+    self._refreshTablesBg = refreshBg
+
+    local btnRefresh = ccui.Button:create()
+    btnRefresh:setName("btnRefreshTables")
+    btnRefresh:setScale9Enabled(true)
+    btnRefresh:setContentSize(cc.size(118, 36))
+    btnRefresh:setPosition(cc.p(59, 18))
+    btnRefresh:setTitleText("刷新牌桌")
+    btnRefresh:setTitleFontSize(18)
+    btnRefresh:setTitleColor(palette.text)
+    btnRefresh:addClickEventListener(function()
+        self:onClickRefreshTables()
+    end)
+    refreshBg:addChild(btnRefresh, 1)
+    self._btnRefreshTables = btnRefresh
+
+    local emptyHint = ccui.Text:create("暂无可加入空位，可关闭「仅看可加入」查看满员桌", "", 22)
+    emptyHint:setName("lblFilterEmptyHint")
+    emptyHint:setAnchorPoint(cc.p(0.5, 0.5))
+    emptyHint:setPosition(cc.p(660, 380))
+    if emptyHint.setTextColor then emptyHint:setTextColor(cc.c4b(235, 224, 198, 235)) end
+    emptyHint:setVisible(false)
+    self.root:addChild(emptyHint, 24)
+    self._lblFilterEmptyHint = emptyHint
+
+    self:refreshTableSummary()
+end
+
+function FamilyMainLayer:refreshTableSummary()
+    local totalActive, joinableActive = 0, 0
+    local childs = (self.ScrollView_1 and not (tolua and tolua.isnull and tolua.isnull(self.ScrollView_1)))
+        and (self.ScrollView_1:getChildren() or {}) or {}
+    local seenRealNodes = false
+    for _, node in ipairs(childs) do
+        local d = node and node.data
+        if type(d) == "table" and d.flag ~= 1 then
+            seenRealNodes = true
+            totalActive = totalActive + 1
+            if self:isTableJoinable(d) then
+                joinableActive = joinableActive + 1
+            end
+        end
+    end
+    if not seenRealNodes and type(self.tableDatas) == "table" then
+        for _, d in ipairs(self.tableDatas) do
+            if type(d) == "table" and d.flag ~= 1 then
+                totalActive = totalActive + 1
+                if self:isTableJoinable(d) then
+                    joinableActive = joinableActive + 1
+                end
+            end
+        end
+    end
+    self._lastTableSummary = { total = totalActive, joinable = joinableActive }
+
+    if self._lblTableSummary and not (tolua and tolua.isnull and tolua.isnull(self._lblTableSummary)) then
+        if totalActive == 0 then
+            self._lblTableSummary:setString("当前暂无活跃牌桌")
+        elseif self._onlyJoinable and joinableActive == 0 then
+            self._lblTableSummary:setString(string.format("暂无空位（共 %d 桌已满）", totalActive))
+        else
+            self._lblTableSummary:setString(string.format("共 %d 桌 · %d 桌可加入", totalActive, joinableActive))
+        end
+    end
+
+    local palette = _fmlStyleColors()
+    if self._btnFilterJoinable and not (tolua and tolua.isnull and tolua.isnull(self._btnFilterJoinable)) then
+        self._btnFilterJoinable:setTitleText(self._onlyJoinable and "✓ 仅看可加入" or "仅看可加入")
+        self._btnFilterJoinable:setTitleColor(self._onlyJoinable and palette.textOn or palette.text)
+    end
+    if self._filterJoinableBg and not (tolua and tolua.isnull and tolua.isnull(self._filterJoinableBg)) and self._filterJoinableBg.setBackGroundColor then
+        self._filterJoinableBg:setBackGroundColor(self._onlyJoinable and palette.pillOnBg or palette.pillBg)
+    end
+    if self._lblFilterEmptyHint and not (tolua and tolua.isnull and tolua.isnull(self._lblFilterEmptyHint)) then
+        local hasPreset = false
+        for _, node in ipairs(childs) do
+            if node and node.data and node.data.flag == 1 then
+                hasPreset = true
+                break
+            end
+        end
+        self._lblFilterEmptyHint:setVisible(self._onlyJoinable == true and totalActive > 0 and joinableActive == 0 and not hasPreset)
+    end
+end
+
+function FamilyMainLayer:toggleOnlyJoinable()
+    self._onlyJoinable = not self._onlyJoinable
+    self:setTableNodesPos(true)
+    self:refreshTableSummary()
+end
+
+function FamilyMainLayer:tickRefreshCooldown()
+    if not self._btnRefreshTables or (tolua and tolua.isnull and tolua.isnull(self._btnRefreshTables)) then
+        return
+    end
+    local readyAt = self._refreshReadyAt or 0
+    local remain = readyAt - os.time()
+    if remain > 0 then
+        local label = string.format("刷新(%ds)", remain)
+        if self._lastRefreshLabel ~= label then
+            self._lastRefreshLabel = label
+            self._btnRefreshTables:setTitleText(label)
+        end
+    else
+        if self._lastRefreshLabel ~= "刷新牌桌" then
+            self._lastRefreshLabel = "刷新牌桌"
+            self._btnRefreshTables:setTitleText("刷新牌桌")
+        end
+    end
+end
+
+function FamilyMainLayer:onClickRefreshTables()
+    local now = os.time()
+    local readyAt = self._refreshReadyAt or 0
+    if now < readyAt then
+        local remain = readyAt - now
+        if viewMgr and viewMgr.showTip then
+            viewMgr:showTip({text = string.format("刷新过于频繁，请 %d 秒后再试", remain)})
+        end
+        return false
+    end
+    self._refreshReadyAt = now + FAMILY_REFRESH_COOLDOWN_SEC
+    self._lastRefreshLabel = "刷新中…"
+    if self._btnRefreshTables and not (tolua and tolua.isnull and tolua.isnull(self._btnRefreshTables)) then
+        self._btnRefreshTables:setTitleText("刷新中…")
+    end
+    if self.initScrollViewData then self:initScrollViewData() end
+    if self.SendServer then self:SendServer(0) end
+    return true
 end
 
 return FamilyMainLayer

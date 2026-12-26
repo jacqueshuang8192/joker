@@ -55,20 +55,20 @@ local function writeData(buf, dtype, val, fmt,arrayLen)
     elseif dtype == TYPE.LONG then
         val = tonumber(val) or 0
         local low = val % 2^32
-        local high = val / 2^32
+        local high = math.floor(val / 2^32)
         buf:writeInt(high)
         buf:writeUInt(low)
     elseif dtype == TYPE.ULONG then
         val = tonumber(val) or 0
         local low = val % 2^32
-        local high = val / 2^32
-        buf:writeInt(high)
+        local high = math.floor(val / 2^32)
+        buf:writeUInt(high)
         buf:writeUInt(low)
     elseif dtype == TYPE.STRING then
         if not isEntry then
             --print("write data string:"..val)
         end
-        val = tostring(val) or ""
+        val = (val ~= nil) and tostring(val) or ""
         buf:writeInt(#val + 1)
         buf:writeStringBytes(val)
         buf:writeByte(0)
@@ -97,13 +97,13 @@ local function writeData(buf, dtype, val, fmt,arrayLen)
                     buf:writeUInt(len)
                 elseif fmt.lengthType == TYPE.LONG then
                     local low = len % 2^32
-                    local high = len / 2^32
+                    local high = math.floor(len / 2^32)
                     buf:writeInt(high)
                     buf:writeUInt(low)
                 elseif fmt.lengthType == TYPE.ULONG then
                     local low = len % 2^32
-                    local high = len / 2^32
-                    buf:writeInt(high)
+                    local high = math.floor(len / 2^32)
+                    buf:writeUInt(high)
                     buf:writeUInt(low)
                 end
             else
@@ -128,16 +128,17 @@ local function writeData(buf, dtype, val, fmt,arrayLen)
 end
 
 function PacketBuilder:build(flag)
-    local buf = cc.utils.ByteArray.new(cc.utils.ByteArray.ENDIAN_LITTLE)
+    local buf = cc.utils.ByteArray.new(cc.utils.ByteArray.ENDIAN_BIG)
     --写包头，包体长度先写0
-    buf:writeInt(14)--包体长度
+    buf:writeInt(15)--包体长度
     buf:writeStringBytes("BY")-- 魔数
     buf:writeUShort(1)-- 版本号
     buf:writeInt(tonumber(self.cmd_))                    -- 命令字
     buf:writeUShort(1)                            -- gameid
     buf:writeUShort(1)                            -- 业务id
     buf:writeByte(0)                              --平台ID
-    --lenght 14
+    buf:writeByte(0)                              --平台ID
+    --lenght 15
     if self.cmd_~=272 and not self.isEntry then
         --todo
         print("build cmd:%x header lenght:%d",tonumber(self.cmd_),buf:getLen())

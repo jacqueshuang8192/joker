@@ -99,7 +99,7 @@ function TotalResultLayer:initSubItem(obj, v, idx)
 end
 
 function TotalResultLayer:getUnformatPic(url)
-    if url == nil or url == "" then return nil end
+    if type(url) ~= "string" or url == "" then return nil end
     local strUrl = string.reverse(url)
     local nPos = string.find(strUrl,"/")
     if nPos == nil then

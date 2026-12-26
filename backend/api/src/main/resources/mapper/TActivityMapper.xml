@@ -21,12 +21,24 @@
         WHERE a.activity_id = #{activityId} AND a.level = 302 AND a.status IN (0,1) AND g.ower_id = #{uid}
     </select>
 
+    <select id="lockById" resultType="com.j.joker.model.TActivity">
+        SELECT * FROM t_activity WHERE activity_id = #{activityId} FOR UPDATE
+    </select>
+
+    <select id="findLatestExtended" resultType="com.j.joker.model.TActivity">
+        SELECT activity_id, invite_code
+        FROM t_activity
+        WHERE extend_activity_id = #{extendActivityId}
+        ORDER BY activity_id DESC
+        LIMIT 1
+    </select>
+
     <select id="canReadRounds" resultType="boolean">
         SELECT EXISTS(SELECT 1 FROM t_activity WHERE activity_id = #{activityId} AND owner_id = #{uid})
             OR EXISTS(SELECT 1 FROM t_activity_user WHERE activity_id = #{activityId} AND userid = #{uid})
             OR EXISTS(SELECT 1 FROM t_free_game_round
                       WHERE activity_id = #{activityId} AND douniu_round_id IS NOT NULL
-                        AND JSON_CONTAINS(content, JSON_OBJECT('uid', CAST(#{uid} AS UNSIGNED)), '$.userinfos'))
+                        AND JSON_CONTAINS(IF(JSON_VALID(content), content, '{}'), JSON_OBJECT('uid', CAST(#{uid} AS UNSIGNED)), '$.userinfos'))
     </select>
 
 	<insert id="insertActivity" parameterType="com.j.joker.model.TActivity"
@@ -78,17 +90,19 @@
 		WHERE
 		activity_id =
 		#{activityId}
+		AND COALESCE(is_deduct, 0) = 0
 	</update>
     <update id="updateStatus22">
 		UPDATE t_activity
 		SET status=2,end_date = now()
 		WHERE
 		activity_id=#{activityId}
+		AND status != 2
 	</update>
 
     <select id="selectcardSumByuserId" resultType="int">
 		SELECT
-		SUM(cards)
+		COALESCE(SUM(cards), 0)
 		FROM
 		t_activity
 		WHERE
@@ -104,6 +118,8 @@
 		WHERE
 		`status` = 0
 		AND owner_id = #{userId}
+		ORDER BY activity_id DESC
+		LIMIT 1
 	</select>
 	
 	<select id="selectByGroupIdAndPlayerId" parameterType="hashMap" resultType="com.j.joker.model.TActivity">

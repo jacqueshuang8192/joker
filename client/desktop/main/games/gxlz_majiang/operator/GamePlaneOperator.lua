@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 local Card = require("gxlz_majiang.card.card")
 local playerPlaneOperator = require("gxlz_majiang.operator.PlayerPlaneOperator")
 local centerPlaneOperator = require("gxlz_majiang.operator.CenterPlaneOperator")
@@ -764,7 +775,7 @@ end
 function GamePlaneOperator:set_game_config(game_config)
 	
 
-    local gameConfigtbl = json.decode(game_config)
+    local gameConfigtbl = _w40SafeJsonDecode(game_config)
     local gameConfigStr = ""
     for k, v in pairs(gameConfigtbl) do
         if k == "wanfa" then

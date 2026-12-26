@@ -592,7 +592,7 @@ function SanGongReceiveHandle:SERVER_CMD_MESSAGE(pack)
         return
     end
 
-    local msg = json.decode(pack.msg)
+    local msg = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(pack.msg)
     dump(msg, "-----SERVER_CMD_MESSAGE 表情-----")
 
     if msg ~= nil then

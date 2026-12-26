@@ -69,7 +69,7 @@ function NiuniuDefine:initLoginInfo(pack)
     self.TOTAL_PLAYERNUM = pack.maxPlyaerNum or TOTAL_PLAYERNUM
 
     self.BASE_CHIP = pack.base
-    g_mainScene.gameConfig = json.decode(pack.gameConfig)
+    g_mainScene.gameConfig = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(pack.gameConfig)
     
     self.myUserState = pack.user_status
     g_mainScene.bankerOptState = pack.bankerOptState

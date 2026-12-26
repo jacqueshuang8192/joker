@@ -6,7 +6,8 @@
 local GiveScene = class("GiveScene")
 local s
 
-function GiveScene:showScene(type)
+function GiveScene:showScene(giveType)
+    if not (SCENENOW and SCENENOW["scene"]) then return end
     self:removeScene()
     s = cc.CSLoader:createNode(GiveSceneCsb_filePath)
     self.give_panel = s:getChildByName("give_panel")
@@ -14,7 +15,6 @@ function GiveScene:showScene(type)
     self.give_panel:setScale(1.333)
     SCENENOW["scene"]:addChild(s)
     local action = cc.CSLoader:createTimeline(GiveSceneCsb_filePath)
-    action:retain()
     s:runAction(action)
     action:gotoFrameAndPlay(0.25, false)
 
@@ -45,28 +45,32 @@ function GiveScene:showScene(type)
                 local remark = self.give_panel:getChildByName("remarks_bg"):getChildByName("remarks_text")
                 tbl["playerId1"] = USER_INFO["uid"]
                 tbl["playerId2"] = other_text:getString()
-                local gold = tonumber(gold_text:getString())
-                if gold then
-                    if appName == "真赢棋牌" then
-                        tbl["count"] = gold * 100
-                    else
-                        tbl["count"] = gold
-                    end
-
-                else
-                    require(CommonTips_filePath):showTips("提示", "", 3, "必须是整数")
+                local recipient = tonumber((tostring(tbl["playerId2"] or "")):match("^%s*(.-)%s*$"))
+                if not recipient or recipient <= 0 or recipient ~= math.floor(recipient) or recipient > 2147483647 then
+                    require(CommonTips_filePath):showTips({type = 3, title = "提示", content = "请输入有效的接收人 ID"})
                     return
                 end
-                tbl["remark"] = remark:getString()
-                if type ==1 then
-                    local aaa= USER_INFO["uid"].."&"..tbl["playerId2"].."*"..tbl["count"].."-yigelajidemima"
-                    print(aaa,"fileMd5Code")
-                    local fileMd5Code = crypto.md5(aaa,false)
-                    dump(fileMd5Code,"fileMd5Code2222")
-                    tbl["sign"] = fileMd5Code
-
+                if recipient == tonumber(USER_INFO and USER_INFO["uid"]) then
+                    require(CommonTips_filePath):showTips({type = 3, title = "提示", content = "不可以赠送给自己"})
+                    return
+                end
+                tbl["playerId2"] = recipient
+                local gold = tonumber((gold_text:getString() or ""):match("^%s*(.-)%s*$"))
+                local scaled = gold and ((appName == "真赢棋牌") and math.floor(gold * 100 + 0.5) or gold) or nil
+                if scaled and scaled > 0 and scaled == math.floor(scaled) and scaled <= 2147483647 then
+                    tbl["count"] = scaled
+                else
+                    require(CommonTips_filePath):showTips({type = 3, title = "提示", content = "赠送数量必须是正整数"})
+                    return
+                end
+                tbl["remark"] = remark:getString() or ""
+                if tonumber(giveType) == 1 then
+                    if not PURE_JAVA_HALL then
+                        local aaa = tostring(USER_INFO["uid"]) .. "&" .. tostring(tbl["playerId2"]) .. "*" .. tostring(tbl["count"]) .. "-yigelajidemima"
+                        tbl["sign"] = crypto.md5(aaa, false)
+                    end
                     self:reqHttp(tbl)
-                elseif type == 2 then
+                elseif tonumber(giveType) == 2 then
                     SanGongSendHandle:CLIENT_CMD_GIVE_COINS(tbl["playerId2"], tbl["count"])
                 end
 
@@ -79,29 +83,45 @@ function GiveScene:showScene(type)
     btn_close:addTouchEventListener(touchEvent)
 end
 function GiveScene:reqHttp(tbl)
+    if self.submitting then return end
+    self.submitting = true
     cct.createHttRq({
-
-        url=HttpAddr .. "/playerXXX",--http://120.76.133.49:80/hbiInterface/goods/queryGoodsList
-        date=tbl,
-        type_="POST",
-        callBack = function ( data )
-
-            local netData = data.netData
-            netData = json.decode(netData)
-            dump(netData,"playerXXX")
-            if netData.returnCode == "0" then
-                self:removeScene()
-                require(GameScene_filePath):queryRoomCardCount()
-                require(CommonTips_filePath):showTips("提示", "", 3, "赠送成功")
-            else
-                require(CommonTips_filePath):showTips("提示", "", 3, netData.error)
+        url = HttpAddr .. "/playerXXX",
+        date = tbl,
+        type_ = "POST",
+        isshowfailTip = false,
+        onUncertain = function()
+            self.submitting = false
+        end,
+        onFailure = function()
+            self.submitting = false
+            require(CommonTips_filePath):showTips({type = 3, title = "提示", content = "网络异常，请稍后重试"})
+        end,
+        callBack = function(data)
+            self.submitting = false
+            local raw = data and data.netData
+            local ok, netData = true, raw
+            if type(raw) ~= "table" then
+                ok, netData = pcall(json.decode, raw)
             end
-        end
+            if not ok or type(netData) ~= "table" then
+                require(CommonTips_filePath):showTips({type = 3, title = "提示", content = "服务响应异常，请重试"})
+                return
+            end
+            if tostring(netData.returnCode or "") == "0" then
+                self:removeScene()
+                pcall(function() require(GameScene_filePath):queryRoomCardCount() end)
+                require(CommonTips_filePath):showTips({type = 3, title = "提示", content = "赠送成功"})
+            else
+                require(CommonTips_filePath):showTips({type = 3, title = "提示", content = tostring(netData.error or "赠送失败")})
+            end
+        end,
     })
 end
 function GiveScene:removeScene()
+    self.submitting = false
 
-    local s = SCENENOW["scene"]:getChildByName("giveScene")
+    local s = SCENENOW and SCENENOW["scene"] and not (tolua and tolua.isnull and tolua.isnull(SCENENOW["scene"])) and SCENENOW["scene"]:getChildByName("giveScene") or nil
     if s then
         s:removeSelf()
     end

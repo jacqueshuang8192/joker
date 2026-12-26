@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 
 -- --加载麻将设置类（麻将公共方法类）
 -- require("majiang.setting_help")
@@ -326,7 +337,7 @@ function XLCHMJReceiveHandle:SERVER_CMD_MESSAGE(pack)
         return
     end
 
-    local msg = json.decode(pack.msg)
+    local msg = _w40SafeJsonDecode(pack.msg)
     dump(msg, "-----NiuniuroomHandle 接收服务器返回的组局信息-----")
     if msg ~= nil then
         local msgType = msg.msgType
@@ -429,7 +440,7 @@ function XLCHMJReceiveHandle:SERVER_CMD_FORWARD_MESSAGE(pack)
 
     for k,v in pairs(msgList) do
     	if v ~= nil and v ~= "" then
-    		local msg = json.decode(v)
+    		local msg = _w40SafeJsonDecode(v)
             if msg ~= nil then
                 if msg.uid ~= nil then
                     if XLCHMJ_SEAT_TABLE and next(XLCHMJ_SEAT_TABLE)~=nil then
@@ -911,7 +922,7 @@ function XLCHMJReceiveHandle:SVR_LOGIN_ROOM(pack)
 	end
     USER_INFO.configData=pack.gameConfigJson
     is_End = false
-	local gameConfigtbl = json.decode(pack["gameConfigJson"])
+	local gameConfigtbl = _w40SafeJsonDecode(pack["gameConfigJson"])
     isGoldGame = pack.isGoldGame
     dump(pack, "------------ 1007 -----------")
     USER_INFO["activity_id"] = pack.activityId
@@ -1075,7 +1086,7 @@ function XLCHMJReceiveHandle:collectPlayerData(data)
     userInfo.m_bAI = data.m_bAI or 0 --是否托管了
 
     -- 城市
-    local otherInfo = json.decode(data.otherInfoJson)
+    local otherInfo = _w40SafeJsonDecode(data.otherInfoJson)
     userInfo.city = otherInfo.city
 	if otherInfo.ip then
 		userInfo.ip = otherInfo.ip
@@ -1136,7 +1147,7 @@ function XLCHMJReceiveHandle:SVR_REGET_ROOM(pack)
     XLCHMJ_TOTAL_ROUNDS= pack.totalRound or 0
     XLCHMJ_ROUND=pack.GroudAllTimes or 0
     is_End = false
-	local gameConfigtbl = json.decode(pack["gameConfigJson"])
+	local gameConfigtbl = _w40SafeJsonDecode(pack["gameConfigJson"])
 	XLCHMJ_GROUP_ENDING_DATA = nil
     USER_INFO.family_id=pack.club_id
     USER_INFO.configData=pack.gameConfigJson
@@ -1664,7 +1675,8 @@ function XLCHMJReceiveHandle:SVR_PLAYER_USER_BROADCAST(pack)
         else
             --这里待定  可能和上面的删牌逻辑重复了
             if D3_WAIT_OPRATE_CARD ~= nil and D3_WAIT_OPRATE_CARD:getParent() then
-                for i,v in ipairs(D3_HIGHLIGHT_OUT_CARDS) do
+                for i = #D3_HIGHLIGHT_OUT_CARDS, 1, -1 do
+                    local v = D3_HIGHLIGHT_OUT_CARDS[i]
                     if v == D3_WAIT_OPRATE_CARD then
                         table.remove(D3_HIGHLIGHT_OUT_CARDS, i)
                     end

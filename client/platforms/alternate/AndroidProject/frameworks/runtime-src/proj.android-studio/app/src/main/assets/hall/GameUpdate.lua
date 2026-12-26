@@ -46,7 +46,8 @@ function GameUpdate:queryVersion(gid,code,bSee,name)
             print(xhr.response)
             xhr.success=true;
             self:unscheduleGlobal(h)
-            local data = json.decode(xhr.response)["data"]
+            local okVer, parsedVer = pcall(json.decode, xhr.response)
+            local data = (okVer and type(parsedVer) == "table") and parsedVer["data"] or nil
             if data then
                 local Manual = data["isManual"]
                 local url = data["updateUrl"]
@@ -89,7 +90,7 @@ function GameUpdate:queryVersion(gid,code,bSee,name)
     if  USER_INFO["enter_mode"] ~=0 then
         --todo
         xhr.success=false;
-        h=scheduler.performWithDelayGlobal(function()
+        local h = scheduler.performWithDelayGlobal(function()
             if not xhr.success then --请求版本失败
                 --todo
                 --网络异常
@@ -351,6 +352,7 @@ function GameUpdate:updateGame(url,version,gid,code)
     end
 
     local function onSuccess()
+        if nil ~= assetsManager then assetsManager:release(); assetsManager = nil end
         
         dump(SCENENOW["name"], "-----更新游戏成功，当前情景是-----")
 
@@ -389,10 +391,12 @@ function GameUpdate:updateGame(url,version,gid,code)
     getAssetsManager():update()
 
     local function onNodeEvent(msgName)
-        if nil ~= assetsManager then
-            assetsManager:release()
-            assetsManager = nil
-            print("release assets manager")
+        if msgName == "exit" or msgName == "cleanup" then
+                if nil ~= assetsManager then
+                    assetsManager:release()
+                    assetsManager = nil
+                    print("release assets manager")
+                end
         end
     end
 
@@ -468,6 +472,7 @@ function GameUpdate:updteGameUnsee(url,version,gid,code)
     end
 
     local function onSuccess()
+        if nil ~= assetsManager then assetsManager:release(); assetsManager = nil end
         print("update success")
         updateStatus = 0
         require(NetworkLoadingView_filePath):removeView(10)
@@ -489,10 +494,12 @@ function GameUpdate:updteGameUnsee(url,version,gid,code)
     getAssetsManager():update()
 
     local function onNodeEvent(msgName)
-        if nil ~= assetsManager then
-            assetsManager:release()
-            assetsManager = nil
-            print("release assets manager")
+        if msgName == "exit" or msgName == "cleanup" then
+                if nil ~= assetsManager then
+                    assetsManager:release()
+                    assetsManager = nil
+                    print("release assets manager")
+                end
         end
     end
 
@@ -543,7 +550,8 @@ function GameUpdate:queryVersionInJoinGame(gid,code,bSee,name, callback)
             xhr.success=true;
             self:unscheduleGlobal(h)
 
-            local data = json.decode(xhr.response)["data"]
+            local okVer, parsedVer = pcall(json.decode, xhr.response)
+            local data = (okVer and type(parsedVer) == "table") and parsedVer["data"] or nil
             if data then
                 local Manual = data["isManual"]
                 local url = data["updateUrl"]
@@ -581,7 +589,7 @@ function GameUpdate:queryVersionInJoinGame(gid,code,bSee,name, callback)
     if USER_INFO["enter_mode"] ~=0 then
         --todo
         xhr.success=false;
-        h=scheduler.performWithDelayGlobal(function()
+        local h = scheduler.performWithDelayGlobal(function()
             if not xhr.success then --请求版本失败
                 --网络异常
                 require("hall.GameCommon"):gExitGroupGame(USER_INFO["enter_mode"])
@@ -700,6 +708,7 @@ function GameUpdate:updateGameInJoinGame(url,version,gid,code, callback)
         end
 
         local function onSuccess()
+        if nil ~= assetsManager then assetsManager:release(); assetsManager = nil end
             
             dump(SCENENOW["name"], "-----更新游戏成功，进入游戏，当前场景是：-----")
 
@@ -746,10 +755,12 @@ function GameUpdate:updateGameInJoinGame(url,version,gid,code, callback)
         getAssetsManager():update()
 
         local function onNodeEvent(msgName)
-            if nil ~= assetsManager then
-                assetsManager:release()
-                assetsManager = nil
-                print("release assets manager")
+            if msgName == "exit" or msgName == "cleanup" then
+                        if nil ~= assetsManager then
+                            assetsManager:release()
+                            assetsManager = nil
+                            print("release assets manager")
+                        end
             end
         end
 
@@ -794,7 +805,8 @@ function GameUpdate:queryVersionInReconnect(gid,code,bSee,name)
             print(xhr.response)
             xhr.success=true;
             self:unscheduleGlobal(h)
-            local data = json.decode(xhr.response)["data"]
+            local okVer, parsedVer = pcall(json.decode, xhr.response)
+            local data = (okVer and type(parsedVer) == "table") and parsedVer["data"] or nil
             if data then
                 local Manual = data["isManual"]
                 local url = data["updateUrl"]
@@ -823,7 +835,7 @@ function GameUpdate:queryVersionInReconnect(gid,code,bSee,name)
     print("USER_INFOnter_mode", USER_INFO["enter_mode"])
     if USER_INFO["enter_mode"] ~= 0 then
         xhr.success = false;
-        h=scheduler.performWithDelayGlobal(function()
+        local h = scheduler.performWithDelayGlobal(function()
             if not xhr.success then --请求版本失败
                 --网络异常
                 require("hall.GameCommon"):gExitGroupGame(USER_INFO["enter_mode"])
@@ -927,6 +939,7 @@ function GameUpdate:updateGameInReconnect(url,version,gid,code)
         end
 
         local function onSuccess()
+        if nil ~= assetsManager then assetsManager:release(); assetsManager = nil end
             
             dump(SCENENOW["name"], "-----更新游戏成功，进入游戏，当前场景是：-----")
 
@@ -961,10 +974,12 @@ function GameUpdate:updateGameInReconnect(url,version,gid,code)
         getAssetsManager():update()
 
         local function onNodeEvent(msgName)
-            if nil ~= assetsManager then
-                assetsManager:release()
-                assetsManager = nil
-                print("release assets manager")
+            if msgName == "exit" or msgName == "cleanup" then
+                        if nil ~= assetsManager then
+                            assetsManager:release()
+                            assetsManager = nil
+                            print("release assets manager")
+                        end
             end
         end
 

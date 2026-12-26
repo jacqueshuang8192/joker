@@ -1,6 +1,17 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 
 local disclaimer_content = cc.FileUtils:getInstance():getStringFromFile("shenshou100/src/view/WanFaView.json")
-local disclaimer_config = json.decode(disclaimer_content)
+local disclaimer_config = _w40SafeJsonDecode(disclaimer_content)
 -- 游戏ID和游戏名字的对应表 
 local GAME_ID_TO_NAME = 
 {

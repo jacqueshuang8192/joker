@@ -16,6 +16,23 @@ public final class BankerRound implements FriendRound {
     private boolean refilled;
     private String phase="BET";
     BankerRound(BankerRules rules,List<Integer> deck,int dealer) {
+        if (rules == null || deck == null) throw new IllegalArgumentException("规则与牌堆不能为空");
+        if (dealer < 0 || dealer >= 4) throw new IllegalArgumentException("庄家座位越界: " + dealer);
+        int shoeSize = 4 * rules.handSize();
+        int maxShoes = rules.pot() ? 6 : 1;
+        if (deck.size() < shoeSize || deck.size() % shoeSize != 0 || deck.size() > shoeSize * maxShoes)
+            throw new IllegalArgumentException("牌堆张数与玩法配置不符");
+        var packCounts = new HashMap<Integer, Integer>();
+        for (int t : rules.pack()) packCounts.merge(t, 1, Integer::sum);
+        for (int off = 0; off < deck.size(); off += shoeSize) {
+            var shoeCounts = new HashMap<Integer, Integer>();
+            for (int i = off; i < off + shoeSize; i++) {
+                int t = deck.get(i);
+                int maxAllowed = packCounts.getOrDefault(t, 0);
+                if (shoeCounts.merge(t, 1, Integer::sum) > maxAllowed)
+                    throw new IllegalArgumentException("牌堆包含非法或超量牌码: " + t);
+            }
+        }
         this.rules=rules; this.deck=List.copyOf(deck); this.banker=dealer;
         for(int i=0;i<4;i++) hands.add(List.of());
         begin();
@@ -45,11 +62,13 @@ public final class BankerRound implements FriendRound {
     public Move automatic(int seat) {
         if(phase.equals("ARRANGE")) {
             var h=hands.get(seat);
-            int best=-1; List<Integer> choice=List.of();
+            int bestLow=-1, bestHigh=-1; List<Integer> choice=List.of();
             for(int j=1;j<4;j++) {
                 var selected=List.of(h.getFirst(),h.get(j));
                 var s=split(h,selected);
-                if(s[0]>best) {best=s[0];choice=selected;}
+                if(s[0]>bestLow || (s[0]==bestLow && s[1]>bestHigh)) {
+                    bestLow=s[0]; bestHigh=s[1]; choice=selected;
+                }
             }
             return new Move(seat,"split",choice);
         }
@@ -100,7 +119,9 @@ public final class BankerRound implements FriendRound {
         if(a==b) return 3000-a;
         if(a==1 && PIPS[b]==9) return 2000;
         if(a<=2 && (PIPS[b]==8 || PIPS[b]==7)) return (PIPS[b]==8?1800:1600)-a;
-        return ((PIPS[a]+PIPS[b])%10)*32+18-a;
+        int pts=(PIPS[a]+PIPS[b])%10;
+        // 蹩十（零点）无单牌大小之分，庄闲同为零点时由庄家通吃。
+        return pts==0?0:pts*32+18-a;
     }
     static int bull(List<Integer> hand) {
         int[] p=hand.stream().mapToInt(c->Math.min(c&15,10)).toArray();

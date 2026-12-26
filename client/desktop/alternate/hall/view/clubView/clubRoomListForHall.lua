@@ -9,6 +9,8 @@ function clubView:requestAllRooms(room_list_lv,room_list_item,roomType)
 
 		room_list_lv:removeAllChildren()
 
+    	if type(data) ~= "table" then return end
+    	if type(data) ~= "table" then return end
     	for i,room_info in pairs(data) do
 
     		-- local room_info = json.decode(room_info)
@@ -31,7 +33,8 @@ function clubView:requestAllRooms(room_list_lv,room_list_item,roomType)
        		local invite_bt = room_list_item:getChildByName("invite_bt")
         		local invite_bt_text = invite_bt:getChildByName("Text")
 
-       		local gameConfig = json.decode(room_info.json) or {}
+       		local okCfg, decodedCfg = pcall(json.decode, room_info.json)
+       		local gameConfig = (okCfg and type(decodedCfg) == "table") and decodedCfg or {}
        		dump(gameConfig,"requestAllRooms_gameConfig")
 	    	local encrypt_flag = room_list_item:getChildByName("encrypt_flag")
 	    	if encrypt_flag then
@@ -40,12 +43,12 @@ function clubView:requestAllRooms(room_list_lv,room_list_item,roomType)
 		    end
 
        		local round = gameConfig["round"] or 0
-       		local maxPlayer = #room_info.players or 0
-        	gameType_txt:setString(room_info.gameName)
-        	table_index_txt:setString(room_info.inviteCode)
-        	totalRound_txt:setString( round.. "局")
-        	playerNum_txt:setString(maxPlayer.. "人")
-        	baseChip_txt:setString(gameConfig["times"])
+       		local maxPlayer = type(room_info.players) == "table" and #room_info.players or 0
+        	gameType_txt:setString(tostring(room_info.gameName or ""))
+        	table_index_txt:setString(tostring(room_info.inviteCode or ""))
+        	totalRound_txt:setString( tostring(round) .. "局")
+        	playerNum_txt:setString(tostring(maxPlayer) .. "人")
+        	baseChip_txt:setString(tostring(gameConfig["times"] or ""))
         	invite_bt_text:setString("加入")
 
         	invite_bt_text:setTouchEnabled(false)
@@ -94,7 +97,7 @@ function clubView:requestAllRooms(room_list_lv,room_list_item,roomType)
 			forbitfrequentRequests_friendRoom = false
 		end,2)
 
-		if  forbitfrequentRequests_friendRoom == true and next(friendRoomListCache) then
+		if  forbitfrequentRequests_friendRoom == true and type(friendRoomListCache) == "table" and next(friendRoomListCache) then
 			loadRoomList(friendRoomListCache)
 			return
 		end
@@ -110,7 +113,7 @@ function clubView:requestAllRooms(room_list_lv,room_list_item,roomType)
 			forbitfrequentRequests_clubRoom = false
 		end,2)
 
-		if  forbitfrequentRequests_clubRoom == true and next(clubRoomsCache) then
+		if  forbitfrequentRequests_clubRoom == true and type(clubRoomsCache) == "table" and next(clubRoomsCache) then
 			loadRoomList(clubRoomsCache)
 			return
 		end
@@ -127,12 +130,14 @@ function clubView:requestAllRooms(room_list_lv,room_list_item,roomType)
         type_="GET",
         callBack = function(data)
 
-        local responseData = data.netData
+        local responseData = data and data.netData
 
         if responseData then
-            responseData = json.decode(responseData)
+            local okDec, decoded = pcall(json.decode, responseData)
+            if not okDec or type(decoded) ~= "table" then return end
+            responseData = decoded
             local returnCode = responseData.returnCode
-            if 	returnCode == "0" then
+            if 	tostring(returnCode) == "0" then
             	dump(responseData.data,"requestAllRooms")
             	loadRoomList(responseData.data)
 

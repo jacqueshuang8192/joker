@@ -54,6 +54,17 @@ public final class DouniuService implements AutoCloseable, RoomAllocation.Rooms,
         void send(int cmd, Map<String, Object> values);
 
         void close();
+
+        /** 牌局终结后是否保留底层连接供大厅复用（HallProtocol 返回 true，独立房间连接返回 false）。 */
+        default boolean keepOpenOnRoomEnd() {
+            return false;
+        }
+
+        default void clearRoom() {
+            uid(0);
+            tableId(0);
+            seat(-1);
+        }
     }
 
     public record Access(int activity, int watchingClub, boolean unlocked) {}
@@ -74,6 +85,10 @@ public final class DouniuService implements AutoCloseable, RoomAllocation.Rooms,
     private final RoundAccounts data;
     private final Random random = new java.security.SecureRandom();
     private final Map<Integer, Room> rooms = new ConcurrentHashMap<>();
+    private volatile boolean restored;
+
+    /** 闲置无人且未在对局中的牛牛桌超时回收阈值（30 分钟），防止废弃空桌长期泄漏桌号与玩家路由。 */
+    private static final long IDLE_ROOM_TIMEOUT_MS = 30 * 60_000L;
 
     private final RoomRepository journal;
     private final ScheduledExecutorService votes = Executors.newSingleThreadScheduledExecutor(
@@ -109,6 +124,31 @@ public final class DouniuService implements AutoCloseable, RoomAllocation.Rooms,
                 }
                 for (Player player : table.players()) {
                     if (memberships.putIfAbsent(player.uid(), room) != null) throw new IllegalStateException("重复在桌玩家");
+                }
+            }
+        }
+        if (journal == null) {
+            this.restored = true;
+        }
+        votes.scheduleWithFixedDelay(this::reapIdleRooms, 60, 60, TimeUnit.SECONDS);
+    }
+
+    private void reapIdleRooms() {
+        if (!data.enabled()) return;
+        long now = System.currentTimeMillis();
+        for (Room room : List.copyOf(rooms.values())) {
+            synchronized (room.table) {
+                if (rooms.get(room.tid) != room || room.restoring || room.failed || room.ending()
+                        || room.table.inRound() || room.vote != null || !room.sessions.isEmpty()) {
+                    continue;
+                }
+                if (now - room.lastActiveMs >= IDLE_ROOM_TIMEOUT_MS) {
+                    try {
+                        room.idleClosing = true;
+                        finishRoom(room);
+                    } catch (RuntimeException ex) {
+                        log.warn("回收闲置牛牛桌 {} 失败", room.tid, ex);
+                    }
                 }
             }
         }
@@ -155,19 +195,63 @@ public final class DouniuService implements AutoCloseable, RoomAllocation.Rooms,
                 else room.table.resume();
             }
         }
+        this.restored = true;
+    }
+
+    @Override public void reconcileRoute(int uid, int tid, int activity) {
+        if (!restored || journal == null) return;
+        Room room = rooms.get(tid);
+        if (room == null || room.activity != activity) {
+            journal.leave(tid, activity, uid);
+        }
+    }
+
+    /** 释放玩家指向已无连接、无在座且无外围下注的旧牛牛桌路由，避免局间断线后跨桌切换或进入百人桌被死锁。 */
+    public void releaseIdleRoute(int uid) {
+        releaseIdleRoute(uid, -1, -1);
+    }
+
+    private void releaseIdleRoute(int uid, int targetTid, int targetActivity) {
+        if (journal == null || memberships.get((long) uid) != null) return;
+        var existing = journal.currentRoute(uid);
+        if (existing == null || existing.level() != journal.level()) return;
+        if (existing.tid() == targetTid && existing.activity() == targetActivity) return;
+        Room oldRoom = rooms.get(existing.tid());
+        if (oldRoom == null) {
+            if (restored) journal.leave(existing.tid(), existing.activity(), uid);
+            return;
+        }
+        synchronized (oldRoom.table) {
+            if (rooms.get(oldRoom.tid) == oldRoom && oldRoom.activity == existing.activity()) {
+                releaseUnseatedRoute(oldRoom, uid);
+            } else if (restored) {
+                journal.leave(existing.tid(), existing.activity(), uid);
+            }
+        }
     }
 
     public void allocate(int tid, int activity, int owner, String invite, int club, GameConfig rules, String json) {
+        boolean[] createdFlag = {false};
+        boolean[] reserveOwnerFlag = {false};
         Room room = rooms.computeIfAbsent(tid, key -> {
             var created = new Room(tid, activity, new NiuNiuTable(tid, rules, random), owner, invite, club, json);
             boolean reserveOwner = journal != null && journal.robotRoom()
                     && Boolean.TRUE.equals(Json.parseObject(json).get("reserveOwnerRoute"));
             if (reserveOwner) created.admitted.add((long) owner);
             created.save();
-            if (reserveOwner) journal.route(tid, activity, owner);
+            createdFlag[0] = true;
+            reserveOwnerFlag[0] = reserveOwner;
             return created;
         });
         if (room.activity != activity) throw new IllegalStateException("桌号已被其他活动占用");
+        // 待房间进入 rooms 并发映射可见后再写入 USER_GAME_STATUS，避免并发 reconcileRoute 误删新路由
+        if (createdFlag[0] && reserveOwnerFlag[0]) {
+            synchronized (room.table) {
+                if (rooms.get(tid) == room && !room.ending()) {
+                    journal.route(tid, activity, owner);
+                }
+            }
+        }
     }
 
     @Override public void create(int tid, RoomDefinition request) {
@@ -189,16 +273,22 @@ public final class DouniuService implements AutoCloseable, RoomAllocation.Rooms,
     @Override public boolean select(int uid, int tid, int activity, boolean invited) {
         Room room = rooms.get(tid);
         if (room == null) return false;
+        // 换桌前在锁外释放已离座断线的旧桌路由（保留原桌同房重连语义，避免跨桌永久锁死）
+        releaseIdleRoute(uid, tid, activity);
         synchronized (room.table) {
-            Room occupied = memberships.get((long) uid);
-            if (rooms.get(tid) != room || room.activity != activity || room.failed || room.restoring
-                    || (occupied != null && occupied != room)
-                    || (room.ending() && occupied != room)
-                    || (!invited && uid != room.owner && room.table.byUid(uid) == null)) return false;
-            // 先保存需要清理的账号。即使此时重启，也能安全重试分桌或关闭空桌。
-            if (room.admitted.add((long) uid)) room.save();
-            return journal.route(tid, activity, uid);
+            return selectLocked(room, uid, tid, activity, invited);
         }
+    }
+
+    private boolean selectLocked(Room room, int uid, int tid, int activity, boolean invited) {
+        Room occupied = memberships.get((long) uid);
+        if (rooms.get(tid) != room || room.activity != activity || room.failed || room.restoring
+                || (occupied != null && occupied != room)
+                || (room.ending() && occupied != room)
+                || (!invited && uid != room.owner && room.table.byUid(uid) == null)) return false;
+        // 先保存需要清理的账号。即使此时重启，也能安全重试分桌或关闭空桌。
+        if (room.admitted.add((long) uid)) room.save();
+        return journal.route(tid, activity, uid);
     }
 
     public int seatRefusal(int uid, int tid) {
@@ -210,22 +300,54 @@ public final class DouniuService implements AutoCloseable, RoomAllocation.Rooms,
     }
 
     public RoomRoute quickJoin(int uid,int club,int template,java.util.function.Predicate<RoomRoute> invited) {
-        if (club<=0 || template<=0 || !data.isClubMember(club,uid)) return null;
-        for (var room : rooms.values().stream().sorted(java.util.Comparator.comparingInt(r -> r.tid)).toList()) {
-            if (room.club!=club) continue;
-            synchronized (room.table) {
-                if (room.table.inRound() || room.vote!=null || room.table.autoSeat()<0 || room.table.config().passwordRequired()
-                        || num(Json.parseObject(room.json).get("clubConfigId"),0)!=template
-                        || seatRefusal(uid,room.tid) != 0 || !room.allowedSeat(uid) || !room.canJoinAfterStart(uid) || data.chips(uid)<room.minimumChips) continue;
-                if (invited.test(route(room.tid)) && select(uid,room.tid,room.activity,true)) return route(room.tid);
+        for (var candidate : quickJoinCandidates(uid, club, template)) {
+            if (invited.test(candidate) && tryQuickJoinSelect(uid, candidate.tid(), candidate.activity())) {
+                var selected = route(candidate.tid());
+                if (selected != null) return selected;
             }
         }
         return null;
     }
 
+    /** 仅在桌锁内做纯内存/快速状态筛选，不持有桌锁执行外部 HTTP 请求。 */
+    public List<RoomRoute> quickJoinCandidates(int uid, int club, int template) {
+        if (club <= 0 || template <= 0 || !data.isClubMember(club, uid)) return List.of();
+        long chips = data.chips(uid);
+        var result = new ArrayList<RoomRoute>();
+        for (var room : rooms.values().stream().sorted(java.util.Comparator.comparingInt(r -> r.tid)).toList()) {
+            if (room.club != club) continue;
+            synchronized (room.table) {
+                if (rooms.get(room.tid) != room || room.failed || room.restoring || room.ending()
+                        || room.table.inRound() || room.vote != null || room.table.autoSeat() < 0
+                        || room.table.config().passwordRequired()
+                        || num(Json.parseObject(room.json).get("clubConfigId"), 0) != template
+                        || seatRefusal(uid, room.tid) != 0 || !room.allowedSeat(uid)
+                        || !room.canJoinAfterStart(uid) || chips < room.minimumChips) continue;
+                var current = route(room.tid);
+                if (current != null) result.add(current);
+            }
+        }
+        return result;
+    }
+
+    /** HTTP 入桌授权返回后，在桌锁外先释放旧闲置路由避免跨桌锁顺序反转死锁，再入锁复核并绑定路由。 */
+    public boolean tryQuickJoinSelect(int uid, int tid, int activity) {
+        Room room = rooms.get(tid);
+        if (room == null) return false;
+        releaseIdleRoute(uid, tid, activity);
+        synchronized (room.table) {
+            if (rooms.get(tid) != room || room.activity != activity || room.failed || room.restoring || room.ending()
+                    || room.table.inRound() || room.vote != null || room.table.autoSeat() < 0
+                    || seatRefusal(uid, tid) != 0 || !room.allowedSeat(uid) || !room.canJoinAfterStart(uid)) {
+                return false;
+            }
+            return selectLocked(room, uid, tid, activity, true);
+        }
+    }
+
     public List<RoundAccounts.Member> onlineClubMembers(int actor, int club, int page, int size,
                                                        java.util.function.IntPredicate online) {
-        if (club<=0 || page<0 || size<1 || size>64 || !data.isClubMember(club,actor)) return List.of();
+        if (club<=0 || page<0 || page>10_000 || size<1 || size>64 || !data.isClubMember(club,actor)) return List.of();
         long skip=(long)page*size;
         var visible=new ArrayList<RoundAccounts.Member>();
         int after=0;
@@ -301,8 +423,18 @@ public final class DouniuService implements AutoCloseable, RoomAllocation.Rooms,
     public record ClubTable(int tid, int configId, int gameType, int round, String name, String invite, boolean full,
                             List<String> users) {}
 
+    public boolean isClubMember(int uid, int club) {
+        return club > 0 && data.isClubMember(club, uid);
+    }
+
     public List<ClubTable> clubTables(int uid, int club, int groupType, int page, int size, int gameType, int configId) {
-        if (club <= 0 || page < 0 || size < 1 || size > 100 || !data.isClubMember(club, uid)) return List.of();
+        if (club <= 0 || page < 0 || page > 10_000 || size < 1 || size > 100 || !data.isClubMember(club, uid)) return List.of();
+        return clubTablesChecked(club, groupType, page, size, gameType, configId);
+    }
+
+    /** 供大厅协议在已异步确认成员身份后调用，避免 0x172 重复执行一次 data.isClubMember RPC。 */
+    public List<ClubTable> clubTablesChecked(int club, int groupType, int page, int size, int gameType, int configId) {
+        if (club <= 0 || page < 0 || page > 10_000 || size < 1 || size > 100) return List.of();
         List<ClubTable> visible = new ArrayList<>();
         for (Room room : rooms.values()) {
             if (room.club != club) continue;
@@ -332,11 +464,23 @@ public final class DouniuService implements AutoCloseable, RoomAllocation.Rooms,
             Session session = room.sessions.get((long)uid);
             if (session != null) quit(session);
             else {
-                if (uid==room.table.pot().owner()) {
-                    room.table.standUp(uid);
-                    room.save();
+                Player seated = room.table.byUid(uid);
+                boolean wasPotOwner = uid == room.table.pot().owner();
+                if (seated != null || wasPotOwner) {
+                    room.table.standUp(uid, false);
+                    if (seated != null) {
+                        broadcast(room, Cmd.BROADCAST_USER_QUIT_ROOM, Map.of("uid", uid));
+                    }
                 }
+                room.positions.remove((long) uid);
+                room.spectators.remove((long) uid);
+                room.admitted.remove((long) uid);
+                memberships.remove((long) uid, room);
+                room.save();
                 journal.leave(tid, room.activity, uid);
+                if ((seated != null || wasPotOwner) && rooms.get(tid) == room) {
+                    tryAutoStart(room);
+                }
             }
             return 0;
         }
@@ -365,6 +509,7 @@ public final class DouniuService implements AutoCloseable, RoomAllocation.Rooms,
                 room.table.players().forEach(p -> memberships.remove(p.uid(), room));
                 room.table.side().outsideBalances().keySet().forEach(uid -> memberships.remove(uid, room));
                 room.spectators.keySet().forEach(uid -> memberships.remove(uid, room));
+                room.admitted.forEach(uid -> memberships.remove(uid, room));
                 return;
             }
             room.closing = true;
@@ -419,7 +564,7 @@ public final class DouniuService implements AutoCloseable, RoomAllocation.Rooms,
                     votes.schedule(() -> {
                         synchronized (room.table) {
                             room.feeRetry = false;
-                            if (!room.failed) finishRoom(room);
+                            if (!room.failed && !room.table.inRound()) finishRoom(room);
                         }
                     }, 3, TimeUnit.SECONDS);
                 }
@@ -459,21 +604,40 @@ public final class DouniuService implements AutoCloseable, RoomAllocation.Rooms,
         room.table.players().forEach(p -> memberships.remove(p.uid(), room));
         room.table.side().outsideBalances().keySet().forEach(uid -> memberships.remove(uid, room));
         room.spectators.keySet().forEach(uid -> memberships.remove(uid, room));
-        if (showBillboard) {
-            // 给客户端预留 5 秒完成 3 秒终局动画并展示总战绩弹窗，避免立刻断线导致重连销毁结算界面。
-            votes.schedule(() -> {
-                for (var entry : closingSessions) {
-                    try {
-                        entry.getValue().send(Cmd.SVR_QUIT_ROOM, Map.of("uid", entry.getKey()));
-                        entry.getValue().close();
-                    } catch (Exception ignored) {
-                    }
+        room.admitted.forEach(uid -> memberships.remove(uid, room));
+        final int closedTid = room.tid;
+        var standaloneClosing = new java.util.ArrayList<Map.Entry<Long, Session>>();
+        for (var entry : closingSessions) {
+            Session s = entry.getValue();
+            if (s.keepOpenOnRoomEnd()) {
+                // 大厅复用连接绝不可在终局时直接关闭底层 TCP，否则会打断总战绩界面或阻断后续选桌。
+                if (!showBillboard && !room.playerClosed) {
+                    s.send(Cmd.BROADCAST_USER_QUIT_ROOM, Map.of("uid", Math.toIntExact(entry.getKey())));
                 }
-            }, 5, TimeUnit.SECONDS);
-        } else {
-            for (var entry : closingSessions) {
-                entry.getValue().send(Cmd.SVR_QUIT_ROOM, Map.of("uid", entry.getKey()));
-                entry.getValue().close();
+                s.clearRoom();
+            } else {
+                standaloneClosing.add(entry);
+            }
+        }
+        if (!standaloneClosing.isEmpty()) {
+            if (showBillboard) {
+                // 给独立牛牛连接预留 5 秒完成 3 秒终局动画并展示总战绩弹窗，避免立刻断线导致重连销毁结算界面。
+                votes.schedule(() -> {
+                    for (var entry : standaloneClosing) {
+                        Session s = entry.getValue();
+                        if (s.tableId() != closedTid) continue;
+                        try {
+                            s.send(Cmd.SVR_QUIT_ROOM, Map.of("uid", entry.getKey()));
+                            s.close();
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }, 5, TimeUnit.SECONDS);
+            } else {
+                for (var entry : standaloneClosing) {
+                    entry.getValue().send(Cmd.SVR_QUIT_ROOM, Map.of("uid", entry.getKey()));
+                    entry.getValue().close();
+                }
             }
         }
         if (allocator != null) allocator.closed(end);
@@ -496,6 +660,15 @@ public final class DouniuService implements AutoCloseable, RoomAllocation.Rooms,
         }
         Room room = rooms.get(session.tableId());
         if (room == null || room.sessions.get(session.uid()) != session) {
+            if (cmd == Cmd.CLI_QUIT_ROOM && session.uid() != 0) {
+                long departingUid = session.uid();
+                session.clearRoom();
+                session.send(Cmd.BROADCAST_USER_QUIT_ROOM, Map.of("uid", Math.toIntExact(departingUid)));
+                if (!session.keepOpenOnRoomEnd()) {
+                    session.close();
+                }
+                return;
+            }
             session.send(Cmd.SVR_LOGIN_ROOM_FAIL, Map.of("errorCode", 3));
             return;
         }
@@ -598,6 +771,19 @@ public final class DouniuService implements AutoCloseable, RoomAllocation.Rooms,
                 case Cmd.CLI_REQUEST_BET -> {
                     int amount = num(request.get("betChip"), 0);
                     Player buyer = session.seat() == -2 ? room.spectators.get(uid) : table.byUid(uid);
+                    if (buyer == null) throw new IllegalArgumentException("玩家不在桌内");
+                    if (data.enabled()) {
+                        long liveChips = Long.MIN_VALUE;
+                        synchronized (clubBilling) {
+                            if (room.reloadBalances.remove(uid) || session.seat() == -2) {
+                                liveChips = data.chips((int) uid);
+                            }
+                        }
+                        if (liveChips != Long.MIN_VALUE) {
+                            if (liveChips < 0) throw new IllegalArgumentException("筹码余额查询失败");
+                            buyer.addChips(liveChips - buyer.chips());
+                        }
+                    }
                     table.validateSideBet(buyer, seat, amount);
                     if (!data.reserveSide(table.roundId(), (int)uid, Math.toIntExact(buyer.chips())))
                         throw new IllegalArgumentException("无法占用外围玩家筹码");
@@ -657,8 +843,17 @@ public final class DouniuService implements AutoCloseable, RoomAllocation.Rooms,
         }
         var voters = new HashSet<Long>();
         room.table.players().stream().filter(p -> !p.robot()).forEach(p -> voters.add(p.uid()));
-        if (voters.size() == 1 || room.table.roundNo() == 0) {
+        if (voters.size() == 1) {
             room.approveClose();
+            return;
+        }
+        if (room.table.roundNo() == 0) {
+            // 未开局多人房间仅允许房主直接解散，普通在座玩家应使用退房而非单方面拆桌
+            if (room.owner > 0 && session.uid() == room.owner) {
+                room.approveClose();
+            } else {
+                session.send(Cmd.G2H_CMD_DISSOLVE_FAILED, Map.of());
+            }
             return;
         }
         room.vote = new Vote(session.uid(), voters, new HashSet<>(), System.currentTimeMillis() + 300_000L);
@@ -678,8 +873,25 @@ public final class DouniuService implements AutoCloseable, RoomAllocation.Rooms,
             room.approveClose();
         } else if (answer == 0) {
             room.clearVote();
+            boolean leftSeat = false;
+            if (!room.table.inRound() && !room.ending()) {
+                for (Player p : room.table.players()) {
+                    if (!p.online() && !room.table.playingSide(p.uid())) {
+                        room.table.leaveDisconnected(p, false);
+                        room.positions.remove(p.uid());
+                        memberships.remove(p.uid(), room);
+                        broadcast(room, Cmd.BROADCAST_USER_QUIT_ROOM, Map.of("uid", Math.toIntExact(p.uid())));
+                        leftSeat = true;
+                    }
+                }
+            }
             room.save();
             broadcast(room, Cmd.SERVER_BROADCAST_FORBIT_DISSOLVE_GROUP, Map.of("rejectId", uid));
+            if (leftSeat && rooms.get(room.tid) == room) {
+                releaseIdleRobots(room);
+                removeEmpty(room);
+                if (rooms.get(room.tid) == room) tryAutoStart(room);
+            }
         } else {
             vote.agreed().add(uid);
             int requiredReplies = room.table.config().dissolveMode() == 1 ? vote.voters().size() / 2 : vote.voters().size() - 1;
@@ -701,12 +913,48 @@ public final class DouniuService implements AutoCloseable, RoomAllocation.Rooms,
             if (p != null) p.setOnline(false);
             room.spectators.remove(session.uid());
             room.locations.remove(session.uid());
-            if (!room.table.playingSide(session.uid()) && (p == null || !room.table.inRound())) {
-                if (p != null) room.table.leaveDisconnected(p);
-                memberships.remove(session.uid(), room);
+            boolean leftSeat = false;
+            if (!room.table.playingSide(session.uid())) {
+                if (p == null) {
+                    // 旁观者/观战会长断线时始终清理 memberships，即使 room.ending() 也不永久遗留
+                    room.positions.remove(session.uid());
+                    memberships.remove(session.uid(), room);
+                } else if (!room.ending() && room.vote == null && !room.table.inRound()) {
+                    room.table.leaveDisconnected(p, false);
+                    leftSeat = true;
+                    broadcast(room, Cmd.BROADCAST_USER_QUIT_ROOM, Map.of("uid", Math.toIntExact(p.uid())));
+                    room.positions.remove(session.uid());
+                    memberships.remove(session.uid(), room);
+                }
             }
+            room.lastActiveMs = System.currentTimeMillis();
             releaseIdleRobots(room);
             removeEmpty(room);
+            if (leftSeat && rooms.get(room.tid) == room) {
+                tryAutoStart(room);
+            }
+        }
+    }
+
+    private void tryAutoStart(Room room) {
+        if (room.ending() || room.vote != null || room.table.inRound()) return;
+        try {
+            synchronized (clubBilling) {
+                if (!refreshClubBalances(room)) return;
+                room.table.tryStartIfAllReady();
+            }
+        } catch (RuntimeException e) {
+            log.warn("自动开局检查失败 room={}", room.tid, e);
+        }
+    }
+
+    private void releaseUnseatedRoute(Room room, int uid) {
+        if (journal != null && !room.ending() && !room.sessions.containsKey((long) uid)
+                && room.table.byUid(uid) == null && !room.table.playingSide(uid)) {
+            if (room.admitted.remove((long) uid)) {
+                room.save();
+            }
+            journal.leave(room.tid, room.activity, uid);
         }
     }
 
@@ -785,16 +1033,19 @@ public final class DouniuService implements AutoCloseable, RoomAllocation.Rooms,
             room.spectators.put((long)uid, player);
         } else if (player == null) {
             if (!room.allowedSeat(uid)) {
+                releaseUnseatedRoute(room, uid);
                 session.send(Cmd.SVR_LOGIN_ROOM_FAIL, Map.of("errorCode", 7));
                 return;
             }
             if (!room.canJoinAfterStart(uid)) {
+                releaseUnseatedRoute(room, uid);
                 session.send(Cmd.SVR_LOGIN_ROOM_FAIL, Map.of("errorCode", 18));
                 return;
             }
             int seat = num(m.get("seat_id"), -1);
             if (seat < 0 || seat >= Math.min(cfg.maxSeatCount(), NiuNiuTable.MAX_SEATS) || room.table.bySeat(seat) != null) seat = room.table.autoSeat();
             if (seat < 0 || room.table.inRound()) {
+                releaseUnseatedRoute(room, uid);
                 session.send(Cmd.SVR_LOGIN_ROOM_FAIL, Map.of("errorCode", 7));
                 return;
             }
@@ -803,6 +1054,7 @@ public final class DouniuService implements AutoCloseable, RoomAllocation.Rooms,
                 chips = data.enabled() ? data.chips(uid) : cfg.joinGamePoint();
             }
             if (chips < 0 || chips < room.minimumChips) {
+                releaseUnseatedRoute(room, uid);
                 session.send(Cmd.SVR_LOGIN_ROOM_FAIL, Map.of("errorCode", 3));
                 return;
             }
@@ -811,15 +1063,25 @@ public final class DouniuService implements AutoCloseable, RoomAllocation.Rooms,
             player.setSex(num(m.get("sex"), 0));
             int refused = room.recordPosition(player.uid());
             if (refused != 0) {
-                if (journal != null && !room.sessions.containsKey((long)uid)) journal.leave(tid, room.activity, uid);
+                releaseUnseatedRoute(room, uid);
                 session.send(Cmd.SVR_LOGIN_ROOM_FAIL, Map.of("errorCode", refused == 9 ? 12 : 19));
                 return;
             }
             room.spectators.remove((long) uid);
             room.table.sit(seat, player);
         }
-        if (!watching && room.restrictions.enabled() && player.seatId() >= 0 && !room.positions.containsKey((long)uid))
-            room.recordPosition(uid);
+        room.lastActiveMs = System.currentTimeMillis();
+        if (!watching && room.restrictions.enabled() && player.seatId() >= 0) {
+            var latestPos = admission.position(uid);
+            if (latestPos != null && (!room.positions.containsKey((long) uid)
+                    || (latestPos.ip() != null && !latestPos.ip().isBlank()))) {
+                Position prev = room.positions.get((long) uid);
+                Double lat = latestPos.latitude() != null ? latestPos.latitude() : (prev == null ? null : prev.latitude());
+                Double lon = latestPos.longitude() != null ? latestPos.longitude() : (prev == null ? null : prev.longitude());
+                String ip = (latestPos.ip() != null && !latestPos.ip().isBlank()) ? latestPos.ip() : (prev == null ? null : prev.ip());
+                room.positions.put((long) uid, new Position(ip, lat, lon));
+            }
+        }
         if (data.enabled()) room.admitted.add((long) uid);
         player.setOnline(true);
         room.save();
@@ -941,13 +1203,31 @@ public final class DouniuService implements AutoCloseable, RoomAllocation.Rooms,
             return;
         }
         try {
+            boolean fromSpectator = room.table.byUid(session.uid()) == null;
+            if (fromSpectator) {
+                long liveChips;
+                synchronized (clubBilling) {
+                    liveChips = data.enabled() ? data.chips((int) session.uid()) : player.chips();
+                    if (liveChips >= 0 && liveChips >= room.minimumChips) {
+                        room.reloadBalances.remove(session.uid());
+                    }
+                }
+                if (liveChips < 0 || liveChips < room.minimumChips) {
+                    session.send(Cmd.BROADCAST_ERROR_TIPS, Map.of("errorCode", 3));
+                    return;
+                }
+                player.addChips(liveChips - player.chips());
+            }
             int refused = room.recordPosition(player.uid());
             if (refused != 0) {
                 session.send(Cmd.BROADCAST_ERROR_TIPS, Map.of("errorCode", refused == 9 ? 109 : 110));
                 return;
             }
-            room.table.standUp(session.uid());
-            room.table.sit(seat, player);
+            if (!fromSpectator) {
+                room.table.moveSeat(session.uid(), seat);
+            } else {
+                room.table.sit(seat, player);
+            }
             room.spectators.remove(session.uid());
             session.seat(seat);
             broadcastSeat(room, player);
@@ -962,7 +1242,8 @@ public final class DouniuService implements AutoCloseable, RoomAllocation.Rooms,
         if (player == null || room.table.inRound()) {
             return;
         }
-        room.table.standUp(session.uid());
+        room.table.standUp(session.uid(), false);
+        room.positions.remove(session.uid());
         player.setSeatId(-2);
         room.spectators.put(session.uid(), player);
         room.locations.remove(session.uid());
@@ -971,6 +1252,7 @@ public final class DouniuService implements AutoCloseable, RoomAllocation.Rooms,
         m.put("uid", (int) player.uid());
         m.put("seat_id", -2);
         broadcast(room, Cmd.BROADCAST_USER_STAND_UP, m);
+        tryAutoStart(room);
     }
 
     private void quit(Session session) {
@@ -981,9 +1263,11 @@ public final class DouniuService implements AutoCloseable, RoomAllocation.Rooms,
         }
         var departure = Map.<String,Object>of("uid", Math.toIntExact(session.uid()));
         boolean visible = session.seat() != -1;
+        boolean broadcastByDisconnect = room.table.byUid(session.uid()) != null
+                && !room.ending() && !room.table.inRound() && !room.table.playingSide(session.uid());
         disconnect(session);
         if (journal != null) journal.leave(room.tid, room.activity, session.uid());
-        if (visible) broadcast(room, Cmd.BROADCAST_USER_QUIT_ROOM, departure);
+        if (visible && !broadcastByDisconnect) broadcast(room, Cmd.BROADCAST_USER_QUIT_ROOM, departure);
         // 大厅复用这条 TCP 连接，1033 会驱动 Lua 返回大厅；100E 只表示其他玩家断线。
         session.send(Cmd.BROADCAST_USER_QUIT_ROOM, departure);
         session.uid(0);
@@ -1051,7 +1335,14 @@ public final class DouniuService implements AutoCloseable, RoomAllocation.Rooms,
                 var bot=new Player(uid,profile.name(),chips,true);
                 bot.setSex(profile.sex());
                 bot.setPortrait(profile.portrait());
-                room.table.sit(room.table.autoSeat(),bot);
+                try {
+                    room.table.sit(room.table.autoSeat(),bot);
+                } catch (RuntimeException ex) {
+                    memberships.remove((long)uid, room);
+                    journal.releaseRobot(uid,room.tid,room.activity);
+                    if (added) { room.admitted.remove((long)uid); room.save(); }
+                    throw ex;
+                }
                 broadcast(room,Cmd.SVR_LOGIN_ROOM_BROADCAST,Map.of("uid",uid,"seat_id",bot.seatId(),"nickName",bot.nickName(),
                         "portrait",bot.portrait(),"sex",bot.sex(),"gold",chips,"otherInfo","{}"));
                 if (room.table.autoSeat()<0) break;
@@ -1067,7 +1358,7 @@ public final class DouniuService implements AutoCloseable, RoomAllocation.Rooms,
     }
 
     private void removeRobot(Room room,Player player) {
-        room.table.standUp(player.uid());
+        room.table.standUp(player.uid(), false);
         journal.releaseRobot(player.uid(),room.tid,room.activity);
         memberships.remove(player.uid(),room);
         broadcast(room,Cmd.BROADCAST_USER_QUIT_ROOM,Map.of("uid",Math.toIntExact(player.uid())));
@@ -1126,10 +1417,13 @@ public final class DouniuService implements AutoCloseable, RoomAllocation.Rooms,
         boolean open = num(m.get("isOpenAuto"), 0) != 0;
         player.setAutoPlay(open);
         room.save();
+        broadcast(room, Cmd.BROADCAST_USER_AUTO_PLAY,
+                Map.of("uid", (int) player.uid(), "isOpenAuto", (byte) (open ? 1 : 0)));
         if (open) {
             switch (room.table.state()) {
                 case GRAB_DEALER -> room.table.autoPlayBotsGrab();
                 case CALL_TIMES -> room.table.autoPlayBotsBet();
+                case OPEN_CARD -> room.table.reveal(player.uid());
                 default -> {
                 }
             }
@@ -1226,6 +1520,7 @@ public final class DouniuService implements AutoCloseable, RoomAllocation.Rooms,
     private final class Room {
         java.util.UUID awaitingReceipt;
         long deadlineNanos;
+        volatile long lastActiveMs = System.currentTimeMillis();
 
         int secondsLeft() {
             return (int) Math.max(0, Math.ceil((deadlineNanos - System.nanoTime()) / 1_000_000_000.0));
@@ -1306,7 +1601,8 @@ public final class DouniuService implements AutoCloseable, RoomAllocation.Rooms,
         ScheduledFuture<?> voteTimer;
         boolean playerClosed;
         boolean closing;
-        boolean ending() { return playerClosed || closing; }
+        boolean idleClosing;
+        boolean ending() { return playerClosed || closing || idleClosing || table.state() == GameState.STOP_GAME; }
 
         void clearVote() {
             vote = null;
@@ -1334,6 +1630,7 @@ public final class DouniuService implements AutoCloseable, RoomAllocation.Rooms,
         boolean failed;
 
         void save() {
+            lastActiveMs = System.currentTimeMillis();
             if (journal == null) return;
             if (failed) throw new IllegalStateException("该桌已暂停");
             try {
@@ -1405,10 +1702,14 @@ public final class DouniuService implements AutoCloseable, RoomAllocation.Rooms,
             }
             if (state != GameState.GRAB_DEALER && state != GameState.SETTLE) room.save();
             if (state == GameState.WAIT_READY || state == GameState.STOP_GAME) {
-                for (Player p : t.players()) {
-                    if (!p.online()) {
-                        t.leaveDisconnected(p);
-                        memberships.remove(p.uid(), room);
+                if (room.vote == null) {
+                    for (Player p : t.players()) {
+                        if (!p.online()) {
+                            t.leaveDisconnected(p);
+                            room.positions.remove(p.uid());
+                            memberships.remove(p.uid(), room);
+                            broadcast(room, Cmd.BROADCAST_USER_QUIT_ROOM, Map.of("uid", Math.toIntExact(p.uid())));
+                        }
                     }
                 }
                 releaseIdleRobots(room);
@@ -1542,6 +1843,14 @@ public final class DouniuService implements AutoCloseable, RoomAllocation.Rooms,
             var record = RoundRecord.capture(room.activity, journal == null ? 0 : journal.level(), room.club, room.table, result);
             if (data.settle(id, result, record)) {
                 if (!data.enabled()) room.demoHistory.put(record.index(), record);
+                if (journal != null && room.activity > 0) {
+                    try {
+                        var humans = room.table.players().stream().filter(p -> !p.robot()).map(Player::uid).toList();
+                        journal.recordParticipants(room.activity, humans);
+                    } catch (RuntimeException ex) {
+                        log.warn("记录活动 {} AA 参战名单失败，将由关桌定时任务按牌局记录回退补算", room.activity, ex);
+                    }
+                }
                 room.awaitingReceipt = null;
                 return true;
             }

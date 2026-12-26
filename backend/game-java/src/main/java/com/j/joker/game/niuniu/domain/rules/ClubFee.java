@@ -6,52 +6,84 @@ import java.util.*;
 
 /** 俱乐部模板约定的百分比、固定积分和区间收费。所有计算结果均为百分之一积分。 */
 public record ClubFee(int mode, BigDecimal profit, long threshold, int winners, boolean share,
-                      int additional, boolean partnerFunded, Map<Long,Integer> tiers, int startCost, boolean firstOnly, int upRate, int downRate) {
+                      int additional, boolean partnerFunded, Map<Long,Integer> tiers, List<Tier> ranges,
+                      int startCost, boolean firstOnly, int upRate, int downRate) {
+    public record Tier(long start, long end, int fee) {}
     public boolean hasTableCharges() { return startCost > 0 || upRate > 0 || downRate > 0; }
     public record Charge(int base, int additional) { public long total() { return (long)base + additional; } }
     public record Plan(Map<Integer,Charge> charges, Map<Integer,Integer> attribution) {
         public long total() { return charges.values().stream().mapToLong(Charge::total).sum(); }
     }
-    public boolean enabled() { return profit.signum() > 0 || !tiers.isEmpty() || additional > 0; }
-    private static BigDecimal number(Map<String,Object> m, String key, int fallback) {
+    public boolean enabled() { return profit.signum() > 0 || !ranges.isEmpty() || additional > 0; }
+    private static Object unwrapOption(Map<String,Object> m, String key) {
         Object value = m.get(key);
         if (value instanceof Map<?,?> option) value = option.get("optionValue");
+        return value;
+    }
+    private static BigDecimal number(Map<String,Object> m, String key, int fallback) {
+        Object value = unwrapOption(m, key);
         if (value == null || value.toString().isBlank()) return BigDecimal.valueOf(fallback);
-        return new BigDecimal(value.toString().trim()).stripTrailingZeros();
+        String text = value.toString().trim();
+        if (text.length() > 32) throw new IllegalArgumentException("俱乐部收费数值长度超限");
+        BigDecimal parsed = new BigDecimal(text);
+        if (parsed.scale() > 6 || parsed.precision() > 18) throw new IllegalArgumentException("俱乐部收费数值精度超限");
+        return parsed.stripTrailingZeros();
+    }
+    private static int exactInt(BigDecimal value, String message) {
+        try {
+            return value.intValueExact();
+        } catch (ArithmeticException ex) {
+            throw new IllegalArgumentException(message, ex);
+        }
     }
     public static ClubFee from(Map<String,Object> rules) {
-        int mode = number(rules,"rateOrConstant",1).intValueExact();
+        int mode = exactInt(number(rules,"rateOrConstant",1), "俱乐部收费模式无效");
         var profit = number(rules,"profit",0);
-        int winners = number(rules,"profitType",0).intValueExact();
-        int sharing = number(rules,"oneOrAll",2).intValueExact();
-        int threshold = number(rules,"profitLimit",5000).intValueExact();
-        int extra = number(rules,"additionalPoint",0).intValueExact();
-        if (mode < 1 || mode > 3 || profit.signum() < 0 || mode == 1 && profit.compareTo(BigDecimal.valueOf(100)) > 0
+        int winners = exactInt(number(rules,"profitType",0), "赢家名额无效");
+        int sharing = exactInt(number(rules,"oneOrAll",2), "分摊方式无效");
+        int threshold = exactInt(number(rules,"profitLimit",5000), "起扣阈值无效");
+        int extra = exactInt(number(rules,"additionalPoint",0), "额外赠分无效");
+        if (mode < 1 || mode > 3 || profit.signum() < 0
+                || (mode == 1 && profit.compareTo(BigDecimal.valueOf(100)) > 0)
+                || profit.compareTo(BigDecimal.valueOf(10_000_000)) > 0
                 || winners < 0 || winners > 3 || sharing < 1 || sharing > 2 || threshold < 0 || extra < 0)
             throw new IllegalArgumentException("俱乐部收费模板无效");
         Map<Long,Integer> tiers = new TreeMap<>();
-        String raw = Objects.toString(rules.get("secConstant"), "").trim();
-        if (mode == 3 && !raw.isEmpty()) for (String item : raw.split(",")) {
-            String[] fields = item.split("-");
-            if (fields.length != 3) throw new IllegalArgumentException("区间须填写起点、终点和金额");
-            long start = Long.parseLong(fields[0]), end = Long.parseLong(fields[1]);
-            int fee = Integer.parseInt(fields[2]);
-            if (start < 0 || end < start || fee < 0 || tiers.put(start,fee) != null)
-                throw new IllegalArgumentException("俱乐部区间重叠或金额无效");
+        List<Tier> parsedRanges = new ArrayList<>();
+        Object rawObj = unwrapOption(rules, "secConstant");
+        String raw = Objects.toString(rawObj, "").trim();
+        if (mode == 3 && !raw.isEmpty()) {
+            for (String item : raw.split(",")) {
+                String[] fields = item.trim().split("-");
+                if (fields.length != 3) throw new IllegalArgumentException("区间须填写起点、终点和金额");
+                long start = Long.parseLong(fields[0].trim()), end = Long.parseLong(fields[1].trim());
+                int fee = Integer.parseInt(fields[2].trim());
+                if (start < 0 || end < start || fee < 0 || tiers.put(start, fee) != null)
+                    throw new IllegalArgumentException("俱乐部区间重叠或金额无效");
+                parsedRanges.add(new Tier(start, end, fee));
+            }
+            parsedRanges.sort(Comparator.comparingLong(Tier::start));
+            for (int i = 1; i < parsedRanges.size(); i++) {
+                if (parsedRanges.get(i - 1).end() >= parsedRanges.get(i).start()) {
+                    throw new IllegalArgumentException("俱乐部区间重叠或金额无效");
+                }
+            }
         }
-        String source = Objects.toString(rules.get("additional_point_from"), "0");
+        Object srcObj = unwrapOption(rules, "additional_point_from");
+        String source = srcObj == null || srcObj.toString().isBlank() ? "0" : srcObj.toString().trim();
         boolean partner = switch (source) {
             case "1", "partner" -> true;
             case "0", "player" -> false;
             default -> throw new IllegalArgumentException("额外赠分来源无效");
         };
-        int start = number(rules, "startCost", 0).intValueExact();
-        int once = number(rules, "startCostOneOrAll", 0).intValueExact();
-        int up = number(rules, "upBankWater", 0).intValueExact();
-        int down = number(rules, "downBankWater", 0).intValueExact();
+        int start = exactInt(number(rules, "startCost", 0), "开局台费无效");
+        int once = exactInt(number(rules, "startCostOneOrAll", 0), "台费周期无效");
+        int up = exactInt(number(rules, "upBankWater", 0), "上庄费率无效");
+        int down = exactInt(number(rules, "downBankWater", 0), "下庄费率无效");
         if (start < 0 || once < 0 || once > 1 || up < 0 || up > 100 || down < 0 || down > 100)
             throw new IllegalArgumentException("台费或上下庄费率无效");
-        return new ClubFee(mode, profit, threshold, winners, sharing == 2, extra, partner, Map.copyOf(tiers), start, once == 1, up, down);
+        return new ClubFee(mode, profit, threshold, winners, sharing == 2, extra, partner,
+                Map.copyOf(tiers), List.copyOf(parsedRanges), start, once == 1, up, down);
     }
     public Plan calculate(Map<Integer,Long> scores, Map<Integer,Long> balances) {
         var charges = new TreeMap<Integer,Charge>();
@@ -65,12 +97,13 @@ public record ClubFee(int mode, BigDecimal profit, long threshold, int winners, 
             if (score <= 0 || score < threshold || winners > 0 && rank >= winners && score < previous) break;
             previous = score;
             rank++;
-            long limit = Math.min(score, balances.getOrDefault(entry.getKey(),0L));
+            long limit = Math.max(0L, Math.min(score, balances.getOrDefault(entry.getKey(),0L)));
             BigDecimal rate = switch (mode) {
                 case 1 -> BigDecimal.valueOf(score).multiply(profit).movePointLeft(2);
                 case 2 -> profit.movePointRight(2);
-                default -> BigDecimal.valueOf(tiers.entrySet().stream().filter(t -> t.getKey() <= score)
-                        .max(Map.Entry.comparingByKey()).map(Map.Entry::getValue).orElse(0));
+                default -> BigDecimal.valueOf(ranges.stream()
+                        .filter(t -> score >= t.start() && score <= t.end())
+                        .findFirst().map(Tier::fee).orElse(0));
             };
             int base = rate.min(BigDecimal.valueOf(limit)).setScale(0,RoundingMode.DOWN).intValueExact();
             int extra = partnerFunded ? 0 : (int)Math.min(additional,limit - base);

@@ -1,0 +1,150 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.mapper.SupportQualityMapper">
+
+  <!-- 1. 窗口内工单样本（PK 倒序有界尾窗，created_at 为 TIMESTAMP 使用 UNIX_TIMESTAMP 比较） -->
+  <select id="listWindowCases" resultType="java.util.LinkedHashMap">
+    SELECT c.id,
+           c.uid,
+           COALESCE(c.category, '') AS category,
+           COALESCE(c.title, '') AS title,
+           COALESCE(c.state, 'open') AS state,
+           COALESCE(c.opened_by, '') AS opened_by,
+           COALESCE(c.assignee, '') AS assignee,
+           COALESCE(c.resolved_by, '') AS resolved_by,
+           COALESCE(c.source_kind, '') AS source_kind,
+           c.source_id,
+           c.created_sec,
+           c.resolved_at,
+           c.last_activity_at
+    FROM (
+      SELECT id, uid, category, title, state, opened_by, assignee, resolved_by,
+             source_kind, source_id, UNIX_TIMESTAMP(created_at) AS created_sec,
+             resolved_at, last_activity_at
+      FROM joker_ops_case
+      ORDER BY id DESC
+      LIMIT #{limit}
+    ) c
+    WHERE c.created_sec &gt;= #{fromSec}
+    ORDER BY c.id DESC
+  </select>
+
+  <!-- 2. 窗口内工单流转事件（PK 倒序有界尾窗，created_at 为北京时间 DATETIME） -->
+  <select id="listWindowCaseEvents" resultType="java.util.LinkedHashMap">
+    SELECT e.id,
+           e.case_id,
+           COALESCE(e.action, '') AS action,
+           COALESCE(e.operator_name, '') AS operator_name,
+           COALESCE(e.detail, '') AS detail,
+           e.visible_to_player,
+           e.created_at
+    FROM (
+      SELECT id, case_id, action, operator_name, detail, visible_to_player, created_at
+      FROM joker_ops_case_event
+      ORDER BY id DESC
+      LIMIT #{limit}
+    ) e
+    WHERE e.created_at &gt;= #{sinceLocal}
+    ORDER BY e.id ASC
+  </select>
+
+  <!-- 3. 窗口内活跃在线客服会话（PK 倒序有界尾窗，last_message_at 为北京时间 DATETIME） -->
+  <select id="listRecentChatSessions" resultType="java.util.LinkedHashMap">
+    SELECT s.id,
+           s.uid,
+           COALESCE(s.status, 'open') AS status,
+           COALESCE(s.assignee, '') AS assignee,
+           s.last_message_at
+    FROM (
+      SELECT id, uid, status, assignee, last_message_at
+      FROM joker_support_session
+      ORDER BY id DESC
+      LIMIT #{limit}
+    ) s
+    WHERE s.last_message_at &gt;= #{sinceLocal}
+    ORDER BY s.id DESC
+  </select>
+
+  <!-- 4. 窗口内客服发送的在线聊天消息（用于话术采纳率统计，PK 尾窗封顶） -->
+  <select id="listRecentStaffChatMessages" resultType="java.util.LinkedHashMap">
+    SELECT m.id,
+           m.session_id,
+           COALESCE(m.sender_name, '') AS sender_name,
+           COALESCE(m.content, '') AS content,
+           m.created_at
+    FROM (
+      SELECT id, session_id, sender_type, sender_name, content, created_at
+      FROM joker_support_message
+      ORDER BY id DESC
+      LIMIT #{limit}
+    ) m
+    WHERE m.sender_type = 'staff'
+      AND m.created_at &gt;= #{sinceLocal}
+    ORDER BY m.id DESC
+  </select>
+
+  <!-- 5. 客服快捷回复话术模板库（命中 ix_quick_reply_scope_order） -->
+  <select id="listQuickReplies" resultType="java.util.LinkedHashMap">
+    SELECT id,
+           COALESCE(scope, 'both') AS scope,
+           COALESCE(category, '通用') AS category,
+           COALESCE(title, '') AS title,
+           COALESCE(content, '') AS content,
+           COALESCE(sort_order, 0) AS sort_order,
+           COALESCE(updated_by, '') AS updated_by
+    FROM joker_support_quick_reply
+    ORDER BY sort_order ASC, id ASC
+    LIMIT #{limit}
+  </select>
+
+  <!-- 6. 窗口内玩家反馈及其转单状态（PK 尾窗 + 命中 uq_case_source(source_kind, source_id)） -->
+  <select id="listRecentFeedbackWithCases" resultType="java.util.LinkedHashMap">
+    SELECT fb.id,
+           fb.user_id AS uid,
+           COALESCE(fb.content, '') AS content,
+           fb.date AS created_at,
+           c.id AS case_id,
+           COALESCE(c.state, '') AS case_state
+    FROM (
+      SELECT id, user_id, content, date
+      FROM t_feedback
+      ORDER BY id DESC
+      LIMIT #{limit}
+    ) fb
+    LEFT JOIN joker_ops_case c
+      ON c.source_kind = 'feedback' AND c.source_id = fb.id
+    WHERE fb.date &gt;= #{sinceLocal}
+    ORDER BY fb.id DESC
+  </select>
+
+  <!-- 7. 窗口内玩家投诉及其转单状态（PK 尾窗 + 命中 uq_case_source(source_kind, source_id)） -->
+  <select id="listRecentComplaintsWithCases" resultType="java.util.LinkedHashMap">
+    SELECT cp.id,
+           cp.user_id AS uid,
+           COALESCE(cp.type, '') AS complaint_type,
+           COALESCE(cp.advice, '') AS content,
+           cp.addtime AS created_at,
+           c.id AS case_id,
+           COALESCE(c.state, '') AS case_state
+    FROM (
+      SELECT id, user_id, type, advice, addtime
+      FROM ims_tpcomplaint
+      ORDER BY id DESC
+      LIMIT #{limit}
+    ) cp
+    LEFT JOIN joker_ops_case c
+      ON c.source_kind = 'complaints' AND c.source_id = cp.id
+    WHERE cp.addtime &gt;= #{sinceLocal}
+    ORDER BY cp.id DESC
+  </select>
+
+  <!-- 8. 用户基础标识回填（严禁查询任何资产/订单/代理字段，100% support 安全） -->
+  <select id="lookupUserIdentities" resultType="java.util.LinkedHashMap">
+    SELECT userid AS uid,
+           COALESCE(nick_name, '') AS nick_name,
+           COALESCE(state, '1') AS state
+    FROM t_user
+    WHERE userid IN
+    <foreach collection="uids" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+  </select>
+</mapper>

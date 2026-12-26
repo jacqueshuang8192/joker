@@ -62,7 +62,6 @@ function UiCommon:numFnt(num)
 			num_tmp:pos(0,0)
 		end
 		num_tmp:addTo(num_node)
-		i=i+1
 	end
 
 

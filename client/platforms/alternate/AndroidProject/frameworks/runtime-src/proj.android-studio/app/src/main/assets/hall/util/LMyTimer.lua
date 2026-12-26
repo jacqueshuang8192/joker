@@ -168,3 +168,18 @@ function LMyTimer:update_call()
 		end
 	end
 end
+
+function LMyTimer:destroy()
+	local scheduler = cc.Director:getInstance():getScheduler()
+	if self._updateHandle then
+		scheduler:unscheduleScriptEntry(self._updateHandle)
+		self._updateHandle = nil
+	end
+	if self._updateHandle_call then
+		scheduler:unscheduleScriptEntry(self._updateHandle_call)
+		self._updateHandle_call = nil
+	end
+	self._updateLine = {}
+	self._updateLine_call = {}
+	if LMyTimer._instance == self then LMyTimer._instance = nil end
+end

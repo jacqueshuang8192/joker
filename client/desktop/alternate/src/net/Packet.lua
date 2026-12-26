@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 
 
 
@@ -29,7 +40,7 @@ function Packet:Prase(_string)
 
 
     self._json_str    = buf:readString(self._length) 
-    self._val         = json.decode(self._json_str)
+    self._val         = _w40SafeJsonDecode(self._json_str)
 end
 
 --协议打包

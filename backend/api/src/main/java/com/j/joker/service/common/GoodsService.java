@@ -105,10 +105,17 @@ public class GoodsService {
 		try {
 			cache = CacheManager.getCache();
 			goods = baseCacheController.queryImsGoodsByType(type,Constants.VALID, cache);
+			if (goods == null) {
+				goods = new java.util.ArrayList<>();
+			} else {
+				goods = new java.util.ArrayList<>(goods);
+			}
 			Map<String, String> stringStringMap = cache.hgetAll(Constants.CE_SHI_HAO);
-			if (stringStringMap.containsKey(userId.toString())) {
-				List<ImsGoods> goods0 =  baseCacheController.queryImsGoodsByType(Constants.goodsCATEGORYTYPE,Constants.VALID,cache);
-				goods.addAll(goods0);
+			if (stringStringMap != null && userId != null && stringStringMap.containsKey(userId.toString())) {
+				List<ImsGoods> goods0 = baseCacheController.queryImsGoodsByType(Constants.goodsCATEGORYTYPE,Constants.VALID,cache);
+				if (goods0 != null) {
+					goods.addAll(goods0);
+				}
 			}
 		} catch (Exception e) {
 			throw e;
@@ -155,21 +162,11 @@ public class GoodsService {
         	TConfig config = new TConfig();
 			config.setK("bindAgentSendCard");
 			config=configMapper.selectOne(config);
-            if (user!=null) {
-				Long agentId = user.getAgentId();
-				if (agentId !=null) {
-					if (config!=null) {
-						return config.getV();
-					}else {
-						return config.getV();
-					}
-					
-				}else {
-					return config.getV();
-				}
-			}else {
-				throw new InfServerException(Constants.RETURN_CODE_FAIL, "该用户不存在");
-			}
+            if (user != null) {
+                return config != null && config.getV() != null ? config.getV() : "0";
+            } else {
+                throw new InfServerException(Constants.RETURN_CODE_FAIL, "该用户不存在");
+            }
         } catch (Exception e) {
             throw  e;
         } finally {
@@ -223,25 +220,47 @@ public class GoodsService {
 		return goodsMapper.findImsGoodsById(goodsId);
 	}
 
+	@org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
 	public String exchange(Long userId, Long goodsId) throws Exception {
 
 		List<FreeGameActivityInfo> list = userService.viewReganizeGames(userId.toString());
 		if (list != null && !list.isEmpty()) {
 			throw new InfServerException(Constants.RETURN_CODE_FAIL,"该用户正在游戏中,请在游戏结束后再进行兑换!!");
 		}
-		TFreeGameTotal total = freeGameTotalMapper.querytotal(userId);
-		if (total == null) {
-			throw new InfServerException(Constants.RETURN_CODE_FAIL, "积分不足");
-		}
-		TGoods g = findGoodsById(goodsId);
-		if (g == null || !Constants.VALID.equals(g.getStatus()) || g.getPrice()==null || g.getPrice()<=0 || !Constants.GOODS_TYPE_EXCHANGE.equals(g.getCategoryType())) {
-			throw new InfServerException(Constants.RETURN_CODE_FAIL, "商品不存在");
+		if (userMapper.lockUser(userId) == null) {
+			throw new InfServerException(Constants.RETURN_CODE_FAIL, "玩家不存在");
 		}
 		TUser user = userMapper.findById(userId);
 		if (user == null) {
 			throw new InfServerException(Constants.RETURN_CODE_FAIL, "玩家不存在");
 		}
-		if (total.getTotal() < g.getPrice()) {
+		TGoods g = findGoodsById(goodsId);
+		if (g == null || !Constants.VALID.equals(g.getStatus()) || g.getPrice()==null || g.getPrice()<=0 || !Constants.GOODS_TYPE_EXCHANGE.equals(g.getCategoryType())) {
+			throw new InfServerException(Constants.RETURN_CODE_FAIL, "商品不存在");
+		}
+		TFreeGameTotal total = freeGameTotalMapper.querytotal(userId);
+		int legacyPoint = user.getPoint() == null ? 0 : user.getPoint();
+		if (legacyPoint > 0) {
+			// 在持锁事务内一次性将历史 t_user.point 迁入 t_free_game_total 并清零，消除两张积分账本双花风险
+			if (total == null) {
+				TFreeGameTotal migrated = new TFreeGameTotal();
+				migrated.setUserId(userId);
+				migrated.setWin(0);
+				migrated.setScore(0);
+				migrated.setDraw(0);
+				migrated.setLose(0);
+				migrated.setTotal(legacyPoint);
+				freeGameTotalMapper.insert(migrated);
+			} else {
+				freeGameTotalMapper.updateTotal(0, 0, 0, legacyPoint, userId);
+			}
+			TUser zeroPoint = new TUser();
+			zeroPoint.setUserid(userId);
+			zeroPoint.setPoint(0);
+			userMapper.updateSelective(zeroPoint);
+			total = freeGameTotalMapper.querytotal(userId);
+		}
+		if (total == null || total.getTotal() < g.getPrice()) {
 			throw new InfServerException(Constants.RETURN_CODE_FAIL, "积分不足");
 		}
 		if (freeGameTotalMapper.spend(userId,g.getPrice()) != 1) throw new InfServerException(Constants.RETURN_CODE_FAIL,"积分不足");
@@ -262,6 +281,7 @@ public class GoodsService {
 		TExchangeHistory history = new TExchangeHistory();
 		history.setUserId(userId);
 		return historyMapper.selectListByQuery(QueryWrapper.create(history)
-                .orderBy(column(TExchangeHistory::getTime).desc(), column(TExchangeHistory::getId).desc()));
+                .orderBy(column(TExchangeHistory::getTime).desc(), column(TExchangeHistory::getId).desc())
+                .limit(200));
 	}
 }

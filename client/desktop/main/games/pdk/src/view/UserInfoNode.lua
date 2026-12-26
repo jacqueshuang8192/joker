@@ -20,7 +20,7 @@ function UserInfoNode:initUserInfo(data)
     if data.icon_url == nil then
         self.headImg:loadTexture("hall/res/commom/blank_kuang.png")
     else
-        local otherInfo = json.decode(self.userInfo.otherInfo) or {}
+        local otherInfo = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(self.userInfo.otherInfo) or {}
         dump(otherInfo, "otherInfo == ")
         local address = otherInfo.addres
         local ip = otherInfo.ip

@@ -48,7 +48,7 @@ public class GroupUnionController extends BaseController<GroupUnionController> {
         } catch (Exception e) {
             LOGGER.error("添加联盟：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.getMessage());
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }
@@ -73,7 +73,7 @@ public class GroupUnionController extends BaseController<GroupUnionController> {
         } catch (Exception e) {
             LOGGER.error("添加副盟主：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.getMessage());
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }
@@ -100,7 +100,7 @@ public class GroupUnionController extends BaseController<GroupUnionController> {
         } catch (Exception e) {
             LOGGER.error("添加联盟：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.getMessage());
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }
@@ -128,7 +128,7 @@ public class GroupUnionController extends BaseController<GroupUnionController> {
         } catch (Exception e) {
             LOGGER.error("设置联盟抽水：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.getMessage());
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }
@@ -155,7 +155,7 @@ public class GroupUnionController extends BaseController<GroupUnionController> {
         } catch (Exception e) {
             LOGGER.error("设置群组分红：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.getMessage());
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }

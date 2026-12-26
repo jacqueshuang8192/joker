@@ -16,7 +16,12 @@ export function ChatThreadView({
   identity,
   thread,
   loadingThread,
+  threadError,
+  onRetryThread,
   messages,
+  hasMoreHistory,
+  loadingEarlier,
+  onLoadEarlier,
   messagesBoxRef,
   unreadBelow,
   onMessagesScroll,
@@ -28,16 +33,49 @@ export function ChatThreadView({
   onToggleStatus,
   onOpenDialog,
   hasPlayerProfile,
+  showContext,
+  onToggleContext,
+  quickReplies,
+  onManageQuickReplies,
   sendTask,
 }) {
   const displayName = thread ? thread.nick_name || "玩家" + thread.uid : "";
   const avatarChar = displayName ? Array.from(displayName)[0] : "玩";
+  const templates =
+    Array.isArray(quickReplies) && quickReplies.length > 0
+      ? quickReplies.map((item) => {
+          const cat = item.category && item.category !== "通用" ? item.category : "";
+          const baseLabel = item.title || String(item.content || "").slice(0, 18);
+          return {
+            label: cat ? `${cat} · ${baseLabel}` : baseLabel,
+            text: String(item.content || ""),
+            tooltip: (cat ? `【${cat}】` : "") + String(item.content || ""),
+          };
+        })
+      : CHAT_QUICK_REPLIES.map((text) => ({
+          label: text.length > 18 ? text.slice(0, 18) + "…" : text,
+          text,
+          tooltip: text,
+        }));
 
   return (
     <section className="cs-thread" aria-label="实时对话窗">
       {!thread ? (
         <div className="cs-empty" style={{ margin: "auto" }}>
-          {loadingThread ? "正在打开会话…" : "请在左侧选择一个玩家会话开始接待。"}
+          {loadingThread ? (
+            "正在打开会话…"
+          ) : threadError ? (
+            <div className="op-stack" style={{ alignItems: "center" }}>
+              <p role="alert">{threadError}</p>
+              {onRetryThread && (
+                <Button size="small" theme="outline" onClick={onRetryThread}>
+                  重新加载会话
+                </Button>
+              )}
+            </div>
+          ) : (
+            "请在左侧选择一个玩家会话开始接待。"
+          )}
         </div>
       ) : (
         <>
@@ -54,6 +92,11 @@ export function ChatThreadView({
                     <code>UID {thread.uid}</code>
                     <CopyButton text={String(thread.uid)} compact label="复制 UID" />
                   </span>
+                  {thread.username && (
+                    <span className="cs-uid-chip" title="玩家登录用户名">
+                      <code>@{thread.username}</code>
+                    </span>
+                  )}
                 </div>
                 <div className="cs-thread-sub-row">
                   <Badge tone={thread.status === "closed" ? "muted" : "warn"}>
@@ -77,11 +120,23 @@ export function ChatThreadView({
                   我来接待
                 </Button>
               )}
-              {allowed(identity, "players") && hasPlayerProfile && (
-                <Action size="small" onClick={() => onOpenDialog("profile")}>
-                  玩家档案
+              {allowed(identity, "players") && onToggleContext && (
+                <Action size="small" onClick={onToggleContext}>
+                  {showContext ? "收起资料栏" : "展开资料栏"}
                 </Action>
               )}
+              {allowed(identity, "players") && hasPlayerProfile && (
+                <Action size="small" onClick={() => onOpenDialog("profile")}>
+                  完整档案
+                </Action>
+              )}
+              <a
+                className="op-link"
+                href={"workbench/chat/sessions/" + thread.id + "/transcript.csv"}
+                download
+              >
+                导出记录
+              </a>
               <Action size="small" onClick={() => onOpenDialog("toCase")}>
                 转为工单
               </Action>
@@ -112,6 +167,17 @@ export function ChatThreadView({
               ref={messagesBoxRef}
               onScroll={onMessagesScroll}
             >
+              {hasMoreHistory && onLoadEarlier && (
+                <div style={{ textAlign: "center", padding: "6px 0 10px" }}>
+                  <Action
+                    size="small"
+                    disabled={loadingEarlier}
+                    onClick={onLoadEarlier}
+                  >
+                    {loadingEarlier ? "正在加载历史…" : "↑ 加载更早聊天记录"}
+                  </Action>
+                </div>
+              )}
               {messages.length === 0 ? (
                 <div className="cs-empty">暂无对话记录。</div>
               ) : (
@@ -163,20 +229,31 @@ export function ChatThreadView({
             )}
           </div>
 
-          {/* 客服常用快捷回复话术条（悬停展示完整文本） */}
+          {/* 客服常用快捷回复话术条（支持后台自定义话术库、悬停展示完整文本与一线客服直接管理） */}
           <div className="cs-quickbar" aria-label="快捷回复">
-            {CHAT_QUICK_REPLIES.map((text, idx) => (
+            {templates.map((item, idx) => (
               <button
                 key={idx}
                 type="button"
-                title={text}
+                title={item.tooltip || item.text}
                 onClick={() =>
-                  onDraftChange((prev) => (prev.trim() ? prev + "\n" + text : text))
+                  onDraftChange((prev) =>
+                    prev.trim() ? prev + "\n" + item.text : item.text,
+                  )
                 }
               >
-                {text.length > 18 ? text.slice(0, 18) + "…" : text}
+                {item.label}
               </button>
             ))}
+            {onManageQuickReplies && (
+              <button
+                type="button"
+                title="新增、编辑或排序常用快捷回复话术"
+                onClick={onManageQuickReplies}
+              >
+                ⚙ 管理话术
+              </button>
+            )}
           </div>
 
           {/* 回复输入框（支持 Ctrl/⌘ + Enter 快捷发送与实时字数统计） */}
@@ -198,6 +275,9 @@ export function ChatThreadView({
                 <strong className={draft.length > 900 ? "cw-count-warn" : ""}>
                   {draft.length} / 1000
                 </strong>
+                {draft.trim().length > 1000 && (
+                  <span className="cw-count-warn">（已超出 1000 字上限，请精简后再发送）</span>
+                )}
               </span>
               <div className="op-inline">
                 {draft && (
@@ -212,7 +292,7 @@ export function ChatThreadView({
                 <Button
                   theme="solid"
                   htmlType="submit"
-                  disabled={sendTask.busy || !draft.trim()}
+                  disabled={sendTask.busy || !draft.trim() || draft.trim().length > 1000}
                 >
                   {sendTask.busy ? "发送中…" : "发送回复"}
                 </Button>

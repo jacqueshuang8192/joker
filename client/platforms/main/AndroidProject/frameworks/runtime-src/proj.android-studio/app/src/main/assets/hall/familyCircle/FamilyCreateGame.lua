@@ -20,7 +20,8 @@ local EVENTNAME = {
 
 function FamilyCreateGame:ctor(parents,type,level,data,gameType,length,configId,family_id)
     -- body
-    ReqMgr:addHandle("FamilyCreateGame", EVENTNAME)
+    self._reqKey = "FamilyCreateGame_" .. tostring(self)
+    ReqMgr:addHandle(self._reqKey, EVENTNAME)
     local csbPath = "hall/res/FriendScircle/setuptip/setuptip.csb"
     FamilyCreateGame.super.ctor(self, csbPath)
     self:enableMask(true)
@@ -328,11 +329,15 @@ function FamilyCreateGame:InitAllGameConfig()
 end
 
 function FamilyCreateGame:openRoomInfoTip(roomInfo)
-    dump(roomInfo,"roomInfo")
-    dump(bm.localGameList,"bm.localGameList---->>>")
+    if tolua and tolua.isnull and tolua.isnull(self) then
+        return
+    end
+    if type(roomInfo) ~= "table" or roomInfo.level == nil then
+        return
+    end
     bm.localGameList[roomInfo.level] = roomInfo
 
-    if  tolua.isnull(self.listView) then
+    if tolua.isnull(self.listView) then
         return
     end
     self.listView:removeAllChildren()
@@ -340,15 +345,15 @@ function FamilyCreateGame:openRoomInfoTip(roomInfo)
     self.multiChoseOption = {}
     if self.data and next(self.data) then
         local tempData = self:updateConfigDefaultPara(self.data,roomInfo)
-        dump(tempData,"tempData----------------------->>")
         self:initGameData(tempData)
         self:loadRoomInfo(tempData)
     else
         self:initGameData(roomInfo)
         self:loadRoomInfo(roomInfo)
     end
-    if self.type == 1 then self.btnCreate:setEnabled(true) end
-
+    if self.type == 1 and not tolua.isnull(self.btnCreate) then
+        self.btnCreate:setEnabled(true)
+    end
 end
 
 
@@ -1715,45 +1720,52 @@ function FamilyCreateGame:updateConfig(config , configName , option , updateType
     end
 end
 
+function FamilyCreateGame:_refreshParentConfigs()
+    local parents = self.parents
+    if not parents or (tolua and tolua.isnull and tolua.isnull(parents)) then
+        return
+    end
+    if parents.refreshGameConfigs then
+        parents:refreshGameConfigs(parents.curLevel)
+    end
+end
+
 function FamilyCreateGame:onClickBtnCreate( sender, event )
     if self.parameter == nil then
         return
     end
-    self.parameter.name = self.parameter["gameName"]..self.length
-    -- FamilyData:SetPlayerTakeData(self.parameter , self.parents.family_id ,self.type,self.index ,self.gameType,self.length, handler(self , self.RemoveCreateGame))
+    local baseName = self.parameter["gameName"]
+    if not baseName or baseName == "" then
+        baseName = (GetGameName and GetGameName.getName and GetGameName:getName(self.parameter["level"] or self.level)) or "玩法"
+    end
+    self.parameter.name = tostring(baseName) .. tostring(self.length or "")
     self.btnCreate:setEnabled(false)
 
-    -- if GetGameName:isBidTable( self.parameter.level ) then
-    --     local data = {
-    --         clubId = self.parents.family_id or 1,
-    --         level =  self.parameter["level"],
-    --     }
-    --     ReqMgr:request(EVENTNAME.A2I_CREATE_FREE_GAME, data, handler(self, self.ADD_GAME_CONFIG),{level = data.level})
-    -- else
-        local data = {
-            groupId = self.parents.family_id or 1,
-            playerId = USER_INFO["uid"] or 1,
-            level =  self.parameter["level"],
-            name = self.parameter["name"],
-            config = json.encode(self.parameter) or "",
-        }
-        ReqMgr:request(EVENTNAME.ADD_GAME_CONFIG, data, handler(self, self.ADD_GAME_CONFIG))
-    -- end
+    local data = {
+        groupId = (self.parents and self.parents.family_id) or self.family_id or 1,
+        playerId = USER_INFO["uid"] or 1,
+        level = self.parameter["level"],
+        name = self.parameter["name"],
+        config = json.encode(self.parameter) or "",
+    }
+    ReqMgr:request(EVENTNAME.ADD_GAME_CONFIG, data, handler(self, self.ADD_GAME_CONFIG), {level = data.level})
 end
 
 function FamilyCreateGame:ADD_GAME_CONFIG(event)
-    local netData = event.netData
-    local param = event.param
-    local returnCode = netData.returnCode
-    local data = netData.data
+    if tolua and tolua.isnull and tolua.isnull(self) then
+        return
+    end
+    local netData = event and event.netData or {}
+    local param = event and event.param or {}
+    local returnCode = tonumber(netData.returnCode)
     local error = netData.error
     if returnCode == 0 then
-        dump(data,"创建房间成功!")
-        if GetGameName:isBidTable( param.level ) then
+        if GetGameName:isBidTable(param.level) then
             viewMgr:showTip({text = "创建房间成功!"})
         else
             viewMgr:showTip({text = "创建玩法成功!"})
         end
+        self:_refreshParentConfigs()
     else
         viewMgr:showTip({text = error})
     end
@@ -1761,59 +1773,73 @@ function FamilyCreateGame:ADD_GAME_CONFIG(event)
 end
 
 function FamilyCreateGame:onClickBtnChange( sender, event )
-    FamilyData:updateGameConfig(self.parameter , self.parents.family_id, self.configId,handler(self , self.RemoveCreateGame))
+    if self.parameter == nil then
+        return
+    end
+    FamilyData:updateGameConfig(self.parameter, self.parents and self.parents.family_id or self.family_id, self.configId, handler(self, self.RemoveCreateGame))
     self.btnChange:setEnabled(false)
 end
 
 function FamilyCreateGame:onClickBtnDelConfig() --删除玩法
-    FamilyData:delGameConfig(self.parents.family_id, self.configId,handler(self , self.RemoveCreateGame))
+    FamilyData:delGameConfig(self.parents and self.parents.family_id or self.family_id, self.configId, handler(self, self.RemoveCreateGame))
 end
 
-function FamilyCreateGame:RemoveCreateGame(type,data)
-    if  tolua.isnull(self.parents) or  tolua.isnull(self.parents.parents) then
+function FamilyCreateGame:RemoveCreateGame(opType, data)
+    if tolua and tolua.isnull and tolua.isnull(self) then
         return
     end
-    if type == "del" then
-        -- self.parents:delConfigData(tostring(self.gameType),tostring(self.configId))
-
-        local SelectLevelAndConfigID = cc.UserDefault:getInstance():getStringForKey("SelectLevelAndConfigID", 1)
-        SelectLevelAndConfigID = string.split(SelectLevelAndConfigID, ":")
+    local parents = self.parents
+    if not parents or (tolua and tolua.isnull and tolua.isnull(parents)) then
+        return
+    end
+    if opType == "del" then
+        local targetLevel = tonumber((self.parameter and self.parameter.level) or self.level or (self.data and self.data.level))
+        local rawSel = cc.UserDefault:getInstance():getStringForKey("SelectLevelAndConfigID", "1")
+        local SelectLevelAndConfigID = string.split(tostring(rawSel), ":")
         local selectLevel = tonumber(SelectLevelAndConfigID[1])
         local selectId = tonumber(SelectLevelAndConfigID[2])
-        if selectLevel == self.parameter.level and self.configId == selectId then
+        if targetLevel and selectLevel == targetLevel and tonumber(self.configId) == selectId then
             cc.UserDefault:getInstance():deleteValueForKey("SelectLevelAndConfigID")
             cc.UserDefault:getInstance():deleteValueForKey("SpeedjoinViewWanFaName")
-            self.parents:initSpeedjoinTxt()
+            if parents.initSpeedjoinTxt then
+                parents:initSpeedjoinTxt()
+            end
         end
-
-    elseif type =="create" then
-        local flood = {}
-        flood.gameConfig = self.parameter
-        flood.gameConfig.id = data.configId
-        flood.gameConfig.tempGameType = data.gameType
-        flood.gameType = data.gameType
-        flood.gameLevel = self.parameter.level
-        flood.level = self.parameter.level
-        flood.gameName = self.parameter.name
-        flood.name = self.parameter.name
-        flood.id = data.configId
-        -- self.parents:addConfigData(flood)
-    elseif type =="update" then
-        local flood = {}
-        flood.gameConfig = self.parameter
-        flood.gameConfig.tempGameType = self.gameType
-        flood.gameType = self.gameType
-        flood.gameLevel = self.parameter.level
-        flood.gameName = self.data.name
-        flood.name =  self.data.name
-        flood.level = self.parameter.level
-        flood.id = self.configId
-        flood.gameConfig.name = self.data.name
-        flood.gameConfig.id = self.configId
-        self.parents:delConfigData(self.gameType,self.configId)
-        self.parents:addConfigData(flood)
-    elseif type =="createRoom" then
-        dump("创建房间=======createRoom")
+        self:_refreshParentConfigs()
+    elseif opType == "create" then
+        if type(self.parameter) == "table" and type(data) == "table" then
+            local flood = {}
+            flood.gameConfig = self.parameter
+            flood.gameConfig.id = data.configId
+            flood.gameConfig.tempGameType = data.gameType
+            flood.gameType = data.gameType
+            flood.gameLevel = self.parameter.level
+            flood.level = self.parameter.level
+            flood.gameName = self.parameter.name
+            flood.name = self.parameter.name
+            flood.id = data.configId
+        end
+        self:_refreshParentConfigs()
+    elseif opType == "update" then
+        if type(self.parameter) == "table" and type(self.data) == "table" then
+            local flood = {}
+            flood.gameConfig = self.parameter
+            flood.gameConfig.tempGameType = self.gameType
+            flood.gameType = self.gameType
+            flood.gameLevel = self.parameter.level
+            flood.gameName = self.data.name
+            flood.name = self.data.name
+            flood.level = self.parameter.level
+            flood.id = self.configId
+            flood.gameConfig.name = self.data.name
+            flood.gameConfig.id = self.configId
+            if parents.delConfigData and parents.addConfigData then
+                parents:delConfigData(self.gameType, self.configId)
+                parents:addConfigData(flood)
+            end
+        end
+        self:_refreshParentConfigs()
+    elseif opType == "createRoom" then
         self:removeSelf()
         return
     end
@@ -1821,13 +1847,11 @@ function FamilyCreateGame:RemoveCreateGame(type,data)
 end
 
 function FamilyCreateGame:onClickBtnClose(...)
-    -- package.loaded["hall.familyCircle.FamilyTakeLayer"] = nil
-    -- package.loaded["hall.familyCircle.FamilyCreateGame"] = nil 
     self:removeSelf()
 end
 
 function FamilyCreateGame:onExit()
-    ReqMgr:delHandle("FamilyCreateGame", EVENTNAME)
+    ReqMgr:delHandle(self._reqKey or "FamilyCreateGame", EVENTNAME)
 end
 
 

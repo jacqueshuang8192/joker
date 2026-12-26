@@ -151,6 +151,9 @@ public class FreeGameController {
 //		return JSON.toJSONString(response);
 //	}
 
+	@Autowired
+	private com.j.joker.mapper.TActivityMapper activityMapper;
+
 	@ResponseBody
 	@RequestMapping(value = "queryFreeGameRound", method = { RequestMethod.POST,
 			RequestMethod.GET }, produces = "application/json; charset=utf-8")
@@ -163,11 +166,23 @@ public class FreeGameController {
 			HttpServletRequest request) {
 		Response response = new Response();
 		try {
-			TFreeGameRound round = freeGameService.queryFreeGameRound(activityId, roundIndex);
-			// TODO 需要增加链接防盗链功能，见阿里OSS API
-			round.setReplayUrl(FreeGameController.getSignedReplayUrl(round.getReplayUrl()));
-			response.setReturnCode(Constants.RETURN_CODE_SUCCESS);
-			response.setData(round);
+			long callerUid = Long.parseLong(XYUid.trim());
+			if (activityId == null || !activityMapper.canReadRounds(callerUid, activityId)) {
+				response.setReturnCode(Constants.RETURN_CODE_FAIL);
+				response.setError("没有可查看的牌局记录");
+			} else {
+				TFreeGameRound round = freeGameService.queryFreeGameRound(activityId, roundIndex);
+				if (round == null) {
+					response.setReturnCode(Constants.RETURN_CODE_FAIL);
+					response.setError("没有可查看的牌局记录");
+				} else {
+					if (round.getReplayUrl() != null) {
+						round.setReplayUrl(FreeGameController.getSignedReplayUrl(round.getReplayUrl()));
+					}
+					response.setReturnCode(Constants.RETURN_CODE_SUCCESS);
+					response.setData(round);
+				}
+			}
 		} catch (InfServerException ie) {
 			log.error("查询组局单场记录接口：", ie);
 			response.setReturnCode(ie.getErrorCode());
@@ -175,7 +190,7 @@ public class FreeGameController {
 		} catch (Exception e) {
 			log.error("查询组局单场记录接口：", e);
 			response.setReturnCode(Constants.RETURN_CODE_FAIL);
-			response.setError(e.getMessage());
+			response.setError("系统繁忙，请稍后再试");
 		}
 		if (Constants.RETURN_TYPE_JSONP.equalsIgnoreCase(interfaceType)) {
 			String method = Thread.currentThread().getStackTrace()[1].getMethodName();
@@ -383,10 +398,8 @@ public class FreeGameController {
 		try {
 			//判断用户的状态
 			String status = userService.statusByUserId(XYUid);
-			if ( status == null || status.equals("0")) {
-				response.setReturnCode(Constants.RETURN_CODE_FAIL);
-				response.setError("您好,您的账号已经被封停了,请联系您的代理!!");
-				return JSON.toJSONString(response);
+			if (status == null || "0".equals(status)) {
+				throw new InfServerException(Constants.RETURN_CODE_FAIL, "您好,您的账号已经被封停了,请联系您的代理!!");
 			}
 			response.setData(freeGameService.createFreeGameByOthers(XYUid, gameId, level, name, round, json, discription,discription2Server,others,baseChip,groupId,password,configId,null));
 			response.setReturnCode(Constants.RETURN_CODE_SUCCESS);
@@ -397,7 +410,7 @@ public class FreeGameController {
 		} catch (Exception e) {
 			log.error("创建组局：", e);
 			response.setReturnCode(Constants.RETURN_CODE_FAIL);
-			response.setError(e.getMessage());
+			response.setError("系统繁忙，请稍后再试");
 		}
 		if (Constants.RETURN_TYPE_JSONP.equalsIgnoreCase(interfaceType)) {
 			String method = Thread.currentThread().getStackTrace()[1].getMethodName();
@@ -418,8 +431,7 @@ public class FreeGameController {
 			HttpServletRequest request) {
 		Response response = new Response();
 		try {
-			String remote = request == null ? null : request.getRemoteAddr();
-			if (!"127.0.0.1".equals(remote) && !"::1".equals(remote) && !"0:0:0:0:0:0:0:1".equals(remote)) {
+			if (!com.j.joker.controller.roomcard.RoomCardController.isDirectLoopback(request)) {
 				throw new InfServerException(Constants.RETURN_CODE_FAIL, "仅限内部游戏服务调用");
 			}
 			response.setData(freeGameService.A2IcreateFreeGame(clubId, level));
@@ -431,7 +443,7 @@ public class FreeGameController {
 		} catch (Exception e) {
 			log.error("创建组局：", e);
 			response.setReturnCode(Constants.RETURN_CODE_FAIL);
-			response.setError(e.getMessage());
+			response.setError("系统繁忙，请稍后再试");
 		}
 		if (Constants.RETURN_TYPE_JSONP.equalsIgnoreCase(interfaceType)) {
 			String method = Thread.currentThread().getStackTrace()[1].getMethodName();
@@ -452,12 +464,16 @@ public class FreeGameController {
 			HttpServletRequest request) {
 		Response response = new Response();
 		try {
-			//判断用户的状态
+			//判断用户的状态，拦截封停账号通过续开接口绕过封禁建房进桌
+			String status = userService.statusByUserId(XYUid);
+			if (status == null || "0".equals(status)) {
+				throw new InfServerException(Constants.RETURN_CODE_FAIL, "您好,您的账号已经被封停了,请联系您的代理!!");
+			}
 			Map<String, String> gameResult = freeGameService.extendFreeGameByOthers(XYUid, activityId);
 			Object o = userService.joinFreeGame(XYUid, gameResult.get("inviteCode") , gameResult.get("activityId"), null, null, 1);
 
 			response.setData(o);
-			response.setReturnCode("0");
+			response.setReturnCode(Constants.RETURN_CODE_SUCCESS);
 		} catch (InfServerException ie) {
 			log.error("创建组局：", ie);
 			response.setReturnCode(ie.getErrorCode());
@@ -465,7 +481,7 @@ public class FreeGameController {
 		} catch (Exception e) {
 			log.error("创建组局：", e);
 			response.setReturnCode(Constants.RETURN_CODE_FAIL);
-			response.setError(e.getMessage());
+			response.setError("系统繁忙，请稍后再试");
 		}
 		if (Constants.RETURN_TYPE_JSONP.equalsIgnoreCase(interfaceType)) {
 			String method = Thread.currentThread().getStackTrace()[1].getMethodName();
@@ -599,7 +615,7 @@ public class FreeGameController {
 		} catch (Exception e) {
 			log.error("查询某个用户的房卡的战绩记录：", e);
 			response.setReturnCode(Constants.RETURN_CODE_FAIL);
-			response.setError(e.getMessage());
+			response.setError("系统繁忙，请稍后再试");
 		}
 		if (Constants.RETURN_TYPE_JSONP.equalsIgnoreCase(interfaceType)) {
 			String method = Thread.currentThread().getStackTrace()[1].getMethodName();
@@ -631,7 +647,7 @@ public class FreeGameController {
 		} catch (Exception e) {
 			log.error("查询某个用户的房卡的战绩记录：", e);
 			response.setReturnCode(Constants.RETURN_CODE_FAIL);
-			response.setError(e.getMessage());
+			response.setError("系统繁忙，请稍后再试");
 		}
 		if (Constants.RETURN_TYPE_JSONP.equalsIgnoreCase(interfaceType)) {
 			String method = Thread.currentThread().getStackTrace()[1].getMethodName();
@@ -667,7 +683,7 @@ public class FreeGameController {
 		} catch (Exception e) {
 			log.error("查询某个用户的组局的战绩记录：", e);
 			response.setReturnCode(Constants.RETURN_CODE_FAIL);
-			response.setError(e.getMessage());
+			response.setError("系统繁忙，请稍后再试");
 		}
 		if (Constants.RETURN_TYPE_JSONP.equalsIgnoreCase(interfaceType)) {
 			String method = Thread.currentThread().getStackTrace()[1].getMethodName();
@@ -699,7 +715,7 @@ public class FreeGameController {
 		} catch (Exception e) {
 			log.error("查询某个用户的房卡的战绩记录：", e);
 			response.setReturnCode(Constants.RETURN_CODE_FAIL);
-			response.setError(e.getMessage());
+			response.setError("系统繁忙，请稍后再试");
 		}
 		if (Constants.RETURN_TYPE_JSONP.equalsIgnoreCase(interfaceType)) {
 			String method = Thread.currentThread().getStackTrace()[1].getMethodName();
@@ -730,7 +746,7 @@ public class FreeGameController {
 		} catch (Exception e) {
 			log.error("查询某个用户的房卡的战绩记录：", e);
 			response.setReturnCode(Constants.RETURN_CODE_FAIL);
-			response.setError(e.getMessage());
+			response.setError("系统繁忙，请稍后再试");
 		}
 		if (Constants.RETURN_TYPE_JSONP.equalsIgnoreCase(interfaceType)) {
 			String method = Thread.currentThread().getStackTrace()[1].getMethodName();

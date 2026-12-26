@@ -19,7 +19,7 @@
          AND FIND_IN_SET(CAST(type AS CHAR), #{type}) > 0
        </if>
        order by create_time desc
-       limit ${startPage},${pageSize}
+       limit #{startPage},#{pageSize}
     </select>
     <select id="selectMyHistoryCount" resultType="java.lang.Integer">
         select count(1) from t_clu_repository_handle_history

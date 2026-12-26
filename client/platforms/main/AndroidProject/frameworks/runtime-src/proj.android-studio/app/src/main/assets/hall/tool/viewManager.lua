@@ -67,9 +67,11 @@ function viewMgr:clearTips()
 end
 
 function viewMgr:setSceneScale(scene)
-    local scenenow = SCENENOW["scene"]
+    local scenenow = SCENENOW and SCENENOW["scene"]
+    if not scenenow or not scene then return end
     local csize = scenenow:getContentSize()
     local size = scene:getContentSize()
+    if not csize or not size or csize.width <= 0 or csize.height <= 0 or size.width <= 0 or size.height <= 0 then return end
     local scale = 1
     if size.width > csize.width then
         scale = csize.width / size.width
@@ -82,7 +84,7 @@ function viewMgr:setSceneScale(scene)
         scale = size.height / csize.height
     end
     scene:setScale(scale)
-    if not tolua.isnull(scene.mask) then
+    if scale > 0 and not tolua.isnull(scene.mask) then
         scene.mask:setScale(1 / scale)
     end
     scene:setAnchorPoint(0.5, 0.5)

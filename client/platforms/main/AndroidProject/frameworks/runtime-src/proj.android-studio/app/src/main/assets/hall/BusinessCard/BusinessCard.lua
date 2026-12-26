@@ -10,12 +10,11 @@ local EVENTNAME = {
 }
 
 function BusinessCard:onExit()
-    ReqMgr:delHandle("BusinessCard", EVENTNAME)
+    ReqMgr:delHandle(self._reqKey or "BusinessCard", EVENTNAME)
 end
 
 function BusinessCard:ctor(data)
-    -- local img = display.getImage(bgNode)
-    
+    data = type(data) == "table" and data or {}
     self.family_id = data.key
     self.groupName = data.groupName
     self.owerUrl = data.owerUrl
@@ -51,7 +50,8 @@ function BusinessCard:initUI()
 end
 
 function BusinessCard:initEvent()
-    ReqMgr:addHandle("BusinessCard", EVENTNAME)
+    self._reqKey = "BusinessCard_" .. tostring(self)
+    ReqMgr:addHandle(self._reqKey, EVENTNAME)
     local data = {
         ["groupId"] = self.family_id,
         ["playerId"] = USER_INFO.uid,
@@ -65,16 +65,16 @@ function BusinessCard:initEvent()
 end
 
 function BusinessCard:GET_MY_ID_CARD(event)
-    local netData = event.netData
-    local param = event.param
-    local returnCode = netData.returnCode
-    local data = netData.data
-    local error = netData.error
-    if not (returnCode == 0) then
-        viewMgr:showTip({text = error})
+    if tolua and tolua.isnull and tolua.isnull(self) then
         return
     end
-    if data == nil or not data.myIdCard then
+    local netData = event and event.netData or {}
+    local data = netData.data
+    if tonumber(netData.returnCode) ~= 0 then
+        viewMgr:showTip({text = netData.error})
+        return
+    end
+    if type(data) ~= "table" or type(data.myIdCard) ~= "table" then
         viewMgr:showTip({text = "没有获得有效的名片数据"})
         return
     end
@@ -93,7 +93,7 @@ function BusinessCard:GET_MY_ID_CARD(event)
     self.xianliao:setString(xianliao)
     --upIdCard  还有一个同级的  myidcard
     require("hall.GameCommon"):getUserHead(inviteIcon, "", "", self.erweima, size.width , false, "", true)
-    if data.upIdCard then
+    if type(data.upIdCard) == "table" then
         self.btn_parentCard:show()
         self._upIdCard = data.upIdCard
     else
@@ -136,7 +136,7 @@ function BusinessCard:onClickShare(event)
     paras["name"] = "分享结果"
     paras["url"] = appDownLoadAddress
     local ShareLayer = require("hall.share.ShareLayer").new(paras)
-    if ShareLayer then
+    if ShareLayer and SCENENOW and SCENENOW.scene then
         ShareLayer:addTo(SCENENOW.scene,9999999)
     end
 end
@@ -163,12 +163,12 @@ function BusinessCard:onClickUpdata(event)
 end
 
 function BusinessCard:UPDATE_MY_ID_CARD(event)
-    local netData = event.netData
-    local param = event.param
-    local returnCode = netData.returnCode
-    local data = netData.data
+    if tolua and tolua.isnull and tolua.isnull(self) then
+        return
+    end
+    local netData = event and event.netData or {}
     local error = netData.error
-    if returnCode == 0 then
+    if tonumber(netData.returnCode) == 0 then
         viewMgr:showTip({text = "修改成功"})
         local data = {
             ["groupId"] = self.family_id,

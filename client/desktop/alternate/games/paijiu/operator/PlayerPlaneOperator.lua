@@ -440,9 +440,11 @@ function PlayerPlaneOperator:showCardsType(panel, _type, tag, cards)
 end
 
 function PlayerPlaneOperator:showPromptCards(panel)
+    if type(PJ_AVAI_CARD_GROUPS) ~= "table" or #PJ_AVAI_CARD_GROUPS == 0 then return end
     local count = #PJ_AVAI_CARD_GROUPS
-    promptCount = promptCount % count + 1
+    promptCount = (tonumber(promptCount) or 0) % count + 1
     local nowCardsGroup = PJ_AVAI_CARD_GROUPS[promptCount]
+    if type(nowCardsGroup) ~= "table" then return end
     
     if nowCardsGroup.cardsCount == 2 then
         local cardsGroup = nowCardsGroup.cards

@@ -51,7 +51,7 @@ local function createInitialState(initialTab, opts)
         selectedEvents = {},
         scrollTicketBottom = false,
         submitCategory = opts.category or api.CATEGORIES[1],
-        submitRoomKind = "friend",
+        submitRoomKind = opts.prefillRoomKind or opts.roomKind or "friend",
         submitBusy = false,
     }
 end
@@ -175,6 +175,9 @@ function M.open(parent, ui, initialTab, opts)
                     skin.pill(btn, state.tab == def.key, def.base .. suffix)
                 else
                     btn:setTitleText(def.base .. suffix)
+                    if btn.setTitleColor then
+                        btn:setTitleColor(state.tab == def.key and ui.gold or ui.theme.paper)
+                    end
                 end
             end
         end
@@ -197,7 +200,7 @@ function M.open(parent, ui, initialTab, opts)
         hoursLbl:setString("人工服务：" .. tostring(state.config.serviceHours or "每日 09:00 - 24:00"))
     end
 
-    local switchTab, renderCurrentTab, chatTab, ticketTabs
+    local switchTab, renderCurrentTab, startSupportPolling, chatTab, ticketTabs
 
     -- 构造共享上下文注入各业务页签模块
     local ctx = {
@@ -215,18 +218,29 @@ function M.open(parent, ui, initialTab, opts)
         applyConfig = applyConfig,
         switchTab = function(nextTab) switchTab(nextTab) end,
         renderCurrentTab = function() renderCurrentTab() end,
+        startSupportPolling = function() if startSupportPolling then startSupportPolling() end end,
     }
     chatTab = chatTabMod.create(ctx)
     ticketTabs = ticketTabsMod.create(ctx)
 
-    local function startChatPolling()
+    local ticketPollTick = 0
+    startSupportPolling = function()
         stopPolling()
+        ticketPollTick = 0
         if not (cc and cc.Director and cc.Director.getInstance) then return end
         local ok, sched = pcall(function() return cc.Director:getInstance():getScheduler() end)
         if ok and sched and sched.scheduleScriptFunc then
             pollTimerId = sched:scheduleScriptFunc(function()
-                if not alive or state.tab ~= "chat" then return end
-                chatTab.load(true)
+                if not alive or (tolua and tolua.isnull and tolua.isnull(root)) then stopPolling(); return end
+                if state.tab == "chat" then
+                    chatTab.load(true)
+                elseif state.tab == "tickets" and state.selectedTicket and state.selectedTicket.state == "open" then
+                    ticketPollTick = ticketPollTick + 1
+                    if ticketPollTick >= 3 then
+                        ticketPollTick = 0
+                        ticketTabs.loadDetail(state.selectedTicket.id, true)
+                    end
+                end
             end, 3.5, false)
         end
     end
@@ -235,12 +249,12 @@ function M.open(parent, ui, initialTab, opts)
         updateTabCaptions()
         if state.tab == "chat" then
             chatTab.render()
-            startChatPolling()
+            startSupportPolling()
         elseif state.tab == "submit" then
             stopPolling()
             ticketTabs.renderSubmit()
         else
-            stopPolling()
+            startSupportPolling()
             if state.selectedTicket then
                 ticketTabs.renderDetail()
             else
@@ -269,8 +283,9 @@ function M.open(parent, ui, initialTab, opts)
             def.x, tabBarY, state.tab == def.key, function() switchTab(def.key) end)
     end
 
-    -- 顶栏手动刷新按钮：按当前所处页签定向刷新对应数据
+    -- 顶栏手动刷新按钮：按当前所处页签定向刷新对应数据，并明确给出状态反馈
     ui.button(stage, "刷新", 88, 36, w - 118, headerY, function()
+        setGlobalStatus("正在刷新…")
         if state.tab == "chat" then
             chatTab.load(false)
         elseif state.tab == "tickets" then
@@ -281,9 +296,13 @@ function M.open(parent, ui, initialTab, opts)
             end
         else
             M.fetchSummary(root, function(summary)
-                if summary and alive then
+                if not alive then return end
+                if summary then
                     applyConfig(summary)
                     ticketTabs.renderSubmit()
+                    setGlobalStatus("已刷新 " .. os.date("%H:%M:%S"))
+                else
+                    setGlobalStatus("刷新失败，请稍后重试", true)
                 end
             end)
         end
@@ -293,11 +312,14 @@ function M.open(parent, ui, initialTab, opts)
     renderCurrentTab()
     M.fetchSummary(root, function(summary)
         if not alive or not summary then return end
+        local prevTicketEnabled = state.config.ticketEnabled
         applyConfig(summary)
         state.chatUnread = tonumber(summary.chatUnread) or 0
         state.ticketUnread = tonumber(summary.ticketUnread) or 0
         updateTabCaptions()
-        if state.tab == "submit" then ticketTabs.renderSubmit() end
+        if state.tab == "submit" and prevTicketEnabled ~= state.config.ticketEnabled then
+            ticketTabs.renderSubmit()
+        end
     end)
     if state.tab == "chat" then
         chatTab.load(false)

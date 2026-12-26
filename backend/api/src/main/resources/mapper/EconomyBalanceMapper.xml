@@ -1,0 +1,259 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.mapper.EconomyBalanceMapper">
+
+  <!-- 1. 全服存量统计（非机器人玩家房卡、代理房卡库存、商城积分、分片钱包/保险箱/筹码） -->
+  <select id="playerCardStock" resultType="java.util.LinkedHashMap">
+    SELECT COUNT(*) AS real_users,
+           COALESCE(SUM(GREATEST(COALESCE(card_count, 0), 0)), 0) AS total_cards,
+           COALESCE(SUM(GREATEST(COALESCE(gift_gold, 0), 0)), 0) AS total_gift_gold
+    FROM t_user
+    WHERE COALESCE(is_robot, 0) = 0
+  </select>
+
+  <select id="agentCardStock" resultType="java.util.LinkedHashMap">
+    SELECT COUNT(*) AS active_agents,
+           COALESCE(SUM(GREATEST(COALESCE(cardcount, 0), 0)), 0) AS total_agent_cards,
+           COALESCE(SUM(GREATEST(COALESCE(settled_commission_cents, 0), 0)), 0) AS total_settled_cents
+    FROM ims_tpuser
+    WHERE typeid = 0 AND id &gt; 1 AND status = 1
+  </select>
+
+  <select id="mallPointStock" resultType="java.util.LinkedHashMap">
+    SELECT COUNT(*) AS point_accounts,
+           COALESCE(SUM(GREATEST(COALESCE(total, 0), 0)), 0) AS total_points
+    FROM t_free_game_total
+  </select>
+
+  <select id="shardBalanceStock" resultType="java.util.LinkedHashMap">
+    SELECT COUNT(*) AS account_count,
+           COALESCE(SUM(GREATEST(COALESCE(money, 0), 0)), 0) AS wallet_gold,
+           COALESCE(SUM(GREATEST(COALESCE(money_repository, 0), 0)), 0) AS vault_gold,
+           COALESCE(SUM(GREATEST(COALESCE(chip, 0), 0)), 0) AS table_chips
+    FROM bullfight_gameinfo${shard}
+  </select>
+
+  <select id="topCardWhales" resultType="java.util.LinkedHashMap">
+    SELECT userid AS uid,
+           COALESCE(nick_name, '') AS nick_name,
+           COALESCE(state, '1') AS state,
+           COALESCE(agent_id, 0) AS agent_id,
+           COALESCE(card_count, 0) AS value_amount
+    FROM t_user
+    WHERE COALESCE(is_robot, 0) = 0
+      AND COALESCE(card_count, 0) &gt; 0
+    ORDER BY card_count DESC, userid ASC
+    LIMIT #{limit}
+  </select>
+
+  <select id="topShardWhales" resultType="java.util.LinkedHashMap">
+    SELECT mid AS uid,
+           COALESCE(money, 0) AS wallet_gold,
+           COALESCE(money_repository, 0) AS vault_gold,
+           COALESCE(chip, 0) AS table_chips,
+           COALESCE(${column}, 0) AS value_amount
+    FROM bullfight_gameinfo${shard}
+    WHERE COALESCE(${column}, 0) &gt; 0
+    ORDER BY ${column} DESC, mid ASC
+    LIMIT #{limit}
+  </select>
+
+  <select id="lookupUsersByIds" resultType="java.util.LinkedHashMap">
+    SELECT userid AS uid,
+           COALESCE(nick_name, '') AS nick_name,
+           COALESCE(state, '1') AS state,
+           COALESCE(agent_id, 0) AS agent_id,
+           COALESCE(card_count, 0) AS card_count,
+           COALESCE(is_robot, 0) AS is_robot
+    FROM t_user
+    WHERE userid IN <foreach collection="uids" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+  </select>
+
+  <!-- 2. 窗口内充值铸币（双索引 UNION ALL 命中 idx_ordersstatus_callback_time + idx_tporders_status_create_at） -->
+  <select id="paidOrderInflows" resultType="java.util.LinkedHashMap">
+    SELECT good_type,
+           COUNT(*) AS order_count,
+           COALESCE(SUM(price), 0) AS paid_yuan,
+           COALESCE(SUM(units), 0) AS minted_units
+    FROM (
+      SELECT COALESCE(o.good_type, 0) AS good_type,
+             COALESCE(o.price, 0) AS price,
+             COALESCE(o.joker_units, COALESCE(o.count, 0) * COALESCE(g.cardnum, 0)) AS units
+      FROM ims_tporders o
+      LEFT JOIN ims_tpgoods g ON g.goodsid = o.goodsid
+      WHERE o.ordersstatus = 1
+        AND o.callback_time &gt;= #{fromSec}
+        AND o.callback_time &lt; #{untilSec}
+      UNION ALL
+      SELECT COALESCE(o.good_type, 0) AS good_type,
+             COALESCE(o.price, 0) AS price,
+             COALESCE(o.joker_units, COALESCE(o.count, 0) * COALESCE(g.cardnum, 0)) AS units
+      FROM ims_tporders o
+      LEFT JOIN ims_tpgoods g ON g.goodsid = o.goodsid
+      WHERE o.ordersstatus = 1
+        AND (o.callback_time IS NULL OR o.callback_time &lt;= 0)
+        AND o.create_at &gt;= #{fromSec}
+        AND o.create_at &lt; #{untilSec}
+    ) paid
+    GROUP BY good_type
+  </select>
+
+  <!-- 3. 后台手工派卡（走 ix_card_review_queue，TIMESTAMP 列使用 FROM_UNIXTIME 消除 UTC/+8 偏差） -->
+  <select id="manualCardDispatches" resultType="java.util.LinkedHashMap">
+    SELECT COALESCE(kind, 'direct') AS kind,
+           COUNT(*) AS dispatch_count,
+           COALESCE(SUM(cards), 0) AS total_cards
+    FROM joker_ops_card_issue
+    WHERE review_state IN ('issued', 'approved')
+      AND created_at &gt;= FROM_UNIXTIME(#{fromSec})
+      AND created_at &lt; FROM_UNIXTIME(#{untilSec})
+    GROUP BY kind
+  </select>
+
+  <!-- 4. 代理分佣兑卡（走 ix_agent_settlement_state_time） -->
+  <select id="agentStockExchanges" resultType="java.util.LinkedHashMap">
+    SELECT COUNT(*) AS exchange_count,
+           COALESCE(SUM(cards_granted), 0) AS total_cards,
+           COALESCE(SUM(amount_cents), 0) AS total_cents
+    FROM joker_agent_settlement
+    WHERE state = 'approved'
+      AND settle_kind = 'stock_exchange'
+      AND reviewed_at &gt;= #{sinceLocal}
+      AND reviewed_at &lt; #{untilLocal}
+  </select>
+
+  <!-- 5. 302 房卡开桌消耗（走 ix_activity_business_day） -->
+  <select id="roomCardBurn" resultType="java.util.LinkedHashMap">
+    SELECT COUNT(*) AS room_count,
+           COALESCE(SUM(GREATEST(COALESCE(cards, 0), 0)), 0) AS burned_cards
+    FROM t_activity
+    WHERE level = 302
+      AND create_date &gt;= #{sinceLocal}
+      AND create_date &lt; #{untilLocal}
+      AND is_deduct = 1
+  </select>
+
+  <!-- 6. 分享与福利赠送（PK 尾裁剪防全表扫描） -->
+  <select id="shareGiftInflows" resultType="java.util.LinkedHashMap">
+    SELECT COUNT(*) AS gift_count,
+           COALESCE(SUM(GREATEST(COALESCE(card_cound, 0), 0)), 0) AS cards_granted,
+           COALESCE(SUM(GREATEST(COALESCE(gold_cound, 0), 0)), 0) AS gold_granted
+    FROM (
+      SELECT card_cound, gold_cound, create_time
+      FROM t_player_sharegift_record
+      ORDER BY id DESC
+      LIMIT 20000
+    ) s
+    WHERE s.create_time &gt;= #{sinceLocal}
+      AND s.create_time &lt; #{untilLocal}
+  </select>
+
+  <!-- 7. 全量买筹码服务费与房主返利（双分支 UNION ALL 命中 ix_purchase_owner_income；rebate_time 为北京时间 DATETIME） -->
+  <select id="chipPurchaseFlows" resultType="java.util.LinkedHashMap">
+    SELECT COUNT(*) AS purchase_count,
+           COALESCE(SUM(wanted), 0) AS chips_bought,
+           COALESCE(SUM(fee_gold), 0) AS fee_gold_sink,
+           COALESCE(SUM(rebate_gold), 0) AS owner_rebate_gold
+    FROM (
+      SELECT COALESCE(wanted, 0) AS wanted,
+             COALESCE(fee_gold, 0) AS fee_gold,
+             COALESCE(rebate_gold, 0) AS rebate_gold
+      FROM joker_chip_purchase
+      WHERE rebate_owner = 0
+        AND rebate_time &gt;= #{sinceLocal}
+        AND rebate_time &lt; #{untilLocal}
+        AND accepted = 1
+      UNION ALL
+      SELECT COALESCE(wanted, 0) AS wanted,
+             COALESCE(fee_gold, 0) AS fee_gold,
+             COALESCE(rebate_gold, 0) AS rebate_gold
+      FROM joker_chip_purchase
+      WHERE rebate_owner &gt; 0
+        AND rebate_time &gt;= #{sinceLocal}
+        AND rebate_time &lt; #{untilLocal}
+        AND accepted = 1
+    ) cp
+  </select>
+
+  <!-- 8. 筹码兑回金币（created_at 为北京时间 DATETIME，直接按 LocalDateTime 过滤避免会话时区漂移） -->
+  <select id="chipRedemptionFlows" resultType="java.util.LinkedHashMap">
+    SELECT COUNT(*) AS redeem_count,
+           COALESCE(SUM(COALESCE(redeemed_chips, 0)), 0) AS chips_redeemed,
+           COALESCE(SUM(COALESCE(gold_credited, 0)), 0) AS gold_credited
+    FROM joker_chip_redemption
+    WHERE accepted = 1
+      AND created_at &gt;= #{sinceLocal}
+      AND created_at &lt; #{untilLocal}
+  </select>
+
+  <!-- 9. 牛牛俱乐部抽水消耗（先用 ix_activity_business_day 定位最小 activity_id 再命中 PK 前缀） -->
+  <select id="minDouniuActivityIdSince" resultType="java.lang.Long">
+    SELECT MIN(activity_id)
+    FROM t_activity
+    WHERE level = 302
+      AND create_date &gt;= #{sinceLocal}
+  </select>
+
+  <select id="douniuClubFeeSink" resultType="java.util.LinkedHashMap">
+    SELECT COUNT(*) AS bill_rounds,
+           COALESCE(SUM(COALESCE(fee_total, 0)), 0) AS total_fee
+    FROM joker_douniu_club_bill
+    WHERE activity_id &gt;= #{minActivityId}
+      AND created_at &gt;= FROM_UNIXTIME(#{fromSec})
+      AND created_at &lt; FROM_UNIXTIME(#{untilSec})
+  </select>
+
+  <!-- 10. 牛牛系统外围账户损益（走 dealer_round(dealer_uid, created_at)） -->
+  <select id="douniuSystemSidePnl" resultType="java.util.LinkedHashMap">
+    SELECT COUNT(*) AS round_count,
+           COALESCE(SUM(COALESCE(dealer_delta, 0)), 0) AS net_delta
+    FROM joker_douniu_side_ledger
+    WHERE dealer_uid = 0
+      AND created_at &gt;= FROM_UNIXTIME(#{fromSec})
+      AND created_at &lt; FROM_UNIXTIME(#{untilSec})
+  </select>
+
+  <!-- 11. 百人场已结算局次小票（走 ix_hundred_business_day，严禁查 cards） -->
+  <select id="listHundredReceipts" resultType="java.lang.String">
+    SELECT receipt
+    FROM joker_hundred_round
+    WHERE closed_at &gt;= #{fromMs}
+      AND closed_at &lt; #{untilMs}
+      AND receipt IS NOT NULL
+    ORDER BY closed_at DESC
+    LIMIT #{limit}
+  </select>
+
+  <!-- 12. 玩家 P2P 金币互赠流水（仅统计 type = 1 金币转赠，剔除 type = 0 房卡转赠；PK 尾裁剪） -->
+  <select id="p2pGoldTransferVolume" resultType="java.util.LinkedHashMap">
+    SELECT COUNT(*) AS transfer_count,
+           COALESCE(SUM(GREATEST(COALESCE(roomcard_num, 0), 0)), 0) AS total_gold,
+           COUNT(DISTINCT user_id) AS unique_senders,
+           COUNT(DISTINCT to_user_id) AS unique_receivers
+    FROM (
+      SELECT user_id, to_user_id, type, roomcard_num, create_time
+      FROM t_gift_room_card
+      ORDER BY id DESC
+      LIMIT 20000
+    ) g
+    WHERE g.type = 1
+      AND g.create_time &gt;= #{sinceLocal}
+      AND g.create_time &lt; #{untilLocal}
+  </select>
+
+  <!-- 13. 保险箱存取与收益提取流水（PK 尾裁剪） -->
+  <select id="safeboxFlows" resultType="java.util.LinkedHashMap">
+    SELECT type,
+           COUNT(*) AS tx_count,
+           COALESCE(SUM(GREATEST(COALESCE(gold_count, 0), 0)), 0) AS total_gold
+    FROM (
+      SELECT type, gold_count, create_time
+      FROM repository_access_record
+      ORDER BY id DESC
+      LIMIT 20000
+    ) r
+    WHERE r.create_time &gt;= #{sinceLocal}
+      AND r.create_time &lt; #{untilLocal}
+    GROUP BY type
+  </select>
+</mapper>

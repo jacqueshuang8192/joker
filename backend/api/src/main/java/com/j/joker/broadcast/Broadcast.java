@@ -24,22 +24,17 @@ public class Broadcast extends Protocol {
     }
 
     public void sendBroadcast(String msg) throws IOException {
-        Socket socket = new Socket(ip, port);
-        socket.setSoTimeout(10 * 1000);
-        OutputStream out = socket.getOutputStream();
-        InputStream in = socket.getInputStream();
-
-        try {
-            byte[] packet = buildPacket(msg);
-            out.write(packet);
-            out.flush();
-
+        try (Socket socket = new Socket()) {
+            socket.connect(new java.net.InetSocketAddress(ip, port), 3000);
+            socket.setSoTimeout(10 * 1000);
+            socket.setTcpNoDelay(true);
+            try (OutputStream out = socket.getOutputStream()) {
+                byte[] packet = buildPacket(msg);
+                out.write(packet);
+                out.flush();
+            }
         } catch (Exception e) {
             throw new RuntimeException(e);
-        } finally {
-            out.close();
-            in.close();
-            socket.close();
         }
     }
 

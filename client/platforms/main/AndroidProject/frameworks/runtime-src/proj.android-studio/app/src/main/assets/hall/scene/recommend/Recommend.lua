@@ -79,6 +79,48 @@ function Recommend:showView()
     Recommended_byme_bt:setContentSize(cc.size(176, 52))
     Recommended_byme_bt:setPosition(560, 442)
 
+    -- 顶部展示玩家自身推广 ID 与一键复制按钮，方便直接告知好友填写绑定
+    if ccui and ccui.Text and ccui.Text.create and ccui.Button and ccui.Button.create then
+        local theme = require("hall.Theme")
+        local popupSkin = require("hall.PopupSkin")
+        local myUidStr = tostring((USER_INFO and USER_INFO["uid"]) or "")
+        local promoLbl = ccui.Text:create("我的推广ID：" .. myUidStr, theme.font, 18)
+        promoLbl:setName("myPromoIdLabel")
+        promoLbl:setColor(theme.brass)
+        promoLbl:setPosition(760, 442)
+        floor:addChild(promoLbl, 10)
+
+        local copyBtn = ccui.Button:create()
+        copyBtn:setName("btnCopyPromoId")
+        copyBtn:setContentSize(cc.size(116, 36))
+        popupSkin.button(copyBtn, "button", "selected", "disabled", "复制推广ID")
+        copyBtn:setTitleFontSize(16)
+        copyBtn:setPosition(908, 442)
+        copyBtn:addClickEventListener(function()
+            local idStr = tostring((USER_INFO and USER_INFO["uid"]) or "")
+            if idStr == "" then return end
+            local copied = false
+            local okSup, supApi = pcall(require, "hall.support.SupportApi")
+            if okSup and supApi and supApi.copyToClipboard then
+                copied = supApi.copyToClipboard("我的推广ID", "推广ID已复制：" .. idStr, idStr)
+            end
+            if not copied and GameSetting_filePath then
+                pcall(function() require(GameSetting_filePath):copyToClipboard(idStr); copied = true end)
+            end
+            if CommonTips_filePath then
+                local okTip, tips = pcall(require, CommonTips_filePath)
+                if okTip and tips and tips.showTips then
+                    tips:showTips({
+                        type = 3,
+                        title = "提示",
+                        content = copied and ("推广ID已复制：" .. idStr) or ("我的推广ID：" .. idStr),
+                    })
+                end
+            end
+        end)
+        floor:addChild(copyBtn, 10)
+    end
+
     local binding_to_me =  floor:getChildByName("binding_to_me")  --一级容器
 
           local playerlist_sv = binding_to_me:getChildByName("playerlist_sv")   --二级滚动容器
@@ -267,10 +309,10 @@ function Recommend:showView()
                             txt_has_list:setVisible(false)
 
                             if #data>3 then
-                               playerlist_sv:setInnerContainerSize(cc.size(702,math.ceil(#data)/3*270+100))
+                               playerlist_sv:setInnerContainerSize(cc.size(702,math.max(270, (#data)*(player:getSize().height+5)+60)))
                             end
 
-                            for i,v in pairs(data) do
+                            for i,v in ipairs(data) do
                             local  player = player:clone()
 
                             if tolua.isnull(player) then 
@@ -323,11 +365,14 @@ function Recommend:showBinding_to_me_list(data,player,refresh)
             if  Receive_state == 0 then 
                 Receive_card_bt:loadTextures("hall/scene/res/"..resFolder.."/image/Recommend/yaoqingyouli_green_bt.png",nil,nil)
                 Receive_txt:setString("未领取")
+                local claiming = false
                 Receive_card_bt:addTouchEventListener(function(sender,event)          
 
                     if  event == TOUCH_EVENT_ENDED then
+                      if claiming then return end
+                      claiming = true
 
-                      --绑定接口
+                      --领取推荐奖励接口
                       local table={}
                           table["userId"] = uid_txt
 
@@ -335,16 +380,23 @@ function Recommend:showBinding_to_me_list(data,player,refresh)
                           url = HttpAddr .. "/getRoomcard",
                           date = table,
                           type_= "POST",
+                          isshowfailTip = false,
+                          onFailure = function()
+                              claiming = false
+                              require(CommonTips_filePath):showTips({type=3,title="提示",content="网络异常，请稍后重试"})
+                          end,
                           callBack = function(data)
-                          local netData = json.decode(data["netData"])                   
+                          claiming = false
+                          local okNet, parsedNet = pcall(json.decode, data and data["netData"])
+                          local netData = (okNet and type(parsedNet) == "table") and parsedNet or {}
                           dump(netData,"----绑定返回------")
-                              if netData.returnCode == "0" then
+                              if tostring(netData.returnCode) == "0" then
                                   require(CommonTips_filePath):showTips({type=3,title="提示",content="成功获得房卡！再接再厉"})
                                   if tolua.isnull(Receive_card_bt) then 
                                       return
                                   end
                                    
-                                  local total = tonumber(netData.data.referralTotal)
+                                  local total = type(netData.data) == "table" and tonumber(netData.data.referralTotal) or nil
                                   if total and not tolua.isnull(fangka_count_lb) then
                                       fangka_count_lb:setString(tostring(total))
                                   elseif refresh then

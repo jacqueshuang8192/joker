@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.mapper.GameRiskMapper">
+
+  <!-- 1. 百人场已结牌局（走 ix_hundred_business_day，严禁查询 cards） -->
+  <select id="listClosedHundredRounds" resultType="java.util.LinkedHashMap">
+    SELECT id, tid, bankers, receipt, closed_at
+    FROM joker_hundred_round
+    WHERE closed_at &gt;= #{fromMs}
+      AND closed_at &lt; #{untilMs}
+      AND receipt IS NOT NULL
+    ORDER BY closed_at DESC
+    LIMIT #{limit}
+  </select>
+
+  <!-- 2. P2P 互赠尾窗记录（PK 倒序尾裁剪防全表扫描；type=1 与时间过滤在服务层执行以保证 giftTruncated 与时间序准确） -->
+  <select id="listRecentGiftTransfers" resultType="java.util.LinkedHashMap">
+    SELECT id, user_id, to_user_id, type, roomcard_num, create_time
+    FROM t_gift_room_card
+    ORDER BY id DESC
+    LIMIT #{limit}
+  </select>
+
+  <!-- 3. 牛牛系统外围账户损益风险（走 dealer_round(dealer_uid, created_at)，TIMESTAMP 用 FROM_UNIXTIME 对齐） -->
+  <select id="douniuSystemSideSummary" resultType="java.util.LinkedHashMap">
+    SELECT COUNT(*) AS round_count,
+           COALESCE(SUM(COALESCE(dealer_delta, 0)), 0) AS net_delta,
+           COALESCE(MIN(COALESCE(dealer_delta, 0)), 0) AS worst_single_loss,
+           COALESCE(MAX(COALESCE(dealer_delta, 0)), 0) AS best_single_win
+    FROM joker_douniu_side_ledger
+    WHERE dealer_uid = 0
+      AND created_at &gt;= FROM_UNIXTIME(#{fromSec})
+  </select>
+
+  <!-- 4a. 活跃俱乐部列表（走 ix_activity_business_day） -->
+  <select id="listActiveDouniuClubIds" resultType="java.lang.Integer">
+    SELECT DISTINCT group_id
+    FROM t_activity
+    WHERE level = 302
+      AND create_date &gt;= #{sinceLocal}
+      AND group_id &gt; 0
+    LIMIT #{limit}
+  </select>
+
+  <!-- 4b. 俱乐部保险箱大额/高频清分（命中 PK 前缀 club_id） -->
+  <select id="listClubVaultClearings" resultType="java.util.LinkedHashMap">
+    SELECT v.club_id,
+           COALESCE(g.group_name, '') AS club_name,
+           v.operator_uid,
+           v.target_uid,
+           COUNT(*) AS clear_count,
+           COALESCE(SUM(COALESCE(v.amount, 0)), 0) AS total_amount,
+           MAX(v.created_at) AS last_at
+    FROM joker_club_vault_receipt v
+    LEFT JOIN t_group_player g ON g.group_id = v.club_id
+    WHERE v.club_id IN <foreach collection="clubIds" item="cid" open="(" separator="," close=")">#{cid}</foreach>
+      AND v.created_at &gt;= FROM_UNIXTIME(#{fromSec})
+    GROUP BY v.club_id, g.group_name, v.operator_uid, v.target_uid
+    ORDER BY total_amount DESC, clear_count DESC
+    LIMIT #{limit}
+  </select>
+
+  <!-- 5. 批量反查玩家档案与最近登录 IP（PK 关联，用于同 IP 实锤交叉核验） -->
+  <select id="lookupPlayersWithIp" resultType="java.util.LinkedHashMap">
+    SELECT u.userid AS uid,
+           COALESCE(u.nick_name, '') AS nick_name,
+           COALESCE(u.state, '1') AS state,
+           COALESCE(u.agent_id, 0) AS agent_id,
+           COALESCE(TRIM(p.LastLogonIP), '') AS last_ip
+    FROM t_user u
+    LEFT JOIN t_player p ON p.player_id = u.userid
+    WHERE u.userid IN <foreach collection="uids" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+  </select>
+</mapper>

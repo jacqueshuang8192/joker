@@ -4,7 +4,7 @@ local EVENTNAME = {
 
 }
 function Section:ctor(data, callBack)
-    local data = string.split(data, ",")
+    local data = string.split(tostring(data or ""), ",")
     self.data = {}
     for idx, value in ipairs(data) do
         local strs = string.split(value, "-")
@@ -39,7 +39,8 @@ function Section:initUI()
 end
 
 function Section:initEvent()
-    ReqMgr:addHandle("Section", EVENTNAME)
+    self._reqKey = "Section_" .. tostring(self)
+    ReqMgr:addHandle(self._reqKey, EVENTNAME)
     self.btnClose:onClick(handler(self, self.onClickBtnReturn), true)
     self.btn_sure:onClick(handler(self, self.onClickSure), true)
     self.btn_add:onClick(handler(self, self.onClickAdd), true)
@@ -54,9 +55,9 @@ function Section:onClickSure( event )
         local startTxt = tonumber(node.content_1.text:getString()) or 0
         local endTxt = tonumber(node.content_2.text:getString()) or 0
         local text3 = tonumber(node.content_3.text:getString()) or 0
-        startTxt = startTxt * 100
-        endTxt = endTxt * 100
-        text3 = text3 * 100
+        startTxt = math.floor(startTxt * 100 + 0.5)
+        endTxt = math.floor(endTxt * 100 + 0.5)
+        text3 = math.floor(text3 * 100 + 0.5)
         if startTxts[startTxt] then
             viewMgr:showTip({text = "参数不合法！"})
             return
@@ -90,14 +91,16 @@ function Section:onClickSure( event )
 
     for startNum, endNum in pairs(startNums) do
         for startNum_1, endNum_1 in pairs(startNums) do
-            if startNum < startNum_1 and endNum_1 < endNum then
+            if startNum < startNum_1 and startNum_1 < endNum then
                 viewMgr:showTip({text = "参数不合法！"})
                 return
             end
         end
     end
 
-    self.callBack(data)
+    if type(self.callBack) == "function" then
+        self.callBack(data)
+    end
     viewMgr:showTip({text = "设置成功！"})
 
 end
@@ -194,6 +197,7 @@ function Section:setItem(item, value)
 end
 
 function Section:onEditBox( strEventName,sender )
+    local event = strEventName
     if event == ccui.TextFiledEventType.attach_with_ime then
             --光标进入
         elseif event == ccui.TextFiledEventType.detach_with_ime then
@@ -236,38 +240,27 @@ function Section:onEditBox( strEventName,sender )
                     endTxts[endTxt] = idx
                 end
             end
-        elseif event == ccui.TextFiledEventType.insert_text then
-            --输入
-            local num = tonumber(sender:getString()) or 0
-            num = math.floor(num)
-            if num < 0 then
-                num = 0
+        elseif event == ccui.TextFiledEventType.insert_text or event == ccui.TextFiledEventType.delete_backward then
+            local rawTxt = tostring(sender:getString() or ""):gsub("[^%d%.]", "")
+            sender:setText(rawTxt)
+            local pNode = sender:getParent()
+            if pNode and pNode.text and pNode.text.setString then
+                pNode.text:setString(rawTxt)
             end
-            sender:setText(num)
-            node:setString(num)
-        elseif event == ccui.TextFiledEventType.delete_backward then
-             --删除
-             local num = tonumber(sender:getString()) or 0
-            num = math.floor(num)
-            if num < 0 then
-                num = 0
-            end
-            sender:setText(num)
-            node:setString(num)
         end
 end
-function Section:newTextField(node, handle, maxLength, string)
+function Section:newTextField(node, handle, maxLength, placeholder)
     if node.editBox then
         return
     end
-    string = string or node:getString()
+    placeholder = placeholder or node:getString()
     maxLength = maxLength or 10
     local params = {
         size = node:getContentSize(),
         fontSize = node:getFontSize(),
         fontColor = node:getTextColor(),
         maxLength = maxLength,
-        placeHolder = string,
+        placeHolder = placeholder,
     }
     local textField =  node:getParent():getChildByName("textField")
     if textField then
@@ -286,31 +279,32 @@ function Section:newTextField(node, handle, maxLength, string)
     textField:setTouchAreaEnabled(true)
 
     textField:addEventListener(function(sender,event)
+        if tolua and tolua.isnull and tolua.isnull(self) then return end
         if event == ccui.TextFiledEventType.attach_with_ime then
             --光标进入
         elseif event == ccui.TextFiledEventType.detach_with_ime then
-            --光标离开 关闭键盘
-            -- local num = tonumber(sender:getString()) or 0
-            -- num = math.floor(num)
-            -- if num < 0 then
-            --     num = 0
-            -- end
-            -- sender:setText(num)
-            -- node:setString(num)
-            local text = sender:getString()
-            text = tonumber(text) or 0
+            local text = tonumber(sender:getString()) or 0
+            if text < 0 then text = 0 end
             if math.floor(text) < text then
                 text = string.format("%.2f", text)
             end
             sender:setText(text)
-            sender:getParent().text:setString(text)
-            local item = sender:getParent():getParent()
+            local pNode = sender:getParent()
+            if pNode and pNode.text and pNode.text.setString then
+                pNode.text:setString(text)
+            end
+            if node and not (tolua and tolua.isnull and tolua.isnull(node)) and node.setString then
+                node:setString(text)
+            end
+            if not (self.ListView_1 and not (tolua and tolua.isnull and tolua.isnull(self.ListView_1))) then
+                return
+            end
             local startTxts = {}
             local endTxts = {}
             local childs = self.ListView_1:getChildren()
-            for idx, node in ipairs(childs) do
-                local startTxt = tonumber(node.content_1.text:getString()) or 0
-                local endTxt = tonumber(node.content_2.text:getString()) or 0
+            for idx, childNode in ipairs(childs) do
+                local startTxt = tonumber(childNode.content_1.text:getString()) or 0
+                local endTxt = tonumber(childNode.content_2.text:getString()) or 0
                 if endTxt <= startTxt then
                     viewMgr:showTip({text = "参数不合法！"})
                     return
@@ -328,42 +322,39 @@ function Section:newTextField(node, handle, maxLength, string)
                     endTxts[endTxt] = idx
                 end
             end
-        elseif event == ccui.TextFiledEventType.insert_text then
-            --输入
-            local num = tonumber(sender:getString()) or 0
-            num = math.floor(num)
-            if num < 0 then
-                num = 0
+        elseif event == ccui.TextFiledEventType.insert_text or event == ccui.TextFiledEventType.delete_backward then
+            local rawTxt = tostring(sender:getString() or ""):gsub("[^%d%.]", "")
+            local dotSeen = false
+            rawTxt = rawTxt:gsub("%.", function()
+                if dotSeen then return "" end
+                dotSeen = true
+                return "."
+            end)
+            sender:setText(rawTxt)
+            local pNode = sender:getParent()
+            if pNode and pNode.text and pNode.text.setString then
+                pNode.text:setString(rawTxt)
             end
-            sender:setText(num)
-            node:setString(num)
-        elseif event == ccui.TextFiledEventType.delete_backward then
-             --删除
-             local num = tonumber(sender:getString()) or 0
-            num = math.floor(num)
-            if num < 0 then
-                num = 0
+            if node and not (tolua and tolua.isnull and tolua.isnull(node)) and node.setString then
+                node:setString(rawTxt)
             end
-            sender:setText(num)
-            node:setString(num)
         end
     end)
 end
-function Section:newEditBox(node, handle, maxLength, string)
-    
-    self:newTextField(node, handle, maxLength, string)
+function Section:newEditBox(node, handle, maxLength, placeholder)
+    self:newTextField(node, handle, maxLength, placeholder)
     do
         return
     end
     node:setSwallowTouches(false)
-    string = string or node:getString()
+    placeholder = placeholder or node:getString()
     maxLength = maxLength or 7
     local params = {
         size = node:getContentSize(),
         fontSize = node:getFontSize(),
         maxLength = maxLength,
         inputMode = cc.EDITBOX_INPUT_MODE_DECIMAL,
-        placeHolder = string,
+        placeHolder = placeholder,
     }
     local editBox = ccs.newEditBox(params)
     node:getParent():addChild(editBox)
@@ -389,7 +380,10 @@ function Section:onClickBtnReturn(event)
 end
 
 function Section:onExit()
-    ReqMgr:delHandle("Section", EVENTNAME)
+    ReqMgr:delHandle(self._reqKey or "Section", EVENTNAME)
+    if Section.super and Section.super.onExit then
+        Section.super.onExit(self)
+    end
 end
 
 return Section

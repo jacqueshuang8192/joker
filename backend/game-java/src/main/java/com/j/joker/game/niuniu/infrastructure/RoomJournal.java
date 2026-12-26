@@ -1,20 +1,27 @@
 package com.j.joker.game.niuniu.infrastructure;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.j.joker.game.niuniu.application.DouniuService;
 import com.j.joker.game.rooms.infrastructure.RedisRoomAssignments;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import redis.clients.jedis.JedisPool;
 
 /** 同一场次及服务编号只有一个房间写入者；接管后旧进程不能覆盖新快照。 */
 public final class RoomJournal implements com.j.joker.game.niuniu.application.RoomRepository {
     @Override public int level() { return level; }
     @Override public int serverId() { return serverId; }
-    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final Logger log = LoggerFactory.getLogger(RoomJournal.class);
+    private static final ObjectMapper JSON = new ObjectMapper()
+            .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
     private final JedisPool pool;
     private final String writer = UUID.randomUUID().toString();
     private final String prefix;
@@ -55,10 +62,15 @@ public final class RoomJournal implements com.j.joker.game.niuniu.application.Ro
     private <T> List<T> read(String suffix, Class<T> type) {
         try (var redis = pool.getResource()) {
             var records = new ArrayList<T>();
-            for (String s : redis.hvals(prefix + suffix)) records.add(JSON.readValue(s, type));
+            for (Map.Entry<String, String> entry : redis.hgetAll(prefix + suffix).entrySet()) {
+                try {
+                    records.add(JSON.readValue(entry.getValue(), type));
+                } catch (JsonProcessingException corrupted) {
+                    // 单条损坏快照仅告警跳过，避免升级或脏数据导致整个房间进程无限重启。
+                    log.error("跳过损坏的牛牛快照 {}:{} -> {}", prefix + suffix, entry.getKey(), corrupted.getMessage());
+                }
+            }
             return records;
-        } catch (JsonProcessingException e) {
-            throw new IllegalStateException("牌桌状态无法恢复", e);
         }
     }
 
@@ -139,6 +151,12 @@ public final class RoomJournal implements com.j.joker.game.niuniu.application.Ro
                 """, List.of(Long.toString(uid), RedisRoomAssignments.encode(level, tid, activity)));
     }
 
+    @Override public com.j.joker.game.rooms.domain.RoomAssignment currentRoute(long uid) {
+        try (var redis = pool.getResource()) {
+            return RedisRoomAssignments.read(redis, uid);
+        }
+    }
+
     @Override public void finish(DouniuService.End end, Set<Long> admitted) {
         var args = new ArrayList<>(List.of(Integer.toString(end.tid()), Integer.toString(end.activity()), json(end),
                 RedisRoomAssignments.encode(level, end.tid(), end.activity())));
@@ -161,5 +179,17 @@ public final class RoomJournal implements com.j.joker.game.niuniu.application.Ro
 
     @Override public void endSent(DouniuService.End end) {
         write("return redis.call('HDEL',KEYS[3],ARGV[2])", List.of(Integer.toString(end.activity())));
+    }
+
+    @Override public void recordParticipants(int activity, List<Long> humanUids) {
+        if (activity <= 0 || humanUids == null || humanUids.isEmpty()) return;
+        Map<String, String> fields = new HashMap<>(humanUids.size());
+        for (Long uid : humanUids) {
+            if (uid != null && uid > 0) fields.put(Long.toString(uid), "1");
+        }
+        if (fields.isEmpty()) return;
+        try (var redis = pool.getResource()) {
+            redis.hset("USER_GAME_AA_" + activity, fields);
+        }
     }
 }

@@ -771,15 +771,16 @@ function TablePlaneOperator:showPoolCards(showCards)
     for index,value in ipairs(showCards) do
         card = Card:new(value)
         card:setScale(scale)
-        local  y = math.ceil(index / interval)
+        local y = math.ceil(index / interval)
         local indexY = height - (cardHeight) * y
+        local col = index
         if y > 1 then
-            index = index % interval
-            if index == 0 then
-                index = interval
-            end 
+            col = col % interval
+            if col == 0 then
+                col = interval
+            end
         end
-        local x = (index-1) * (cardWidth+10)
+        local x = (col - 1) * (cardWidth + 10)
         card:setPosition(cc.p(x, indexY))
         self.card_pool_panel:addChild(card)
     end

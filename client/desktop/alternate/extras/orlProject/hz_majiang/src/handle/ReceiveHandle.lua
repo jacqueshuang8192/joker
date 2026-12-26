@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 require("framework.init")
 local hallHandle = require("hall.HallHandle")
 local ReceiveHandle = class("ReceiveHandle", hallHandle)
@@ -164,7 +175,7 @@ function ReceiveHandle:SERVER_CMD_FORWARD_MESSAGE(pack)
     local msgList = pack.msgList
     for k, v in pairs(msgList) do
         if v ~= nil and v ~= "" then
-            local msg = json.decode(v)
+            local msg = _w40SafeJsonDecode(v)
             if msg ~= nil and msg ~= "" then
                 if msg.uid ~= nil and msg.uid ~= "" then
                     require("hall.view.userInfoView.userInfoView"):upDateUserInfo(msg.uid, msg)
@@ -182,7 +193,7 @@ function ReceiveHandle:SERVER_CMD_MESSAGE(pack)
     if bm.isInGame == false then
         return
     end
-    local msg = json.decode(pack.msg)
+    local msg = _w40SafeJsonDecode(pack.msg)
     if msg ~= nil then
         local msgType = msg.msgType
         local uid = msg.uid
@@ -308,7 +319,7 @@ function ReceiveHandle:SVR_LOGIN_ROOM(pack)
         self.GameSceneView:isShowGuanZhan(true)
     end
 
-    pack.gameConfig = json.decode(pack.gameConfig)
+    pack.gameConfig = _w40SafeJsonDecode(pack.gameConfig)
     g_308.laiziCount = pack.laiziCount --local tabs = {[1] = {65},[2] = {65,67}}
     g_308.TOTAL_PLAYERNUM = pack.gameConfig.maxSeatCount
     g_308.gameConfig = pack.gameConfig
@@ -368,7 +379,7 @@ function ReceiveHandle:SVR_REGET_ROOM(pack)
      --托管
     self.GAME_STATE = pack.status -- 0 未开始 1 进行中 4停止 3等待用户操作
 
-    pack.gameConfig = json.decode(pack.gameConfig)
+    pack.gameConfig = _w40SafeJsonDecode(pack.gameConfig)
     self.GameSceneView:showGameConfig(pack.gameConfig)
     self.GameSceneView:setRoomId(pack.invote_code)
     local userInfos = pack.userInfos

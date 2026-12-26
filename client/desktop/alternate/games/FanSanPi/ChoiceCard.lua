@@ -156,7 +156,7 @@ function ChoiceCard:init()
         --触摸结束
         if event == TOUCH_EVENT_ENDED then
             sender:setScale(1.0)
-            if cardValue~={} then
+            if type(cardValue) == "table" and next(cardValue) ~= nil then
                 dump(#cardValue,"------------------------------")
                 self:clearCard(1)
                 cardValue={}
@@ -185,9 +185,9 @@ end
 --绘制选牌
 function ChoiceCard:showPanel()
     for k,v in pairs(CardData) do
-        k=k-1
-        local i=k%14
-        local j=self:getIntPart(k/14)
+        local idx = k - 1
+        local i = idx % 14
+        local j = self:getIntPart(idx / 14)
         local cardUint={}
         cardUint.value=self:getValue(v)
         cardUint.color=self:getVariety(v)
@@ -196,7 +196,7 @@ function ChoiceCard:showPanel()
         layer:setContentSize(cc.size(100,120))
         layer:setAnchorPoint(cc.p(0.5, 0.5))
         layer:setPosition(cc.p(frame_x+i*116,frame_y+j*140))
-        layer:setName(k+1)
+        layer:setName(idx + 1)
         local card = require(TpackageName..".common.PokerCard").new()
         card:addTo(layer)
         card:showFront()

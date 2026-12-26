@@ -101,16 +101,19 @@ end
 function ViewBaseLayer:_getScaleParam()
     local frameHeight = CONFIG_WIN_HEIGHT
     local disHeight = CONFIG_DESIGN_HEIGHT
-
-    return ((frameHeight or 0)/(disHeight or 1))*(CONFIG_DESIGN_WIDTH/CONFIG_WIN_WIDTH)
+    if not frameHeight or frameHeight <= 0 or not disHeight or disHeight <= 0 or not CONFIG_WIN_WIDTH or CONFIG_WIN_WIDTH <= 0 or not CONFIG_DESIGN_WIDTH or CONFIG_DESIGN_WIDTH <= 0 then
+        return 1
+    end
+    return (frameHeight / disHeight) * (CONFIG_DESIGN_WIDTH / CONFIG_WIN_WIDTH)
 end
 
 function ViewBaseLayer:_getScaleParam2()
     local frameHeight = CONFIG_WIN_HEIGHT
     local disHeight = CONFIG_DESIGN_HEIGHT
-    print("ViewBaseLayer _getScaleParam2-------", (CONFIG_WIN_WIDTH/CONFIG_DESIGN_WIDTH)*(disHeight/(frameHeight or 0)))
-    return (CONFIG_WIN_WIDTH/CONFIG_DESIGN_WIDTH)*(disHeight/(frameHeight or 0))
-    -- return ((frameHeight or 0)/(disHeight or 1))*(CONFIG_DESIGN_WIDTH/CONFIG_WIN_WIDTH)
+    if not frameHeight or frameHeight <= 0 or not disHeight or disHeight <= 0 or not CONFIG_WIN_WIDTH or CONFIG_WIN_WIDTH <= 0 or not CONFIG_DESIGN_WIDTH or CONFIG_DESIGN_WIDTH <= 0 then
+        return 1
+    end
+    return (CONFIG_WIN_WIDTH / CONFIG_DESIGN_WIDTH) * (disHeight / frameHeight)
 end
 
 function ViewBaseLayer:_addToBtnListen(node)

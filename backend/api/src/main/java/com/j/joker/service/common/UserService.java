@@ -97,23 +97,29 @@ public class UserService extends BaseService<TUser> {
     private TGroupGameconfigService gameconfigService;
     @Autowired
     private TGroupPlayerMapper groupPlayerMapper;
+    @Autowired
+    private TGameMapper gameMapper;
 
     @Autowired
     private TPlayerGroupMapper playerGroupMapper;
+    @Autowired(required = false)
+    private com.j.joker.mapper.TPlayerMapper playerMapper;
+    @Autowired
+    private TFreeGameTotalMapper freeGameTotalMapper;
 
     private Map<String, CheckCodeInfo> codeMap = new HashMap<String, CheckCodeInfo>();
 
     private String generateSixCode() {
         ICache cache = CacheManager.getCache();
         try {
-            String result = String.format("%06d", random.nextInt(100000));
+            String result = String.valueOf(100_000 + random.nextInt(900_000));
 
             int count = 0;
             while (!baseCacheController.insertFreeGameInviteCode(result, cache)) {
-                if (count > 9) {
+                if (count > 15) {
                     return "-1";
                 }
-                result = String.format("%06d", random.nextInt(100000));
+                result = String.valueOf(100_000 + random.nextInt(900_000));
                 count++;
             }
 
@@ -140,6 +146,8 @@ public class UserService extends BaseService<TUser> {
         }
     }
 
+    private static final String DUMMY_PHONE_HASH = PhonePasswords.encode("dummy-phone-login-guard");
+
     /**
      * 用户登录
      *
@@ -148,15 +156,23 @@ public class UserService extends BaseService<TUser> {
      * @return
      * @throws Exception
      */
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public LoginVo login(String phone, String password, String type, Integer device, String nickname,
                          String gender, String photo)
             throws Exception {
+        // 先无锁查询并完成高开销 PBKDF2 口令校验，避免未认证请求在校验期间占用 FOR UPDATE 行锁与放大用户枚举
+        Long candidateUid = userMapper.findAccountId(phone);
+        TUser candidate = candidateUid == null ? null : userMapper.findById(candidateUid);
+        String candidateHash = candidate == null ? null : candidate.getPassword();
+        if (candidate == null || !PhonePasswords.matches(password, candidateHash)) {
+            if (candidate == null || candidateHash == null || !candidateHash.startsWith("{pbkdf2-v1}")) {
+                PhonePasswords.matches(password == null ? "" : password, DUMMY_PHONE_HASH);
+            }
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "账号或密码错误！");
+        }
         Long uid = userMapper.lockAccount(phone);
         TUser user = uid == null ? null : userMapper.findById(uid);
-        if (user == null) {
-            throw new InfServerException(Constants.RETURN_CODE_FAIL, "用户不存在！");
-        }
-        if (!PhonePasswords.matches(password, user.getPassword())) {
+        if (user == null || !java.util.Objects.equals(candidateHash, user.getPassword())) {
             throw new InfServerException(Constants.RETURN_CODE_FAIL, "账号或密码错误！");
         }
         return finishLogin(user, device, nickname, gender, photo);
@@ -214,9 +230,23 @@ public class UserService extends BaseService<TUser> {
                 loginHistory.setId(idService.generateId(TLoginHistory.class.getName()));
                 loginHistory.setUserId(user.getUserid());
                 loginHistory.setName(user.getNickName());
-                loginHistory.setTimestamp(new Date());
+                loginHistory.setTimestamp(nowDate);
                 loginHistory.setDevice(device);
                 loginHistoryMapper.insert(loginHistory);
+
+                // 零新表采集最近登录 IP（复用既有 t_player.LastLogonIP / LastLogonDate 供风控同 IP 聚集分析）
+                String clientIp = com.j.joker.utils.RateLimiter.currentRequestIp();
+                if (playerMapper != null && clientIp != null && !clientIp.isBlank()) {
+                    try {
+                        com.j.joker.model.TPlayer ipPatch = new com.j.joker.model.TPlayer();
+                        ipPatch.setPlayerId(user.getUserid());
+                        ipPatch.setLastlogonip(clientIp);
+                        ipPatch.setLastlogondate(nowDate);
+                        playerMapper.updateSelective(ipPatch);
+                    } catch (RuntimeException ignored) {
+                        // t_player 扩展行缺失时不阻断正常登录
+                    }
+                }
 
 //                if (vo.getIsFirstLogin() == 0) {
 //                    this.roomCardService.firstLoginSendCard(user.getUserid());
@@ -608,7 +638,13 @@ public class UserService extends BaseService<TUser> {
                 TActivity tActivity = activityMapper.findById(Long.parseLong(activity.getGameActivityId()));
 
                 if (!StringUtil.isEmpty(tActivity) && "1".equals(isWatch+"")) {
-                    TGame g = baseCacheController.queryGameById(Long.parseLong(tActivity.getLevel()+""), cache);
+                    Long gid = tActivity.getGameId() != null
+                            ? tActivity.getGameId()
+                            : Long.parseLong(tActivity.getLevel() + "");
+                    TGame g = baseCacheController.queryGameById(gid, cache);
+                    if (g == null && tActivity.getLevel() != null) {
+                        g = gameMapper.selectGameByLevel(tActivity.getLevel());
+                    }
                     if (g == null) {
                         throw new InfServerException(Constants.RETURN_CODE_FAIL, "组局游戏配置异常...");
                     }
@@ -639,18 +675,25 @@ public class UserService extends BaseService<TUser> {
             }
 
             String paytype = cache.hget(GAME_ROUND_KEY + activity.getGameActivityId(), PAY_TYPE);
-            String password = cache.hget(GAME_ROUND_KEY + activity.getGameActivityId(), "password");
             String others = cache.hget(GAME_ROUND_KEY + activity.getGameActivityId(), OTHERS);
             String creatorId = cache.hget(GAME_ACTIVITY_KEY_PREFIX + invitationCode, "creatorId");
             if (paytype!=null && paytype.equals("AA")) {
                 Integer cardCounts = baseCacheController.queryPlayerRoomCard(Long.parseLong(userId));
-                String cards = cache.hget(GAME_ROUND_KEY + activity.getGameActivityId(), CARD_COUND);
+                String cardsRaw = cache.hget(GAME_ROUND_KEY + activity.getGameActivityId(), CARD_COUND);
+                int requiredCards = 0;
+                if (cardsRaw != null && !cardsRaw.isBlank()) {
+                    try {
+                        requiredCards = Integer.parseInt(cardsRaw.trim());
+                    } catch (NumberFormatException ignored) {
+                        requiredCards = 0;
+                    }
+                }
                 if (!userId.equals(creatorId)) {
-                    if (cardCounts < Integer.parseInt(cards)) {
+                    if (cardCounts < requiredCards) {
                         throw new InfServerException(Constants.RETURN_CODE_FAIL, "房卡不足,无法加入");
                     }
                 }else if ("0".equals(others)) {
-                    if (cardCounts < Integer.parseInt(cards)) {
+                    if (cardCounts < requiredCards) {
                         throw new InfServerException(Constants.RETURN_CODE_FAIL, "房卡不足,无法加入");
                     }
                 }
@@ -661,7 +704,7 @@ public class UserService extends BaseService<TUser> {
 
             activity.setActivityDiscription(discription);
             activity.setLevel(activity.getLevel());
-            activity.setPassWord(password);
+            activity.setPassWord(null);
             if (niuniu) {
                 String session = "TOKEN_" + userId;
                 String mode = "douniuWatch:" + activity.getGameActivityId();
@@ -825,6 +868,10 @@ public class UserService extends BaseService<TUser> {
      * @throws Exception
      */
     public AccountVo exchangeDiamond(String userId, Long coinAmount, Long jewelAmount) throws Exception {
+        if (coinAmount == null || jewelAmount == null || coinAmount <= 0 || jewelAmount <= 0
+                || coinAmount > Integer.MAX_VALUE || jewelAmount > Integer.MAX_VALUE) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "兑换参数必须为正整数");
+        }
         ICache cache = null;
         try {
             AccountVo accountVo = new AccountVo();
@@ -860,7 +907,8 @@ public class UserService extends BaseService<TUser> {
                 cache = CacheManager.getCache();
                 String coinExchangeRatio = baseCacheController.queryConfig(Constants.COIN_EXCHANGE_RATIO, cache);
                 if (StringUtils.isNotBlank(coinExchangeRatio)) {
-                    if (coinAmount / jewelAmount != Long.parseLong(coinExchangeRatio)) {
+                    long ratio = Long.parseLong(coinExchangeRatio.trim());
+                    if (ratio <= 0 || coinAmount % jewelAmount != 0 || coinAmount / jewelAmount != ratio) {
                         throw new InfServerException(Constants.RETURN_CODE_FAIL, "宝贝币兑换房卡比例错误");
                     }
                 }
@@ -946,6 +994,9 @@ public class UserService extends BaseService<TUser> {
                 //房卡场的返回方式
 
                 String[] sp = hget.split("_");
+                if (sp.length < 2) {
+                    return map;
+                }
                 map.put("userId",playerId);
                 map.put("level",sp[0]);
                 map.put("tid",sp[1]);
@@ -959,9 +1010,14 @@ public class UserService extends BaseService<TUser> {
 
                         if (!StringUtil.isEmpty(groupId)) {
                             TGroupPlayer tGroupPlayer = groupPlayerMapper.findById(groupId);
-                            if (!StringUtil.isEmpty(tGroupPlayer)) {
-                                JSONObject jsonObject = JSONObject.parseObject(tGroupPlayer.getConfig());
-                                map.put(ClubConstant.is_chat,jsonObject.getString(ClubConstant.is_chat));
+                            if (!StringUtil.isEmpty(tGroupPlayer) && !StringUtil.isEmpty(tGroupPlayer.getConfig())) {
+                                try {
+                                    JSONObject jsonObject = JSONObject.parseObject(tGroupPlayer.getConfig());
+                                    if (jsonObject != null) {
+                                        map.put(ClubConstant.is_chat, jsonObject.getString(ClubConstant.is_chat));
+                                    }
+                                } catch (Exception ignored) {
+                                }
                             }
                         }
                     }
@@ -1143,10 +1199,13 @@ public class UserService extends BaseService<TUser> {
 
 
     public Integer increaseJewel(Long userId, Integer amount) throws Exception {
+        if (userId == null || amount == null || amount == 0) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "房卡变更参数无效");
+        }
         if (amount < 0) {
             AccountVo vo = viewAccount(userId.toString());
-            Long coinAmount = vo.getCoinAmount();
-            if (coinAmount.intValue() < amount) {
+            long jewelAmount = vo == null || vo.getJewelAmount() == null ? 0L : vo.getJewelAmount();
+            if (jewelAmount < -(long) amount) {
                 throw new InfServerException(Constants.RETURN_CODE_FAIL, "余额不足");
             }
         }
@@ -1236,48 +1295,111 @@ public class UserService extends BaseService<TUser> {
     }
 
     /**
-     * 查看积分是否足够
+     * 查看积分是否足够（合并主账本 t_free_game_total 与待迁移旧字段 t_user.point）
      * @param userId
      * @param point
      */
     public void isHavingPoint(Long userId, Integer point) {
+        if (userId == null || userId <= 0 || point == null || point < 0) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "请输入有效的积分参数");
+        }
         TUser user = userMapper.findById(userId);
-        if (user.getPoint() < point) {
+        long legacy = (user == null || user.getPoint() == null) ? 0L : Math.max(0, user.getPoint());
+        TFreeGameTotal total = freeGameTotalMapper.querytotal(userId);
+        long ledger = total == null ? 0L : Math.max(0, total.getTotal());
+        if (legacy + ledger < point) {
             throw new InfServerException(Constants.RETURN_CODE_FAIL,"您的积分不够哦");
         }
     }
 
+    /** 在已持有 t_user 行锁的事务内将旧字段 t_user.point 一次性并入 t_free_game_total 并清零。 */
+    private int ensurePointLedgerMigrated(TUser lockedUser) {
+        long uid = lockedUser.getUserid();
+        TFreeGameTotal row = freeGameTotalMapper.querytotal(uid);
+        int legacy = lockedUser.getPoint() == null ? 0 : Math.max(0, lockedUser.getPoint());
+        if (legacy > 0) {
+            if (row == null) {
+                TFreeGameTotal created = new TFreeGameTotal();
+                created.setUserId(uid);
+                created.setWin(0);
+                created.setScore(0);
+                created.setDraw(0);
+                created.setLose(0);
+                created.setTotal(legacy);
+                freeGameTotalMapper.insert(created);
+            } else {
+                freeGameTotalMapper.updateTotal(0, 0, 0, legacy, uid);
+            }
+            TUser zero = new TUser();
+            zero.setUserid(uid);
+            zero.setPoint(0);
+            userMapper.updateSelective(zero);
+            row = freeGameTotalMapper.querytotal(uid);
+        }
+        return row == null ? 0 : row.getTotal();
+    }
+
     public void isHavingRoomCard(Long userId, Integer roomCard) {
-        TUser user = userMapper.findById(userId);
-        if (user.getCardCount() < roomCard) {
+        if (userId == null || userId <= 0 || roomCard == null || roomCard < 0) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "请输入有效的房卡参数");
+        }
+        Integer cards = baseCacheController.queryPlayerRoomCard(userId);
+        int current = cards == null ? 0 : cards;
+        if (current < roomCard) {
             throw new InfServerException(Constants.RETURN_CODE_FAIL,"您的房卡不够哦");
         }
     }
 
     /**
-     * 积分足够,进行积分赠送操作
+     * 积分足够,进行积分赠送操作（统一基于 t_free_game_total 账本原子划转，杜绝旧字段双花）
      * @param userId
      * @param toUserId
      * @param point
      * @return 是否积分赠送成功
      */
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public Integer changePoints(Long userId, Long toUserId, Integer point) throws Exception {
+        if (userId == null || toUserId == null || userId <= 0 || toUserId <= 0
+                || point == null || point <= 0 || Objects.equals(userId, toUserId)) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "请输入有效的积分赠送参数");
+        }
+        Long lockedFirst = userMapper.lockUser(Math.min(userId, toUserId));
+        Long lockedSecond = userMapper.lockUser(Math.max(userId, toUserId));
+        if (lockedFirst == null || lockedSecond == null) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL,"您输入的用户不存在");
+        }
         TUser user1 = userMapper.findById(userId);
         TUser user2 = userMapper.findById(toUserId);
         if (user1 == null || user2 == null) {
             throw new InfServerException(Constants.RETURN_CODE_FAIL,"您输入的用户不存在");
         }
         List<FreeGameActivityInfo> list = this.viewReganizeGames(userId.toString());
-        if (list == null || list.size() == 0) {
+        if (list != null && !list.isEmpty()) {
             throw new InfServerException(Constants.RETURN_CODE_FAIL,"该用户正在游戏中,请在游戏结束后再进行兑换!!");
         }
-        this.isHavingPoint(userId,point);
-        int currentPoint = user1.getPoint() - point;
-        user1.setPoint(currentPoint);
-        int currentPonint2 = user2.getPoint() + point;
-        user2.setPoint(currentPonint2);
-        userMapper.update(user1, false);
-        userMapper.update(user2, false);
+        int senderPoints = ensurePointLedgerMigrated(user1);
+        int receiverPoints = ensurePointLedgerMigrated(user2);
+        if (senderPoints < point) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL,"您的积分不够哦");
+        }
+        int currentPoint = Math.subtractExact(senderPoints, point);
+        int currentPonint2 = Math.addExact(receiverPoints, point);
+        if (freeGameTotalMapper.spend(userId, point) != 1) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL,"您的积分不够哦");
+        }
+        TFreeGameTotal receiverRow = freeGameTotalMapper.querytotal(toUserId);
+        if (receiverRow == null) {
+            TFreeGameTotal created = new TFreeGameTotal();
+            created.setUserId(toUserId);
+            created.setWin(0);
+            created.setScore(0);
+            created.setDraw(0);
+            created.setLose(0);
+            created.setTotal(point);
+            freeGameTotalMapper.insert(created);
+        } else {
+            freeGameTotalMapper.updateTotal(0, 0, 0, point, toUserId);
+        }
 
         //保存到赠送数据到数据库
         TGiftPoint tGiftPoint = new TGiftPoint();
@@ -1298,23 +1420,25 @@ public class UserService extends BaseService<TUser> {
      * @return
      */
 
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public Integer changeRoomcard(Long userId, Long toUserId, Integer roomCard) {
+        if (userId == null || toUserId == null || userId <= 0 || toUserId <= 0
+                || roomCard == null || roomCard <= 0 || Objects.equals(userId, toUserId)) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "请输入有效的房卡赠送数量");
+        }
+        Long lockedFirst = userMapper.lockUser(Math.min(userId, toUserId));
+        Long lockedSecond = userMapper.lockUser(Math.max(userId, toUserId));
+        if (lockedFirst == null || lockedSecond == null) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL,"您输入的用户不存在");
+        }
         TUser user1 = userMapper.findById(userId);
         TUser user2 = userMapper.findById(toUserId);
         if (user1 == null || user2 == null) {
             throw new InfServerException(Constants.RETURN_CODE_FAIL,"您输入的用户不存在");
         }
-        this.isHavingRoomCard(userId,roomCard);
-        int currentPoint = user1.getCardCount() - roomCard;
-//        user1.setCardCount(currentPoint);
-        int currentPonint2 = user2.getCardCount() + roomCard;
-//        user2.setCardCount(currentPonint2);
-
-        baseCacheController.updateRoomCard(userId, -roomCard);
-        baseCacheController.updateRoomCard(toUserId,roomCard);
-
-//        userMapper.update(user1, false);
-//        userMapper.update(user2, false);
+        int[] after = baseCacheController.transferRoomCard(userId, toUserId, roomCard);
+        int currentPoint = after[0];
+        int currentPonint2 = after[1];
 
         //保存到赠送数据到数据库
         TGiftRoomCard tGiftPoint = new TGiftRoomCard();
@@ -1329,18 +1453,11 @@ public class UserService extends BaseService<TUser> {
     }
 
     public String statusByUserId(String userId) throws Exception {
-        ICache cache = CacheManager.getCache();
-
-        try {
-            String status = cache.hget(Constants.PLAYER_ + userId, "status");
-            if (StringUtil.isEmpty(status)) {
-                status = userMapper.findById(Long.parseLong(userId)).getState();
-            }
-            return status;
-        }catch(Exception e) {
-            throw e;
-        }finally {
-            CacheManager.releaseCache(cache);
+        if (StringUtil.isEmpty(userId)) {
+            return null;
         }
+        // 直接按主键读取数据库权威账号状态，杜绝封禁/解封后 PLAYER_<uid>.status 缓存陈旧导致状态不同步
+        TUser found = userMapper.findById(Long.parseLong(userId.trim()));
+        return found == null ? null : found.getState();
     }
 }

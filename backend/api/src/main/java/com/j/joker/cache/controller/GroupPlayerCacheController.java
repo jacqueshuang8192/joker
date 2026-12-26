@@ -46,6 +46,8 @@ public class GroupPlayerCacheController {
     private TUserMapper userMapper;
     @Autowired
     private PlayerCacheController playerCacheController;
+    @Autowired(required = false)
+    private redis.clients.jedis.JedisPool jedisPool;
 
     public final static String GROUP_USER_CHIPS_ = "GROUP_USER_CHIPS_";
     public final static String DISABLE_USER_ = "DISABLE_USER_";
@@ -196,14 +198,18 @@ public class GroupPlayerCacheController {
             JSONObject groupPlayerJson = new JSONObject();
 
             TGroupPlayer groupPlayer = groupPlayerMapper.findById(groupId);
+            if (groupPlayer == null) {
+                return null;
+            }
             groupPlayerJson.put("config",groupPlayer.getConfig());
             groupPlayerJson.put("owerId",groupPlayer.getOwerId());
             groupPlayerJson.put("groupName",groupPlayer.getGroupName());
             List<TPlayerGroup> tPlayerGroups = playerGroupMapper.selectByGroupId(groupId, null, null, null, null);
             JSONArray objects = new JSONArray();
             for (TPlayerGroup pg : tPlayerGroups) {
+                TUser tUser = pg.getPlayerId() == null ? null : userMapper.findById(pg.getPlayerId().longValue());
+                if (tUser == null) continue;
                 JSONObject ljson = new JSONObject();
-                TUser tUser = userMapper.findById(Long.parseLong(pg.getPlayerId()+""));
                 ljson.put("nickName",tUser.getNickName());
                 ljson.put("photoUrl",tUser.getSmallIcon());
                 ljson.put("userId",tUser.getUserid());
@@ -338,9 +344,9 @@ public class GroupPlayerCacheController {
             if (StringUtil.isEmpty(tpg)) {
                 return 0;
             }
-
-            cache.hset(Constants.Group_Hehuoren_Commission + groupId,uid + "",(int)tpg.getBonus().doubleValue() + "");
-            return (int)tpg.getBonus().doubleValue();
+            int bonusVal = tpg.getBonus() == null ? 0 : (int) tpg.getBonus().doubleValue();
+            cache.hset(Constants.Group_Hehuoren_Commission + groupId,uid + "",bonusVal + "");
+            return bonusVal;
         }
 
         return Integer.parseInt(myCommission);
@@ -376,12 +382,10 @@ public class GroupPlayerCacheController {
     }
 
     public boolean isManager(ICache cache, Integer groupId, Integer playerId) {
-
-
-        Boolean isManager = cache.sismember(ClubConstants.Club2UserIsManagerSet + groupId, playerId + "");
-
-       return isManager;
-
+        if (cache == null || groupId == null || playerId == null) {
+            return false;
+        }
+        return Boolean.TRUE.equals(cache.sismember(ClubConstants.Club2UserIsManagerSet + groupId, playerId + ""));
     }
 
     public Long setManager(ICache cache, Integer groupId, Integer playerId) {
@@ -430,31 +434,14 @@ public class GroupPlayerCacheController {
     }
 
     public String getClubInviteCode(ICache cache) {
-
-        String inviteCode = RadomUtil.getRadomNum(8);
-        Boolean flag = cache.sismember(ClubConstants.Club_Invite_Code_Set, inviteCode);
-
-        int i = 0;
-        while (!flag) {
-            inviteCode = RadomUtil.getRadomNum(8);
-            flag = cache.sismember(ClubConstants.Club_Invite_Code_Set, inviteCode);
-            //如果不存在
-            if (!flag) {
-                cache.sadd(ClubConstants.Club_Invite_Code_Set,inviteCode);
-                break;
+        for (int i = 0; i <= 50; i++) {
+            String inviteCode = RadomUtil.getRadomNum(8);
+            if (!Boolean.TRUE.equals(cache.sismember(ClubConstants.Club_Invite_Code_Set, inviteCode))) {
+                cache.sadd(ClubConstants.Club_Invite_Code_Set, inviteCode);
+                return inviteCode;
             }
-
-            if (i >= 50 ) {
-                inviteCode = "";
-                break;
-            }
-            i++;
         }
-        if (StringUtil.isEmpty(inviteCode)) {
-            throw new InfServerException(Constants.RETURN_CODE_FAIL, "系统繁忙,请稍后再试");
-        }
-
-        return inviteCode;
+        throw new InfServerException(Constants.RETURN_CODE_FAIL, "系统繁忙,请稍后再试");
     }
 
     public void deleteRedisGroupPlayer(Integer playerId, Integer groupId, ICache cache) {
@@ -464,27 +451,47 @@ public class GroupPlayerCacheController {
 
         playerGroupMapper.deleteByPlayerIdAndGroupId(playerId, groupId);
 
-        cache.hdel(Constants.PLAYER_GROUP_+playerId,groupId.toString());
-        cache.hdel(ClubConstants.Club2InviteCode+playerId,groupId.toString());
-
-        //合伙人清除上下级关系
-        if (playerType == PlayerTypeEnum.PARTNER ) {
-
-            List<TPlayerGroup> sonList = playerGroupMapper.selectMySonList(groupId,playerId,null,null,null);
-            for (TPlayerGroup son : sonList) {
-                cache.hdel(ClubConstants.Club2InviteCode+son.getPlayerId(),groupId.toString());
-                cache.hdel(Constants.Group_Uid_Shangji_Id + groupId,son.getPlayerId() + "");
+        List<Integer> sonIds = new ArrayList<>();
+        //合伙人清除上下级关系（先完成全部 DB 更新，再在事务提交后清理 Redis 缓存）
+        if (Integer.valueOf(PlayerTypeEnum.PARTNER).equals(playerType)) {
+            List<TPlayerGroup> sonList = playerGroupMapper.selectMySonList(groupId, playerId, null, null, null);
+            if (sonList != null) {
+                for (TPlayerGroup son : sonList) {
+                    if (son != null && son.getPlayerId() != null) sonIds.add(son.getPlayerId());
+                }
             }
             //将下级玩家全部都归到群主身上
             TGroupPlayer tGroupPlayer = groupPlayerMapper.findById(groupId);
             if (!StringUtil.isEmpty(tGroupPlayer)) {
-                playerGroupMapper.updateUpPlayerId(groupId,playerId,tGroupPlayer.getOwerId());
+                playerGroupMapper.updateUpPlayerId(groupId, playerId, tGroupPlayer.getOwerId());
             }
-            removeHhr(playerId,groupId,cache);
         }
-        //清除自己的上级关系
-        cache.hdel(Constants.Group_Uid_Shangji_Id + groupId,playerId + "");
-        removeManager(cache, groupId, playerId);
+        final boolean wasPartner = Integer.valueOf(PlayerTypeEnum.PARTNER).equals(playerType);
+        com.j.joker.utils.TxSync.afterCommit(() -> {
+            ICache postCache = null;
+            try {
+                postCache = CacheManager.getCache();
+                postCache.hdel(Constants.PLAYER_GROUP_ + playerId, groupId.toString());
+                postCache.hdel(ClubConstants.Club2InviteCode + playerId, groupId.toString());
+                try {
+                    RedisUtil.getRu().hdel(GROUP_USER_CHIPS_ + groupId, playerId.toString());
+                } catch (Exception ignored) {
+                }
+                if (wasPartner) {
+                    for (Integer sonId : sonIds) {
+                        postCache.hdel(ClubConstants.Club2InviteCode + sonId, groupId.toString());
+                        postCache.hdel(Constants.Group_Uid_Shangji_Id + groupId, sonId.toString());
+                    }
+                    removeHhr(playerId, groupId, postCache);
+                }
+                //清除自己的上级关系
+                postCache.hdel(Constants.Group_Uid_Shangji_Id + groupId, playerId + "");
+                removeManager(postCache, groupId, playerId);
+            } catch (Exception ignored) {
+            } finally {
+                if (postCache != null) CacheManager.releaseCache(postCache);
+            }
+        });
     }
 
     public void removeHhr(Integer playerId, Integer groupId, ICache cache) {
@@ -547,11 +554,10 @@ public class GroupPlayerCacheController {
 
             TPlayerGroup tPlayerGroup = playerGroupMapper.selectByPlayerIdAndGroupId(playerId, groupId);
             if (!StringUtil.isEmpty(tPlayerGroup) ) {
-                ru.hset(key,playerId+"", tPlayerGroup.getPointCount().intValue()+"");
-                return tPlayerGroup.getPointCount();
+                double dbPoint = tPlayerGroup.getPointCount() == null ? 0d : tPlayerGroup.getPointCount();
+                ru.hset(key,playerId+"", ((int) dbPoint)+"");
+                return dbPoint;
             } else {
-                // 如果数据库也没有记录，初始化积分为9999并保存到Redis
-                ru.hset(key, playerId + "", "9999");
                 return 0d;
             }
 
@@ -571,6 +577,49 @@ public class GroupPlayerCacheController {
         }
         ru.hincrby(key, playerId + "", Long.parseLong(hincrValue+""));
 
+    }
+
+    private static final String ATOMIC_HASH_DEBIT_LUA =
+            "local cur = tonumber(redis.call('HGET', KEYS[1], ARGV[1]) or '0')\n"
+                    + "local amt = tonumber(ARGV[2])\n"
+                    + "if cur < amt then return -1 end\n"
+                    + "return redis.call('HINCRBY', KEYS[1], ARGV[1], -amt)";
+
+    /** 原子校验并扣减俱乐部成员 Redis 积分，杜绝多节点或与游戏服并发扣分导致透支负分。 */
+    public boolean debitClubPointAtomic(Integer groupId, Integer playerId, long amount) {
+        if (amount <= 0) return false;
+        String key = GROUP_USER_CHIPS_ + groupId;
+        String field = String.valueOf(playerId);
+        RedisUtil ru = RedisUtil.getRu();
+        if (!Boolean.TRUE.equals(ru.hexists(key, field))) {
+            queryClubPoint(groupId, playerId, null);
+        }
+        if (jedisPool != null) {
+            try (var jedis = jedisPool.getResource()) {
+                Object res = jedis.eval(ATOMIC_HASH_DEBIT_LUA, List.of(key), List.of(field, String.valueOf(amount)));
+                return res instanceof Number n && n.longValue() >= 0L;
+            }
+        }
+        Double cur = queryClubPoint(groupId, playerId, null);
+        if (cur == null || cur.longValue() < amount) return false;
+        ru.hincrby(key, field, -amount);
+        return true;
+    }
+
+    /** 原子校验并扣减俱乐部百人奖池 Redis 余额，防止并发双提透支。 */
+    public boolean debitClubBaiRenPoolAtomic(Integer groupId, long amount) {
+        if (amount <= 0) return false;
+        String field = String.valueOf(groupId);
+        if (jedisPool != null) {
+            try (var jedis = jedisPool.getResource()) {
+                Object res = jedis.eval(ATOMIC_HASH_DEBIT_LUA, List.of("CLUB_POOL_CHIPS"), List.of(field, String.valueOf(amount)));
+                return res instanceof Number n && n.longValue() >= 0L;
+            }
+        }
+        Integer cur = getClubBaiRenPool(groupId, null);
+        if (cur == null || cur < amount) return false;
+        hinClubBaiRenPool(groupId, amount);
+        return true;
     }
 
     public Integer getClubBaiRenPool(Integer groupId, ICache cache) {
@@ -688,21 +737,25 @@ public class GroupPlayerCacheController {
     }
 
     private List<Integer> getMySons(Map<Integer, Integer> uid2UpIdMap, Integer uid) {
+        return getMySons(uid2UpIdMap, uid, new java.util.HashSet<>());
+    }
 
+    private List<Integer> getMySons(Map<Integer, Integer> uid2UpIdMap, Integer uid, java.util.Set<Integer> visited) {
         List<Integer> sonArr = new ArrayList<Integer>();
+        if (uid == null || !visited.add(uid)) {
+            return sonArr;
+        }
         sonArr.add(uid);
 
         for (Map.Entry<Integer, Integer> entry : uid2UpIdMap.entrySet()) {
-
-            if ((entry.getKey()+"").equals(uid+"")) {
+            Integer childId = entry.getKey();
+            Integer parentId = entry.getValue();
+            if (childId == null || java.util.Objects.equals(childId, uid)) {
                 continue;
             }
-
-            if ((entry.getValue()+"").equals(uid+"")) {
-                List<Integer> aesSon = getMySons(uid2UpIdMap, entry.getKey());
-                sonArr.addAll(aesSon);
+            if (java.util.Objects.equals(parentId, uid) && !visited.contains(childId)) {
+                sonArr.addAll(getMySons(uid2UpIdMap, childId, visited));
             }
-
         }
 
         return sonArr;

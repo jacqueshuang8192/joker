@@ -32,16 +32,46 @@ public class BaseDataService {
         return array;
     }
 
+    private static final java.util.Set<String> PUBLIC_CLIENT_CONFIG_KEYS = java.util.Set.of(
+            "firstBlood",
+            "giftOfPlayerFirstLogin",
+            "giftOfPlayerFirstLogin2Gold",
+            "bindPhoneSendCard",
+            "bindAgentSendCard",
+            "bindAgentSendGold",
+            "bindPromoterSendCard",
+            "sharSendCardEveryDay",
+            "sharSendGoldEveryDay",
+            "sharSendCardEveryDay4Agent",
+            "sharSendGoldEveryDay4Agent",
+            "leasthCard2CreateClu",
+            "payType",
+            "curGroupMasterRoomCard",
+            "roomCard2Gold",
+            "minGold2RoomCard",
+            "gold2RoomCard",
+            "WHEEL_OF_FORTUNE",
+            "coinExchangeRatio");
+
     public String queryConfig(String type) {
+        if (type == null || type.isBlank()) {
+            return "";
+        }
+        String key = type.trim();
+        if (!PUBLIC_CLIENT_CONFIG_KEYS.contains(key)) {
+            return "";
+        }
         ICache cache = null;
         try {
             cache = CacheManager.getCache();
-            String s = baseCacheController.queryConfig(type, cache);
+            String s = baseCacheController.queryConfig(key, cache);
             return s;
         }catch (Exception e ) {
             System.out.println(e.getMessage());
         }finally {
-            CacheManager.releaseCache(cache);
+            if (cache != null) {
+                CacheManager.releaseCache(cache);
+            }
         }
         return null;
     }

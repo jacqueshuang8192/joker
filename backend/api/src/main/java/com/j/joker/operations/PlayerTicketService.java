@@ -24,11 +24,13 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class PlayerTicketService {
     /** 单个玩家同时允许存在的待处理工单上限，避免重复恶意刷单。 */
     private static final int MAX_OPEN_TICKETS_PER_PLAYER = 8;
+    private static final int MAX_TICKET_REPLIES_PER_MINUTE = 10;
 
     private final FlexStore db;
     private final SupportConfigStore configStore;
     private final SupportChatService chatService;
     private final TransactionTemplate tx;
+    private final Map<Long, ArrayDeque<Long>> replyRateWindow = new java.util.concurrent.ConcurrentHashMap<>();
 
     public PlayerTicketService(
             FlexStore db,
@@ -127,6 +129,8 @@ public class PlayerTicketService {
         String playerTag = chatService.playerDisplayName(uid);
         try {
             Map<String, Object> result = tx.execute(status -> {
+                // 锁定玩家主键行串行化同玩家并发建单，杜绝 TOCTOU 绕过 MAX_OPEN_TICKETS_PER_PLAYER 上限
+                db.rows(select("t_user", "userid").where(field("userid").eq(uid)).forUpdate());
                 if (requestId != null) {
                     var existing = findByRequestId(uid, requestId);
                     if (existing != null) return formatTicketSummary(existing);
@@ -136,6 +140,7 @@ public class PlayerTicketService {
                 if (openCount >= MAX_OPEN_TICKETS_PER_PLAYER) {
                     return null;
                 }
+                LocalDateTime now = LocalDateTime.now(AgentDailyReports.BUSINESS_ZONE);
                 Row row = Row.ofKey(RowKey.AUTO)
                         .set("uid", uid)
                         .set("room_code", roomCode)
@@ -147,7 +152,9 @@ public class PlayerTicketService {
                         .set("state", "open")
                         .set("opened_by", "player:" + uid)
                         .set("source_kind", "player")
-                        .set("player_unread", 0);
+                        .set("player_unread", 0)
+                        .set("staff_unread", 1)
+                        .set("last_activity_at", now);
                 if (requestId != null) row.set("request_id", requestId);
                 db.insert("joker_ops_case", row);
                 long caseId = row.getLong("id");
@@ -163,7 +170,7 @@ public class PlayerTicketService {
                 out.put("contact", contact);
                 out.put("description", description);
                 out.put("playerUnread", 0);
-                out.put("createdAt", SupportText.DATE.format(LocalDateTime.now()));
+                out.put("createdAt", SupportText.DATE.format(now));
                 return out;
             });
             if (result == null) {
@@ -177,6 +184,27 @@ public class PlayerTicketService {
                 if (existing != null) return SupportChatService.PlayerResult.ok(formatTicketSummary(existing));
             }
             return SupportChatService.PlayerResult.fail("工单提交繁忙，请刷新我的工单确认");
+        }
+    }
+
+    private boolean allowTicketReply(long uid) {
+        long now = System.currentTimeMillis();
+        long cutoff = now - 60_000L;
+        if (replyRateWindow.size() > 1024) {
+            replyRateWindow.entrySet().removeIf(e -> {
+                ArrayDeque<Long> q = e.getValue();
+                synchronized (q) {
+                    while (!q.isEmpty() && q.peekFirst() < cutoff) q.pollFirst();
+                    return q.isEmpty();
+                }
+            });
+        }
+        ArrayDeque<Long> window = replyRateWindow.computeIfAbsent(uid, k -> new ArrayDeque<>());
+        synchronized (window) {
+            while (!window.isEmpty() && window.peekFirst() < cutoff) window.pollFirst();
+            if (window.size() >= MAX_TICKET_REPLIES_PER_MINUTE) return false;
+            window.addLast(now);
+            return true;
         }
     }
 
@@ -235,11 +263,14 @@ public class PlayerTicketService {
         });
     }
 
-    /** 玩家在待处理工单中追加补充说明（对客服和玩家均可见）。 */
+    /** 玩家在待处理工单中追加补充说明（对客服和玩家均可见，含每分钟限流防刷屏）。 */
     public SupportChatService.PlayerResult replyTicket(long uid, long id, String rawContent) {
         if (id <= 0) return SupportChatService.PlayerResult.fail("工单编号无效");
         String content = SupportText.cleanMessage(rawContent, 1, 500);
         if (content == null) return SupportChatService.PlayerResult.fail("补充说明须为 1 至 500 字");
+        if (!allowTicketReply(uid)) {
+            return SupportChatService.PlayerResult.fail("补充说明发送过于频繁，请稍后再试");
+        }
         String playerTag = chatService.playerDisplayName(uid);
         return tx.execute(status -> {
             var rows = db.rows(select("joker_ops_case", "id", "state")
@@ -248,12 +279,16 @@ public class PlayerTicketService {
             if (!"open".equals(rows.getFirst().getString("state"))) {
                 return SupportChatService.PlayerResult.fail("该工单已结单，如需继续咨询请使用在线客服或提交新工单");
             }
+            LocalDateTime now = LocalDateTime.now(AgentDailyReports.BUSINESS_ZONE);
             SupportCases.event(db, id, "玩家补充", playerTag, content, true);
+            db.update("joker_ops_case", new Row()
+                    .set("last_activity_at", now)
+                    .setRaw("staff_unread", field("staff_unread").add(1)), field("id").eq(id));
             return SupportChatService.PlayerResult.ok(Map.of(
                     "caseId", id,
                     "action", "玩家补充",
                     "detail", content,
-                    "createdAt", SupportText.DATE.format(LocalDateTime.now())));
+                    "createdAt", SupportText.DATE.format(now)));
         });
     }
 

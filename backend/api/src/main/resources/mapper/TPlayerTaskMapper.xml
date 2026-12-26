@@ -15,8 +15,9 @@
         where player_id=#{playerId} and task_id=#{taskId}
     </update>
     <select id="selectTermIsOk" resultType="java.lang.Integer">
-    SELECT COUNT(1) FROM t_player_task${l} tpt0 LEFT JOIN t_task tt ON tpt0.task_id=tt.id
-    WHERE tpt0.player_id=#{playerId} AND tpt0.term_now >= tt.task_term
+    SELECT COUNT(1) FROM t_player_task${l} tpt0
+    INNER JOIN t_task tt ON tpt0.task_id = tt.task_id AND tpt0.squence = tt.squence AND tt.status = 1
+    WHERE tpt0.player_id = #{playerId} AND tpt0.status = 0 AND tpt0.term_now >= tt.task_term
     </select>
     <select id="selectTask" resultType="com.j.joker.model.TTask">
         select
@@ -79,6 +80,8 @@
         t_player_task${l}
         where
         player_id=#{playerId} and task_id=#{i}
+        ORDER BY status DESC, id ASC
+        LIMIT 1
     </select>
     <select id="selectPlayerTaskByTask" resultType="com.j.joker.model.TPlayerTask">
         SELECT
@@ -90,6 +93,8 @@
         <if test="i1!=null">
             and squence =#{i1}
         </if>
+        ORDER BY status DESC, id ASC
+        LIMIT 1
     </select>
     <select id="selectPlayerTaskByTaskId" resultType="com.j.joker.model.TPlayerTask">
         SELECT

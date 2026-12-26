@@ -96,8 +96,9 @@ function LSuperTools:calculateStringLen(_str, _fontSize)
 	local lenInByte = #_str
 	local width = 0
 	 
-	for i = 1, lenInByte do
-		local curByte = string.byte(_str, i)
+	local i = 1
+	while i <= lenInByte do
+		local curByte = string.byte(_str, i) or 0
 		local byteCount = 1
 --		print("curByte:"..curByte)
 		if curByte > 0 and curByte <= 127 then			--字母数字(英文)
@@ -117,8 +118,7 @@ function LSuperTools:calculateStringLen(_str, _fontSize)
 			byteCount = 5
 		end
 		 
-		local char = string.sub(_str, i, i + byteCount - 1)
-		i = i + byteCount -1
+		i = i + byteCount
 
 --		print("byteCount:"..byteCount)
 		if byteCount == 1 then

@@ -228,7 +228,7 @@ end
 function ddzHandle:SVR_LOGIN_ROOM_OK(pack)
     require(NetworkLoadingView_filePath):removeView(888)
     dump(pack," ==================== 【  进入房间 1007 】 =======================")
-	_G.XinYu510KRoomInfo = json.decode(pack.Config)
+	_G.XinYu510KRoomInfo = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(pack.Config)
     HAS_RECEIVE_GROUP_RESULT = false
     GAME_STATE = STATUS_STOP  --进入房间 当前暂停游戏
     
@@ -514,7 +514,7 @@ end
 function ddzHandle:SVR_RELOAD_ROOM(pack)
     require(NetworkLoadingView_filePath):removeView(888)
     dump(pack," ================= 【 玩家重登，进入游戏 】 ============== ")
-	_G.XinYu510KRoomInfo = json.decode(pack.configStr)
+	_G.XinYu510KRoomInfo = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(pack.configStr)
 	HEART_BEAT_TID = USER_INFO["tid"]
 	GAME_STATE = pack.gameStatus
 	isGoldGame = 1
@@ -615,7 +615,8 @@ function ddzHandle:SVR_RELOAD_ROOM(pack)
      for i, data in ipairs(pack["playerlist"]) do
 
         local uid = data["uid"]
-        if tonumber(USER_INFO["uid"]) == tonumber(data["uid"]) and 1 == data["if_ready"] then 
+        local myUid, rowUid = tonumber(USER_INFO and USER_INFO["uid"]), tonumber(data and data["uid"])
+        if myUid ~= nil and myUid == rowUid and 1 == data["if_ready"] then 
             GamePlaneOperator:setReadyStatus(1 , true)
             ControlPlaneOperator:showControlButtons(1 , false)
             hide_state = true
@@ -746,7 +747,7 @@ function ddzHandle:SVR_READY_GAME(pack)
     local readyState = pack.readyState  --1是准备，0是取消准备
 
     if  playerType then
-        GamePlaneOperator:setReadyStatus(playerType, not readyState == 0)
+        GamePlaneOperator:setReadyStatus(playerType, readyState ~= 0)
     end
 
      USERS_READY_STATE[pack.uid] = readyState == 0 and 0 or 1
@@ -1682,7 +1683,7 @@ function ddzHandle:SERVER_CMD_MESSAGE(pack)
         return
     end
     
-    local msg = json.decode(pack.msg)
+    local msg = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(pack.msg)
     
     if msg ~= nil then
         local msgType = msg.msgType
@@ -1760,7 +1761,7 @@ function ddzHandle:SERVER_CMD_FORWARD_MESSAGE(pack)
     local msgList = pack.msgList
     for k,v in pairs(msgList) do
         if v ~= nil and v ~= "" then
-            local msg = json.decode(v)
+            local msg = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(v)
             if msg ~= nil and msg ~= "" then
                 if msg.uid ~= nil and msg.uid ~= "" then
                     if  next(DDZ_SEAT_TABLE)~=nil then

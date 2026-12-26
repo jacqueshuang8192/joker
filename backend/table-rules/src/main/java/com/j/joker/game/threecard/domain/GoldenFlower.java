@@ -12,6 +12,7 @@ public final class GoldenFlower implements FriendRound {
     private int turn,unit=1,lap=1,winner=-1,challenge=-1;
 
     public GoldenFlower(List<Integer> deck,int dealer) {
+        if (dealer < 0 || dealer >= 3) throw new IllegalArgumentException("庄家座位越界: " + dealer);
         hands=ThreeCardHand.deal(deck,3);
         this.dealer=dealer; turn=(dealer+1)%3;
     }
@@ -34,13 +35,31 @@ public final class GoldenFlower implements FriendRound {
     private boolean beats(int a,int b) {
         return ThreeCardHand.golden(hands.get(a)).beats(ThreeCardHand.golden(hands.get(b)));
     }
+    private boolean beatsInShowdown(int a,int b,boolean allow235Slayer) {
+        var ha=ThreeCardHand.golden(hands.get(a));
+        var hb=ThreeCardHand.golden(hands.get(b));
+        if(!allow235Slayer && (ha.rainbow235() || hb.rainbow235())) {
+            int va=((ha.type()*16+ha.high())*16+ha.middle())*16+ha.low();
+            int vb=((hb.type()*16+hb.high())*16+hb.middle())*16+hb.low();
+            return va>vb;
+        }
+        return ha.beats(hb);
+    }
     private void showdown(int initiator) {
+        // 多人开牌时，仅当场上所有非 235 存活牌均为豹子时才触发杂色 235 杀豹子，避免 235>豹子>普通牌>235 顺位循环。
+        boolean allow235Slayer=true;
+        for(int s=0;s<3;s++) {
+            if(!out[s]) {
+                var g=ThreeCardHand.golden(hands.get(s));
+                if(!g.rainbow235() && g.type()!=5) allow235Slayer=false;
+            }
+        }
         int start=(initiator+1)%3;
         while(out[start]) start=(start+1)%3;
         int best=start;
         for(int i=1;i<3;i++) {
             int other=(start+i)%3;
-            if(!out[other] && beats(other,best)) best=other;
+            if(!out[other] && beatsInShowdown(other,best,allow235Slayer)) best=other;
         }
         winner=best;
     }

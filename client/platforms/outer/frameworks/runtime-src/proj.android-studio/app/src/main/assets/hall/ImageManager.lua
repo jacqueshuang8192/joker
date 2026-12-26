@@ -29,7 +29,8 @@ function ImageCacheManager:init()
         return param.values
     end, "image_cache.txt", nil)
     if io.exists(gameState.getGameStatePath()) then
-        cacheData = gameState.load()
+        local loaded = gameState.load()
+        cacheData = type(loaded) == "table" and loaded or {}
     end
 end
 
@@ -102,6 +103,7 @@ function ImageCacheManager:downloadImage(url, callback)
     local md5 = crypto.md5(url, false)
     if not self:exist(md5) then
         local request = network.createHTTPRequest(function (event)
+            if event.name == "progress" then return end
             local ok = (event.name == "completed")
             local request = event.request
             if not ok then
@@ -120,11 +122,7 @@ function ImageCacheManager:downloadImage(url, callback)
                 lfs.mkdir(self.path) --目录不存在，创建此目录
             end
             request:saveResponseData(device.writablePath .. "cache/" .. filename)
-            local item = {}
-            item.time = os.time()
-            item.md5 = md5
-            table.insert(cacheData, item)
-            gameState.save(cacheData)
+            self:insertCacheData(md5)
             if callback then callback(url) end
         end, url, "GET")
         request:start()
@@ -142,14 +140,10 @@ function ImageCacheManager:gcCache()
     for i = #cacheData, 1, -1 do
         local recordTime = cacheData[i].time
         local currentTime = os.time()
-        if currentTime - recordTime > 7*24*3600 then
-            local cmd
-            if (device.platform == "windows") then
-                cmd = "DEL /Q " .. device.writablePath .. "cache\\" .. cacheData[i].md5 .. ".png"
-            else
-                cmd = "rm -r " .. device.writablePath .. "cache/" .. cacheData[i].md5 .. ".png"
-            end
-            os.execute(cmd)
+        if recordTime and currentTime - recordTime > 7*24*3600 then
+            local sep = (device.platform == "windows") and "\\" or "/"
+            local filePath = tostring(device.writablePath or "") .. "cache" .. sep .. tostring(cacheData[i].md5 or "") .. ".png"
+            pcall(os.remove, filePath)
             table.remove(cacheData, i)
         end
     end

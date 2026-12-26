@@ -62,6 +62,9 @@ public class GameApplication {
         private GoldStore gold;
         private DataProtocol.Store data;
         private DefaultEventExecutorGroup dataExecutor;
+        private DefaultEventExecutorGroup controlExecutor;
+        private DefaultEventExecutorGroup noticeExecutor;
+        private java.util.concurrent.ExecutorService hallAsyncExecutor;
         private DouniuService douniu;
         private AllocConnection alloc;
         private redis.clients.jedis.JedisPool douniuRedis;
@@ -95,7 +98,7 @@ public class GameApplication {
                                 game.rounds.recover(game, redis);
                                 if (game.hundred != null) {
                                     game.balances.recover(game, redis);
-                                    game.hundred.tick(redis);
+                                    game.hundred.tick(game, redis);
                                     game.balances.recover(game, redis);
                                 }
                             }
@@ -138,23 +141,34 @@ public class GameApplication {
                         int serverId = env.getProperty("DOUNIU_SERVER_ID", Integer.class, 1802);
                         String address = env.getRequiredProperty("ADVERTISE_IP");
                         if (!io.netty.util.NetUtil.isValidIpV4Address(address)) throw new IllegalArgumentException("大厅地址须为 IPv4");
-                        var lobby = new Lobby(new RedisLobbyAccounts(douniuRedis, (DouniuAdmission) admission), douniu, level);
+                        String apiBaseUrl = env.getProperty("API_INTERNAL_URL", "http://127.0.0.1:8080/hbiInterface");
+                        var lobby = new Lobby(new RedisLobbyAccounts(douniuRedis, (DouniuAdmission) admission, level, apiBaseUrl), douniu, level);
                         var directory = new RoomAllocation(level, serverId, () -> {
                             try (var redis = douniuRedis.getResource()) {
                                 return redis.incr("JOKER_DOUNIU:" + level + ":" + serverId + ":sequence");
                             }
                         }, douniu);
                         var roomJournal = journal;
-                        listenFrames("127.0.0.1", 11603, () -> new AllocationProtocol(directory,roomJournal));
+                        controlExecutor = new DefaultEventExecutorGroup(2);
+                        noticeExecutor = new DefaultEventExecutorGroup(2);
+                        listenFrames("127.0.0.1", 11603, () -> new AllocationProtocol(directory,roomJournal),
+                                java.util.Set.of(), controlExecutor);
+                        // 4701 内部联盟广播包含跨 TCP 成员分页查询，放入独立通知执行器避免阻塞 7500 在线/礼物锁接口与牌桌主循环。
                         listenFrames("127.0.0.1", 4701,
-                                () -> new LobbyNoticeProtocol(lobby, accounts));
-                        listenFrames("127.0.0.1", 7500, () -> new OnlineUserProtocol(lobby,douniuRedis));
+                                () -> new LobbyNoticeProtocol(lobby, accounts),
+                                java.util.Set.of(), noticeExecutor);
+                        // 7500 在线查询与礼物锁使用独立控制执行器，避免 API 回调与大厅请求互等死锁。
+                        listenFrames("127.0.0.1", 7500, () -> new OnlineUserProtocol(lobby,douniuRedis),
+                                java.util.Set.of(), controlExecutor);
+                        // 0x179/0x188 与百人场阻塞外部 RPC 使用独立虚拟线程执行器，避免阻塞单线程牌桌主循环与控制口
+                        hallAsyncExecutor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor();
                         var hundred = new com.j.joker.game.hundred.interfaces.HundredHall(
                                 new com.j.joker.game.hundred.infrastructure.HundredClient(env.getProperty("DATA_HOST","data"),
-                                        env.getProperty("DATA_PORT",Integer.class,6001)));
+                                        env.getProperty("DATA_PORT",Integer.class,6001)),
+                                hallAsyncExecutor, dataExecutor.next());
                         dataExecutor.scheduleWithFixedDelay(hundred::poll,1,1,java.util.concurrent.TimeUnit.SECONDS);
                         listenFrames(env.getProperty("GAME_BIND_ADDRESS", "0.0.0.0"), 4700,
-                                () -> new HallProtocol(douniu, lobby, address, DouniuSettings.port(env), level,hundred),
+                                () -> new HallProtocol(douniu, lobby, address, DouniuSettings.port(env), level, hundred, hallAsyncExecutor),
                                 ProxyPeer.trusted(env.getProperty("TRUSTED_HALL_GATEWAY_IPS")));
                         douniu.registered();
                         hallRegistration = Json.write(Map.of("SVID", 1, "IP", address, "PORT", 4700,
@@ -190,14 +204,20 @@ public class GameApplication {
                 }
             } else if (douniuRedis != null) {
                 int boundPort = ((InetSocketAddress) listener.localAddress()).getPort();
-                alloc = new AllocConnection(workers.next(), env, douniu, boundPort);
+                // AllocConnection 的阻塞 Redis/DB/退桌操作放到独立控制执行器，不阻塞共享 Netty I/O worker
+                controlExecutor = new DefaultEventExecutorGroup(1);
+                alloc = new AllocConnection(workers.next(), controlExecutor.next(), env, douniu, boundPort);
                 alloc.connect();
             }
         }
 
         private Channel bind(String host, int port, ChannelInitializer<SocketChannel> handler) throws InterruptedException {
             Channel channel = new ServerBootstrap().group(boss, workers).channel(NioServerSocketChannel.class)
-                    .childOption(ChannelOption.TCP_NODELAY, true).childHandler(handler).bind(host, port).sync().channel();
+                    .option(ChannelOption.SO_BACKLOG, 1024)
+                    .childOption(ChannelOption.TCP_NODELAY, true)
+                    .childOption(ChannelOption.SO_KEEPALIVE, true)
+                    .childOption(ChannelOption.WRITE_BUFFER_WATER_MARK, new io.netty.channel.WriteBufferWaterMark(32 * 1024, 64 * 1024))
+                    .childHandler(handler).bind(host, port).sync().channel();
             listeners.add(channel);
             return channel;
         }
@@ -209,12 +229,18 @@ public class GameApplication {
 
         private void listenFrames(String host, int port, java.util.function.Supplier<io.netty.channel.ChannelHandler> handler,
                                   java.util.Set<String> trustedGateways) throws InterruptedException {
+            listenFrames(host, port, handler, trustedGateways, dataExecutor);
+        }
+
+        private void listenFrames(String host, int port, java.util.function.Supplier<io.netty.channel.ChannelHandler> handler,
+                                  java.util.Set<String> trustedGateways,
+                                  io.netty.util.concurrent.EventExecutorGroup executor) throws InterruptedException {
             bind(host, port, new ChannelInitializer<>() {
                 @Override protected void initChannel(SocketChannel ch) {
                     ch.pipeline().addLast(new ReadTimeoutHandler(120));
                     ProxyPeer.install(ch, trustedGateways);
                     ch.pipeline().addLast(new LengthFieldBasedFrameDecoder(65536, 0, 4, 0, 0));
-                    ch.pipeline().addLast(dataExecutor, handler.get());
+                    ch.pipeline().addLast(executor, handler.get());
                 }
             });
         }
@@ -225,10 +251,8 @@ public class GameApplication {
         }
 
         @Override public void close() {
-            if (douniu != null) douniu.close();
-            if (alloc != null) alloc.close();
             for (var listener : listeners) listener.close().awaitUninterruptibly();
-            if (hallRegistration != null) {
+            if (hallRegistration != null && douniuRedis != null) {
                 try (var redis = douniuRedis.getResource()) {
                     redis.eval("if redis.call('HGET',KEYS[1],ARGV[1])==ARGV[2] then return redis.call('HDEL',KEYS[1],ARGV[1]) end",
                             List.of("HALLSERVER"), List.of("HALLSERVER1", hallRegistration));
@@ -238,6 +262,15 @@ public class GameApplication {
             }
             boss.shutdownGracefully().awaitUninterruptibly();
             workers.shutdownGracefully().awaitUninterruptibly();
+            if (hallAsyncExecutor != null) {
+                hallAsyncExecutor.shutdownNow();
+                try { hallAsyncExecutor.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS); }
+                catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            }
+            if (douniu != null) douniu.close();
+            if (alloc != null) alloc.close();
+            if (noticeExecutor != null) noticeExecutor.shutdownGracefully().awaitUninterruptibly();
+            if (controlExecutor != null) controlExecutor.shutdownGracefully().awaitUninterruptibly();
             if (dataExecutor != null) dataExecutor.shutdownGracefully().awaitUninterruptibly();
             if (douniuRedis != null) douniuRedis.close();
             if (data != null) data.close();

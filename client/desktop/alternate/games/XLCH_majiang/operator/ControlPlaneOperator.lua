@@ -769,7 +769,7 @@ function ControlPlaneOperator:didSelectOutCard(plane, card)
 end
 
 function ControlPlaneOperator:showHupai_vw(card)
-	if not type(TINGSEQ) == "table" then
+	if type(TINGSEQ) ~= "table" then
 		return
 	end
 

@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 
 
 local Card = require(TpackageName .. ".src.view.Card") 
@@ -1322,7 +1333,7 @@ function PlayerInfoLayer:getUserHeadInfo(info)
     result.happyScore = info.happyScore
     result.bombCount = info.bombCount
 
-    local otherInfo = json.decode(info.otherInfo) or {}
+    local otherInfo = _w40SafeJsonDecode(info.otherInfo) or {}
     result.city = otherInfo.city
     if otherInfo.ip then
         result.ip = otherInfo.ip

@@ -240,8 +240,8 @@ function ControlPlaneOperator:init(panel)
                     type_="POST",
                     callBack = function(data)
                         dump(data,"data20171031")
-                        netData = json.decode(data.netData)
-                        if netData.returnCode == "0" then
+                        local okDec, netData = pcall(json.decode, data and data.netData)
+                        if okDec and type(netData) == "table" and tonumber(netData.returnCode) == 0 then
                             require("hall.GameCommon"):gExitGroupGame(USER_INFO["enter_mode"], CLUB_ID)
                         else
                             require("hall.GameTips"):showTips("提示", "", 3, "当前状态无法离开房间")

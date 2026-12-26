@@ -80,7 +80,7 @@ function ddzSettings:collectPlayerData(pack)
     end
 
     if  pack.otherInfo then
-        local otherInfo = json.decode(pack.otherInfo)
+        local otherInfo = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(pack.otherInfo)
         if otherInfo then
             updateUserInfoData["city"] = otherInfo["city"]
         end

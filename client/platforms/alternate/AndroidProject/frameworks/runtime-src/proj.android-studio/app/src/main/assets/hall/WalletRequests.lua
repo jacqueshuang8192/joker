@@ -47,6 +47,7 @@ local function wrap(transport)
         local function uncertain()
             if not pending() then return end
             require(NetworkLoadingView_filePath):removeView(11)
+            if request.onUncertain then request.onUncertain() end
             if request.onFailure then request.onFailure(); return end
             require(CommonTips_filePath):showTips({type=2, title="交易结果待确认",
                 content="服务器可能已经处理。点确定查询本次结果，也可以稍后重新提交相同操作。",
@@ -55,9 +56,14 @@ local function wrap(transport)
         attempt.onFailure = uncertain
         attempt.callBack = function(result)
             if not pending() then return end
-            local ok, body = pcall(json.decode, result.netData or "")
+            local raw = result and result.netData or ""
+            local ok, body = true, raw
+            if type(raw) ~= "table" then
+                ok, body = pcall(json.decode, raw)
+            end
             local code = ok and type(body) == "table" and tonumber(body.returnCode)
-            if not code or code == 106 then uncertain(); return end
+            -- 网关繁忙 (106) 或服务端 5xx 错误同样保留本地 requestId，以便重发时幂等对账
+            if not code or code == 106 or code >= 500 then uncertain(); return end
             if store.deleteValueForKey then store:deleteValueForKey(key) else store:setStringForKey(key, "") end
             store:flush()
             if request.callBack then request.callBack(result) end
@@ -66,4 +72,4 @@ local function wrap(transport)
     end
 end
 
-return {wrap=wrap}
+return {wrap=wrap, tracked=fields}

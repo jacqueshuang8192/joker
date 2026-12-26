@@ -28,6 +28,15 @@ function UserInfoView:ctor(player, cards_vw, GameSceneView)
 
     self:initUI(player)
     self.player:scheduleUpdateWithPriorityLua(handler(self, self.update), 0)
+if player.registerScriptHandler then
+    player:registerScriptHandler(function(ev)
+        if ev == "exit" or ev == "cleanup" then
+            if player and not (tolua and tolua.isnull and tolua.isnull(player)) and player.unscheduleUpdate then
+                pcall(function() player:unscheduleUpdate() end)
+            end
+        end
+    end)
+end
     self.OutCardView = OutCardView.new(cards_vw.out_cards_vw, cards_vw:getParent().card_pointer, self.viewId)
     self.PAndGView = PAndGView.new(cards_vw.PAndG_vw, self.viewId)
 end

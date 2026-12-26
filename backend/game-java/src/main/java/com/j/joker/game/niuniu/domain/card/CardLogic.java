@@ -218,12 +218,12 @@ public final class CardLogic {
         boolean flush = isSameSuit(natural);
         boolean highAce = natural.stream().anyMatch(c -> c.value() >= 10);
         var points = natural.stream().mapToInt(c -> highAce ? c.rank() : c.value()).summaryStatistics();
-        boolean straight = ranks.size() == natural.size() && points.getMax() - points.getMin() < 5;
+        boolean straight = natural.isEmpty() || (ranks.size() == natural.size() && points.getMax() - points.getMin() < 5);
         CardType type;
         if (allowed(cfg, 8) && flush && straight) type = CardType.TONG_HUA_SHUN;
         else if (allowed(cfg, 6) && sum(natural) + wild <= 10 && natural.stream().allMatch(c -> c.value() <= 5)) type = CardType.WU_XIAO;
         else if (allowed(cfg, 5) && ranks.values().stream().anyMatch(n -> n + wild >= 4)) type = CardType.SI_ZHA;
-        else if (allowed(cfg, 4) && ranks.size() <= 2) type = CardType.HU_LU;
+        else if (allowed(cfg, 4) && ranks.size() <= 2 && ranks.values().stream().allMatch(n -> n <= 3)) type = CardType.HU_LU;
         else if (allowed(cfg, 3) && flush) type = CardType.TONG_HUA;
         else if (allowed(cfg, 2) && isAllFace(natural)) type = CardType.WU_HUA;
         else if (allowed(cfg, 1) && straight) type = CardType.SHUN_ZI;
@@ -275,8 +275,8 @@ public final class CardLogic {
     public static int compare(HandResult a, HandResult b, GameConfig cfg) {
         int ta = a.type().id();
         int tb = b.type().id();
-        double fa = ta;
-        double fb = tb;
+        double fa = ta == CardType.GOLD_NIU.id() ? 20.0 : ta;
+        double fb = tb == CardType.GOLD_NIU.id() ? 20.0 : tb;
         if (cfg != null && !cfg.hasJQK()) {
             if (ta == CardType.SI_ZHA.id()) {
                 fa += 3.0;
@@ -288,13 +288,13 @@ public final class CardLogic {
         if (fa != fb) {
             return Double.compare(fa, fb);
         }
-        if (ta == CardType.WU_XIAO.id()) {
+        if (ta == CardType.WU_XIAO.id() && tb == CardType.WU_XIAO.id()) {
             int s = wuXiaoSum(a.hand()) - wuXiaoSum(b.hand());
             if (s != 0) {
                 return s;
             }
         }
-        if (ta == CardType.SI_ZHA.id()) {
+        if (ta == CardType.SI_ZHA.id() && tb == CardType.SI_ZHA.id()) {
             int r = Integer.compare(siZhaValue(a.hand()), siZhaValue(b.hand()));
             if (r != 0) {
                 return r;
@@ -325,15 +325,18 @@ public final class CardLogic {
         return best == null ? Card.of(0x02) : best;
     }
 
-    /** 四炸代表牌：排序后取四张同点中的那张。 */
+    /** 四炸代表牌：4 癞子直接成型最大四炸 K(13)，否则按自然牌点数降序取能凑齐四张的最大点数。 */
     private static int siZhaValue(List<Card> cards) {
         var natural = cards.stream().filter(c -> c.suit() != Suit.LAI_ZI).toList();
         int wild = cards.size() - natural.size();
+        if (wild >= 4) {
+            return 13;
+        }
         var count = new java.util.TreeMap<Integer,Integer>();
         natural.forEach(card -> count.merge(card.value(), 1, Integer::sum));
-        for (Map.Entry<Integer, Integer> e : count.entrySet()) {
+        for (Map.Entry<Integer, Integer> e : count.descendingMap().entrySet()) {
             if (e.getValue() + wild >= 4) {
-                return e.getKey() == 14 ? 1 : e.getKey();
+                return e.getKey();
             }
         }
         return 0;

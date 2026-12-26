@@ -143,19 +143,35 @@ public class scheduleGameResultService {
                     groupId = tActivity.getGroupId();
                 }
 
-                //循环插入每个玩家的ID
-                for (int i = 0; i < userinfos.size(); i++) {
-                    Integer uid = userinfos.getJSONObject(i).getInteger("uid");
-                    Integer score = userinfos.getJSONObject(i).getInteger("score");
-                    Integer chip = userinfos.getJSONObject(i).getInteger("chip");
-                    int l = uid % 10;
-                    freeGameResultMapper.insertPlayerRound(l,uid,activityId,index,is_gold,groupId);
-
-                    //这个玩家的输赢
-                    ru.hincrby(ScheduleConstants.STT_CLUB_PLAYER_POINT_CHANGE_TODAY_ + groupId, uid + "", (long) score);
+                int parsedIndex = Integer.parseInt(index);
+                Integer existingResultIndex = freeGameResultMapper.selectFreeGameResult(activityId);
+                // 重复或乱序回放的同/旧局号直接幂等跳过，避免重复写入并触发后续 selectOne TooManyResultsException
+                if (existingResultIndex != null && existingResultIndex >= parsedIndex) {
+                    return true;
                 }
 
-                freeGameResultMapper.insertFreeGameRound(activityId,contentList.toJSONString(),replayUrl,level,index,time, groupId);
+                // 延迟到 DB 事务提交后再更新 Redis 统计，且非俱乐部局绝不写入 *_null 脏键
+                final Integer clubGroupId = groupId;
+                java.util.List<Runnable> postCommitRedisOps = new java.util.ArrayList<>();
+
+                //循环插入每个玩家的ID
+                for (int i = 0; i < userinfos.size(); i++) {
+                    JSONObject seatObj = userinfos.getJSONObject(i);
+                    if (seatObj == null) continue;
+                    Integer uid = seatObj.getInteger("uid");
+                    Integer score = seatObj.getInteger("score");
+                    if (uid == null) continue;
+                    int l = Math.floorMod(uid, 10);
+                    freeGameResultMapper.insertPlayerRound(l,uid,activityId,index,is_gold,clubGroupId);
+
+                    if (clubGroupId != null && clubGroupId > 0 && score != null) {
+                        final int finalUid = uid;
+                        final long finalScore = score;
+                        postCommitRedisOps.add(() -> ru.hincrby(ScheduleConstants.STT_CLUB_PLAYER_POINT_CHANGE_TODAY_ + clubGroupId, finalUid + "", finalScore));
+                    }
+                }
+
+                freeGameResultMapper.insertFreeGameRound(activityId,contentList.toJSONString(),replayUrl,level,index,time, clubGroupId);
 
                 JSONObject groupRoot = gameResultJson.getJSONObject("groupRoot");
                 groupRoot.put("gameName", tgame.getName());
@@ -166,87 +182,75 @@ public class scheduleGameResultService {
 
                 //分布将对应的userId的记录插入到横向的表中
                 JSONArray jsonArray = groupRoot.getJSONArray("userinfos");
-                for (int i = 0; i < jsonArray.size(); i++) {
+                for (int i = 0; jsonArray != null && i < jsonArray.size(); i++) {
                     JSONObject jsonObject = jsonArray.getJSONObject(i);
+                    if (jsonObject == null) continue;
                     Integer uid = jsonObject.getInteger("uid");
-                    long l = uid % 10;
+                    if (uid == null) continue;
+                    long l = Math.floorMod(uid, 10);
 
                     Integer indexNow = freeGameResultMapper.selectPlayerResult(l,uid,activityId);
-                    if (!StringUtil.isEmpty(indexNow) && indexNow > 0 && indexNow < Integer.parseInt(index)) {
-                        freeGameResultMapper.updatePlayerResult(l,index,uid,activityId);
-                    }else {
-                        freeGameResultMapper.insertPlayerResult(l,uid,activityId,index,is_gold,groupGameTime,groupId);
-                        if (!StringUtil.isEmpty(groupId)) {
-                            playerGroupMapper.updateplayCountToday(1,uid,groupId);
+                    if (indexNow == null) {
+                        freeGameResultMapper.insertPlayerResult(l,uid,activityId,index,is_gold,groupGameTime,clubGroupId);
+                        if (!StringUtil.isEmpty(clubGroupId)) {
+                            playerGroupMapper.updateplayCountToday(1,uid,clubGroupId);
                         }
+                    } else if (indexNow < parsedIndex) {
+                        freeGameResultMapper.updatePlayerResult(l,index,uid,activityId);
                     }
-
                 }
 
-                Integer indexNow = freeGameResultMapper.selectFreeGameResult(activityId);
-                if (!StringUtil.isEmpty(indexNow)  && indexNow > 0 && indexNow < Integer.parseInt(index) ) {
+                if (existingResultIndex != null) {
                     freeGameResultMapper.updateFreeGameResult(groupRoot.toJSONString(),index,activityId);
-//                    if (!StringUtil.isEmpty(groupId)) {
-//                        JSONArray userifos = groupRoot.getJSONArray("userinfos");
-//                        String roomNum = groupRoot.getString("roomNum");
-//                        for (int i =0; i < userifos.size(); i++) {
-//                            JSONObject userJson = userifos.getJSONObject(i);
-//                            int score =userJson.getInteger("score");
-//                            int uid = userJson.getInteger("uid");
-//                            groupZhanjiMapper.updateZhanjiPoint(activityId,uid,score);
-//                        }
-//                    }
-                }else {
-                    freeGameResultMapper.insertFreeGameResult(activityId,groupRoot.toJSONString(),level,groupGameTime,index,groupId);
+                } else {
+                    freeGameResultMapper.insertFreeGameResult(activityId,groupRoot.toJSONString(),level,groupGameTime,index,clubGroupId);
 
-                    //个人和团队的局数--  有bug 中途加入算不到...
-                    if (!StringUtil.isEmpty(groupId) ) {
-                        TGroupPlayer tgp = groupPlayerMapper.findById(groupId);
-                        Integer ownerId = tgp.getOwerId();
-                        for (int i = 0; i < userinfos.size(); i++) {
-                            Integer uid = userinfos.getJSONObject(i).getInteger("uid");
-                            ru.hincrby(ScheduleConstants.STT_CLUB_PLAYER_GAME_COUNT_TODAY_ + groupId, uid+"", 1l);
-                            if (!uid.equals(ownerId) ) {
-                                List<Integer> hehuorenList = groupPlayerCacheController.queryHehuorenList(cache, groupId, uid);
-                                if (hehuorenList == null || hehuorenList.size() == 0) {
-                                    //这一步貌似没用了,因为这种情况证明他就是盟主|盟主的玩家,都算盟主的团队
-                                    ru.hincrby(ScheduleConstants.STT_CLUB_TEAM_GAME_COUNT_TODAY_ + groupId, uid+"", 1l);
-                                } else {
-                                    if (!hehuorenList.get(0).equals(uid)) {
-                                        ru.hincrby(ScheduleConstants.STT_CLUB_TEAM_GAME_COUNT_TODAY_ + groupId, uid+"", 1l);
-                                    }
-                                    for (Integer hehuorenId : hehuorenList) {
-                                        ru.hincrby(ScheduleConstants.STT_CLUB_TEAM_GAME_COUNT_TODAY_ + groupId, hehuorenId+"", 1l);
+                    //个人和团队的局数
+                    if (!StringUtil.isEmpty(clubGroupId) ) {
+                        TGroupPlayer tgp = groupPlayerMapper.findById(clubGroupId);
+                        if (tgp != null) {
+                            Integer ownerId = tgp.getOwerId();
+                            for (int i = 0; i < userinfos.size(); i++) {
+                                JSONObject seatObj = userinfos.getJSONObject(i);
+                                if (seatObj == null) continue;
+                                Integer uid = seatObj.getInteger("uid");
+                                if (uid == null) continue;
+                                final int finalUid = uid;
+                                postCommitRedisOps.add(() -> ru.hincrby(ScheduleConstants.STT_CLUB_PLAYER_GAME_COUNT_TODAY_ + clubGroupId, finalUid + "", 1L));
+                                if (!uid.equals(ownerId)) {
+                                    List<Integer> hehuorenList = groupPlayerCacheController.queryHehuorenList(cache, clubGroupId, uid);
+                                    if (hehuorenList == null || hehuorenList.isEmpty()) {
+                                        postCommitRedisOps.add(() -> ru.hincrby(ScheduleConstants.STT_CLUB_TEAM_GAME_COUNT_TODAY_ + clubGroupId, finalUid + "", 1L));
+                                    } else {
+                                        if (!hehuorenList.get(0).equals(uid)) {
+                                            postCommitRedisOps.add(() -> ru.hincrby(ScheduleConstants.STT_CLUB_TEAM_GAME_COUNT_TODAY_ + clubGroupId, finalUid + "", 1L));
+                                        }
+                                        final List<Integer> snapshot = new java.util.ArrayList<>(hehuorenList);
+                                        postCommitRedisOps.add(() -> {
+                                            for (Integer hehuorenId : snapshot) {
+                                                ru.hincrby(ScheduleConstants.STT_CLUB_TEAM_GAME_COUNT_TODAY_ + clubGroupId, hehuorenId + "", 1L);
+                                            }
+                                        });
                                     }
                                 }
                             }
-                        }
-
-                        //只要打了,都算是盟主的团队
-                        if (tgp != null ) {
-                            ru.hincrby(ScheduleConstants.STT_CLUB_TEAM_GAME_COUNT_TODAY_ + groupId, tgp.getOwerId()+"", (long)userinfos.size());
+                            if (ownerId != null) {
+                                final int totalSeats = userinfos.size();
+                                postCommitRedisOps.add(() -> ru.hincrby(ScheduleConstants.STT_CLUB_TEAM_GAME_COUNT_TODAY_ + clubGroupId, ownerId + "", (long) totalSeats));
+                            }
                         }
                     }
-
-//                    if (!StringUtil.isEmpty(groupId)) {
-//                        JSONArray userifos = groupRoot.getJSONArray("userinfos");
-//                        String roomNum = groupRoot.getString("roomNum");
-//                        for (int i =0; i < userifos.size(); i++) {
-//                            JSONObject userJson = userifos.getJSONObject(i);
-//                            int score =userJson.getInteger("score");
-//                            int uid = userJson.getInteger("uid");
-//                            TGroupZhanji tgz = new TGroupZhanji();
-//                            tgz.setGroupId(groupId);
-//                            tgz.setPlayerId(uid);
-//                            tgz.setActivityId(Integer.parseInt(activityId));
-//                            tgz.setInviteCode(Integer.parseInt(roomNum));
-//                            tgz.setCreateTime(new Date());
-//                            tgz.setIsDayingjia(0);
-//                            tgz.setPlayPointCount(score);
-//                            tgz.setLevel(Integer.parseInt(level));
-//                            groupZhanjiMapper.insert(tgz);
-//                        }
-//                    }
+                }
+                if (!postCommitRedisOps.isEmpty()) {
+                    com.j.joker.utils.TxSync.afterCommit(() -> {
+                        for (Runnable op : postCommitRedisOps) {
+                            try {
+                                op.run();
+                            } catch (Exception ex) {
+                                info.warn("战绩提交后更新 Redis 统计失败", ex);
+                            }
+                        }
+                    });
                 }
 
                 return true;

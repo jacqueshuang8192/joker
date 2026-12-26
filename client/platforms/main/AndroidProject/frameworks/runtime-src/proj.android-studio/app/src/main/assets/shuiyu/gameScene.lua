@@ -1329,18 +1329,19 @@ end
 
 function NiuNiuGameScene:modifyConfig()
     local file, msg = io.open("niuniu/gameConfig.txt")
-    local s = file:read("*all")
-    dump(s,"modifyConfig")
-    local gameConfig = json.decode(s)
-    gameConfig["level"] = 42
-    gameConfig["gameId"] = 42
-
-    local news = json.encode(gameConfig)
+    if not file then return end
+    local s = file:read('*all')
     file:close()
-
+    local gameConfig = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(s)
+    if type(gameConfig) ~= 'table' then return end
+    gameConfig['level'] = 42
+    gameConfig['gameId'] = 42
+    local news = json.encode(gameConfig)
     local newfile = io.open("D:/work/hellouniverse/gameClient/trunk/niuniu/gameConfig1.txt","w")
-    newfile:write(news)
-    newfile:close()
+    if newfile then
+        newfile:write(news)
+        newfile:close()
+    end
 end
 
 
@@ -1381,11 +1382,10 @@ function NiuNiuGameScene:quitRoom()
             type_= "POST",
             callBack = function(data)
                 dump(data,"====quitRoom  222333======")
-                local responseData = data.netData
-                responseData = json.decode(responseData)
-                local returnCode = responseData.returnCode
+                local okDec, responseData = pcall(json.decode, data and data.netData)
+                local returnCode = (okDec and type(responseData) == "table") and responseData.returnCode or nil
                 dump(returnCode,"退出房間返回returnCode")
-                if returnCode == "0" then
+                if tonumber(returnCode) == 0 then
                     require("hall.GameCommon"):gExitGroupGame(USER_INFO["enter_mode"])
                 end
         end})
@@ -1537,10 +1537,10 @@ function NiuNiuGameScene:disbandGroup()
         },
         type_= "POST",
         callBack = function(data)
-            local responseData = data.netData
-            responseData = json.decode(responseData)
+            local okDec, responseData = pcall(json.decode, data and data.netData)
+            if not okDec or type(responseData) ~= "table" then return end
             local returnCode = responseData.returnCode
-            if returnCode == "0" then
+            if tostring(returnCode) == "0" then
                 local data = tonumber(responseData.data)
                 dump(data, "-----检查当前组局状态-----")
                 if data == 1 then

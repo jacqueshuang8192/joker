@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.mapper.PlayerSecurityRadarMapper">
+
+  <!-- 1. 窗口内玩家登录流水（t_login_history 无二级索引，严格 PK 倒序尾窗 20000 行封顶） -->
+  <select id="listRecentLoginHistory" resultType="java.util.LinkedHashMap">
+    SELECT lh.user_id AS uid,
+           lh.timestamp AS login_time,
+           COALESCE(lh.device, 0) AS device
+    FROM (
+      SELECT id, user_id, timestamp, device
+      FROM t_login_history
+      ORDER BY id DESC
+      LIMIT #{limit}
+    ) lh
+    WHERE lh.timestamp &gt;= #{sinceLocal}
+      AND lh.user_id IS NOT NULL
+      AND lh.user_id &gt; 0
+    ORDER BY lh.id DESC
+  </select>
+
+  <!-- 2. 窗口内新注册真人 UID 样本（命中 idx_t_user_create_date） -->
+  <select id="listRecentRegisteredUids" resultType="java.lang.Long">
+    SELECT userid
+    FROM t_user
+    WHERE create_date &gt;= #{sinceLocal}
+      AND COALESCE(is_robot, 0) = 0
+      AND COALESCE(deprecated, 0) = 0
+    ORDER BY create_date DESC, userid DESC
+    LIMIT #{limit}
+  </select>
+
+  <!-- 3. 批量主键关联读取账号认证因子卫生与登录 IP（严禁返回任何哈希或明文手机号） -->
+  <select id="lookupPlayerSecurityProfiles" resultType="java.util.LinkedHashMap">
+    SELECT u.userid AS uid,
+           COALESCE(u.nick_name, '') AS nick_name,
+           COALESCE(u.state, '1') AS state,
+           COALESCE(u.is_robot, 0) AS is_robot,
+           COALESCE(u.deprecated, 0) AS deprecated,
+           CASE WHEN u.phone IS NOT NULL AND TRIM(u.phone) != '' THEN 1 ELSE 0 END AS phone_bound,
+           CASE WHEN (u.wechat IS NOT NULL AND TRIM(u.wechat) != '') OR wa.uid IS NOT NULL THEN 1 ELSE 0 END AS wechat_bound,
+           CASE WHEN uc.user_id IS NOT NULL THEN 1 ELSE 0 END AS has_username,
+           CASE WHEN uc.recovery_hash IS NOT NULL THEN 1 ELSE 0 END AS has_recovery_code,
+           COALESCE(NULLIF(TRIM(p.RegisterIP), ''), NULLIF(TRIM(u.RegisterIP), ''), '') AS register_ip,
+           COALESCE(NULLIF(TRIM(p.LastLogonIP), ''), '') AS last_logon_ip,
+           u.create_date,
+           u.last_login
+    FROM t_user u
+    LEFT JOIN t_player p ON p.player_id = u.userid
+    LEFT JOIN t_username_credential uc ON uc.user_id = u.userid
+    LEFT JOIN joker_wechat_account wa ON wa.uid = u.userid
+    WHERE u.userid IN
+    <foreach collection="uids" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+  </select>
+
+  <!-- 4. 微信账号绑定覆盖与孤立占位统计（严禁返回 open_id） -->
+  <select id="summarizeWechatAccounts" resultType="java.util.LinkedHashMap">
+    SELECT COUNT(*) AS total_rows,
+           SUM(CASE WHEN uid IS NOT NULL THEN 1 ELSE 0 END) AS bound_accounts,
+           SUM(CASE WHEN uid IS NULL THEN 1 ELSE 0 END) AS orphan_reservations
+    FROM joker_wechat_account
+  </select>
+
+  <!-- 5. 微信中转登录/绑定会话状态与报错聚类（命中 idx_wechat_relay_expires，严禁返回 token/verifier） -->
+  <select id="listWechatRelayFlows" resultType="java.util.LinkedHashMap">
+    SELECT flow_id,
+           COALESCE(purpose, '') AS purpose,
+           bind_uid,
+           COALESCE(device, 1) AS device,
+           COALESCE(status, 'pending') AS status,
+           COALESCE(error_message, '') AS error_message,
+           UNIX_TIMESTAMP(created_at) AS created_sec,
+           expires_at
+    FROM joker_wechat_relay_flow
+    ORDER BY expires_at DESC
+    LIMIT #{limit}
+  </select>
+
+  <!-- 6. 活跃手机短信验证码挑战与连续输错锁定监控（严禁返回 code_hash） -->
+  <select id="listActivePhoneChallenges" resultType="java.util.LinkedHashMap">
+    SELECT uid,
+           issued_at,
+           COALESCE(failures, 0) AS failures
+    FROM joker_phone_challenge
+    ORDER BY failures DESC, issued_at DESC
+    LIMIT #{limit}
+  </select>
+
+  <!-- 7. 仅限 6 类玩家账号安全处置审计记录（命中 idx_audit_created_id，绝不触碰财务/系统审计） -->
+  <select id="listPlayerSecurityAuditEvents" resultType="java.util.LinkedHashMap">
+    SELECT id,
+           COALESCE(operator_name, '') AS operator_name,
+           COALESCE(action, '') AS action,
+           COALESCE(subject, '') AS subject,
+           COALESCE(detail, '') AS detail,
+           UNIX_TIMESTAMP(created_at) AS created_sec
+    FROM joker_ops_audit
+    WHERE created_at &gt;= FROM_UNIXTIME(#{fromSec})
+      AND action IN ('初始化用户名', '重置密码与恢复码', '解绑玩家微信', '强制玩家下线', '封禁', '解封')
+    ORDER BY created_at DESC, id DESC
+    LIMIT #{limit}
+  </select>
+</mapper>

@@ -59,8 +59,7 @@ public class RoomCardController {
         @RequestParam(required = false, value = "interfaceType") String interfaceType) {
         Response response = new Response();
         try {
-            String remote = request == null ? null : request.getRemoteAddr();
-            if (!"127.0.0.1".equals(remote) && !"::1".equals(remote) && !"0:0:0:0:0:0:0:1".equals(remote)) {
+            if (!isDirectLoopback(request)) {
                 throw new InfServerException(Constants.RETURN_CODE_FAIL, "仅限内部游戏服务调用");
             }
             roomCardService.deductCard(userId, level, round,activityId);
@@ -74,6 +73,28 @@ public class RoomCardController {
             return CommonUtil.buildJSONPResponse(method, response);
         }
         return JSON.toJSONString(response);
+    }
+
+    /**
+     * 校验请求是否直接来自本机回环套接字，拒绝任何携带反向代理转发头的请求，
+     * 防止在 server.forward-headers-strategy=native 下通过伪造 X-Forwarded-For: 127.0.0.1 绕过内网限制。
+     */
+    public static boolean isDirectLoopback(HttpServletRequest request) {
+        if (request == null) return false;
+        if (request.getHeader("X-Forwarded-For") != null
+                || request.getHeader("Forwarded") != null
+                || request.getHeader("X-Real-IP") != null
+                || request.getHeader("X-Forwarded-Host") != null
+                || request.getHeader("X-Forwarded-Proto") != null) {
+            return false;
+        }
+        String remote = request.getRemoteAddr();
+        String local = request.getLocalAddr();
+        return isLoopbackLiteral(remote) && (local == null || isLoopbackLiteral(local));
+    }
+
+    private static boolean isLoopbackLiteral(String ip) {
+        return "127.0.0.1".equals(ip) || "::1".equals(ip) || "0:0:0:0:0:0:0:1".equals(ip);
     }
     
 //    @ResponseBody
@@ -142,6 +163,10 @@ public class RoomCardController {
             HttpServletRequest request) {
         Response response= new Response();
         try {
+            String callerUid = request.getParameter("XYUid");
+            if (callerUid != null && !callerUid.trim().equals(String.valueOf(userId))) {
+                throw new InfServerException(Constants.RETURN_CODE_FAIL, "无权查询其他玩家房卡余额");
+            }
         	JSONObject object = new JSONObject();
             Integer count = roomCardService.queryRoomCardCount(userId);
             //Long points = userMapper.selectPiontByUSerId(userId);

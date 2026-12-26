@@ -36,7 +36,7 @@
     INSERT INTO joker_agent_report_day(business_day,generated_by) VALUES(#{day},#{operator})
     ON DUPLICATE KEY UPDATE business_day=VALUES(business_day)
   </insert>
-  <!-- 直属付款按下单时的 parentid，返佣按到账时三个受益人的快照。无关联订单的旧返佣只计佣金。 -->
+  <!-- 直属付款按下单时的 parentid，返佣按到账时三个受益人的快照。拆分为已关联订单与无关联旧返佣两段以避免跨表 OR 全表扫描，并过滤全零分佣行。 -->
   <insert id="buildDetail">
     INSERT INTO joker_agent_report_detail(business_day,agent_id,source_kind,source_id,order_no,player_id,direct_orders,paid_amount,commission_cents)
     SELECT #{day},agent,kind,ref,MAX(order_no),MAX(uid),SUM(direct_count),SUM(amount),SUM(commission)
@@ -46,18 +46,397 @@
       FROM ims_tporders o WHERE o.ordersstatus=1 AND o.parentid>1 AND o.callback_time>=#{start} AND o.callback_time&lt;#{end}
       UNION ALL
       SELECT CASE tier.n WHEN 1 THEN c.agentid WHEN 2 THEN c.parentid ELSE c.grandparentid END AS agent,
-             IF(o.orderid IS NULL,'receipt','order') AS kind,COALESCE(o.orderid,c.id) AS ref,o.order_no,c.userid,
+             'order' AS kind,o.orderid AS ref,o.order_no,c.userid,
              0,0,COALESCE(CASE tier.n WHEN 1 THEN c.agentincome WHEN 2 THEN c.parentincome ELSE c.grandparentincome END,0)
-      FROM ims_tpcard c LEFT JOIN ims_tporders o ON o.orderid=c.joker_order_id
+      FROM ims_tporders o
+      INNER JOIN ims_tpcard c ON c.joker_order_id=o.orderid
       CROSS JOIN (SELECT 1 AS n UNION ALL SELECT 2 UNION ALL SELECT 3) tier
-      WHERE (o.ordersstatus=1 AND o.callback_time>=#{start} AND o.callback_time&lt;#{end})
-         OR (o.orderid IS NULL AND c.create_time>=FROM_UNIXTIME(#{start}) AND c.create_time&lt;FROM_UNIXTIME(#{end}))
+      WHERE o.ordersstatus=1 AND o.callback_time>=#{start} AND o.callback_time&lt;#{end}
+      UNION ALL
+      SELECT CASE tier.n WHEN 1 THEN c.agentid WHEN 2 THEN c.parentid ELSE c.grandparentid END AS agent,
+             'receipt' AS kind,c.id AS ref,NULL AS order_no,c.userid,
+             0,0,COALESCE(CASE tier.n WHEN 1 THEN c.agentincome WHEN 2 THEN c.parentincome ELSE c.grandparentincome END,0)
+      FROM ims_tpcard c
+      LEFT JOIN ims_tporders o ON o.orderid=c.joker_order_id
+      CROSS JOIN (SELECT 1 AS n UNION ALL SELECT 2 UNION ALL SELECT 3) tier
+      WHERE o.orderid IS NULL AND c.create_time&gt;=#{sinceLocal} AND c.create_time&lt;#{untilLocal}
     ) movements
-    WHERE agent>1 GROUP BY agent,kind,ref
+    WHERE agent>1
+    GROUP BY agent,kind,ref
+    HAVING SUM(direct_count)>0 OR SUM(amount)>0 OR SUM(commission)>0
   </insert>
   <insert id="buildTotal">
     INSERT INTO joker_agent_report_total(business_day,agent_id,payer_count,order_count,paid_amount,commission_cents)
     SELECT business_day, agent_id, COUNT(DISTINCT IF(direct_orders>0,player_id,NULL)),SUM(direct_orders),SUM(paid_amount),SUM(commission_cents)
     FROM joker_agent_report_detail WHERE business_day=#{day} GROUP BY business_day,agent_id
   </insert>
+  <!-- 财务营收总览使用双索引有界 UNION ALL 直接在数据库内完成聚合，避免加载全量订单至 JVM 堆。 -->
+  <select id="summarizeRevenueTotals" resultType="map">
+    SELECT COALESCE(SUM(COALESCE(price, 0)), 0) AS total_amount,
+           COUNT(*) AS total_orders,
+           COUNT(DISTINCT IF(player_id &gt; 0, player_id, NULL)) AS unique_payers
+    FROM (
+      SELECT price, player_id
+      FROM ims_tporders
+      WHERE ordersstatus = 1 AND callback_time &gt;= #{fromSec} AND callback_time &lt; #{untilSec}
+      UNION ALL
+      SELECT price, player_id
+      FROM ims_tporders
+      WHERE ordersstatus = 1 AND (callback_time IS NULL OR callback_time &lt;= 0)
+        AND create_at &gt;= #{fromSec} AND create_at &lt; #{untilSec}
+    ) paid
+  </select>
+  <select id="summarizeRevenueByChannel" resultType="map">
+    SELECT channel,
+           COUNT(*) AS order_count,
+           COALESCE(SUM(COALESCE(price, 0)), 0) AS amount
+    FROM (
+      SELECT IF(joker_channel IS NULL OR TRIM(joker_channel) = '', 'unassigned', TRIM(joker_channel)) AS channel, price
+      FROM ims_tporders
+      WHERE ordersstatus = 1 AND callback_time &gt;= #{fromSec} AND callback_time &lt; #{untilSec}
+      UNION ALL
+      SELECT IF(joker_channel IS NULL OR TRIM(joker_channel) = '', 'unassigned', TRIM(joker_channel)) AS channel, price
+      FROM ims_tporders
+      WHERE ordersstatus = 1 AND (callback_time IS NULL OR callback_time &lt;= 0)
+        AND create_at &gt;= #{fromSec} AND create_at &lt; #{untilSec}
+    ) paid
+    GROUP BY channel
+    ORDER BY amount DESC, channel ASC
+  </select>
+  <select id="summarizeRevenueByCategory" resultType="map">
+    SELECT category,
+           COUNT(*) AS order_count,
+           COALESCE(SUM(COALESCE(price, 0)), 0) AS amount
+    FROM (
+      SELECT COALESCE(CAST(good_type AS CHAR), 'unknown') AS category, price
+      FROM ims_tporders
+      WHERE ordersstatus = 1 AND callback_time &gt;= #{fromSec} AND callback_time &lt; #{untilSec}
+      UNION ALL
+      SELECT COALESCE(CAST(good_type AS CHAR), 'unknown') AS category, price
+      FROM ims_tporders
+      WHERE ordersstatus = 1 AND (callback_time IS NULL OR callback_time &lt;= 0)
+        AND create_at &gt;= #{fromSec} AND create_at &lt; #{untilSec}
+    ) paid
+    GROUP BY category
+    ORDER BY amount DESC, category ASC
+  </select>
+
+  <!-- 代理排行与转化漏斗：窗口内直属订单、去重付费人数、复购人数(>=2单)及新绑转化人数 -->
+  <select id="aggregateAgentOrderStats" resultType="java.util.LinkedHashMap">
+    SELECT p.agent_id,
+           COUNT(*) AS unique_payers,
+           SUM(CASE WHEN p.player_orders &gt;= 2 THEN 1 ELSE 0 END) AS repeat_payers,
+           SUM(CASE WHEN u.create_date &gt;= #{sinceLocal} AND u.create_date &lt; #{untilLocal} THEN 1 ELSE 0 END) AS new_bound_payers,
+           SUM(p.player_orders) AS order_count,
+           COALESCE(SUM(p.player_gmv), 0) AS paid_gmv
+    FROM (
+      SELECT paid.agent_id, paid.player_id,
+             COUNT(*) AS player_orders,
+             COALESCE(SUM(paid.price), 0) AS player_gmv
+      FROM (
+        SELECT o.parentid AS agent_id, o.player_id, COALESCE(o.price, 0) AS price
+        FROM ims_tporders o
+        WHERE o.ordersstatus = 1 AND o.parentid &gt; 1 AND o.player_id &gt; 0
+          AND o.callback_time &gt;= #{fromSec} AND o.callback_time &lt; #{untilSec}
+          <if test="agentIds != null and !agentIds.isEmpty()">
+            AND o.parentid IN <foreach collection="agentIds" item="aid" open="(" separator="," close=")">#{aid}</foreach>
+          </if>
+        UNION ALL
+        SELECT o.parentid AS agent_id, o.player_id, COALESCE(o.price, 0) AS price
+        FROM ims_tporders o
+        WHERE o.ordersstatus = 1 AND o.parentid &gt; 1 AND o.player_id &gt; 0
+          AND (o.callback_time IS NULL OR o.callback_time &lt;= 0)
+          AND o.create_at &gt;= #{fromSec} AND o.create_at &lt; #{untilSec}
+          <if test="agentIds != null and !agentIds.isEmpty()">
+            AND o.parentid IN <foreach collection="agentIds" item="aid" open="(" separator="," close=")">#{aid}</foreach>
+          </if>
+      ) paid
+      GROUP BY paid.agent_id, paid.player_id
+    ) p
+    LEFT JOIN t_user u ON u.userid = p.player_id
+    GROUP BY p.agent_id
+  </select>
+
+  <select id="countNewBoundPlayersByAgent" resultType="java.util.LinkedHashMap">
+    SELECT agent_id, COUNT(*) AS new_bound_players
+    FROM t_user
+    WHERE create_date &gt;= #{sinceLocal} AND create_date &lt; #{untilLocal}
+      AND agent_id &gt; 1
+      <if test="agentIds != null and !agentIds.isEmpty()">
+        AND agent_id IN <foreach collection="agentIds" item="aid" open="(" separator="," close=")">#{aid}</foreach>
+      </if>
+    GROUP BY agent_id
+  </select>
+
+  <select id="countTotalBoundPlayersByAgent" resultType="java.util.LinkedHashMap">
+    SELECT agent_id, COUNT(*) AS total_bound_players
+    FROM t_user
+    WHERE agent_id IN <foreach collection="agentIds" item="aid" open="(" separator="," close=")">#{aid}</foreach>
+    GROUP BY agent_id
+  </select>
+
+  <select id="sumWindowCommissionByAgents" resultType="java.util.LinkedHashMap">
+    SELECT agent_id, COALESCE(SUM(cents), 0) AS window_commission_cents
+    FROM (
+      SELECT agentid AS agent_id, COALESCE(SUM(agentincome), 0) AS cents
+      FROM ims_tpcard
+      WHERE agentid IN <foreach collection="agentIds" item="aid" open="(" separator="," close=")">#{aid}</foreach>
+        AND create_time &gt;= #{sinceLocal} AND create_time &lt; #{untilLocal}
+      GROUP BY agentid
+      UNION ALL
+      SELECT parentid AS agent_id, COALESCE(SUM(parentincome), 0) AS cents
+      FROM ims_tpcard
+      WHERE parentid IN <foreach collection="agentIds" item="aid" open="(" separator="," close=")">#{aid}</foreach>
+        AND create_time &gt;= #{sinceLocal} AND create_time &lt; #{untilLocal}
+      GROUP BY parentid
+      UNION ALL
+      SELECT grandparentid AS agent_id, COALESCE(SUM(grandparentincome), 0) AS cents
+      FROM ims_tpcard
+      WHERE grandparentid IN <foreach collection="agentIds" item="aid" open="(" separator="," close=")">#{aid}</foreach>
+        AND create_time &gt;= #{sinceLocal} AND create_time &lt; #{untilLocal}
+      GROUP BY grandparentid
+    ) tiers
+    GROUP BY agent_id
+  </select>
+
+  <select id="sumLifetimeCommissionByAgents" resultType="java.util.LinkedHashMap">
+    SELECT agent_id, COALESCE(SUM(cents), 0) AS lifetime_commission_cents
+    FROM (
+      SELECT agentid AS agent_id, COALESCE(SUM(agentincome), 0) AS cents
+      FROM ims_tpcard
+      WHERE agentid IN <foreach collection="agentIds" item="aid" open="(" separator="," close=")">#{aid}</foreach>
+      GROUP BY agentid
+      UNION ALL
+      SELECT parentid AS agent_id, COALESCE(SUM(parentincome), 0) AS cents
+      FROM ims_tpcard
+      WHERE parentid IN <foreach collection="agentIds" item="aid" open="(" separator="," close=")">#{aid}</foreach>
+      GROUP BY parentid
+      UNION ALL
+      SELECT grandparentid AS agent_id, COALESCE(SUM(grandparentincome), 0) AS cents
+      FROM ims_tpcard
+      WHERE grandparentid IN <foreach collection="agentIds" item="aid" open="(" separator="," close=")">#{aid}</foreach>
+      GROUP BY grandparentid
+    ) tiers
+    GROUP BY agent_id
+  </select>
+
+  <select id="sumPendingSettlementsByAgents" resultType="java.util.LinkedHashMap">
+    SELECT agent_id, COALESCE(SUM(amount_cents), 0) AS pending_cents
+    FROM joker_agent_settlement
+    WHERE state = 'pending'
+      AND agent_id IN <foreach collection="agentIds" item="aid" open="(" separator="," close=")">#{aid}</foreach>
+    GROUP BY agent_id
+  </select>
+
+  <!-- VIP 流失预警 Phase 1：按双索引有界扫描历史已付订单，在 HAVING 下推累计付费与沉默截止时间 -->
+  <select id="findVipChurnCandidates" resultType="java.util.LinkedHashMap">
+    SELECT paid.player_id AS uid,
+           COUNT(*) AS order_count,
+           COALESCE(SUM(paid.price), 0) AS lifetime_paid,
+           MAX(paid.paid_ts) AS last_paid_sec
+    FROM (
+      SELECT o.player_id, COALESCE(o.price, 0) AS price, o.callback_time AS paid_ts
+      FROM ims_tporders o
+      WHERE o.ordersstatus = 1
+        AND o.player_id &gt; 0
+        AND o.callback_time &gt;= #{lookbackFromSec}
+        AND o.callback_time &lt; #{untilSec}
+      UNION ALL
+      SELECT o.player_id, COALESCE(o.price, 0) AS price, o.create_at AS paid_ts
+      FROM ims_tporders o
+      WHERE o.ordersstatus = 1
+        AND o.player_id &gt; 0
+        AND (o.callback_time IS NULL OR o.callback_time &lt;= 0)
+        AND o.create_at &gt;= #{lookbackFromSec}
+        AND o.create_at &lt; #{untilSec}
+    ) paid
+    GROUP BY paid.player_id
+    HAVING COALESCE(SUM(paid.price), 0) &gt;= #{minPaidYuan}
+       AND MAX(paid.paid_ts) &lt; #{cutoffSec}
+    ORDER BY lifetime_paid DESC, last_paid_sec ASC
+    LIMIT #{candidateLimit}
+  </select>
+
+  <!-- VIP 流失预警 Phase 2a：百人场最近对局（closed_at 为 Epoch 毫秒） -->
+  <select id="findLastHundredPlayByUids" resultType="java.util.LinkedHashMap">
+    SELECT o.uid, MAX(r.closed_at) AS last_closed_ms
+    FROM joker_hundred_order o
+    INNER JOIN joker_hundred_round r ON r.id = o.round_id
+    WHERE o.uid IN <foreach collection="uids" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+    GROUP BY o.uid
+  </select>
+
+  <!-- VIP 流失预警 Phase 2b：好友桌最近活跃时间（与 FriendTableMapper.xml 一致统一换算 UTC） -->
+  <select id="findLastFriendPlayByUids" resultType="java.util.LinkedHashMap">
+    SELECT s.uid,
+           MAX(CASE WHEN t.revision = 0
+                    THEN TIMESTAMPADD(SECOND, UNIX_TIMESTAMP(t.changed_at), '1970-01-01')
+                    ELSE t.changed_at END) AS last_utc_at
+    FROM joker_friend_seat s
+    INNER JOIN joker_friend_table t ON t.code = s.code
+    WHERE s.uid IN <foreach collection="uids" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+    GROUP BY s.uid
+  </select>
+
+  <!-- VIP 流失预警 Phase 2c：牛牛/房卡分表最近完局时间（shard 由 Java 严格限制在 0..9） -->
+  <select id="findLastDouniuPlayByShard" resultType="java.util.LinkedHashMap">
+    SELECT player_id AS uid, MAX(create_time) AS last_play_at
+    FROM player_result_activityid${shard}
+    WHERE player_id IN <foreach collection="uids" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+    GROUP BY player_id
+  </select>
+
+  <!-- VIP 流失预警 Phase 2d：进行中工单数与最新工单 ID（走 KEY(uid, id)） -->
+  <select id="countOpenCasesByUids" resultType="java.util.LinkedHashMap">
+    SELECT uid, COUNT(*) AS open_case_count, MAX(id) AS latest_case_id
+    FROM joker_ops_case
+    WHERE state = 'open'
+      AND uid IN <foreach collection="uids" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+    GROUP BY uid
+  </select>
+
+  <!-- 代理三级拓扑树：批量统计父代理名下直属下级代理总数（走 idx_tpuser_parent_id） -->
+  <select id="countDirectSubAgentsByParents" resultType="java.util.LinkedHashMap">
+    SELECT parentid AS agent_id, COUNT(*) AS direct_sub_agents
+    FROM ims_tpuser
+    WHERE typeid = 0 AND id &gt; 1
+      AND parentid IN <foreach collection="parentIds" item="pid" open="(" separator="," close=")">#{pid}</foreach>
+    GROUP BY parentid
+  </select>
+
+  <!-- 支付转化漏斗公共双分支索引窗口（命中 idx_tporders_status_create_at） -->
+  <sql id="paymentFunnelWindow">
+    SELECT orderid, goodsid, price, ordersstatus, create_at, callback_time, player_id, good_type,
+           IF(joker_channel IS NULL OR TRIM(joker_channel) = '', 'unassigned', TRIM(joker_channel)) AS channel
+    FROM ims_tporders
+    WHERE ordersstatus = 0 AND create_at &gt;= #{fromSec} AND create_at &lt; #{untilSec}
+      <if test="excludeManual">AND joker_ops_request_id IS NULL</if>
+      <if test="channel != null and channel != ''">
+        <choose>
+          <when test="channel == 'unassigned'">AND (joker_channel IS NULL OR TRIM(joker_channel) = '')</when>
+          <otherwise>AND joker_channel = #{channel}</otherwise>
+        </choose>
+      </if>
+    UNION ALL
+    SELECT orderid, goodsid, price, ordersstatus, create_at, callback_time, player_id, good_type,
+           IF(joker_channel IS NULL OR TRIM(joker_channel) = '', 'unassigned', TRIM(joker_channel)) AS channel
+    FROM ims_tporders
+    WHERE ordersstatus = 1 AND create_at &gt;= #{fromSec} AND create_at &lt; #{untilSec}
+      <if test="excludeManual">AND joker_ops_request_id IS NULL</if>
+      <if test="channel != null and channel != ''">
+        <choose>
+          <when test="channel == 'unassigned'">AND (joker_channel IS NULL OR TRIM(joker_channel) = '')</when>
+          <otherwise>AND joker_channel = #{channel}</otherwise>
+        </choose>
+      </if>
+  </sql>
+
+  <select id="paymentFunnelTotals" resultType="java.util.LinkedHashMap">
+    SELECT COUNT(*) AS total_orders,
+           SUM(CASE WHEN ordersstatus = 1 THEN 1 ELSE 0 END) AS paid_orders,
+           SUM(CASE WHEN ordersstatus = 0 THEN 1 ELSE 0 END) AS unpaid_orders,
+           COALESCE(SUM(COALESCE(price, 0)), 0) AS total_amount,
+           COALESCE(SUM(CASE WHEN ordersstatus = 1 THEN COALESCE(price, 0) ELSE 0 END), 0) AS paid_amount,
+           COALESCE(SUM(CASE WHEN ordersstatus = 0 THEN COALESCE(price, 0) ELSE 0 END), 0) AS unpaid_amount,
+           COUNT(DISTINCT IF(player_id &gt; 0, player_id, NULL)) AS attempt_payers,
+           COUNT(DISTINCT IF(ordersstatus = 1 AND player_id &gt; 0, player_id, NULL)) AS paid_payers,
+           ROUND(AVG(CASE WHEN ordersstatus = 1 AND callback_time &gt;= create_at
+                               AND (callback_time - create_at) &lt;= 86400
+                          THEN (callback_time - create_at) END), 1) AS avg_callback_sec,
+           SUM(CASE WHEN ordersstatus = 0 AND create_at &lt;= #{staleCutoffSec} THEN 1 ELSE 0 END) AS stale_pending_orders
+    FROM (<include refid="paymentFunnelWindow"/>) w
+  </select>
+
+  <select id="paymentFunnelByChannel" resultType="java.util.LinkedHashMap">
+    SELECT channel,
+           COUNT(*) AS total_orders,
+           SUM(CASE WHEN ordersstatus = 1 THEN 1 ELSE 0 END) AS paid_orders,
+           SUM(CASE WHEN ordersstatus = 0 THEN 1 ELSE 0 END) AS unpaid_orders,
+           COALESCE(SUM(CASE WHEN ordersstatus = 1 THEN COALESCE(price, 0) ELSE 0 END), 0) AS paid_amount,
+           COALESCE(SUM(CASE WHEN ordersstatus = 0 THEN COALESCE(price, 0) ELSE 0 END), 0) AS unpaid_amount,
+           ROUND(AVG(CASE WHEN ordersstatus = 1 AND callback_time &gt;= create_at
+                               AND (callback_time - create_at) &lt;= 86400
+                          THEN (callback_time - create_at) END), 1) AS avg_callback_sec
+    FROM (<include refid="paymentFunnelWindow"/>) w
+    GROUP BY channel
+    ORDER BY total_orders DESC, channel ASC
+  </select>
+
+  <select id="paymentFunnelByProduct" resultType="java.util.LinkedHashMap">
+    SELECT COALESCE(w.goodsid, 0) AS goods_id,
+           MAX(COALESCE(NULLIF(TRIM(g.goodsname), ''), CONCAT('商品 #', COALESCE(w.goodsid, 0)))) AS goods_name,
+           MAX(COALESCE(g.goodsprice, 0)) AS unit_price,
+           MAX(COALESCE(CAST(w.good_type AS CHAR), g.category_type, 'unknown')) AS category_type,
+           MAX(COALESCE(g.goodsstatus, '')) AS goods_status,
+           COUNT(*) AS total_orders,
+           SUM(CASE WHEN w.ordersstatus = 1 THEN 1 ELSE 0 END) AS paid_orders,
+           SUM(CASE WHEN w.ordersstatus = 0 THEN 1 ELSE 0 END) AS unpaid_orders,
+           COALESCE(SUM(CASE WHEN w.ordersstatus = 1 THEN COALESCE(w.price, 0) ELSE 0 END), 0) AS paid_amount,
+           COALESCE(SUM(CASE WHEN w.ordersstatus = 0 THEN COALESCE(w.price, 0) ELSE 0 END), 0) AS unpaid_amount
+    FROM (<include refid="paymentFunnelWindow"/>) w
+    LEFT JOIN ims_tpgoods g ON g.goodsid = w.goodsid
+    GROUP BY COALESCE(w.goodsid, 0)
+    ORDER BY total_orders DESC, goods_id DESC
+    LIMIT 30
+  </select>
+
+  <select id="paymentFunnelByHour" resultType="java.util.LinkedHashMap">
+    SELECT hour_bj,
+           COUNT(*) AS total_orders,
+           SUM(CASE WHEN ordersstatus = 1 THEN 1 ELSE 0 END) AS paid_orders,
+           SUM(CASE WHEN ordersstatus = 0 THEN 1 ELSE 0 END) AS unpaid_orders,
+           COALESCE(SUM(CASE WHEN ordersstatus = 1 THEN COALESCE(price, 0) ELSE 0 END), 0) AS paid_amount
+    FROM (
+      SELECT MOD(FLOOR((create_at + 28800) / 3600), 24) AS hour_bj, ordersstatus, price
+      FROM (<include refid="paymentFunnelWindow"/>) base
+    ) h
+    GROUP BY hour_bj
+    ORDER BY hour_bj ASC
+  </select>
+
+  <select id="listStalePendingOrders" resultType="java.util.LinkedHashMap">
+    SELECT o.orderid, o.order_no, o.player_id, o.goodsid, o.price, o.count,
+           o.good_type, o.joker_channel, o.create_at,
+           (o.joker_ops_request_id IS NOT NULL) AS is_manual,
+           g.goodsname
+    FROM ims_tporders o
+    LEFT JOIN ims_tpgoods g ON g.goodsid = o.goodsid
+    WHERE o.ordersstatus = 0
+      AND o.create_at &gt;= #{fromSec}
+      AND o.create_at &lt;= #{staleCutoffSec}
+      <if test="excludeManual">AND o.joker_ops_request_id IS NULL</if>
+      <if test="channel != null and channel != ''">
+        <choose>
+          <when test="channel == 'unassigned'">AND (o.joker_channel IS NULL OR TRIM(o.joker_channel) = '')</when>
+          <otherwise>AND o.joker_channel = #{channel}</otherwise>
+        </choose>
+      </if>
+    ORDER BY o.create_at DESC, o.orderid DESC
+    LIMIT 50
+  </select>
+
+  <select id="listRepeatFailedPayers" resultType="java.util.LinkedHashMap">
+    SELECT player_id AS uid,
+           COUNT(*) AS total_orders,
+           SUM(CASE WHEN ordersstatus = 0 THEN 1 ELSE 0 END) AS unpaid_orders,
+           SUM(CASE WHEN ordersstatus = 1 THEN 1 ELSE 0 END) AS paid_orders,
+           COALESCE(SUM(CASE WHEN ordersstatus = 0 THEN COALESCE(price, 0) ELSE 0 END), 0) AS unpaid_amount,
+           COALESCE(SUM(CASE WHEN ordersstatus = 1 THEN COALESCE(price, 0) ELSE 0 END), 0) AS paid_amount,
+           GROUP_CONCAT(DISTINCT channel ORDER BY channel SEPARATOR ',') AS channels_tried,
+           MAX(create_at) AS last_attempt_sec
+    FROM (<include refid="paymentFunnelWindow"/>) w
+    WHERE player_id &gt; 0
+    GROUP BY player_id
+    HAVING SUM(CASE WHEN ordersstatus = 0 THEN 1 ELSE 0 END) &gt;= 2
+    ORDER BY unpaid_orders DESC, unpaid_amount DESC, uid DESC
+    LIMIT 50
+  </select>
+
+  <select id="findOrderCasesByOrderIds" resultType="java.util.LinkedHashMap">
+    SELECT source_id, MAX(id) AS case_id
+    FROM joker_ops_case
+    WHERE source_kind = 'order'
+      AND source_id IN <foreach collection="orderIds" item="oid" open="(" separator="," close=")">#{oid}</foreach>
+    GROUP BY source_id
+  </select>
 </mapper>

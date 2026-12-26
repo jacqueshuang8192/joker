@@ -54,14 +54,14 @@ function groupJoin:showInputPasswordScene(typ, ... )
                 sender:setScale(0.9)
             end
 
-            --触摸结束
+            --触摸取消
             if event == TOUCH_EVENT_CANCELLED then
-                sender:setScale(0.9)
+                sender:setScale(1.0)
             end
 
             --触摸结束
             if event == TOUCH_EVENT_ENDED then
-                sender:setScale(0.9)
+                sender:setScale(1.0)
 
                 if #tbNumber == 6 then
 
@@ -116,6 +116,12 @@ function groupJoin:showInputPasswordScene(typ, ... )
                 txt:setString("")
             end
         end
+    end
+    s._resetInput = function()
+        tbNumber = {}
+        numPos = 0
+        strCode = ""
+        reFresh()
     end
     reFresh()
 
@@ -225,20 +231,33 @@ end
 function groupJoin:unlockDouniuRoom(tid, activity, onUnlocked)
     require(NetworkLoadingView_filePath):removeView(888)
     local scene = SCENENOW.scene
+    local unlocking = false
     self:showInputPasswordScene("join", function(pin)
+        if unlocking then return end
+        unlocking = true
         local panel = scene:getChildByName("enter_encrypt_room")
         cct.createHttRq({
             url = HttpAddr .. "/freeGame/unlockDouniuRoom",
             type_ = "POST",
             date = {activityId = activity, password = pin},
+            onFailure = function()
+                unlocking = false
+                if panel and not (tolua and tolua.isnull and tolua.isnull(panel)) and panel._resetInput then
+                    panel._resetInput()
+                end
+                require("hall.GameTips"):showTips("提示", "", 3, "网络异常，请重新输入房间密码")
+            end,
             callBack = function(event)
+                unlocking = false
                 if SCENENOW.scene ~= scene or tolua.isnull(panel) or scene:getChildByName("enter_encrypt_room") ~= panel
                     or USER_INFO.tid ~= tid or USER_INFO.activity_id ~= activity then return end
-                local reply = json.decode(event.netData) or {}
+                local okGj, parsedGj = pcall(json.decode, event and event.netData)
+                local reply = (okGj and type(parsedGj) == "table") and parsedGj or {}
                 if tostring(reply.returnCode) == "0" then
                     self:removeInputPasswordScene()
                     onUnlocked()
                 else
+                    if panel and panel._resetInput then panel._resetInput() end
                     require("hall.GameTips"):showTips("提示", "", 3, reply.error or "房间密码验证失败，请重输")
                 end
             end
@@ -267,7 +286,7 @@ function groupJoin:showScene()
     local s = cc.CSLoader:createNode(joinroom_csb_path):addTo(SCENENOW["scene"],19999)
           -- s:setScale(1280/1920)
 
-    action = cc.CSLoader:createTimeline(joinroom_csb_path)
+    local action = cc.CSLoader:createTimeline(joinroom_csb_path)
     -- action:retain()
     s:runAction(action)
     action:gotoFrameAndPlay(0,25,false)
@@ -367,25 +386,19 @@ function groupJoin:showScene()
             end
 
             if sender == btn_paste then
-
                 local clipText = require("hall.util.GameMenu"):getRoomIdFromClipText()
-                
-                if clipText then
-                    -- clipText = tostring(clipText）
-
-                    local k = #clipText
-                    for i = 1,k do
-                        local str = "num_box_"..tostring(i)
-                        local txt = layerEnter:getChildByName(str):getChildByName("Text_1")
-
-                        local numberStr = string.sub(clipText,i,i)
-                        txt:setString(numberStr) 
-                        tbNumber[i] = tonumber(numberStr)
+                local digits = type(clipText) == "string" and clipText:match("(%d%d%d%d%d%d)") or nil
+                if digits then
+                    tbNumber = {}
+                    for i = 1, 6 do
+                        tbNumber[i] = tonumber(string.sub(digits, i, i))
                     end
-
-                    require("hall.groudgamemanager"):join_freegame(USER_INFO["uid"], clipText, "", false, 0, false)
+                    reFresh()
+                    pcall(function() require("hall.tool.viewManager"):showTip({text = "已粘贴房号 " .. digits .. "，正在加入..."}) end)
+                    require("hall.groudgamemanager"):join_freegame(USER_INFO["uid"], digits, "", false, 0, false)
+                else
+                    pcall(function() require("hall.tool.viewManager"):showTip({text = "剪贴板中未检测到6位房号"}) end)
                 end
-
             end
 
             if sender == btn_close then

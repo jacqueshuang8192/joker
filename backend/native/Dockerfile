@@ -19,6 +19,7 @@ COPY backend/native/build.sh /usr/local/bin/build-services
 RUN bash /usr/local/bin/build-services
 
 FROM almalinux:8
+ENV TZ=Asia/Shanghai
 RUN dnf -y --setopt=install_weak_deps=False install compat-openssl10 libmemcached-libs libstdc++ mariadb-connector-c python3.12 procps-ng && dnf clean all && \
     ln -s /usr/bin/python3.12 /usr/local/bin/python3
 WORKDIR /srv

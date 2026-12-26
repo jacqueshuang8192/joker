@@ -41,26 +41,40 @@ public class TPlayerTaskService {
     private BaseCacheController baseCacheController;
 
     private final static String TASK = "TASK";
+    private static final Object[] TASK_LOCKS = new Object[1024];
+    static {
+        for (int i = 0; i < TASK_LOCKS.length; i++) {
+            TASK_LOCKS[i] = new Object();
+        }
+    }
+
+    private Object taskLock(Long playerId) {
+        if (playerId == null) return this;
+        return TASK_LOCKS[Math.floorMod(playerId, TASK_LOCKS.length)];
+    }
 
 
 
     public JSONObject getTaskList(Long playerId) {
         JSONObject taskJson = selectTask();
+        if (taskJson == null) {
+            return new JSONObject();
+        }
         //绑定任务处理,根据绑定任务确定是否满足升级为代理的条件
         JSONObject taskTwo = taskJson.getJSONObject(Constants.TASK_CHENG_JIU);
-        if (taskTwo != null && !taskTwo.getJSONArray("task").isEmpty()){
+        if (taskTwo != null && taskTwo.getJSONArray("task") != null && !taskTwo.getJSONArray("task").isEmpty()){
             getTaskTwo(playerId,taskJson);
         }
 
         //充值任务
         JSONObject taskThree = taskJson.getJSONObject(Constants.TASK_SHENG_JI);
-        if (StringUtil.isNotEmpty(taskThree)){
+        if (StringUtil.isNotEmpty(taskThree) && taskThree.getJSONArray("task") != null){
             getTaskThree(playerId,taskJson);
         }
 
         //成就任务
         JSONObject taskOne = taskJson.getJSONObject(Constants.TASK_EVERY_DAY);
-        if (taskOne != null && !taskOne.getJSONArray("task").isEmpty()){
+        if (taskOne != null && taskOne.getJSONArray("task") != null && !taskOne.getJSONArray("task").isEmpty()){
             getTaskOne(playerId,taskJson);
         }
 
@@ -97,35 +111,26 @@ public class TPlayerTaskService {
     private void getTaskTwo(Long playerId, JSONObject taskJson) {
         long l = playerId%10;
         JSONObject task = taskJson.getJSONObject(Constants.TASK_CHENG_JIU).getJSONArray("task").getJSONObject(0);
-        TPlayerTask t4 = playerTaskMapper.selectPlayerTaskByTask(playerId,l,4,0);
-        if (t4 == null) {
-            goldMapper.insertPlayerTask4(l,playerId,4);
-            Integer bindCount = goldMapper.getPlayerCountByPlayerBind(playerId);
-            task.put("taskNow",bindCount);
-            //task.put("status",0);
-
-            Integer taskTerm = task.getInteger("taskTerm");
-            if (bindCount >= taskTerm) {
-                task.put("status",2);
-            }else {
-                task.put("status",0);
-            }
-        }else {
-            //如果状态为1,则是已经领取的状态
-            //if (t4.getStatus() == 1 ) {
-            Integer bindCount = goldMapper.getPlayerCountByPlayerBind(playerId);
-            task.put("taskNow",bindCount);
-            Integer taskTerm = task.getInteger("taskTerm");
-
-            if (t4.getStatus() == 1 ) {
-                task.put("status",t4.getStatus());
-            }else if (bindCount >= taskTerm) {
-                task.put("status","2");
-            }else {
-                task.put("status","0");
+        synchronized (taskLock(playerId)) {
+            TPlayerTask t4 = playerTaskMapper.selectPlayerTaskByTask(playerId,l,4,0);
+            Integer rawBind = goldMapper.getPlayerCountByPlayerBind(playerId);
+            int bindCount = rawBind == null ? 0 : rawBind;
+            Integer rawTerm = task.getInteger("taskTerm");
+            int taskTerm = rawTerm == null ? 0 : rawTerm;
+            task.put("taskNow", bindCount);
+            if (t4 == null) {
+                // 只读查询路径不再隐式写入任务行，避免多节点并发查询插入重复记录
+                task.put("status", bindCount >= taskTerm ? "2" : "0");
+            } else {
+                if (Integer.valueOf(1).equals(t4.getStatus())) {
+                    task.put("status", t4.getStatus());
+                } else if (bindCount >= taskTerm) {
+                    task.put("status", "2");
+                } else {
+                    task.put("status", "0");
+                }
             }
         }
-
     }
 
     private JSONObject selectTask() {
@@ -162,15 +167,21 @@ public class TPlayerTaskService {
             CacheManager.releaseCache(cache);
         }
 
-        return null;
+        return new JSONObject();
     }
 
     public Response applyForAgent(Long playerId) {
         Response response = new Response();
 
-        Integer bindCount = goldMapper.getPlayerCountByPlayerBind(playerId);
+        Integer rawBind = goldMapper.getPlayerCountByPlayerBind(playerId);
+        int bindCount = rawBind == null ? 0 : rawBind;
         TTask t = playerTaskMapper.selectByTaskId(4,0);
-        if (bindCount > t.getTaskTerm() ) {
+        if (t == null || t.getTaskTerm() == null) {
+            response.setReturnCode(Constants.RETURN_CODE_FAIL);
+            response.setError("任务未开放!!");
+            return response;
+        }
+        if (bindCount >= t.getTaskTerm()) {
             long l = playerId % 10;
             playerTaskMapper.updateTaskStatus(l,playerId,4,0,1);
             response.setReturnCode(Constants.RETURN_CODE_SUCCESS);
@@ -187,37 +198,40 @@ public class TPlayerTaskService {
 
     public Response applyForRecGold(Long playerId,Integer squence) throws IOException {
         Response response = new Response();
-        long l = playerId % 10;
-        //TPlayerTask tpt = playerTaskMapper.selectByTask_id(l,playerId,5);
-        TTask t = playerTaskMapper.selectByTaskId(5,squence);
-        int recCount = userMapper.selectRechangeGoldCount(playerId);
-        if (recCount >= t.getTaskTerm()) {
-
-
-            //playerTaskMapper.updateSquence(l,playerId,5,tpt.getSquence()+1);
-            playerTaskMapper.updateTaskStatus(l,playerId,5,squence,1);
-            baseChargeService.playerGoldRecharge(1,playerId,Integer.parseInt(t.getGift()));
-            userMapper.insertTplayerShareGiftRecord(playerId,"0",t.getGift(),Constants.giftPlayerByTask);
-            //第7层的可以领取  房卡第7层的也还没有领取
-            //if (tpt.getSquence() < 7 && tpt.getStatus() != 1 ) {
-            //    playerTaskMapper.updateSquence(l,playerId,5,tpt.getSquence()+1);
-            //    baseChargeService.playerGoldRecharge(1,playerId,Integer.parseInt(t.getGift()));
-            //    playerTaskMapper.insertGiftGoldHistory(playerId,5,tpt.getSquence(),t.getGift());
-            //}
-            //if (tpt.getSquence() == 7 && tpt.getStatus() != 1) {
-            //    //playerTaskMapper.updateSquence(l,playerId,5,tpt.getSquence());
-            //    playerTaskMapper.updateTaskStatus(l,playerId,5,7,1);
-            //    baseChargeService.playerGoldRecharge(1,playerId,Integer.parseInt(t.getGift()));
-            //    playerTaskMapper.insertGiftGoldHistory(playerId,5,tpt.getSquence(),t.getGift());
-            //}
-
-            return response;
-        }else {
-            response.setData(Constants.RETURN_CODE_FAIL);
-            response.setError("您的条件不满足领取条件!!");
+        if (playerId == null || squence == null) {
+            response.setReturnCode(Constants.RETURN_CODE_PARAM_ERROR);
+            response.setError("任务参数无效");
             return response;
         }
-
+        synchronized (taskLock(playerId)) {
+            long l = playerId % 10;
+            TTask t = playerTaskMapper.selectByTaskId(5,squence);
+            if (t == null || t.getTaskTerm() == null || StringUtil.isEmpty(t.getGift())) {
+                response.setReturnCode(Constants.RETURN_CODE_FAIL);
+                response.setError("任务未开放!!");
+                return response;
+            }
+            TPlayerTask progress = playerTaskMapper.selectPlayerTaskByTask(playerId, l, 5, squence);
+            if (progress != null && Integer.valueOf(1).equals(progress.getStatus())) {
+                response.setReturnCode(Constants.RETURN_CODE_FAIL);
+                response.setError("该档位奖励已领取");
+                return response;
+            }
+            int recCount = userMapper.selectRechangeGoldCount(playerId);
+            if (recCount >= t.getTaskTerm()) {
+                if (progress == null) {
+                    goldMapper.insertPlayerTask(l, playerId, squence, recCount);
+                }
+                playerTaskMapper.updateTaskStatus(l,playerId,5,squence,1);
+                baseChargeService.playerGoldRecharge(1,playerId,Integer.parseInt(t.getGift()));
+                userMapper.insertTplayerShareGiftRecord(playerId,"0",t.getGift(),Constants.giftPlayerByTask);
+                return response;
+            } else {
+                response.setReturnCode(Constants.RETURN_CODE_FAIL);
+                response.setError("您的条件不满足领取条件!!");
+                return response;
+            }
+        }
     }
 
     public Response gifEveryDay(Long playerId, Integer squence) throws Exception {

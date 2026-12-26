@@ -1,3 +1,11 @@
+local function safeDecodeJson(raw)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, res = pcall(json.decode, raw)
+    if ok and type(res) == "table" then return res end
+    return nil
+end
+
 require("framework.init")
 
 --导入套接字请求处理l
@@ -154,13 +162,13 @@ function HallHandle:SERVER_CMD_HALL_GET_MESSAGE(pack)
 
     local uid = pack.uid
     -- if uid == USER_INFO["uid"] then
-        local msg = json.decode(pack.msg)
+        local msg = safeDecodeJson(pack.msg)
         if msg ~= nil then
 
-            local type = msg.type
+            local msgType = msg.type
 
 
-            if type == "exchangeGold" then
+            if msgType == "exchangeGold" then
                         
                 --金币数
                 local count = msg.count
@@ -168,7 +176,7 @@ function HallHandle:SERVER_CMD_HALL_GET_MESSAGE(pack)
 
                 -- require("hall.GameScene"):updateGoldAndRoomCard()
 
-            elseif type == "exchangeRoomCard" then
+            elseif msgType == "exchangeRoomCard" then
                         
                 --金币数
                 local count = msg.count
@@ -176,7 +184,7 @@ function HallHandle:SERVER_CMD_HALL_GET_MESSAGE(pack)
 
                 -- require("hall.GameScene"):updateGoldAndRoomCard()
 
-            elseif type == "invitePlayerGroup" then   --被邀请加入，刷新消息即可
+            elseif msgType == "invitePlayerGroup" then   --被邀请加入，刷新消息即可
 
                 -- local clubView = require("hall.view.clubView.clubView")
                 -- clubView:requestJoinNews(5)
@@ -185,7 +193,7 @@ function HallHandle:SERVER_CMD_HALL_GET_MESSAGE(pack)
                     g_hallMainLayer:FamilyHelpTip()
                 end
                 
-            elseif type == "apply4JoinClub" then   -- 申请加入，刷新消息即可
+            elseif msgType == "apply4JoinClub" then   -- 申请加入，刷新消息即可
                 -- if g_hallMainLayer and g_hallMainLayer.FamilyHelpTip then
                 --     g_hallMainLayer:FamilyJoinClub()
                 -- end
@@ -203,7 +211,7 @@ function HallHandle:SERVER_CMD_HALL_GET_MESSAGE(pack)
                     end
                 end
 
-            elseif type == "joinPlayerGroup" then   --申请加入，刷新消息即可
+            elseif msgType == "joinPlayerGroup" then   --申请加入，刷新消息即可
 
                 -- local clubView = require("hall.view.clubView.clubView")
                 -- clubView:requestJoinNews()
@@ -220,7 +228,7 @@ function HallHandle:SERVER_CMD_HALL_GET_MESSAGE(pack)
                     -- require("hall.familyCircle.FamilyData"):RemoveCommonTip()
                 -- end 
 
-            elseif type == "sure2group" then  --同意加入，刷新消息+刷新联盟列表
+            elseif msgType == "sure2group" then  --同意加入，刷新消息+刷新联盟列表
 
                 -- local clubView = require("hall.view.clubView.clubView")
                 -- clubView:refreshClubList()
@@ -236,44 +244,45 @@ function HallHandle:SERVER_CMD_HALL_GET_MESSAGE(pack)
                   --
                 ---- clubView:requestJoinNews()
                 --dump(msg, "-----联盟相关日志2-----")
-                if g_hallMainLayer then
+                if g_hallMainLayer and not (tolua and tolua.isnull and tolua.isnull(g_hallMainLayer)) then
                    g_hallMainLayer:loadClub()
                 end
-            elseif type == "addHhr" then  --成为合伙人，刷新消息+刷新联盟列表
+            elseif msgType == "addHhr" then  --成为合伙人，刷新消息+刷新联盟列表
                 dump(pack, "成为合伙人------------------")
-                if g_hallMainLayer then
+                if g_hallMainLayer and not (tolua and tolua.isnull and tolua.isnull(g_hallMainLayer)) then
                    g_hallMainLayer:loadClub()
                 end
-            elseif type == "updatePoint" then  --更新积分
+            elseif msgType == "updatePoint" then  --更新积分
                 dump(pack, "更新积分------------------")
-                if g_hallMainLayer then
-                    if g_hallMainLayer.familyMainlayer and msg.groupId == tonumber(g_hallMainLayer.familyMainlayer.family_id) then
-                         g_hallMainLayer.familyMainlayer:RequestCludScore()
-                        --  FamilyMainLayer:InitGame(family_id)
-                        if msg.coins and msg.coins ~= 0 and msg.handNickName then
-                            local tip = ''
-                            if msg.coins > 0 then
-                                tip = '玩家:' .. msg.handNickName .. '(' .. msg.handUid .. ')给你上了:' .. msg.coins/100 .. '积分'
-                            else
-                                tip = '玩家:' .. msg.handNickName .. '(' .. msg.handUid .. ')给你下了:' .. msg.coins/100 .. '积分'
-                            end
+                if g_hallMainLayer and not (tolua and tolua.isnull and tolua.isnull(g_hallMainLayer)) then
+                    local fml = g_hallMainLayer.familyMainlayer
+                    if fml and not (tolua and tolua.isnull and tolua.isnull(fml)) and tonumber(msg.groupId) == tonumber(fml.family_id) then
+                        fml:RequestCludScore()
+                        local coinsVal = tonumber(msg.coins) or 0
+                        if coinsVal ~= 0 and msg.handNickName then
+                            local handLabel = tostring(msg.handNickName or "") .. "(" .. tostring(msg.handUid or "") .. ")"
+                            local tip = coinsVal > 0
+                                and ("玩家:" .. handLabel .. "给你上了:" .. tostring(coinsVal / 100) .. "积分")
+                                or ("玩家:" .. handLabel .. "给你下了:" .. tostring(coinsVal / 100) .. "积分")
                             viewMgr:showTip({text = tip})
                         end
                     end
-                 end
-            elseif type == "delPlayer4Group" or type == "delMember"
-            or type == "jiesanRoom"
-            or type == "setManager"
-            or type == "transferClubOwner"
-            or type == "removeHhr" then  --删除成员，解散联盟,删除合伙人 刷新消息+刷新联盟列表
+                end
+            elseif msgType == "delPlayer4Group" or msgType == "delMember"
+            or msgType == "jiesanRoom"
+            or msgType == "setManager"
+            or msgType == "transferClubOwner"
+            or msgType == "removeHhr" then  --删除成员，解散联盟,删除合伙人 刷新消息+刷新联盟列表
                 dump(pack, "删除成员------------------")
-                if g_hallMainLayer then
+                if g_hallMainLayer and not (tolua and tolua.isnull and tolua.isnull(g_hallMainLayer)) then
                    g_hallMainLayer:loadClub()
-                   if g_hallMainLayer.familyMainlayer and msg.groupId == tonumber(g_hallMainLayer.familyMainlayer.family_id) then
+                   if g_hallMainLayer.familyMainlayer and not tolua.isnull(g_hallMainLayer.familyMainlayer)
+                        and tonumber(msg.groupId) == tonumber(g_hallMainLayer.familyMainlayer.family_id) then
                         g_hallMainLayer.familyMainlayer:removeSelf()
+                        g_hallMainLayer.familyMainlayer = nil
                    end
                 end
-            -- elseif type == "removeHhr" then   --解散联盟，刷新联盟列表
+            -- elseif msgType == "removeHhr" then   --解散联盟，刷新联盟列表
             --     --local clubView = require("hall.view.clubView.clubView")
             --     --clubView:refreshClubList()
             --     --dump(msg, "-----联盟相关日志6-----")
@@ -281,35 +290,33 @@ function HallHandle:SERVER_CMD_HALL_GET_MESSAGE(pack)
             --     if g_hallMainLayer then
             --        g_hallMainLayer:loadClub()
             --     end
-            elseif type == "notsure2group" then --拒绝加入，刷新消息即可
+            elseif msgType == "notsure2group" then --拒绝加入，刷新消息即可
 
                 --local clubView = require("hall.view.clubView.clubView")
                 --clubView:requestJoinNews()
                 --dump(msg, "-----联盟相关日志3-----")
 
-            elseif type == "createRoom" then   --创建房间，刷新对应联盟的列表和数据
+            elseif msgType == "createRoom" then   --创建房间，刷新对应联盟的列表和数据
 
                 --local clubView = require("hall.view.clubView.clubView")
                 --clubView:refreshClubRooms(tonumber(msg.groupId))
                 --local data = json.decode(msg.data)
                 --dump(msg, "-----联盟相关日志4-----")
 
-            elseif type == "closeRoom" then   --删除房间，刷新对应联盟的列表和数据
+            elseif msgType == "closeRoom" then   --删除房间，刷新对应联盟的列表和数据
 
                 --local clubView = require("hall.view.clubView.clubView")
                 --clubView:refreshClubRooms(tonumber(msg.groupId))
                 --local data = json.decode(msg.data)
                 --dump(msg, "-----联盟相关日志5-----")
 
-            elseif type == "updateClubConfig" then --刷新对应联盟的列表和数据
+            elseif msgType == "updateClubConfig" then --刷新对应联盟的列表和数据
                 if g_hallMainLayer then
                     g_hallMainLayer:loadClub()
-                    if g_hallMainLayer.familyMainlayer and msg.groupId == tonumber(g_hallMainLayer.familyMainlayer.family_id) then
-                        local msg = json.decode(pack.msg)
-                        local config = json.decode(msg.data)
-                        --  g_hallMainLayer.familyMainlayer:set_bt_items(config)
+                    if g_hallMainLayer.familyMainlayer and not tolua.isnull(g_hallMainLayer.familyMainlayer)
+                        and tonumber(msg.groupId) == tonumber(g_hallMainLayer.familyMainlayer.family_id) then
                          g_hallMainLayer.familyMainlayer:removeSelf()
-
+                         g_hallMainLayer.familyMainlayer = nil
                     end
                  end
             end
@@ -374,7 +381,19 @@ function HallHandle:SVR_ENTER_ROOM_FAIL(pack)
                 makeroom.flag=1
                 makeroom.gameConfig = nil
                 dump(makeroom,"------makeroom-------")
-                g_hallMainLayer.familyMainlayer:CreateGameTable(1, makeroom , nil, 1)
+                if g_hallMainLayer and g_hallMainLayer.familyMainlayer and not tolua.isnull(g_hallMainLayer.familyMainlayer) then
+                    if g_hallMainLayer and g_hallMainLayer.familyMainlayer and not tolua.isnull(g_hallMainLayer.familyMainlayer) then
+                    if g_hallMainLayer and g_hallMainLayer.familyMainlayer and not tolua.isnull(g_hallMainLayer.familyMainlayer) then
+                    g_hallMainLayer.familyMainlayer:CreateGameTable(1, makeroom , nil, 1)
+                else
+                    viewMgr:showTip({text = errorTips[pack.errorCode]})
+                end
+                else
+                    viewMgr:showTip({text = errorTips[pack.errorCode]})
+                end
+                else
+                    viewMgr:showTip({text = errorTips[pack.errorCode]})
+                end
             else
                 viewMgr:showTip({text = errorTips[pack.errorCode]})
             end 
@@ -705,17 +724,19 @@ function HallHandle:TABLE_DATA(pack)
         end
     end
     --is_end 是代表数据是否结束 0 是还未结束还会继续发，1是结束不会继续发过来
-    if g_hallMainLayer and g_hallMainLayer.familyMainlayer and  g_hallMainLayer.familyMainlayer.TestData_News then
+    if g_hallMainLayer and g_hallMainLayer.familyMainlayer
+        and not tolua.isnull(g_hallMainLayer.familyMainlayer)
+        and g_hallMainLayer.familyMainlayer.TestData_News then
         print("----TABLE_DATA")
         local familyMainlayer = g_hallMainLayer.familyMainlayer
-        local tableData = pack.table_data or {}
+        local tableData = type(pack and pack.table_data) == "table" and pack.table_data or {}
         for _, tableInfo in ipairs(tableData) do
-            if tonumber(familyMainlayer.family_id) == tonumber(tableInfo.club_id) then
+            if type(tableInfo) == "table" and tonumber(familyMainlayer.family_id) == tonumber(tableInfo.club_id) then
                 familyMainlayer:TestData_News(tableInfo)
             end
         end
-        if tonumber(pack.is_end) == 1 then
-            familyMainlayer:isEndSendData()
+        if not pack or pack.is_end == nil or tonumber(pack.is_end) == 1 then
+            familyMainlayer:isEndSendData(pack)
         end
     end
 end
@@ -751,12 +772,7 @@ end
 
 function HallHandle:B2A_HALL_GAME_PLAY_TO_SERVER(pack)
 
-    local  config = {}
-    if type(pack.table_info) == "string" then
-        config = json.decode(pack.table_info)
-    elseif type(pack.table_info) == "table" then
-        config = pack.table_info
-    end
+    local config = safeDecodeJson(pack and pack.table_info) or {}
 
     print(config,"B2A_HALL_GAME_PLAY_TO_SERVERconfig")
 
@@ -823,17 +839,27 @@ function HallHandle:SERVER_CMD_TABLE_COUNT(pack)
 end
 function HallHandle:SERVER_COMMAND_ONLINE(pack)
     dump(pack,"SERVER_COMMAND_ONLINE")
-    SCENENOW["scene"]:getChildByName("OnineYaoQingLayer"):SetUserInfo(pack)
+    local layer = SCENENOW and SCENENOW["scene"] and SCENENOW["scene"]:getChildByName("OnineYaoQingLayer")
+    if layer and not tolua.isnull(layer) and layer.SetUserInfo then
+        layer:SetUserInfo(pack)
+    end
 end
 
 function HallHandle:SERVER_COMMAND_ONLINE_END( pack )
-    SCENENOW["scene"]:getChildByName("OnineYaoQingLayer"):ShowViewItem(pack)
+    local layer = SCENENOW and SCENENOW["scene"] and SCENENOW["scene"]:getChildByName("OnineYaoQingLayer")
+    if layer and not tolua.isnull(layer) and layer.ShowViewItem then
+        layer:ShowViewItem(pack)
+    end
 end
 
 
 function HallHandle:SERVER_CMD_ENET_GAME( pack )
+    if not (SCENENOW and SCENENOW["scene"]) then return end
+    local oldLayer = SCENENOW["scene"]:getChildByName("TheInvitationLayer")
+    if oldLayer then oldLayer:removeSelf() end
     local InvitationLayer = require("hall.familyCircle.TheInvitationLayer").new(pack)
-    InvitationLayer:addTo(SCENENOW["scene"])
+    InvitationLayer:setName("TheInvitationLayer")
+    InvitationLayer:addTo(SCENENOW["scene"], 1500)
 end
 
 function HallHandle:B2A_HALL_SEND_PLAYER_MSG_TO_SERVER( pack )
@@ -844,27 +870,31 @@ function HallHandle:B2A_HALL_SEND_PLAYER_MSG_TO_SERVER( pack )
         local club_id = pack.club_id
         local str = pack.str
 
-        if club_id > 0 and str ~= '' and str ~= nil then
-            local configJson = json.decode(str)
-
-            local type = configJson.type
-            if type == "updateClubConfig" then --刷新对应联盟的列表和数据
-                if g_hallMainLayer then
+        local numericClubId = tonumber(club_id) or 0
+        if numericClubId > 0 and str ~= '' and str ~= nil then
+            local configJson = safeDecodeJson(str)
+            local msgType = configJson and configJson.type
+            if msgType == "updateClubConfig" then --刷新对应联盟的列表和数据
+                if g_hallMainLayer and not tolua.isnull(g_hallMainLayer) then
                     g_hallMainLayer:loadClub()
-                    if g_hallMainLayer.familyMainlayer and club_id == tonumber(g_hallMainLayer.familyMainlayer.family_id) then
-                        g_hallMainLayer.familyMainlayer:set_bt_items(json.decode(configJson.data))
-                        g_hallMainLayer.familyMainlayer:initUI()
+                    if g_hallMainLayer.familyMainlayer and not tolua.isnull(g_hallMainLayer.familyMainlayer)
+                        and numericClubId == tonumber(g_hallMainLayer.familyMainlayer.family_id) then
+                        local cfgData = safeDecodeJson(configJson.data)
+                        if cfgData then
+                            g_hallMainLayer.familyMainlayer:set_bt_items(cfgData)
+                            g_hallMainLayer.familyMainlayer:initUI()
+                        end
                     end
                 end
 
-            elseif  type == "gameLimits" then 
+            elseif msgType == "gameLimits" then
                 local gameType = configJson.data
-                if g_hallMainLayer then
-                    if g_hallMainLayer.familyMainlayer and club_id == tonumber(g_hallMainLayer.familyMainlayer.family_id) then
+                if g_hallMainLayer and not tolua.isnull(g_hallMainLayer) and type(gameType) == "string" then
+                    if g_hallMainLayer.familyMainlayer and not tolua.isnull(g_hallMainLayer.familyMainlayer)
+                        and numericClubId == tonumber(g_hallMainLayer.familyMainlayer.family_id) then
                         local strs = string.split(gameType, "-")
                         g_hallMainLayer.familyMainlayer.chooseWanFaType = strs
-                        g_hallMainLayer.familyMainlayer:InitGameAfterChoose(club_id)
-
+                        g_hallMainLayer.familyMainlayer:InitGameAfterChoose(numericClubId)
                     end
                 end
             end

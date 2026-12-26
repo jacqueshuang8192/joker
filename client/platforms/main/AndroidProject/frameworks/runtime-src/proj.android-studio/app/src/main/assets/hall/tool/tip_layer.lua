@@ -14,6 +14,12 @@ function TipLayer:ctor()
 
 function TipLayer:onExit()
     self:closeTimer()
+    for _, tip in ipairs(self.tipTb or {}) do
+        if tip and tip.tipNode and not (tolua and tolua.isnull and tolua.isnull(tip.tipNode)) then
+            tip.tipNode:release()
+        end
+    end
+    self.tipTb = {}
 end
 
 --[[

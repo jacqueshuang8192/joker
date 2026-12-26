@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 require("framework.init")
 --加载大厅请求处理
 local hallHandle = require("hall.HallHandle")
@@ -137,12 +148,12 @@ function Handle:BROADCAST_ERROR_TIPS(pack)
         SCENENOW["scene"]:performWithDelay(
             function()
                 --去掉提示弹框
-                local layer_tips = SCENENOW["scene"]:getTag(99998)
-                if layer_tips then
+                local layer_tips = SCENENOW and SCENENOW["scene"] and SCENENOW["scene"]:getChildByTag(99998)
+                if layer_tips and not tolua.isnull(layer_tips) then
                     layer_tips:removeSelf()
                 end
 
-                if not isiOSVerify then
+                if not isiOSVerify and SCENENOW and SCENENOW["scene"] and SCENENOW["scene"].requestCharge then
                     SCENENOW["scene"]:requestCharge()
                 end
             end,
@@ -174,7 +185,7 @@ function Handle:SVR_LOGIN_ROOM_OK(pack)
     USER_INFO.family_id = pack.clubId
 
     require(NetworkLoadingView_filePath):removeView(888)
-    pack.roomConfigStr = json.decode(pack.roomConfigStr)
+    pack.roomConfigStr = _w40SafeJsonDecode(pack.roomConfigStr)
     g_102.gameConfig = pack.roomConfigStr
     g_102.OwnerID = pack.OwnerID
     self.GameSceneView:setRoomId( pack.inviteCode )
@@ -233,7 +244,7 @@ function Handle:SVR_RELOAD_ROOM(pack)
     g_102.OwnerID = pack.OwnerID
     g_102.gameStatus = pack.gameStatus
     self.GameSceneView:clearData()
-    pack.roomConfigStr = json.decode(pack.roomConfigStr)
+    pack.roomConfigStr = _w40SafeJsonDecode(pack.roomConfigStr)
     g_102.gameConfig = pack.roomConfigStr
     self.GameSceneView:setRoomId( pack.inviteCode )
     for k,v in ipairs(pack.playerList) do
@@ -471,7 +482,7 @@ function Handle:SERVER_CMD_MESSAGE(pack)
     if bm.isInGame == false then
         return
     end
-    local msg = json.decode(pack.msg)
+    local msg = _w40SafeJsonDecode(pack.msg)
     if msg ~= nil then
         local msgType = msg.msgType
         local uid = msg.uid
@@ -646,13 +657,14 @@ function Handle:SERVER_SEND_TURN_RESULT(pack)--单局结算
 end
 function Handle:SERVER_BROADCAST_MOST_GLOD_USER(pack, winUid)--广播大富豪
     local userInfo = g_102.userInfos(pack.uid)
-    self.GameSceneView:setDYJandXYX(pack.uid, winUid, userInfo.chips / 100)
+    local chips = userInfo and tonumber(userInfo.chips) or 0
+    self.GameSceneView:setDYJandXYX(pack.uid, winUid, chips / 100)
     dump(pack, "--广播大富豪")
 end
 function Handle:SERVER_COMMAND_USER_APPLY_BANKER(pack)--申请上庄
     dump(pack, "--申请上庄")
     local bankerList = pack.bankerList
-    for k, j in ipairs(g_102.allUser) do
+    for k, j in pairs(g_102.allUser or {}) do
         g_102.allUser[k].isBanker = 0
     end
     for i,v in ipairs(bankerList) do
@@ -686,7 +698,7 @@ function Handle:SERVER_BROADCAST_BANKER_USER(pack)--广播新庄家
 
     local allChips = 0
     local bankerList = pack.bankerList
-    for k, j in ipairs(g_102.allUser) do
+    for k, j in pairs(g_102.allUser or {}) do
         g_102.allUser[k].isBanker = 0
     end
     for i,v in ipairs(bankerList) do
@@ -706,10 +718,10 @@ function Handle:SERVER_BROADCAST_BANKER_USER(pack)--广播新庄家
     for i,v in ipairs(bankerList) do
         local uid = v.uid
         local chips = v.chips
-        local perc = string.format("%0.2f",chips / allChips * 100)
+        local perc = string.format("%0.2f", allChips > 0 and (chips / allChips * 100) or 0)
         local userInfo = g_102.userInfos(uid)
         local UserInfoView = self:getBankerPlayerByUid( i )
-        if UserInfoView then
+        if UserInfoView and userInfo then
             UserInfoView:show()
             UserInfoView:setFenE(perc)
             UserInfoView:refreshPlayerInfo(userInfo.portrait, userInfo.uid, userInfo.sex, userInfo.nickName, userInfo.ip, userInfo.addres)
@@ -720,7 +732,7 @@ function Handle:SERVER_BROADCAST_SHOW_USER(pack)--显示玩家变化
     dump(pack, "--显示玩家变化")
     self.Config:updateUser( pack.playerList )
 end
-function Handle:SERVER_BROADCAST_SHOW_USER(pack)--单个玩家信息
+function Handle:SERVER_BROADCAST_SINGLE_USER_INFO(pack)--单个玩家信息
     dump(pack, "--单个玩家信息")
     self.Config:updateUser( pack )
 end

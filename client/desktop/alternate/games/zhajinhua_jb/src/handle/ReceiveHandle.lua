@@ -171,7 +171,7 @@ function ReceiveHandle:SERVER_CMD_FORWARD_MESSAGE(pack)
     local msgList = pack.msgList
     for k,v in pairs(msgList) do
         if v ~= nil and v ~= "" then
-            local msg = json.decode(v)
+            local msg = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(v)
             if msg ~= nil and msg ~= "" then
                 if msg.uid ~= nil and msg.uid ~= "" then
                     require("hall.view.userInfoView.userInfoView"):upDateUserInfo(msg.uid, msg)
@@ -190,12 +190,15 @@ function ReceiveHandle:SERVER_CMD_MESSAGE(pack)
     if bm.isInGame == false then
         return
     end
-    local msg = json.decode(pack.msg)
-    if msg ~= nil then
+    local okMsg, msg = pcall(json.decode, pack and pack.msg)
+    if okMsg and type(msg) == "table" then
         local msgType = msg.msgType
         local uid = msg.uid
-        local seat_id = g_317.userInfos[uid].seat_id
+        local uInfo = g_317 and g_317.userInfos and g_317.userInfos[uid]
+        if not uInfo or uInfo.seat_id == nil then return end
+        local seat_id = uInfo.seat_id
         local UserInfoView = self:getPlayerBySeatId( seat_id )
+        if not UserInfoView then return end
         local pos = UserInfoView:getWorldpoint()
         if msgType ~= nil and msgType ~= "" then
             if msgType == "expression" then   --表情
@@ -257,7 +260,9 @@ function ReceiveHandle:SVR_MSG_EMOJI_ARMATURE(pack)
     if from_id == USER_INFO.uid then
         from_seatId = g_317.my_seat_id
     else
-        from_seatId = g_317.userInfos[from_id].seat_id
+        local fromInfo = g_317 and g_317.userInfos and g_317.userInfos[from_id]
+        if not fromInfo or fromInfo.seat_id == nil then return end
+        from_seatId = fromInfo.seat_id
     end
     local to_seatId = 0
     if to_uid == USER_INFO.uid then
@@ -289,11 +294,13 @@ function ReceiveHandle:SVR_MSG_FACE(pack)
         sex = USER_INFO.sex
         seatId = g_317.my_seat_id
     else
-        sex = g_317.userInfos[uid].sex
-        seatId = g_317.userInfos[uid].seat_id
+        local info = g_317 and g_317.userInfos and g_317.userInfos[uid]
+        if not info or info.seat_id == nil then return end
+        sex = info.sex
+        seatId = info.seat_id
     end
     local userInfoView = self:getPlayerBySeatId(seatId)
-    if tonumber(sex) >= 0 then
+    if faceUI and userInfoView and (tonumber(sex) or -1) >= 0 then
         faceUI:showGetFace(uid, emojiType, tonumber(sex), userInfoView.img_head, userInfoView.isLeft)
     end
 
@@ -318,7 +325,7 @@ function ReceiveHandle:SVR_LOGIN_ROOM(pack)
     
 
     g_317.isCanKan = pack.isDisplay == 1
-    pack.gameConfig = json.decode(pack.gameConfig)
+    pack.gameConfig = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(pack.gameConfig)
     g_317.TOTAL_PLAYERNUM = pack.gameConfig.maxSeatCount
     g_317.gameConfig = pack.gameConfig
     g_317.OwnerID = pack.gameConfig.master
@@ -326,7 +333,7 @@ function ReceiveHandle:SVR_LOGIN_ROOM(pack)
     g_317.isCanAllin = pack.isCanAllin--用户是否可以全压
     g_317.countUserAllin = pack.countUserAllin--是否可以血拼  1可以血拼 其它不可以
     g_317.isAllin = pack.isAllin--是否已经全压
-    g_317.all_turns = all_turns
+    g_317.all_turns = pack.all_turns
 
     self.GameSceneView:showGameConfig(pack.gameConfig)
     self.GameSceneView:setRoomId( pack.inviteCode )

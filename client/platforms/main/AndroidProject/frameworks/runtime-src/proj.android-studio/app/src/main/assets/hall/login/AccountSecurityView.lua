@@ -29,7 +29,8 @@ local function authQuery()
     local uid = USER_INFO and USER_INFO.uid
     local tok = token or (USER_INFO and USER_INFO.token)
     if not uid or not tok or tok == "" then return nil end
-    return "XYUid=" .. string.urlencode(tostring(uid)) .. "&XYToken=" .. string.urlencode(tostring(tok))
+    local enc = string.urlencode or function(s) return tostring(s) end
+    return "XYUid=" .. enc(tostring(uid)) .. "&XYToken=" .. enc(tostring(tok))
 end
 
 local function sendJson(view, method, url, payload, callback)
@@ -40,7 +41,7 @@ local function sendJson(view, method, url, payload, callback)
     end
     xhr.timeout = 15
     xhr:registerScriptHandler(function()
-        if xhr.readyState ~= 4 and xhr.status ~= 0 then return end
+        if xhr.readyState ~= nil and xhr.readyState ~= 4 then return end
         xhr:unregisterScriptHandler()
         if view and (tolua.isnull(view) or view:getParent() == nil) then return end
         if xhr.status ~= 200 then
@@ -92,7 +93,8 @@ end
 local function createOverlay(parent, name, zOrder, onBackdrop)
     local host = parent or (SCENENOW and SCENENOW.scene)
     if not host then return nil end
-    if host:getChildByName(name) then host:removeChildByName(name) end
+    local prev = host:getChildByName(name)
+    if prev then prev:removeFromParent() end
     local size = screenSize()
     local overlay = box(host, size.width, size.height, size.width / 2, size.height / 2, theme.ink)
     overlay:setName(name)
@@ -242,6 +244,38 @@ function M.openWechatRelay(parent, opts)
     end
     overlay, size = createOverlay(parent, "wechatRelaySheet", 1280, function() close(true) end)
     if not overlay then return end
+    if overlay.registerScriptHandler then
+        overlay:registerScriptHandler(function(event)
+            if event == "exit" then
+                alive = false
+                pollGen = pollGen + 1
+            end
+        end)
+    end
+    if overlay.registerScriptHandler then
+        overlay:registerScriptHandler(function(event)
+            if event == "exit" then
+                alive = false
+                pollGen = pollGen + 1
+            end
+        end)
+    end
+    if overlay.registerScriptHandler then
+        overlay:registerScriptHandler(function(event)
+            if event == "exit" then
+                alive = false
+                pollGen = pollGen + 1
+            end
+        end)
+    end
+    if overlay.registerScriptHandler then
+        overlay:registerScriptHandler(function(event)
+            if event == "exit" then
+                alive = false
+                pollGen = pollGen + 1
+            end
+        end)
+    end
 
     local w, h = 740, 440
     local sheet = ticket.paper(overlay, w, h, size.width / 2, size.height / 2)
@@ -299,7 +333,7 @@ function M.openWechatRelay(parent, opts)
 
     local startFlow
     local function schedulePoll(gen, remaining)
-        if not alive or gen ~= pollGen then return end
+        if not alive or gen ~= pollGen or (tolua and tolua.isnull and tolua.isnull(overlay)) then return end
         if remaining <= 0 then
             setStatus("授权二维码已超时，请点击「刷新二维码」重试", theme.accent)
             return
@@ -329,9 +363,9 @@ function M.openWechatRelay(parent, opts)
                 setStatus(data.error or "微信授权未完成，请刷新重试", theme.accent)
                 return
             end
-            setStatus("等待微信确认授权…（剩余 " .. tostring(math.max(0, remaining)) .. " 秒）", theme.muted)
+            setStatus("等待微信确认授权…（剩余 " .. tostring(math.max(0, math.floor(remaining + 0.5))) .. " 秒）", theme.muted)
             if bm and bm.SchedulerPool then
-                bm.SchedulerPool:delayCall(function() schedulePoll(gen, remaining - 2) end, 1.5)
+                bm.SchedulerPool:delayCall(function() schedulePoll(gen, remaining - 1.5) end, 1.5)
             end
         end)
     end
@@ -380,7 +414,7 @@ local function showCredentialReceipt(parent, data, onDone)
     local sheet = ticket.paper(overlay, w, h, size.width / 2, size.height / 2)
     sheet:setScale(math.min(1, (size.width - 36) / w, (size.height - 36) / h))
     sheet:setTouchEnabled(true)
-    label(sheet, "用户名已配置，请妥善保存", 28, 40, h - 42, theme.ink):setAnchorPoint(cc.p(0, 0.5))
+    label(sheet, data.receiptTitle or "用户名已配置，请妥善保存", 28, 40, h - 42, theme.ink):setAnchorPoint(cc.p(0, 0.5))
     box(sheet, w - 80, 1, w / 2, h - 76, theme.paperEdge)
 
     local l1, l2, fullCode = formatRecoveryLines(data.recoveryCode)
@@ -530,6 +564,124 @@ function M.openSetupUsername(parent, opts)
     onTap(skipHit, dismiss)
 end
 
+-- 大厅内直接修改已配置账号密码，换发新恢复码并自动静默续签大厅会话 Token
+function M.openChangePassword(parent, uname, opts)
+    opts = opts or {}
+    local host = parent or (SCENENOW and SCENENOW.scene)
+    local account = tostring(uname or (USER_INFO and USER_INFO.username) or "")
+    local overlay, size
+    local busy = false
+    local function dismiss()
+        if busy then return end
+        if overlay and not tolua.isnull(overlay) then overlay:removeFromParent() end
+        if opts.onCancel then opts.onCancel() end
+    end
+    overlay, size = createOverlay(host, "changePasswordSheet", 1275, dismiss)
+    if not overlay then return end
+
+    local w, h = 640, 448
+    local sheet = ticket.paper(overlay, w, h, size.width / 2, size.height / 2)
+    sheet:setScale(math.min(1, (size.width - 36) / w, (size.height - 36) / h))
+    sheet:setTouchEnabled(true)
+
+    label(sheet, "修改登录密码", 29, 44, h - 42, theme.ink):setAnchorPoint(cc.p(0, 0.5))
+    box(sheet, w - 88, 1, w / 2, h - 76, theme.paperEdge)
+    onTap(ticket.button(sheet, "", 46, 46, w - 50, h - 42, "cream", 20, "close"), dismiss)
+
+    label(sheet, "当前账号：" .. account .. "  ·  修改成功后将自动换发新的一次性恢复码", 17, w / 2, h - 106, theme.muted)
+
+    local oldField, oldHint = createInputRow(sheet, "原密码", 294, true, 412)
+    oldHint:setString("请输入当前登录密码")
+    local newField, newHint = createInputRow(sheet, "新密码", 230, true, 412)
+    newHint:setString("8 至 64 字节新密码")
+    local confirmField, confirmHint = createInputRow(sheet, "确认密码", 166, true, 412)
+    confirmHint:setString("请再次输入新密码")
+
+    local status = label(sheet, "", 18, w / 2, 118, theme.accent)
+    local function setStatus(msg, isInfo)
+        status:setColor(isInfo and theme.muted or theme.accent)
+        status:setString(msg or "")
+    end
+
+    local function submitChange()
+        if busy then return end
+        local base = channels.base()
+        if not base then
+            setStatus("接口地址未就绪，请重新登录后再试")
+            return
+        end
+        local oldPwd = oldField:getText() or ""
+        local newPwd = newField:getText() or ""
+        local confirm = confirmField:getText() or ""
+        if #oldPwd < 1 then
+            setStatus("请输入当前登录密码")
+            return
+        end
+        if #newPwd < 8 or #newPwd > 64 or not newPwd:find("%S") then
+            setStatus("新密码长度须为 8 至 64 字节")
+            return
+        end
+        if newPwd == oldPwd then
+            setStatus("新密码不能与原密码相同")
+            return
+        end
+        if newPwd ~= confirm then
+            setStatus("两次输入的新密码不一致")
+            return
+        end
+        busy = true
+        setStatus("正在校验原密码并更新凭证…", true)
+        sendJson(overlay, "POST", base .. "/playerUser/username/changePassword", {
+            username = account,
+            oldPassword = oldPwd,
+            newPassword = newPwd,
+        }, function(res, err)
+            if not res or tostring(res.returnCode) ~= "0" then
+                busy = false
+                setStatus((res and res.error) or err or "密码修改失败，请核对原密码")
+                return
+            end
+            local newRecovery = type(res.data) == "table" and res.data.recoveryCode or ""
+            local dev = (device and device.platform == "ios") and 0 or ((device and device.platform == "android") and 1 or 3)
+            -- 后端改密会撤销旧 TOKEN_<uid>，此处立即用新密码静默换取新会话 Token，避免大厅操作掉线
+            sendJson(overlay, "POST", base .. "/playerUser/username/login", {
+                username = account,
+                password = newPwd,
+                device = dev,
+                requestRecoveryCode = false,
+            }, function(loginRes)
+                busy = false
+                local refreshed = false
+                if loginRes and tostring(loginRes.returnCode) == "0" and type(loginRes.data) == "table" then
+                    if type(loginRes.data.token) == "string" and loginRes.data.token ~= "" then
+                        token = loginRes.data.token
+                        if USER_INFO then USER_INFO.token = loginRes.data.token end
+                        refreshed = true
+                        if device and device.platform == "android" and luaJniClass then
+                            pcall(function()
+                                require("cocos.cocos2d.luaj").callStaticMethod(luaJniClass, "setToken", {token}, "(Ljava/lang/String;)V")
+                            end)
+                        end
+                    end
+                end
+                rememberAccount(account)
+                if not refreshed and viewMgr and viewMgr.showTip then
+                    viewMgr:showTip({text = "密码已修改，会话刷新失败，请使用新密码重新登录"})
+                end
+                if not tolua.isnull(overlay) then overlay:removeFromParent() end
+                showCredentialReceipt(host, {
+                    receiptTitle = refreshed and "密码已更新，请保存新恢复码" or "密码已更新（请重新登录），请保存新恢复码",
+                    username = account,
+                    recoveryCode = newRecovery,
+                }, opts.onSuccess)
+            end)
+        end)
+    end
+
+    onTap(ticket.button(sheet, "确认修改密码", 252, 52, 206, 58, "red", 20, "shield"), submitChange)
+    onTap(ticket.button(sheet, "取消", 180, 52, 458, 58, "cream", 20), dismiss)
+end
+
 local function startOfficialWechatBind(parent, onSuccess, onFail)
     local base = channels.base()
     local q = authQuery()
@@ -665,8 +817,22 @@ function M.openAccountCenter(parent, onChanged)
         local uDescLbl = label(c1, uDesc, 16, 28, 34, hasUser and jade or theme.muted)
         uDescLbl:setAnchorPoint(cc.p(0, 0.5))
         if hasUser then
-            local badge = box(c1, 96, 36, 502, 54, jade)
-            label(badge, "已配置", 17, 48, 18, theme.paper)
+            local badge = box(c1, 82, 30, 504, 76, jade)
+            label(badge, "已配置", 15, 41, 15, theme.paper)
+            local pwdBtn = ticket.button(c1, "修改密码", 118, 38, 496, 32, "cream", 16)
+            pwdBtn:setName("btnChangePassword")
+            onTap(pwdBtn, function()
+                close()
+                M.openChangePassword(host, uname, {
+                    onSuccess = function()
+                        if onChanged then onChanged() end
+                        M.openAccountCenter(host, onChanged)
+                    end,
+                    onCancel = function()
+                        M.openAccountCenter(host, onChanged)
+                    end,
+                })
+            end)
         else
             local setupBtn = ticket.button(c1, "配置用户名", 138, 46, 484, 54, "red", 18)
             onTap(setupBtn, function()

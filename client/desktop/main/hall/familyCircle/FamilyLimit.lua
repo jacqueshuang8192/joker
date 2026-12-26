@@ -32,22 +32,26 @@ function FamilyLimit:ctor(family_id,parents)
 end
 
 function FamilyLimit:setLimitInfo(data)
-	print("开始刷新所有的信息！！！")
-    dump(data)
+    data = type(data) == "table" and data or {}
+    local strengthLimit = tonumber(data.strengthLimit) or 0
+    local costLimit = tonumber(data.costLimit) or 0
+    local commission = tonumber(data.commission) or 0
     self.btnSure:setVisible(false)
-    self.strength_txt:setString(data.strengthLimit/100 or "0")
-    self.pump_txt:setString(data.costLimit/100 or "")
+    self.strength_txt:setString(tostring(strengthLimit / 100))
+    self.pump_txt:setString(tostring(costLimit / 100))
     self.checkBoxWin:setTouchEnabled(false)
     self.checkBoxBigWin:setTouchEnabled(false)
     self.checkBoxFixed:setTouchEnabled(false)
 
-    self.ChouValue = data.commission
+    self.ChouValue = commission
 
 
-    if data.cost_pattern == 1  then
+    local costPattern = tonumber(data.cost_pattern)
+    local costUserType = tonumber(data.cost_user_type)
+    if costPattern == 1 then
         self.win_txt:setString("")
         self.bigwin_txt:setString("")
-        self.fixed_txt:setString(data.commission/100 or "")
+        self.fixed_txt:setString(tostring(commission / 100))
         self.fixed_txt:setVisible(true)
 
         self.checkBoxBigWin:setSelected(false)
@@ -58,7 +62,7 @@ function FamilyLimit:setLimitInfo(data)
         self.setSelectedIndex = 3
         self.isChouBigWin = 1
 
-    elseif data.cost_pattern == 2 and data.cost_user_type == 1 then
+    elseif costPattern == 2 and costUserType == 1 then
         self.win_txt:setString("")
         self.bigwin_txt:setString(data.commission or "")
         self.fixed_txt:setString("")
@@ -72,7 +76,7 @@ function FamilyLimit:setLimitInfo(data)
         self.isChouBigWin = 1
          self.setSelectedIndex = 2
 
-    elseif data.cost_pattern == 2 and data.cost_user_type == 0 then
+    elseif costPattern == 2 and costUserType == 0 then
         self.win_txt:setString(data.commission or "")
         self.bigwin_txt:setString("")
         self.fixed_txt:setString("")
@@ -87,7 +91,7 @@ function FamilyLimit:setLimitInfo(data)
         self.setSelectedIndex = 1
     end
 
-    if data.updateCostCount == 0 then
+    if tonumber(data.updateCostCount) == 0 then
         self.btnSure:setVisible(true)
         self.checkBoxWin:setTouchEnabled(true)
         self.checkBoxBigWin:setTouchEnabled(true)
@@ -97,28 +101,24 @@ end
 
 function FamilyLimit:getLimitInfo()
     local this = self
-    local interfaceName = "/selectCluConfigCostPattern "
+    local interfaceName = "/selectCluConfigCostPattern"
     local httpType = "POST"
 
      local data = {
             groupId = self.family_id,
      }
-    local function callback(returnCode, data)
-     
-    end
     cct.createHttRq({
         url = HttpAddr .. interfaceName,
         date = data,
         type_= httpType,
 
-        callBack = function(data)
-        	print("====获取限制信息====")
-            local returnCode = tonumber(json.decode(data.netData).returnCode)
-            if 0 == returnCode then 
-                if this and this.setLimitInfo then 
-            	   this:setLimitInfo(json.decode(data.netData).data)
+        callBack = function(resp)
+            local ok, body = pcall(json.decode, resp and resp.netData)
+            if ok and type(body) == "table" and tonumber(body.returnCode) == 0 then
+                if this and not (tolua and tolua.isnull and tolua.isnull(this)) and this.setLimitInfo then
+                    this:setLimitInfo(body.data)
                 end
-            end 
+            end
         end})
 end
 
@@ -224,12 +224,12 @@ function FamilyLimit:onClickBtnSure()
     local num5 = tonumber(self.fixed_txt:getString()) or 0
 
 
-	local strength_limit = num1*100 -- 体力限制
-	local pump_txt = num2*100 -- 抽水限制
+	local strength_limit = math.max(0, math.floor(num1 * 100 + 0.5)) -- 体力限制
+	local pump_txt = math.max(0, math.floor(num2 * 100 + 0.5)) -- 抽水限制
 
 	local win_txt = num3 --赢家分数
 	local bigwin_txt = num4 --大赢家分数
-	local fixed_txt = num5*100 --固定分数
+	local fixed_txt = math.max(0, math.floor(num5 * 100 + 0.5)) --固定分数
 
     print("==strength_limit===pump_txt==win_txt==bigwin_txt===fixed_txt==",strength_limit,pump_txt,win_txt,bigwin_txt,fixed_txt)
     if self.setSelectedIndex == 1 then
@@ -243,7 +243,7 @@ function FamilyLimit:onClickBtnSure()
     if self.setSelectedIndex ~= 3 then
         if self.ChouValue <= 0 or self.ChouValue >= 100 then
             -- require("hall.GameTips"):showTips("提示", "", 2, "积分不足,请添加积分！")
-            viewMgr:showTip({text = "积分不足,请添加积分！"})
+            viewMgr:showTip({text = "抽水比例须在 0~100 之间"})
 
             return
         end
@@ -257,6 +257,9 @@ function FamilyLimit:onClickBtnSure()
 end
 
 function FamilyLimit:onClickBtn2()
+	if not (self.fixed_txt:isVisible()) then
+		return
+	end
 	self.fixed_txt:setString("20")
 end
 

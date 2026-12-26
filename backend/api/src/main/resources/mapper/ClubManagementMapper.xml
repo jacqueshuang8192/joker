@@ -74,7 +74,7 @@
     <select id="debits" resultType="com.j.joker.mapper.ClubManagementMapper$Debit">
         SELECT d.uid,COUNT(*) FROM joker_douniu_club_debit d JOIN joker_douniu_club_bill r
             ON r.activity_id=d.activity_id AND r.round_index=d.round_index
-        WHERE r.club_id=#{club} AND r.created_at&gt;=#{start} AND r.created_at&lt;#{end}
+        WHERE r.club_id=#{club} AND r.created_at&gt;=FROM_UNIXTIME(#{startSec}) AND r.created_at&lt;FROM_UNIXTIME(#{endSec})
         <include refid="completed"/>
         GROUP BY d.uid
     </select>

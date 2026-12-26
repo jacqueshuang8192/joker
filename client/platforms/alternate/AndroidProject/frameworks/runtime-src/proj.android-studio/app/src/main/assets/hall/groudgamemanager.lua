@@ -1,5 +1,24 @@
+local function ggmSafeDecode(raw)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw)
+    if ok and type(parsed) == "table" then return parsed end
+    return nil
+end
+
 
 local GroudGameManager = class("GroudGameManager")
+
+local function safeDecodeJson(raw)
+    if type(raw) ~= "string" or raw == "" then
+        return nil
+    end
+    local ok, decoded = pcall(json.decode, raw)
+    if ok and type(decoded) == "table" then
+        return decoded
+    end
+    return nil
+end
 local PROTOCOL = import(HallProtocol_filePath)
 
 ---组局创建操作相关-----------
@@ -46,9 +65,9 @@ function GroudGameManager:join_freegame(user_id, invitationCode, activityId, his
 		hasReceiveCallBack = true
 
 		local netData = data.netData
-		netData = json.decode(netData)
+		netData = ggmSafeDecode(netData)
 		dump(netData,"-----请求加入组局结果返回-----")
-		if netData.returnCode == "0" then
+		if tostring(netData.returnCode) == "0" and type(netData["data"]) == "table" then
 
 			local gameId = tonumber(netData["data"]["gameId"])
 			local level  = tonumber(netData["data"]["level"])
@@ -81,7 +100,7 @@ function GroudGameManager:join_freegame(user_id, invitationCode, activityId, his
 			--记录组局创建者
 			USER_INFO["group_owner"] = netData["data"]["creatorId"]
 
-			dump("界面选择游戏的 enter_mode:" .. USER_INFO["enter_mode"] .. "，enter_code：" .. USER_INFO["enter_code"], "----------")
+			dump("界面选择游戏的 enter_mode:" .. tostring(USER_INFO["enter_mode"] or "") .. "，enter_code：" .. tostring(USER_INFO["enter_code"] or ""), "----------")
 
 			--设置需要检查重连
     		bm.notCheckReload = 0
@@ -137,7 +156,7 @@ end
 --再来一局（包括重连加入组局和使用邀请码加入组局）
 function GroudGameManager:extend_freegame(user_id, activityId)
 
-	dump("extend_freegame-->" .. user_id .. activityId, '-----xxx')
+	dump("extend_freegame-->" .. tostring(user_id or "") .. tostring(activityId or ""), '-----xxx')
 
 	require(NetworkLoadingView_filePath):showLoading("加入游戏中")
 
@@ -155,9 +174,9 @@ function GroudGameManager:extend_freegame(user_id, activityId)
 		hasReceiveCallBack = true
 
 		local netData = data.netData
-		netData = json.decode(netData)
+		netData = ggmSafeDecode(netData)
 		dump(netData,"-----请求再来一局结果返回-----")
-		if netData.returnCode == "0" then
+		if tostring(netData.returnCode) == "0" and type(netData["data"]) == "table" then
 
 			local gameId = tonumber(netData["data"]["gameId"])
 			local level  = tonumber(netData["data"]["level"])
@@ -176,7 +195,7 @@ function GroudGameManager:extend_freegame(user_id, activityId)
 			USER_INFO["player_nums"] = netData["data"]["maxPlayer"]
 			USER_INFO["isWatch"] = netData["data"]["isWatch"]
 			local club_id = -1
-			if USER_INFO["family_id"] and tonumber(tid) > 0 then
+			if USER_INFO["family_id"] and (tonumber(tid) or 0) > 0 then
 				club_id = tonumber(USER_INFO["family_id"])
 				USER_INFO["club_id"] = {["groupId"] = club_id ,
 										["tid"] = USER_INFO["tid"] ,
@@ -187,7 +206,7 @@ function GroudGameManager:extend_freegame(user_id, activityId)
 			--记录组局创建者
 			USER_INFO["group_owner"] = netData["data"]["creatorId"]
 
-			dump("界面选择游戏的 enter_mode:" .. USER_INFO["enter_mode"] .. "，enter_code：" .. USER_INFO["enter_code"], "----------")
+			dump("界面选择游戏的 enter_mode:" .. tostring(USER_INFO["enter_mode"] or "") .. "，enter_code：" .. tostring(USER_INFO["enter_code"] or ""), "----------")
 			STATUS_GAME = false
 			--设置需要检查重连
 			bm.notCheckReload = 0
@@ -263,8 +282,8 @@ function GroudGameManager:exitFreeGame(userId,invitationCode)
         	-- body
         	dump(data,"exitFreeGame")
             local netData = data.netData
-            netData = json.decode(netData)
-        	if netData.returnCode == "0" then
+            netData = ggmSafeDecode(netData)
+        	if tostring(netData.returnCode) == "0" then
         	print("-------exitFreeGame-----------------")
         	--退出组局成功
         	end
@@ -291,8 +310,8 @@ function GroudGameManager:closeFreeGame(inviteCode,activityId,rounds)
         	-- body
         	dump(data,"closeFreeGame")
             local netData = data.netData
-            netData = json.decode(netData)
-        	if netData.returnCode == "0" then
+            netData = ggmSafeDecode(netData)
+        	if tostring(netData.returnCode) == "0" then
         		print("-------exitFreeGame-----------------")
         		--解散组局
         	end
@@ -319,13 +338,14 @@ function GroudGameManager:requestGroupStatus(callback)
 
 	    --检查是否有未结束组局
 	    local tbHistory = {}
-	    data_netData = json.decode(data_netData)
+	    data_netData = safeDecodeJson(data_netData)
+        if not data_netData then return end
 		if tonumber(data_netData.returnCode) ~= 0 then
 			viewMgr:showTip({text = data_netData.error})
 			return
 		end
 	 	dump(data_netData.data, "-----当前用户未结束的组局-----")
-	 	if next(data_netData.data) == nil then
+	 	if type(data_netData.data) ~= "table" or next(data_netData.data) == nil then
 	 		dump("没有未结束的组局，进行没有组局的操作", "-----检查重连-----")
 	 		if isCallback ~= nil then
 	 			isCallback()
@@ -437,9 +457,10 @@ function GroudGameManager:FreeGame_callback(data)
     if data_netData == nil then
         return
     end
-    data_netData = json.decode(data_netData)
+    data_netData = safeDecodeJson(data_netData)
+        if not data_netData then return end
 
-    if data_netData.returnCode == "0" then
+    if tostring(data_netData.returnCode) == "0" then
     	--创建成功的话，直接进游戏
     	dump(data_netData["data"]["gameActivityId"],"FreeGame_callback_activityId")
 
@@ -503,11 +524,12 @@ function GroudGameManager:AgentGame_callback(data, joinCallback)
         return
     end
 
-    data_netData = json.decode(data_netData)
+    data_netData = safeDecodeJson(data_netData)
+        if not data_netData then return end
    
 	dump(data_netData,"代开组局数据")
 
-    if data_netData.returnCode == "0" then
+    if tostring(data_netData.returnCode) == "0" then
     	--代开成功的话
 		--require(CommonTips_filePath):showTips("提示", "", 3, "创建桌子成功")
 		--require("hall.GameCommon"):landLoading(true)
@@ -549,8 +571,8 @@ function GroudGameManager:AgentGame_callback(data, joinCallback)
 		            	-- body
 		            	dump(data,"请求猜拳版本")
 			            local netData = data.netData
-			            netData = json.decode(netData)
-		            	if netData.returnCode == "0" then
+			            netData = ggmSafeDecode(netData)
+		            	if tostring(netData.returnCode) == "0" then
 		            		--print("#@!$%@##@@")
 		            		cqVersion = netData.data.version
 		            		--print("猜拳版本3.."..cqVersion)

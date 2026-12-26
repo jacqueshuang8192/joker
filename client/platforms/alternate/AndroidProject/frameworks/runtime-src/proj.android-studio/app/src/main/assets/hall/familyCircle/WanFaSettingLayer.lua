@@ -72,19 +72,14 @@ function WanFaSettingLayer:initUI(jifen_levels)
 end
 
 function WanFaSettingLayer:refreshUI(chooseWanFaType)
-    local gameType = chooseWanFaType
+    local gameType = type(chooseWanFaType) == "table" and chooseWanFaType or {}
     local gameTypeReal = {}
-    for i,v in ipairs(gameType) do
-        gameTypeReal[v] = 1
+    for i, v in ipairs(gameType) do
+        gameTypeReal[tostring(v)] = 1
     end
 
-    local childs = self.childs
-    for k,child in pairs(childs) do
-        if gameTypeReal[child:getName()] then
-            child:getChildByName("Image_check"):setVisible(true)
-        else
-            child:getChildByName("Image_check"):setVisible(false)
-        end 
+    for k, child in pairs(self.childs or {}) do
+        child:getChildByName("Image_check"):setVisible(gameTypeReal[tostring(child:getName())] == 1)
     end
 end
 
@@ -134,10 +129,15 @@ function WanFaSettingLayer:onClickBtnSure(sender, event)
         date = data,
         type_= httpType,
 
-        callBack = function(data)
-            local returnCode = tonumber(json.decode(data.netData).returnCode)
-            if 0 == returnCode then 
+        callBack = function(resp)
+            if tolua and tolua.isnull and tolua.isnull(self) then
+                return
+            end
+            local ok, body = pcall(json.decode, resp and resp.netData)
+            if ok and type(body) == "table" and tonumber(body.returnCode) == 0 then
                 self:removeSelf()
+            else
+                viewMgr:showTip({text = (type(body) == "table" and body.error) or "设置失败"})
             end
         end})
 end

@@ -22,6 +22,7 @@ export const CASE_STATUS_NAMES = {
 /** 工单归属筛选维度。 */
 export const CASE_SCOPE_FILTERS = [
   { id: "all", label: "全部工单" },
+  { id: "unread", label: "玩家新回复" },
   { id: "unclaimed", label: "待认领" },
   { id: "mine", label: "我负责的" },
 ];
@@ -32,6 +33,7 @@ export const CASE_SOURCE_NAMES = {
   chat_msg: "客服转单",
   complaints: "历史投诉",
   feedback: "历史反馈",
+  game_message: "客户端异常",
   order: "充值订单",
   manual: "后台登记",
 };
@@ -39,12 +41,15 @@ export const CASE_SOURCE_NAMES = {
 /** 工单来源筛选下拉选项。 */
 export const CASE_SOURCE_OPTIONS = {
   "": "全部来源",
-  player: "玩家提交",
-  chat_msg: "客服转单",
+  player_all: "玩家提交 + 客服转单",
+  player: "仅玩家自助提交",
+  chat_msg: "仅在线客服转单",
+  has_room: "关联牌桌争议（含房号）",
   manual: "后台登记",
   order: "充值订单",
   complaints: "历史投诉",
   feedback: "历史反馈",
+  game_message: "客户端异常日志",
 };
 
 /** 申诉与争议工单标准分类选项（新建工单用）。 */
@@ -54,6 +59,7 @@ export const CASE_CATEGORIES = {
   充值问题: "充值问题",
   兑换核销: "兑换核销",
   玩法建议: "玩法建议",
+  VIP回访: "VIP回访",
   其他问题: "其他问题",
 };
 
@@ -86,6 +92,7 @@ export function caseEventKind(row) {
   const visible =
     row.visible_to_player === true || Number(row.visible_to_player) === 1;
   if (action === "结单") return { kind: "resolve", tone: "good", visible: true };
+  if (action === "重开工单") return { kind: "staff", tone: "warn", visible: true };
   if (action === "客服回复" || action === "客服转工单")
     return { kind: "staff", tone: "info", visible: true };
   if (action === "玩家提交" || action === "玩家补充")
@@ -96,7 +103,8 @@ export function caseEventKind(row) {
 
 /** 在线客服会话列表的筛选维度（组合服务端 status 与 scope 参数）。 */
 export const CHAT_SCOPE_FILTERS = [
-  { id: "unread", status: "open", scope: "unread", label: "待回复" },
+  { id: "unread", status: "open", scope: "unread", label: "新消息未读" },
+  { id: "awaiting", status: "open", scope: "awaiting", label: "待回复" },
   { id: "open", status: "open", scope: "all", label: "接待中" },
   { id: "mine", status: "open", scope: "mine", label: "我认领的" },
   { id: "unclaimed", status: "open", scope: "unclaimed", label: "待认领" },
@@ -137,31 +145,30 @@ export function extractDateKey(raw) {
   return match ? match[1] : "";
 }
 
-/** 将会话时间格式化为更易扫读的简洁形式（今天 14:20 / 昨天 23:10 / 12-03 18:05）。 */
+function beijingDayStr(offsetDays = 0) {
+  const ts = Date.now() - offsetDays * 86400000;
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(new Date(ts));
+}
+
+/** 将会话时间格式化为更易扫读的简洁形式（今天 14:20 / 昨天 23:10 / 12-03 18:05），统一按北京时间校准。 */
 export function formatCompactTime(raw) {
   if (!raw) return "";
   const str = String(raw);
   const match = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/.exec(str);
   if (!match) return str;
   const [, dayStr, hm] = match;
-  const now = new Date();
-  const pad = (n) => String(n).padStart(2, "0");
-  const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-  const yest = new Date(now.getTime() - 86400000);
-  const yesterday = `${yest.getFullYear()}-${pad(yest.getMonth() + 1)}-${pad(yest.getDate())}`;
+  const today = beijingDayStr(0);
+  const yesterday = beijingDayStr(1);
   if (dayStr === today) return "今天 " + hm;
   if (dayStr === yesterday) return "昨天 " + hm;
   return dayStr.slice(5) + " " + hm;
 }
 
-/** 聊天消息日期分隔标签（今天 / 昨天 / YYYY-MM-DD）。 */
+/** 聊天消息日期分隔标签（今天 / 昨天 / YYYY-MM-DD），统一按北京时间校准。 */
 export function formatDayLabel(dayKey) {
   if (!dayKey) return "";
-  const now = new Date();
-  const pad = (n) => String(n).padStart(2, "0");
-  const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-  const yest = new Date(now.getTime() - 86400000);
-  const yesterday = `${yest.getFullYear()}-${pad(yest.getMonth() + 1)}-${pad(yest.getDate())}`;
+  const today = beijingDayStr(0);
+  const yesterday = beijingDayStr(1);
   if (dayKey === today) return "今天";
   if (dayKey === yesterday) return "昨天";
   return dayKey;

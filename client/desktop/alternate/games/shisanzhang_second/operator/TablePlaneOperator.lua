@@ -249,15 +249,21 @@ function TablePlaneOperator:showCardCountDown(timeout)
 end
 
 function TablePlaneOperator:playCountDown()
-    self.beginTime = self.beginTime - 1
-    self.timeStr:setString(tostring(self.beginTime))
-	if self.beginTime == 0 then
+    if not self.timeStr or tolua.isnull(self.timeStr) then
+        self:unscheduleGlobal()
+        return
+    end
+    self.beginTime = (tonumber(self.beginTime) or 0) - 1
+    self.timeStr:setString(tostring(math.max(0, self.beginTime)))
+	if self.beginTime <= 0 then
         self:unscheduleGlobal()
     end
 end
 
 function TablePlaneOperator:unscheduleGlobal()
-    self.time_bg:hide()
+    if self.time_bg and not tolua.isnull(self.time_bg) then
+        self.time_bg:hide()
+    end
 	if self.cardCountDowmHandler then 
 		scheduler.unscheduleGlobal(self.cardCountDowmHandler)
 		self.cardCountDowmHandler = nil

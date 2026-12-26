@@ -37,20 +37,24 @@ public class TMsgPlayerGroupService {
                 Integer inviterUid = tmpg.getInviterUid();
 
                 //申请者信息
-                String photoUrl = cache.hget(Constants.PLAYER_ + playerId1, "photoUrl");
-                if (StringUtil.isEmpty(photoUrl)) {
-                    playerCacheController.queryPlayerDetail(Long.parseLong(playerId+""),cache,false, false);
+                if (playerId1 != null) {
+                    String photoUrl = cache.hget(Constants.PLAYER_ + playerId1, "photoUrl");
+                    if (StringUtil.isEmpty(photoUrl)) {
+                        playerCacheController.queryPlayerDetail(playerId1.longValue(), cache, false, false);
+                    }
+                    tmpg.setPhotoUrl(cache.hget(Constants.PLAYER_ + playerId1, "photoUrl"));
+                    tmpg.setNickName(cache.hget(Constants.PLAYER_ + playerId1, "nickName"));
                 }
-                tmpg.setPhotoUrl(cache.hget(Constants.PLAYER_ + playerId1, "photoUrl"));
-                tmpg.setNickName(cache.hget(Constants.PLAYER_+playerId1,"nickName"));
 
                 //邀请者信息
-                photoUrl = cache.hget(Constants.PLAYER_ + inviterUid, "photoUrl");
-                if (StringUtil.isEmpty(photoUrl)) {
-                    playerCacheController.queryPlayerDetail(Long.parseLong(playerId+""),cache,false, false);
+                if (inviterUid != null) {
+                    String photoUrl = cache.hget(Constants.PLAYER_ + inviterUid, "photoUrl");
+                    if (StringUtil.isEmpty(photoUrl)) {
+                        playerCacheController.queryPlayerDetail(inviterUid.longValue(), cache, false, false);
+                    }
+                    tmpg.setInviterPhotoUrl(cache.hget(Constants.PLAYER_ + inviterUid, "photoUrl"));
+                    tmpg.setInviterNickName(cache.hget(Constants.PLAYER_ + inviterUid, "nickName"));
                 }
-                tmpg.setInviterPhotoUrl(cache.hget(Constants.PLAYER_ + inviterUid, "photoUrl"));
-                tmpg.setInviterNickName(cache.hget(Constants.PLAYER_+inviterUid,"nickName"));
 
                 //俱乐部的昵称
                 String hget = cache.hget(Constants.PLAYER_GROUP_ + playerId, tmpg.getGroupId() + "");

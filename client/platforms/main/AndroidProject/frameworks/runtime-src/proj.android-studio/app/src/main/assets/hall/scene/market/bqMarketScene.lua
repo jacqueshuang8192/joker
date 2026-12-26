@@ -49,7 +49,8 @@ function bqMarketScene:openShop(enterType)  --1是房卡，0是金币
     end
 
     local menu_lv = s:getChildByName("menu_lv")
-    self.my_cars_plane = s:getChildByName("my_cars_plane"):removeAllChildren()
+    self.my_cars_plane = s:getChildByName("my_cars_plane")
+    if self.my_cars_plane then self.my_cars_plane:removeAllChildren() end
 	self.goods_list_plane = s:getChildByName("goods_list_plane")
 
 	local close_bt = s:getChildByName("close_bt")
@@ -109,12 +110,12 @@ function bqMarketScene:openShop(enterType)  --1是房卡，0是金币
 
 	if 	enterType == 1 or  enterType == nil then
 		self:initGoodsData("roomCard","show")
-		self.buy_gold_bt:setEnabled(true)
-		self.buy_card_bt:setEnabled(false)
+		if self.buy_gold_bt and not tolua.isnull(self.buy_gold_bt) then self.buy_gold_bt:setEnabled(true) end
+		if self.buy_card_bt and not tolua.isnull(self.buy_card_bt) then self.buy_card_bt:setEnabled(false) end
 	elseif enterType == 0 then
 		self:initGoodsData("diamond","show")
-		self.buy_gold_bt:setEnabled(false)
-		self.buy_card_bt:setEnabled(true)
+		if self.buy_gold_bt and not tolua.isnull(self.buy_gold_bt) then self.buy_gold_bt:setEnabled(false) end
+		if self.buy_card_bt and not tolua.isnull(self.buy_card_bt) then self.buy_card_bt:setEnabled(true) end
 	end
 
 end
@@ -155,11 +156,12 @@ function bqMarketScene:initGoodsData(initGood,typ)
 	        type_= "GET",
 	        callBack = function(data)
 
-	            local responseData = data.netData
+	            local responseData = data and data.netData
 	            if responseData then
-	                responseData = json.decode(responseData)
+	                local ok, decoded = pcall(json.decode, responseData)
+	                responseData = (ok and type(decoded) == "table") and decoded or {}
 	                local data = responseData.data
-	                if 	data then
+	                if 	data and type(data.list) == "table" then
 	                	dump(data,"showGoods")
 
 	                	if 	tolua.isnull(self.goods_list_plane) then
@@ -172,7 +174,7 @@ function bqMarketScene:initGoodsData(initGood,typ)
 	                	goldList = {}
 	                	bqCardList = {}
 
-						table.sort(list,function(a,b) return a.price < b.price  end)
+						table.sort(list,function(a,b) return (tonumber(a.price) or 0) < (tonumber(b.price) or 0)  end)
 
 	        			for k,v in pairs(list) do
 	    				    if tonumber(v.categoryType) == 0 then
@@ -281,20 +283,21 @@ function bqMarketScene:showMerchandise(list)
         -- local good_iv = cell_content_ly:getChildByName("good_iv")
        	-- 	  good_iv:ignoreContentAdaptWithSize(true)
 
-        if 	v.categoryType == "0" then
-	        if 	v.name then
-	            goodName_tt:setString(require(NumberUtil_filePath):toWan(tonumber(v.name), 99999).."张")
+        local catStr = tostring(v.categoryType or "")
+        local qtyNum = tonumber(v.name) or tonumber(v.amount)
+        if 	catStr == "0" then
+	        if 	qtyNum then
+	            goodName_tt:setString(require(NumberUtil_filePath):toWan(qtyNum, 99999).."张")
+            elseif v.name then
+                goodName_tt:setString(tostring(v.name))
 	        end
-
-       		-- good_iv:loadTexture(roomCardImgTable[k] or roomCardImgTable[6])
-            -- bg_iv:loadTexture("hall/BuyRoomCard/image/coujiao/card_bg.png")
             bg_iv:loadTexture(roomCardImgTable[k] or roomCardImgTable[6])
-        elseif 	v.categoryType == "1" then
-	        if 	v.name then
-	            goodName_tt:setString(require(NumberUtil_filePath):toWan(tonumber(v.name), 99999).."钻石")
+        elseif 	catStr == "1" then
+	        if 	qtyNum then
+	            goodName_tt:setString(require(NumberUtil_filePath):toWan(qtyNum, 99999).."钻石")
+            elseif v.name then
+                goodName_tt:setString(tostring(v.name))
 	        end
-
-	        -- good_iv:loadTexture(goldImgTable[k] or goldImgTable[6])
             bg_iv:loadTexture(goldImgTable[k] or goldImgTable[6])
         end
 
@@ -314,8 +317,9 @@ function bqMarketScene:showMerchandise(list)
         buy_ly:setTouchEnabled(false)
         local goodPrice_tt = buy_ly:getChildByName("goodPrice_tt")
         if v.price then
-            local price = v.price * 0.01
-            goodPrice_tt:setString(tostring(price).."元")
+            local priceCents = tonumber(v.price) or 0
+            local priceStr = string.format("%.2f", priceCents * 0.01):gsub("%.00$", ""):gsub("(%.%d)0$", "%1")
+            goodPrice_tt:setString(priceStr.."元")
         end
 
     end

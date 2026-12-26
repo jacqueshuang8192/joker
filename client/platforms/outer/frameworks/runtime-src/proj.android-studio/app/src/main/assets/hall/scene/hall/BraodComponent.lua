@@ -57,7 +57,9 @@ function BraodComponent:showMessage()
 
     local labelWidth = label:getContentSize().width 
 
-    local time = 5 + labelWidth / self.scrollView:getViewSize().width * 5
+    local viewW = self.scrollView and self.scrollView:getViewSize().width or 0
+    if viewW <= 0 then return 5 end
+    local time = 5 + labelWidth / viewW * 5
     local removeAction = cc.RemoveSelf:create()
     local leftAction = cc.MoveTo:create(time, cc.p(0 - labelWidth ,0))
     local seqAction = cc.Sequence:create(leftAction, removeAction)   

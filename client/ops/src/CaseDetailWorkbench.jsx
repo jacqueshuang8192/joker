@@ -12,7 +12,7 @@ import {
   useLoad,
   useTask,
 } from "./ui";
-import { allowed, Dialog } from "./controls";
+import { allowed, Dialog, Form, noteField } from "./controls";
 import { query, request } from "./api";
 import { confirmAction, notify } from "./feedback";
 import {
@@ -25,6 +25,7 @@ import {
   caseEventKind,
   caseSourceTone,
 } from "./supportConstants";
+import { QuickReplyManagerModal } from "./SupportSettingsPanel";
 
 const COMPOSER_MODES = {
   reply: {
@@ -67,8 +68,11 @@ export function CaseDetailWorkbench({
   RoomLookup,
   PlayerProfile,
   Tickets,
+  ClubOverview = null,
+  navigate = null,
   onMutated,
 }) {
+  const composerId = React.useId();
   const [pages, setPages] = useState([0]);
   const [mode, setMode] = useState("reply");
   const [draft, setDraft] = useState("");
@@ -82,13 +86,22 @@ export function CaseDetailWorkbench({
       : null,
   );
   const staffState = useLoad(CASE_PATH + "/operators");
+  const quickState = useLoad(query("support-quick-replies", { scope: "case" }));
 
   const actionTask = useTask();
   const assignTask = useTask();
 
   const ticket = detailState.data || initialTicket;
 
-  // 工单负责人加载或变化时，同步转派下拉框默认值
+  // caseId 切换时重置局部状态，避免残留上一张工单的草稿与分页
+  useEffect(() => {
+    setPages([0]);
+    setMode("reply");
+    setDraft("");
+    setSubDialog(null);
+  }, [caseId]);
+
+  // 工单负责人加载或变化时，同步转派下拉框默认值（支持释放回待认领池及兼容已停用原负责人）
   useEffect(() => {
     if (!ticket) return;
     if (ticket.assignee) {
@@ -119,13 +132,19 @@ export function CaseDetailWorkbench({
 
   async function submitReassign(e) {
     e.preventDefault();
-    if (!ticket || !targetStaff || targetStaff === ticket.assignee) return;
+    if (!ticket) return;
+    const nextAssignee = targetStaff === "__unassign__" ? null : targetStaff || null;
+    if (nextAssignee === (ticket.assignee ?? null)) return;
     await assignTask.run(async () => {
       await request(CASE_PATH + "/" + ticket.id + "/assignment", {
         previous: ticket.assignee ?? null,
-        next: targetStaff,
+        next: nextAssignee,
       });
-      notify("已将工单 #" + ticket.id + " 指派给 " + targetStaff + "。");
+      notify(
+        nextAssignee
+          ? "已将工单 #" + ticket.id + " 指派给 " + nextAssignee + "。"
+          : "已将工单 #" + ticket.id + " 释放回待认领池。",
+      );
       refreshAll();
     });
   }
@@ -167,15 +186,65 @@ export function CaseDetailWorkbench({
   const isOpen = ticket.state === "open";
   const sourceLabel = CASE_SOURCE_NAMES[ticket.source_kind] || "后台登记";
   const modeMeta = COMPOSER_MODES[mode];
-  const quickList = CASE_QUICK_REPLIES[mode] || [];
+  const dynamicQuick = (() => {
+    const fallbackList = (CASE_QUICK_REPLIES[mode] || []).map((tpl) => ({
+      label: tpl.slice(0, 18) + "…",
+      text: tpl,
+      tooltip: tpl,
+    }));
+    if (mode === "note" || !Array.isArray(quickState.data) || quickState.data.length === 0) {
+      return fallbackList;
+    }
+    const dbTemplates = quickState.data.map((item) => {
+      const cat = item.category && item.category !== "通用" ? item.category : "";
+      const baseLabel = item.title || String(item.content || "").slice(0, 18);
+      return {
+        category: cat,
+        label: cat ? `${cat} · ${baseLabel}` : baseLabel,
+        text: String(item.content || ""),
+        tooltip: (cat ? `【${cat}】` : "") + String(item.content || ""),
+      };
+    });
+    if (mode === "resolve") {
+      // 结单模式下将“结单”分组置顶，并追加内置标准结单结论模板，避免通用回复话术遮蔽结单结论
+      const resolveFirst = [
+        ...dbTemplates.filter((item) => item.category.includes("结单")),
+        ...fallbackList,
+        ...dbTemplates.filter((item) => !item.category.includes("结单")),
+      ];
+      const seenTexts = new Set();
+      return resolveFirst.filter((item) => {
+        if (!item.text || seenTexts.has(item.text)) return false;
+        seenTexts.add(item.text);
+        return true;
+      });
+    }
+    return dbTemplates;
+  })();
   const canViewRooms = allowed(identity, "rooms") && Boolean(RoomLookup);
   const canViewPlayer =
     allowed(identity, "players") && Boolean(PlayerProfile) && Boolean(ticket.uid);
+  const canViewClub =
+    allowed(identity, "clubs") &&
+    Boolean(ClubOverview) &&
+    Number(ticket.linked_club_id) > 0;
+  const canJumpOrder =
+    allowed(identity, "orders") &&
+    Boolean(navigate) &&
+    ticket.source_kind === "order" &&
+    Boolean(ticket.source_id);
+  const hasCrashStack = Boolean(ticket.source_crash_msg);
 
   return (
     <div className="cw-layout">
       {/* 左侧主栏：工单概要、问题描述、流转时间线与内联回复/跟进/结单区 */}
       <div className="cw-main">
+        {detailState.error && (
+          <div className="load-error" role="alert">
+            <span>最新工单详情拉取失败：{detailState.error}（当前仅展示列表缓存摘要）</span>
+            <Action onClick={() => detailState.reload()}>重试加载</Action>
+          </div>
+        )}
         <section className="cw-card cw-problem-card">
           <div className="cw-badges">
             <Badge tone={isOpen ? "warn" : "good"}>
@@ -186,8 +255,11 @@ export function CaseDetailWorkbench({
               {sourceLabel}
               {ticket.source_id ? " #" + ticket.source_id : ""}
             </Badge>
+            {Number(ticket.staff_unread) > 0 && (
+              <Badge tone="bad">玩家新回复 {ticket.staff_unread}</Badge>
+            )}
             {Number(ticket.player_unread) > 0 && (
-              <Badge tone="bad">玩家未读 {ticket.player_unread}</Badge>
+              <Badge tone="muted">待玩家查看 {ticket.player_unread}</Badge>
             )}
           </div>
 
@@ -280,15 +352,52 @@ export function CaseDetailWorkbench({
         </section>
 
         {/* 待处理工单内联回复 / 跟进 / 结单工作区 */}
+        {!isOpen && (
+          <section className="cw-card">
+            <div className="split-line">
+              <div>
+                <h4 className="cw-side-title">该工单已结单</h4>
+                <p className="op-note">如玩家提出二次申诉或需补充核查，可重新开启工单并同步通知玩家。</p>
+              </div>
+              <Button theme="outline" onClick={() => setSubDialog("reopen")}>
+                重新开启工单
+              </Button>
+            </div>
+          </section>
+        )}
         {isOpen && (
           <section className={"cw-card cw-composer-card is-" + mode}>
-            <div className="cw-mode-tabs" role="tablist" aria-label="工单处理方式">
+            <div
+              className="cw-mode-tabs"
+              role="tablist"
+              aria-label="工单处理方式"
+              onKeyDown={(e) => {
+                const keys = Object.keys(COMPOSER_MODES);
+                const idx = keys.indexOf(mode);
+                if (e.key === "ArrowRight") {
+                  e.preventDefault();
+                  const nextKey = keys[(idx + 1) % keys.length];
+                  setMode(nextKey);
+                  actionTask.clearMessage();
+                  document.getElementById(`${composerId}-tab-${nextKey}`)?.focus();
+                } else if (e.key === "ArrowLeft") {
+                  e.preventDefault();
+                  const nextKey = keys[(idx - 1 + keys.length) % keys.length];
+                  setMode(nextKey);
+                  actionTask.clearMessage();
+                  document.getElementById(`${composerId}-tab-${nextKey}`)?.focus();
+                }
+              }}
+            >
               {Object.entries(COMPOSER_MODES).map(([key, cfg]) => (
                 <button
                   key={key}
+                  id={`${composerId}-tab-${key}`}
                   type="button"
                   role="tab"
                   aria-selected={mode === key}
+                  aria-controls={`${composerId}-panel-${key}`}
+                  tabIndex={mode === key ? 0 : -1}
                   className={"cw-mode-tab is-" + key}
                   onClick={() => {
                     setMode(key);
@@ -301,22 +410,38 @@ export function CaseDetailWorkbench({
               ))}
             </div>
 
+            <div
+              id={`${composerId}-panel-${mode}`}
+              role="tabpanel"
+              aria-labelledby={`${composerId}-tab-${mode}`}
+            >
             <p className="cw-mode-hint">{modeMeta.hint}</p>
 
-            {quickList.length > 0 && (
+            {(dynamicQuick.length > 0 || mode !== "note") && (
               <div className="cs-quickbar cw-quickbar" aria-label="常用模板">
-                {quickList.map((tpl, idx) => (
+                {dynamicQuick.map((item, idx) => (
                   <button
                     key={idx}
                     type="button"
-                    title={tpl}
+                    title={item.tooltip || item.text}
                     onClick={() =>
-                      setDraft((prev) => (prev.trim() ? prev + "\n" + tpl : tpl))
+                      setDraft((prev) =>
+                        prev.trim() ? prev + "\n" + item.text : item.text,
+                      )
                     }
                   >
-                    {tpl.slice(0, 18)}…
+                    {item.label}
                   </button>
                 ))}
+                {mode !== "note" && (
+                  <button
+                    type="button"
+                    title="新增、编辑或排序工单常用回复话术"
+                    onClick={() => setSubDialog("quickReplies")}
+                  >
+                    ⚙ 管理话术
+                  </button>
+                )}
               </div>
             )}
 
@@ -352,7 +477,7 @@ export function CaseDetailWorkbench({
                   )}
                   <Primary
                     htmlType="submit"
-                    disabled={actionTask.busy || !draft.trim()}
+                    disabled={actionTask.busy || !draft.trim() || draft.length > 500}
                   >
                     {actionTask.busy ? "提交中…" : modeMeta.submit}
                   </Primary>
@@ -363,6 +488,7 @@ export function CaseDetailWorkbench({
                 onClose={actionTask.clearMessage}
               />
             </form>
+            </div>
           </section>
         )}
       </div>
@@ -398,12 +524,20 @@ export function CaseDetailWorkbench({
                   value={targetStaff}
                   onChange={(e) => setTargetStaff(e.target.value)}
                 >
+                  {ticket.assignee && !staffState.data.includes(ticket.assignee) && (
+                    <option value={ticket.assignee}>
+                      {ticket.assignee}（原负责人·已停用）
+                    </option>
+                  )}
                   {staffState.data.map((name) => (
                     <option key={name} value={name}>
                       {name}
                       {name === identity?.username ? "（我）" : ""}
                     </option>
                   ))}
+                  {ticket.assignee && (
+                    <option value="__unassign__">— 释放回待认领池 —</option>
+                  )}
                 </select>
               </Field>
               <Button
@@ -412,7 +546,9 @@ export function CaseDetailWorkbench({
                 disabled={
                   assignTask.busy ||
                   !targetStaff ||
-                  targetStaff === ticket.assignee
+                  (targetStaff === "__unassign__"
+                    ? !ticket.assignee
+                    : targetStaff === ticket.assignee)
                 }
               >
                 {assignTask.busy ? "保存中…" : "保存指派"}
@@ -475,6 +611,19 @@ export function CaseDetailWorkbench({
                 <span className="record-null">未关联</span>
               )}
             </dd>
+            {Number(ticket.linked_club_id) > 0 && (
+              <>
+                <dt>关联俱乐部</dt>
+                <dd className="cw-meta-inline">
+                  <code>#{ticket.linked_club_id}</code>
+                  <CopyButton
+                    text={String(ticket.linked_club_id)}
+                    compact
+                    label="复制俱乐部编号"
+                  />
+                </dd>
+              </>
+            )}
           </dl>
 
           <div className="cw-side-actions">
@@ -494,6 +643,35 @@ export function CaseDetailWorkbench({
                 onClick={() => setSubDialog("room")}
               >
                 {ticket.room_code ? "复核关联牌桌与牌谱" : "按玩家查好友桌"}
+              </Button>
+            )}
+            {canViewClub && (
+              <Button
+                block
+                theme="outline"
+                onClick={() => setSubDialog("club")}
+              >
+                查看关联俱乐部 #{ticket.linked_club_id}
+              </Button>
+            )}
+            {canJumpOrder && (
+              <Button
+                block
+                theme="outline"
+                onClick={() =>
+                  navigate("orders", { key: String(ticket.source_id) })
+                }
+              >
+                前往充值订单核查 #{ticket.source_id}
+              </Button>
+            )}
+            {hasCrashStack && (
+              <Button
+                block
+                theme="outline"
+                onClick={() => setSubDialog("crash")}
+              >
+                查看关联异常堆栈
               </Button>
             )}
           </div>
@@ -534,7 +712,53 @@ export function CaseDetailWorkbench({
             identity={identity}
             RoomLookup={RoomLookup}
             Tickets={Tickets}
+            ClubOverview={ClubOverview}
+            navigate={navigate}
           />
+        </Dialog>
+      )}
+
+      {subDialog === "club" && canViewClub && (
+        <Dialog
+          wide
+          title={"俱乐部 #" + ticket.linked_club_id + " · 治理与账务详情"}
+          onClose={() => setSubDialog(null)}
+        >
+          <ClubOverview
+            groupId={ticket.linked_club_id}
+            identity={identity}
+            RoomLookup={RoomLookup}
+            PlayerProfile={PlayerProfile}
+            Tickets={Tickets}
+            navigate={navigate}
+          />
+        </Dialog>
+      )}
+
+      {subDialog === "crash" && hasCrashStack && (
+        <Dialog
+          wide
+          title={"关联客户端异常堆栈 · #" + (ticket.source_id || "")}
+          note={
+            "上报时间：" +
+            (ticket.source_crash_date || "未知") +
+            " · 游戏 Level " +
+            (ticket.source_crash_level ?? 0)
+          }
+          onClose={() => setSubDialog(null)}
+        >
+          <div className="op-stack">
+            <div className="op-code-block">
+              <pre>{String(ticket.source_crash_msg)}</pre>
+              <CopyButton
+                text={String(ticket.source_crash_msg)}
+                label="复制完整堆栈"
+              />
+            </div>
+            <div className="op-actions">
+              <Action onClick={() => setSubDialog(null)}>关闭</Action>
+            </div>
+          </div>
         </Dialog>
       )}
 
@@ -545,6 +769,7 @@ export function CaseDetailWorkbench({
           onClose={() => setSubDialog(null)}
         >
           <RoomLookup
+            identity={identity}
             initial={
               ticket.room_code
                 ? { code: String(ticket.room_code), kind: ticket.room_kind }
@@ -553,6 +778,39 @@ export function CaseDetailWorkbench({
             uid={ticket.uid}
           />
         </Dialog>
+      )}
+      {subDialog === "reopen" && !isOpen && (
+        <Dialog
+          title={"重新开启工单 · #" + ticket.id}
+          note="重开后工单回到待处理队列，重开说明将同步显示在玩家客户端。"
+          onClose={() => setSubDialog(null)}
+        >
+          <Form
+            fields={[
+              {
+                ...noteField("text", "重开说明（1 至 500 字）"),
+                maxLength: 500,
+              },
+            ]}
+            close={() => setSubDialog(null)}
+            submit="确认重新开启"
+            onSave={(d) =>
+              request(CASE_PATH + "/" + ticket.id + "/reopen", { text: d.text })
+            }
+            onDone={() => {
+              setSubDialog(null);
+              notify("工单 #" + ticket.id + " 已重新开启。");
+              refreshAll();
+            }}
+          />
+        </Dialog>
+      )}
+      {subDialog === "quickReplies" && (
+        <QuickReplyManagerModal
+          initialScope="case"
+          onClose={() => setSubDialog(null)}
+          onChanged={() => quickState.reload()}
+        />
       )}
     </div>
   );

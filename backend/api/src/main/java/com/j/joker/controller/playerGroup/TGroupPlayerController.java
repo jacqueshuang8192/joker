@@ -67,7 +67,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         } catch (Exception e) {
             LOGGER.error("新建联盟：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.toString());
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }
@@ -93,7 +93,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         } catch (Exception e) {
             LOGGER.error("转让群主：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.toString());
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }
@@ -125,7 +125,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         } catch (Exception e) {
             LOGGER.error("申请加入一个联盟：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.toString());
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }
@@ -143,7 +143,8 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         Response response = new Response();
         try {
 
-            groupPlayerService.inviteForJoinPlayerGroup(XYUid,playerId2,groupId, is_test);
+            // 外部 HTTP 接口严禁透传 is_test 伪造不可踢除的机器人成员，固定按普通玩家 0 处理
+            groupPlayerService.inviteForJoinPlayerGroup(XYUid, playerId2, groupId, 0);
 
             response.setReturnCode(Constants.RETURN_CODE_SUCCESS);
             response.setData("邀请成功!!");
@@ -155,7 +156,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         } catch (Exception e) {
             LOGGER.error("邀请加入一个联盟：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.toString());
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }
@@ -182,8 +183,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         } catch (Exception e2) {
             LOGGER.error("添加联盟合伙人：", e2);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e2.toString());
-            CommonUtil.BuildErrorResponse(e2, response);
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }
@@ -209,8 +209,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         } catch (Exception e2) {
             LOGGER.error("移除合伙人：", e2);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e2.toString());
-            CommonUtil.BuildErrorResponse(e2, response);
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }
@@ -253,7 +252,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
 //        } catch (Exception e) {
 //            LOGGER.error("抽水设置：", e);
 //            response.setReturnCode(Constants.RETURN_CODE_FAIL);
-//            response.setError(e.toString());
+//            response.setError("系统繁忙，请稍后再试");
 //        }
 //        return responseJsonString(response, interfaceType);
 //    }
@@ -279,7 +278,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         } catch (Exception e) {
             LOGGER.error("分红设置：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.getMessage());
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }
@@ -308,7 +307,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         } catch (Exception e) {
             LOGGER.error("玩家拥有的群：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.toString());
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }
@@ -326,7 +325,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         Response response = new Response();
         try {
 
-            JSONObject result = groupPlayerService.selectGroupPlayer(groupId, byDate );
+            JSONObject result = groupPlayerService.selectGroupPlayer(groupId, XYUid, byDate);
 
             response.setReturnCode(Constants.RETURN_CODE_SUCCESS);
             response.setData(result);
@@ -338,7 +337,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         } catch (Exception e) {
             LOGGER.error("玩家拥有的群：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.toString());
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }
@@ -367,7 +366,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         } catch (Exception e) {
             LOGGER.error("进入联盟返回联盟的基本信息：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-//            response.setError(e.toString());
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }
@@ -395,7 +394,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         } catch (Exception e) {
             LOGGER.error("选择游戏：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-//            response.setError(e.toString());
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }
@@ -424,7 +423,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         } catch (Exception e) {
             LOGGER.error("获取俱乐部玩家信息：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-//            response.setError(e.toString());
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }
@@ -458,7 +457,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         } catch (Exception e) {
             LOGGER.error("群成员列表：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.toString());
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }
@@ -481,7 +480,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         try {
 
             response.setReturnCode(Constants.RETURN_CODE_SUCCESS);
-            Map<String, Object> result = groupPlayerService.selectHhrListBydayingjia(groupId,startTime,endTime,playerId,pageSize,currentPage, searchId);
+            Map<String, Object> result = groupPlayerService.selectHhrListBydayingjia(groupId, XYUid, startTime, endTime, playerId, pageSize, currentPage, searchId);
             response.setData(result);
 
         }catch (InfServerException ie) {
@@ -491,7 +490,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         } catch (Exception e) {
             LOGGER.error("群成员列表：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.toString());
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }
@@ -511,7 +510,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         try {
 
             response.setReturnCode(Constants.RETURN_CODE_SUCCESS);
-            Map<String, Object> result = groupPlayerService.selectMemberListBydayingjia(groupId,playerId,pageSize,currentPage);
+            Map<String, Object> result = groupPlayerService.selectMemberListBydayingjia(groupId, XYUid, playerId, pageSize, currentPage);
             response.setData(result);
 
         }catch (InfServerException ie) {
@@ -521,7 +520,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         } catch (Exception e) {
             LOGGER.error("获取玩家列表,大赢家模式：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.toString());
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }
@@ -550,7 +549,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         } catch (Exception e) {
             LOGGER.error("群主获取玩家申请入群的消息：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.toString());
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }
@@ -580,7 +579,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         } catch (Exception e) {
             LOGGER.error("群主处理玩家的申请信息：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.toString());
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }
@@ -623,7 +622,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         } catch (Exception e) {
             LOGGER.error("群主处理玩家的申请信息：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.toString());
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }
@@ -653,7 +652,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         } catch (Exception e) {
             LOGGER.error("群主删除群里面的某个玩家：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.toString());
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }
@@ -684,7 +683,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         } catch (Exception e) {
             LOGGER.error("设置联盟的管理员：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.toString());
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }
@@ -712,7 +711,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         } catch (Exception e) {
             LOGGER.error("玩家退群：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.toString());
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }
@@ -740,7 +739,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         } catch (Exception e) {
             LOGGER.error("群主删除群：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.toString());
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }
@@ -769,7 +768,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         } catch (Exception e) {
             LOGGER.error("群主更改群名字：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.toString());
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }
@@ -797,7 +796,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
 //        } catch (Exception e) {
 //            LOGGER.error("通过groupID获取这个群的聊天记录：", e);
 //            response.setReturnCode(Constants.RETURN_CODE_FAIL);
-//            response.setError(e.toString());
+//            response.setError("系统繁忙，请稍后再试");
 //        }
 //        return responseJsonString(response, interfaceType);
 //    }
@@ -841,7 +840,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         } catch (Exception e) {
             LOGGER.error("更新游戏配置：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.toString());
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }
@@ -870,7 +869,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         } catch (Exception e) {
             LOGGER.error("删除游戏配置：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.toString());
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }
@@ -891,15 +890,17 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         Response response = new Response();
         try {
 
-            if (coins < 0 ) {
+            int safeUserType = (userType != null && userType == 0) ? 0 : 1;
+            if (coins == null || coins <= 0) {
                 response.setReturnCode(Constants.RETURN_CODE_FAIL);
+                response.setError("请输入有效的参数！！");
                 response.setData("请输入有效的参数！！");
-            }else if((XYUid+"").equals(playerId+"") && userType == 0 ) {
+            } else if (java.util.Objects.equals(XYUid, playerId)) {
                 response.setReturnCode(Constants.RETURN_CODE_FAIL);
-                response.setError("不可以赠送给自己...");
+                response.setError("不可以给自己操作或赠送积分...");
             } else {
 
-                int errCode = groupPlayerService.cluCoinsHandle(groupId,XYUid,playerId,type,coins,sign,userType);
+                int errCode = groupPlayerService.cluCoinsHandle(groupId, XYUid, playerId, type, coins, sign, safeUserType);
 
                 if (errCode == Constants.handle_Success) {
                     JSONObject obj = new JSONObject();
@@ -948,7 +949,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         } catch (Exception e) {
             LOGGER.error("积分操作：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.toString());
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }
@@ -1073,6 +1074,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
     @RequestMapping(value = "selectCluHistory", method = {RequestMethod.POST, RequestMethod.GET}, produces = "application/json; charset=utf-8")
     @Operation(summary = "获取操作列表", responses = @ApiResponse(responseCode = "200", content = @Content(schema = @Schema(implementation = Response.class))))
     public String selectCluHistory(
+            @Parameter(required = true, name = "XYUid", description = "当前登录玩家UID") @RequestParam(value = "XYUid") Integer XYUid,
             @Parameter(required = true, name = "groupId", description = "群ID") @RequestParam(value = "groupId", required = true) Integer groupId,
             @Parameter(required = false, name = "ownerId", description = "ownerId") @RequestParam(value = "ownerId", required = false) Integer ownerId,
             @Parameter(required = false, name = "playerId", description = "查询操作的ID") @RequestParam(value = "playerId", required = false) Integer playerId,
@@ -1085,7 +1087,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         Response response = new Response();
         try {
 
-            Map<String, Object> result = groupPlayerService.selectCluHistory(groupId, startTime, endTime, pageSize, currentPage, ownerId,playerId);
+            Map<String, Object> result = groupPlayerService.selectCluHistory(groupId, startTime, endTime, pageSize, currentPage, XYUid, playerId);
 
             response.setReturnCode(Constants.RETURN_CODE_SUCCESS);
             response.setData(result);
@@ -1147,7 +1149,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         Response response = new Response();
         try {
 
-            TGroupPlayer tgp = groupPlayerService.getGroupInfo(groupId);
+            TGroupPlayer tgp = groupPlayerService.getGroupInfo(groupId, XYUid);
 
             response.setReturnCode(Constants.RETURN_CODE_SUCCESS);
             response.setData(tgp);
@@ -1168,12 +1170,13 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
     @RequestMapping(value = "selectCluConfigCostPattern", method = {RequestMethod.POST, RequestMethod.GET}, produces = "application/json; charset=utf-8")
     @Operation(summary = "查询抽水类型", responses = @ApiResponse(responseCode = "200", content = @Content(schema = @Schema(implementation = Response.class))))
     public String selectCluConfigCostPattern(
+            @Parameter(required = true, name = "XYUid", description = "当前登录玩家UID") @RequestParam(value = "XYUid") Integer XYUid,
             @Parameter(required = true, name = "groupId", description = "群ID") @RequestParam(value = "groupId", required = true) Integer groupId,
             @Parameter(required = false, name = "interfaceType", description = "接口类型，JSON传J，JSONP传P") @RequestParam(required = false, value = "interfaceType") String interfaceType){
         Response response = new Response();
         try {
             response.setReturnCode(Constants.RETURN_CODE_SUCCESS);
-            response.setData(groupPlayerService.selectCluConfigCostPattern(groupId));
+            response.setData(groupPlayerService.selectCluConfigCostPattern(groupId, XYUid));
         }catch (InfServerException ie) {
             LOGGER.error("查询抽水类型：", ie);
             response.setReturnCode(ie.getErrorCode());
@@ -1202,9 +1205,10 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         Response response = new Response();
         try {
 
-            if (cost_pattern == Constants.Cost_Pattern_Com && StringUtil.isEmpty(commission)) {
+            if (java.util.Objects.equals(cost_pattern, Constants.Cost_Pattern_Com) && StringUtil.isEmpty(commission)) {
                 response.setReturnCode(Constants.RETURN_CODE_FAIL);
-                response.setData("比例不允许给空！！");
+                response.setError("比例不允许为空！！");
+                response.setData("比例不允许为空！！");
             }else {
 
                 groupPlayerService.updatCluConfigCostPattern(groupId,XYUid,cost_pattern,commission,cost_user_type, costLimit, strengthLimit);
@@ -1335,12 +1339,13 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
     @RequestMapping(value = "/selectGroupZhanji", method = {RequestMethod.POST, RequestMethod.GET}, produces = "application/json; charset=utf-8")
     @Operation(summary = "查询亲友圈单局战绩列表", responses = @ApiResponse(responseCode = "200", content = @Content(schema = @Schema(implementation = Response.class))))
     public String selectGroupZhanji(
+            @Parameter(required = true, name = "XYUid", description = "当前登录玩家UID") @RequestParam(value = "XYUid") Integer XYUid,
             @Parameter(required = true, name = "activityId", description = "组局ID") @RequestParam(value = "activityId", required = true) Integer activityId,
             @Parameter(required = false, name = "interfaceType", description = "接口类型，JSON传J，JSONP传P") @RequestParam(required = false, value = "interfaceType") String interfaceType){
         Response response = new Response();
         try {
             response.setReturnCode(Constants.RETURN_CODE_SUCCESS);
-            response.setData(groupActivityService.selectGroupZhanjiByActivityId(activityId));
+            response.setData(groupActivityService.selectGroupZhanjiByActivityId(activityId, XYUid));
         }catch (InfServerException ie) {
             LOGGER.error("查询单局战绩详情：", ie);
             response.setReturnCode(ie.getErrorCode());
@@ -1617,7 +1622,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         } catch (Exception e) {
             LOGGER.error("获取我的反水情况：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.toString());
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }
@@ -1646,7 +1651,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         } catch (Exception e) {
             LOGGER.error("添加同桌限制：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-//            response.setError(e.toString());
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }
@@ -1674,7 +1679,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         } catch (Exception e) {
             LOGGER.error("删除同桌限制：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-//            response.setError(e.toString());
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }
@@ -1701,7 +1706,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         } catch (Exception e) {
             LOGGER.error("添加同桌限制：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-//            response.setError(e.toString());
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }
@@ -1730,7 +1735,7 @@ public class TGroupPlayerController extends BaseController<TGroupPlayerControlle
         } catch (Exception e) {
             LOGGER.error("设置阀值：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-//            response.setError(e.toString());
+            response.setError("系统繁忙，请稍后再试");
         }
         return responseJsonString(response, interfaceType);
     }

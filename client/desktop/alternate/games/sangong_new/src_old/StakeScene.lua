@@ -49,7 +49,6 @@ function StakeScene:init()
     self.SG_DETAIL_PANEL = self.STAKESCENE:getChildByName('detail_panel')
     self.SG_DETAIL_PANEL:setVisible(false)
     self.SG_LIST_PANEL:setVisible(false)
-    self.SG_DETAIL_PANEL:retain()
     self.btn_back = self.SG_DETAIL_PANEL:getChildByName('btn_back')
     self:initData()
 

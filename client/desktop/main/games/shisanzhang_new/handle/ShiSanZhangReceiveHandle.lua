@@ -112,7 +112,7 @@ function ShiSanZhangReceiveHandle:SERVER_CMD_FORWARD_MESSAGE(pack)
     local msgList = pack.msgList
     for k,v in pairs(msgList) do
         if v ~= nil and v ~= "" then
-            local msg = json.decode(v)
+            local msg = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(v)
             if msg ~= nil and msg ~= "" then
                 if msg.uid ~= nil and msg.uid ~= "" then
                     -- require("hall.view.userInfoView.userInfoView"):upDateUserInfo(msg.uid, msg)
@@ -167,7 +167,7 @@ function ShiSanZhangReceiveHandle:SERVER_CMD_MESSAGE(pack)
         return
     end
 
-    local msg = json.decode(pack.msg)
+    local msg = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(pack.msg)
     dump(msg, "-----SERVER_CMD_MESSAGE 表情-----")
     if type(msg) == "table" then
         local msgType = msg.msgType
@@ -276,7 +276,7 @@ function ShiSanZhangReceiveHandle:SVR_LOGIN_ROOM( pack )
     SCENENOW["scene"]:initData()
     USER_INFO["invote_code"] = pack.invote_code
     dump(pack, "-----SHISANZHANG录房间 1007-----")
-    local gameConfig = json.decode(pack.gameConfig)
+    local gameConfig = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(pack.gameConfig)
     USER_INFO['configData']=pack.gameConfig
     TOTAL_PLAYERNUM = gameConfig.maxSeatCount
     GamePlaneOperator:init()  --TOTAL_PLAYERNUM
@@ -796,7 +796,7 @@ function ShiSanZhangReceiveHandle:SVR_MSG_FACE(pack)
     if index == 0 then
         sexT = USER_INFO["sex"]
     else
-        local othInfo = json.decode(SHISANZHANG_USERINFO_TABLE[pack.uid])
+        local othInfo = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(SHISANZHANG_USERINFO_TABLE[pack.uid])
         if othInfo ~= nil then
             sexT = tonumber(othInfo.sex)
         end
@@ -901,7 +901,7 @@ function ShiSanZhangReceiveHandle:G2H_CMD_REFRESH_DISSOLVE_LIST(pack)
         --[[if bm.User ~= nil then
             if SHISANZHANG_USERINFO_TABLE ~= nil then
                 for k,v in pairs(SHISANZHANG_USERINFO_TABLE) do
-                    local user_data = json.decode(v)
+                    local user_data = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(v)
                     if k == USER_INFO["uid"] then
                         if user_data["icon_url"] ~= nil then
                             myPlayer_table["icon"] = user_data["icon_url"]

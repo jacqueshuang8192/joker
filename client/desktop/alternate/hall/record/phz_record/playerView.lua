@@ -46,7 +46,7 @@ end
 
 --刷新玩家的积分分数
 function playerView:setScore(score)
-	self.playScore:setString("积分："..tonumber(score)/100)
+	self.playScore:setString("积分："..((tonumber(score) or 0) / 100))
 end
 
 function playerView:setHuXi(huxi)

@@ -135,33 +135,55 @@ public class GameServerUtil {
 	 * @return
 	 * @throws Exception
 	 */
+	private static Socket openSocket(String ip, int port, int readTimeoutMs) throws IOException {
+		Socket socket = new Socket();
+		socket.connect(new java.net.InetSocketAddress(ip, port), 3000);
+		socket.setSoTimeout(readTimeoutMs);
+		socket.setTcpNoDelay(true);
+		return socket;
+	}
+
+	private static byte[] readFramedResponse(InputStream in, int minSize) throws IOException {
+		java.io.DataInputStream dis = new java.io.DataInputStream(in);
+		int length = dis.readInt();
+		if (length < minSize - 4 || length > 65536) {
+			throw new IOException("响应帧长度非法: " + length);
+		}
+		byte[] packet = new byte[length + 4];
+		byte[] lenBytes = intToBytes(length);
+		System.arraycopy(lenBytes, 0, packet, 0, 4);
+		dis.readFully(packet, 4, length);
+		if (packet[4] != 0x42 || packet[5] != 0x59) {
+			throw new IOException("响应帧头非 BY 魔数");
+		}
+		return packet;
+	}
+
 	public static String invokeQuery(Long userId) throws Exception {
-//		logger.info("查询用户账户：" + userId);
 		Socket socket = SocketPool.getSocket();
-		OutputStream out = socket.getOutputStream();
-		InputStream in = socket.getInputStream();
+		boolean broken = false;
 		try {
+			OutputStream out = socket.getOutputStream();
+			InputStream in = socket.getInputStream();
 			byte[] packet = query(userId);
-//			System.out.println(str2HexStr(packet));
 			out.write(packet);
 			out.flush();
 
-			byte[] b = new byte[1024];
-			in.read(b);
+			byte[] b = readFramedResponse(in, 34);
 			JSONObject obj = parseQueryResponse(b);
 			return obj.toJSONString();
 		} catch (Exception e) {
+			broken = true;
 			throw new InfServerException(Constants.RETURN_CODE_FAIL, e.getMessage());
-//			throw e;
-	} finally {
-		SocketPool.returnSocket(socket);
-	}
-
+		} finally {
+			if (broken) SocketPool.discardSocket(socket);
+			else SocketPool.returnSocket(socket);
+		}
 	}
 
 	/**
 	 * 更新用户房卡，传入差值，如扣减50，传入-50
-	 * 
+	 *
 	 * @param userId
 	 * @param amount
 	 * @return
@@ -169,36 +191,23 @@ public class GameServerUtil {
 	 */
 	public static boolean invokeUpdateCoin(Long userId, int amount)
 			throws Exception {
-//		Socket socket = SocketPool.getSocket();
-		Socket socket = new Socket(GAME_SERVER_IP, Integer.parseInt(PORT));
-		OutputStream out = socket.getOutputStream();
-		InputStream in = socket.getInputStream();
-		try {
+		try (Socket socket = openSocket(GAME_SERVER_IP, Integer.parseInt(PORT), 10 * 1000);
+			 OutputStream out = socket.getOutputStream();
+			 InputStream in = socket.getInputStream()) {
 			byte[] packet = updateCoin(userId, amount);
-//			System.out.println(str2HexStr(packet));
 			out.write(packet);
 			out.flush();
 
-			byte[] b = new byte[1024];
-			in.read(b);
-			boolean result = false;
-			result = isValidResponse(b);
-
-			return result;
+			byte[] b = readFramedResponse(in, 26);
+			return isValidResponse(b);
 		} catch (Exception e) {
-//			throw e;
 			throw new InfServerException(Constants.RETURN_CODE_FAIL, e.getMessage());
-		} finally {
-//			SocketPool.returnSocket(socket);
-			out.close();
-			in.close();
-			socket.close();
 		}
 	}
 
 	/**
 	 * 更新用户房卡，传入差值，如扣减50，传入-50
-	 * 
+	 *
 	 * @param userId
 	 * @param amount
 	 * @return
@@ -207,27 +216,23 @@ public class GameServerUtil {
 	public static boolean invokeUpdateJewel(Long userId, int amount)
 			throws Exception {
 		Socket socket = SocketPool.getSocket();
-//		Socket socket = new Socket(GAME_SERVER_IP, Integer.parseInt(GAME_SERVER_PORT));
-		OutputStream out = socket.getOutputStream();
-		InputStream in = socket.getInputStream();
+		boolean broken = false;
 		try {
+			OutputStream out = socket.getOutputStream();
+			InputStream in = socket.getInputStream();
 			byte[] packet = updateJewel(userId, amount);
 			out.write(packet);
 			out.flush();
 
-			byte[] b = new byte[1024];
-			in.read(b);
-			boolean result = false;
-			result = isValidResponse(b);
-
-			return result;
+			byte[] b = readFramedResponse(in, 26);
+			return isValidResponse(b);
 		} catch (Exception e) {
-//			throw e;
+			broken = true;
 			throw new InfServerException(Constants.RETURN_CODE_FAIL, e.getMessage());
 		} finally {
-			SocketPool.returnSocket(socket);
+			if (broken) SocketPool.discardSocket(socket);
+			else SocketPool.returnSocket(socket);
 		}
-
 	}
 
 	private static byte[] query(Long userId) {
@@ -387,7 +392,7 @@ public class GameServerUtil {
 	}
 
 	private static JSONObject parseQueryResponse(byte[] content) throws Exception {
-		if (!isValidResponse(content)) {
+		if (!isValidResponse(content) || content.length < 38) {
 			throw new InfServerException(Constants.RETURN_CODE_FAIL, "查询账户失败！");
 		}
 		JSONObject json = new JSONObject();
@@ -396,11 +401,10 @@ public class GameServerUtil {
 			b[i] = content[26 + i];
 		}
 		int length = bytesToInt(b);
-		String money = "";
-		for (int i = 0; i < length; i++) {
-			money = money + (char) content[30 + i];
+		if (length < 0 || 38 + length > content.length) {
+			throw new InfServerException(Constants.RETURN_CODE_FAIL, "查询账户响应字段越界！");
 		}
-		money = money.replaceAll("\u0000", "");
+		String money = new String(content, 30, length, java.nio.charset.StandardCharsets.UTF_8).replace("\u0000", "");
 		json.put("coinAmount", money);
 		b = new byte[4];
 		for (int i = 0; i < 4; i++) {
@@ -412,24 +416,18 @@ public class GameServerUtil {
 
 	/**
 	 * 判断回显里无uid时的情况是否成功
-	 * 
+	 *
 	 * @param content
 	 * @return
 	 */
 	private static boolean isValidResponse(byte[] content) {
-		if (content[4] != 0x42) {
+		if (content == null || content.length < 26) {
 			return false;
 		}
-		if (content[22] != 0) {
+		if (content[4] != 0x42 || content[5] != 0x59) {
 			return false;
 		}
-		if (content[23] != 0) {
-			return false;
-		}
-		if (content[24] != 0) {
-			return false;
-		}
-		if (content[25] != 0) {
+		if (content[22] != 0 || content[23] != 0 || content[24] != 0 || content[25] != 0) {
 			return false;
 		}
 		return true;
@@ -457,38 +455,21 @@ public class GameServerUtil {
 		}
 	}
 
-	private static void writeString(List<Byte> packet, String str) {
-		byte[] intVal = intToBytes(1 + str.length());
+	public static void writeString(List<Byte> packet, String str) {
+		// 按 UTF-8 字节长度写入前缀，避免中文通知触发 LobbyNoticeProtocol remaining() != 0 丢包
+		byte[] bytes = (str == null || str.isEmpty()) ? new byte[0] : str.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+		byte[] intVal = intToBytes(1 + bytes.length);
 		for (byte b : intVal) {
 			packet.add(b);
 		}
-
-		if (StringUtils.isNotBlank(str)) {
-			byte[] b = str.getBytes();
-			for (byte c : b) {
-				packet.add(c);
-			}
-			addZeros(1, packet);
-		} else {
-			addZeros(1, packet);
+		for (byte c : bytes) {
+			packet.add(c);
 		}
+		addZeros(1, packet);
 	}
 
-	private static void writeString2(List<Byte> packet, String str) {
-		byte[] intVal = intToBytes(1 + str.getBytes().length);
-		for (byte b : intVal) {
-			packet.add(b);
-		}
-
-		if (StringUtils.isNotBlank(str)) {
-			byte[] b = str.getBytes();
-			for (byte c : b) {
-				packet.add(c);
-			}
-			addZeros(1, packet);
-		} else {
-			addZeros(1, packet);
-		}
+	public static void writeString2(List<Byte> packet, String str) {
+		writeString(packet, str);
 	}
 
 
@@ -696,68 +677,42 @@ public class GameServerUtil {
 	}
 	
 	public static int invokeCloseFreeGame(Long activityId, String ip, int port) throws Exception {
-		Socket socket = new Socket(ip, port);
-		socket.setSoTimeout(10 * 1000);
-		
-		OutputStream out = socket.getOutputStream();
-		InputStream in = socket.getInputStream();
-
-		try {
+		try (Socket socket = openSocket(ip, port, 10 * 1000);
+			 OutputStream out = socket.getOutputStream();
+			 InputStream in = socket.getInputStream()) {
 			byte[] packet = closeFreeGame(activityId);
 			out.write(packet);
 			out.flush();
 
-			byte[] b = new byte[1024];
-			in.read(b);
-			
-			int returnCode = b[25];
-
-			return returnCode;
+			byte[] b = readFramedResponse(in, 26);
+			return b[25];
 		} catch (Exception e) {
 			throw new InfServerException(Constants.RETURN_CODE_FAIL, e.getMessage());
-		} finally {
-			out.close();
-			in.close();
-			socket.close();
 		}
 	}
-	
+
 	public static int invokeCreateTable(Long userId, int baseChip, int money,
 			String roomName, String password, String inviteCode, String activityId, int seconds, String ip, int port, int level, int server) throws Exception {
-		Socket socket = new Socket(ip, port);
-		socket.setSoTimeout(10 * 1000);
-		OutputStream out = socket.getOutputStream();
-		InputStream in = socket.getInputStream();
-
-		try {
+		try (Socket socket = openSocket(ip, port, 10 * 1000);
+			 OutputStream out = socket.getOutputStream();
+			 InputStream in = socket.getInputStream()) {
 			byte[] packet = createTable(userId, baseChip, money, roomName, password, inviteCode, activityId, seconds, level, server);
 			out.write(packet);
 			out.flush();
 
-			byte[] b = new byte[1024];
-			in.read(b);
+			byte[] b = readFramedResponse(in, 34);
 			int returnCode = b[25] <= 0 ? b[25] : -99;
 			logger.error("table returnCode" + returnCode + "");
 			if (returnCode == 0) {
 				byte[] t = Arrays.copyOfRange(b, 30, 34);
-				int tid = 0;
-				logger.debug("创建组局回显：" + t);
-				for (int i = 0; i < t.length; i++) {
-					tid += ((int)t[i] & 0x000000ff) * Math.pow(256, t.length - 1 - i);
-
-				}
+				int tid = bytesToInt(t);
 				logger.error("table tid" + tid + "");
 				return tid;
 			} else {
 				return returnCode;
 			}
 		} catch (Exception e) {
-//			throw e;
 			throw new InfServerException(Constants.RETURN_CODE_FAIL, e.getMessage());
-		} finally {
-			out.close();
-			in.close();
-			socket.close();
 		}
 	}
 
@@ -780,34 +735,14 @@ public class GameServerUtil {
 			}else {
 				//房卡场的返回方式
 				String[] sp = hget.split("_");
-
-				Socket socket = null;
-				OutputStream out = null;
-				InputStream in = null;
-				try {
-					TGroupGame tGroupGame = new BaseCacheController().queryGroupGameByGameIdAndLevel(Long.parseLong(sp[0]), Integer.parseInt(sp[0]), cache);
-					socket=new Socket(tGroupGame.getIp(),tGroupGame.getPort());
-					socket.setSoTimeout(10 * 1000);
-					out = socket.getOutputStream();
-					in = socket.getInputStream();
-
-
+				TGroupGame tGroupGame = new BaseCacheController().queryGroupGameByGameIdAndLevel(Long.parseLong(sp[0]), Integer.parseInt(sp[0]), cache);
+				try (Socket socket = openSocket(tGroupGame.getIp(), tGroupGame.getPort(), 10 * 1000);
+					 OutputStream out = socket.getOutputStream()) {
 					byte[] packet = createTable(Integer.parseInt(sp[0]),Integer.parseInt(sp[1]),Integer.parseInt(userId.toString()),count);
 					out.write(packet);
 					out.flush();
-
 				} catch (Exception e) {
 					org.slf4j.LoggerFactory.getLogger(GameServerUtil.class).warn("Room balance notification failed [{}]", e.getClass().getSimpleName());
-				} finally {
-					if (out != null) {
-						out.close();
-					}
-					if (in != null ) {
-						in.close();
-					}
-					if (socket != null) {
-						socket.close();
-					}
 				}
 			}
 		}catch (Exception e ) {
@@ -817,188 +752,37 @@ public class GameServerUtil {
 				CacheManager.releaseCache(cache);
 			}
 		}
+	}
 
-
+	private static void sendHallPacket(byte[] packet, int readTimeoutMs) {
+		try (Socket socket = openSocket(ConfigUtil.get("hall.ip"), Integer.parseInt(ConfigUtil.get("hall.port")), readTimeoutMs);
+			 OutputStream out = socket.getOutputStream()) {
+			out.write(packet);
+			out.flush();
+		} catch (Exception e) {
+			org.slf4j.LoggerFactory.getLogger(GameServerUtil.class).warn("Hall TCP notification failed [{}]", e.getClass().getSimpleName());
+		}
 	}
 
 	//状态 0关闭 1释放 2登入失败 3登入成功
 	public static void I2AReleaseRobot(Integer groupId,Integer level,Integer uid,Integer status) throws Exception {
-
-		Socket socket = null;
-		OutputStream out = null;
-		InputStream in = null;
-
-		try {
-			socket = new Socket(ConfigUtil.get("hall.ip"),Integer.parseInt(ConfigUtil.get("hall.port")));
-			socket.setSoTimeout(10 * 1000);
-			out = socket.getOutputStream();
-			in = socket.getInputStream();
-
-			byte[] packet = notice2AllocRelease(groupId,level,uid,status);
-			out.write(packet);
-			out.flush();
-
-			byte[] b = new byte[1024];
-
-		}catch (Exception e) {
-
-		} finally {
-			if (out != null) {
-				out.close();
-			}
-			if (in != null ) {
-				in.close();
-			}
-			if (socket != null) {
-				socket.close();
-			}
-		}
-
+		sendHallPacket(notice2AllocRelease(groupId, level, uid, status), 10 * 1000);
 	}
 
 	public static void notice2HallPublice(Long userId,JSONObject jsonObject) throws IOException {
-
-		Socket socket = null;
-		OutputStream out = null;
-		InputStream in = null;
-
-		try {
-			socket = new Socket(ConfigUtil.get("hall.ip"),Integer.parseInt(ConfigUtil.get("hall.port")));
-			socket.setSoTimeout(10 * 1000);
-			out = socket.getOutputStream();
-			in = socket.getInputStream();
-
-
-			byte[] packet = notice2Hall(Integer.parseInt(userId.toString()), jsonObject.toJSONString());
-			out.write(packet);
-			out.flush();
-
-			byte[] b = new byte[1024];
-//			int read = in.read(b);
-//			System.out.println(read + "socketread");
-
-		}catch (Exception e) {
-
-		} finally {
-			if (out != null) {
-				out.close();
-			}
-			if (in != null ) {
-				in.close();
-			}
-			if (socket != null) {
-				socket.close();
-			}
-		}
-
+		sendHallPacket(notice2Hall(Integer.parseInt(userId.toString()), jsonObject.toJSONString()), 10 * 1000);
 	}
 
 	public static void notice2HallPubliceAllMember(Integer groupId,JSONObject jsonObject) throws IOException {
-
-		Socket socket = null;
-		OutputStream out = null;
-		InputStream in = null;
-
-		try {
-			socket = new Socket(ConfigUtil.get("hall.ip"),Integer.parseInt(ConfigUtil.get("hall.port")));
-			socket.setSoTimeout(10 * 1000);
-			out = socket.getOutputStream();
-			in = socket.getInputStream();
-
-
-			byte[] packet = notice2HallAllMember(groupId, jsonObject.toJSONString());
-			out.write(packet);
-			out.flush();
-
-			byte[] b = new byte[1024];
-//			int read = in.read(b);
-//			System.out.println(read + "socketread");
-
-		}catch (Exception e) {
-
-		} finally {
-			if (out != null) {
-				out.close();
-			}
-			if (in != null ) {
-				in.close();
-			}
-			if (socket != null) {
-				socket.close();
-			}
-		}
-
+		sendHallPacket(notice2HallAllMember(groupId, jsonObject.toJSONString()), 10 * 1000);
 	}
 
-
 	public static void notice2HallAboutClu(byte type,int cluId,int menberId) throws IOException {
-
-		Socket socket = null;
-		OutputStream out = null;
-		InputStream in = null;
-
-		try {
-			socket = new Socket(ConfigUtil.get("hall.ip"),Integer.parseInt(ConfigUtil.get("hall.port")));
-			socket.setSoTimeout(10 * 1000);
-			out = socket.getOutputStream();
-			in = socket.getInputStream();
-
-
-			byte[] packet = notice2Hall(type,cluId,menberId);
-			out.write(packet);
-			out.flush();
-
-			byte[] b = new byte[1024];
-//			int read = in.read(b);
-//			System.out.println(read + "socketread");
-
-		}catch (Exception e) {
-
-		} finally {
-			if (out != null) {
-				out.close();
-			}
-			if (in != null ) {
-				in.close();
-			}
-			if (socket != null) {
-				socket.close();
-			}
-		}
-
+		sendHallPacket(notice2Hall(type, cluId, menberId), 10 * 1000);
 	}
 
 	public static void notice2HallAboutCluConfig(Integer groupId, Integer configId,Integer gameType, String gameConfig,Byte type, String name) throws IOException {
-
-		Socket socket = null;
-		OutputStream out = null;
-		InputStream in = null;
-
-		try {
-			socket = new Socket(ConfigUtil.get("hall.ip"),Integer.parseInt(ConfigUtil.get("hall.port")));
-			socket.setSoTimeout(10 * 1000);
-			out = socket.getOutputStream();
-			in = socket.getInputStream();
-
-
-			byte[] packet = notice2HallConfig(groupId,configId, gameType, gameConfig,type,name);
-			out.write(packet);
-			out.flush();
-
-		}catch (Exception e) {
-
-		} finally {
-			if (out != null) {
-				out.close();
-			}
-			if (in != null ) {
-				in.close();
-			}
-			if (socket != null) {
-				socket.close();
-			}
-		}
-
+		sendHallPacket(notice2HallConfig(groupId, configId, gameType, gameConfig, type, name), 10 * 1000);
 	}
 
 	private static byte[] notice2HallConfig(Integer groupId, Integer configId,Integer gameType, String gameConfig, Byte type, String name) {
@@ -1027,38 +811,7 @@ public class GameServerUtil {
 	}
 
 	public static void notice2HallAllPublice(int owerId, JSONArray jsonObject, String s) throws IOException {
-
-		Socket socket = null;
-		OutputStream out = null;
-		InputStream in = null;
-
-		try {
-			socket = new Socket(ConfigUtil.get("hall.ip"),Integer.parseInt(ConfigUtil.get("hall.port")));
-			socket.setSoTimeout(2 * 1000);
-			out = socket.getOutputStream();
-			in = socket.getInputStream();
-			byte[] packet = notice2HallAllPeople(owerId, jsonObject,s);
-			out.write(packet);
-			out.flush();
-			System.out.println("创建房间socked发送成功!!");
-			byte[] b = new byte[1024];
-//			int read = in.read(b);
-//			System.out.println(read);
-
-		}catch (Exception e) {
-
-		} finally {
-			if (out != null) {
-				out.close();
-			}
-			if (in != null ) {
-				in.close();
-			}
-			if (socket != null) {
-				socket.close();
-			}
-		}
-
+		sendHallPacket(notice2HallAllPeople(owerId, jsonObject, s), 2 * 1000);
 	}
 
 	private static byte[] notice2Hall(int c, String s) {
@@ -1160,16 +913,21 @@ public class GameServerUtil {
 	}
 
 	private static void initCreateTableBodyNotie(List<Byte> list, int userI,JSONArray ary, String s) {
-		// uid
-		writeInt(list,ary.size());
-		for (int i =0 ; i<ary.size() ; i++) {
-			String userId = ary.getJSONObject(i).getString("userId");
-//			System.out.println(userId + "userId");
-			if (StringUtil.isNotEmpty(userId)) {
-				writeInt(list,Integer.parseInt(userId));
+		List<Integer> validIds = new ArrayList<>();
+		if (ary != null) {
+			for (int i = 0; i < ary.size(); i++) {
+				JSONObject obj = ary.getJSONObject(i);
+				String userId = obj == null ? null : obj.getString("userId");
+				if (StringUtil.isNotEmpty(userId)) {
+					validIds.add(Integer.parseInt(userId));
+				}
 			}
 		}
-		writeString(list,s);
+		writeInt(list, validIds.size());
+		for (int id : validIds) {
+			writeInt(list, id);
+		}
+		writeString(list, s);
 	}
 
 

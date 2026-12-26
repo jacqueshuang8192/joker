@@ -113,10 +113,15 @@ function GameResult:showReadyCountDown()
 	self.desCountDown = self:getChildByName("countDown")
 	self.beginTime = 5
 	self.desCountDown:setString(string.format("(%s)", self.beginTime))
+	if self.readyCountDowmHandler then scheduler.unscheduleGlobal(self.readyCountDowmHandler); self.readyCountDowmHandler = nil end
 	self.readyCountDowmHandler = scheduler.scheduleGlobal(handler(self, self.playCountDown), 1.0)
 end
 
 function GameResult:playCountDown()
+    if tolua and tolua.isnull and tolua.isnull(self) then
+        if self.readyCountDowmHandler then require("framework.scheduler").unscheduleGlobal(self.readyCountDowmHandler); self.readyCountDowmHandler = nil end
+        return
+    end
 	self.beginTime = (self.beginTime or 0) - 1
 	if self.beginTime == 0 then
 		scheduler.unscheduleGlobal(self.readyCountDowmHandler)

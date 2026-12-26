@@ -82,7 +82,12 @@ function statistical_cytj:initUI()
 end
 
 function statistical_cytj:initEvent()
-    ReqMgr:addHandle("statistical_cytj", EVENTNAME)
+    self._reqKey = "statistical_cytj_" .. tostring(self)
+    self.infoList = self.infoList or {}
+    self.itemList = self.itemList or {}
+    self.lastFromIndex = 1
+    self.lastToIndex = 1
+    ReqMgr:addHandle(self._reqKey, EVENTNAME)
     self.btnDate1:onClick(handler(self, self.onClickDateSelect), true)
     self.btnClose:onClick(handler(self, self.onClickBtnClose), true)
 
@@ -158,7 +163,8 @@ function statistical_cytj:reqInfo()
     data["interfaceType"] = "J"
     data["resultDate"] = self.dateText:getString()
     
-    if self.family_id and tonumber(self.family_id) > 0 then
+    local fid = tonumber(self.family_id)
+        if fid and fid > 0 then
         data["groupId"] = self.family_id
     end
     dump(data)
@@ -181,7 +187,8 @@ function statistical_cytj:resultInfo( event )
     dump(error)
 
     -- -- data.listCount
-    if netData.returnCode == 0 then
+    if tolua and tolua.isnull and tolua.isnull(self) then return end
+    if tonumber(netData.returnCode) == 0 then
         -- netData.data
         -- self.txt_message:setVisible(data.listCount <= 0)
         
@@ -189,8 +196,7 @@ function statistical_cytj:resultInfo( event )
         -- self.curPage = param.page
         -- self.labelPage:setString(self.curPage.."/"..self.tatolPage)
         -- self.infoList = data.list
-        self.infoList = netData.data
-        
+        self.infoList = type(netData.data) == "table" and netData.data or {}
         self:refreshList()
     else
         -- 返回错误
@@ -215,7 +221,7 @@ end
 
 function statistical_cytj:addEventListenerScrollView(target, selector)
 
-    if #self.infoList < 20 then
+    if type(self.infoList) ~= "table" or #self.infoList < 20 then
         return
     end
 
@@ -240,8 +246,9 @@ function statistical_cytj:addEventListenerScrollView(target, selector)
         if self.itemList[i] == nil then
             self.itemList[i] = self.roleInfoPanel:clone()
             self.ScrollView_1:addChild(self.itemList[i])
-            self.itemList[i]:setPositionY(90* (self.allNum - i))
-            self:setRecordInfo(self.itemList[i],self.infoList[i])
+            local innerH = self.allInnerContH or (self.itemH * self.allNum)
+            self.itemList[i]:setPositionY(innerH - i * self.itemH)
+            self:setRecordInfo(self.itemList[i], self.infoList[i], i)
         else
             self.itemList[i]:setVisible(true)
         end
@@ -280,6 +287,7 @@ function statistical_cytj:refreshList()
     if allInnerContH < 470 then
         allInnerContH = 470
     end
+    self.allInnerContH = allInnerContH
 
     for i = 1, endIndex do
         if i == 1 then
@@ -313,31 +321,31 @@ function statistical_cytj:setRecordInfo(recordNode,recordInfo,index)
     local strName = require("hall.GameCommon"):formatNick(recordInfo.nickName or "0")
     recordNode:getChildByName("Text_2"):setString(strName)
 
-    recordNode:getChildByName("Text_3"):setString(recordInfo.uid)
+    recordNode:getChildByName("Text_3"):setString(tostring(recordInfo.uid or ""))
 
-    recordNode:getChildByName("Text_4"):setString(self:getDuty(recordInfo.roleType))   -- 身份
-    recordNode:getChildByName("Text_6"):setString(string.format("%.2f", recordInfo.gongXianCount/100)  )   -- 赠送额
+    recordNode:getChildByName("Text_4"):setString(self:getDuty(recordInfo.roleType, recordInfo.isManager))   -- 身份
+    recordNode:getChildByName("Text_6"):setString(string.format("%.2f", (tonumber(recordInfo.gongXianCount) or 0) / 100))   -- 赠送额
 
 end
 
 function statistical_cytj:getDuty(roleType,isManager)
-    if isManager == 1 then
+    if tonumber(isManager) == 1 or isManager == true then
         return "管理员"
     end
-
-    if roleType == 0 then
+    local r = tonumber(roleType)
+    if r == 0 then
         return "盟主"
-    elseif roleType ==2 then
+    elseif r == 2 then
         return "合伙人"
-    elseif roleType ==1 then
+    elseif r == 1 then
         return "管理员"
-    elseif roleType ==3 then
+    else
         return "普通成员"
     end
 end
 
 function statistical_cytj:onExit()
-    ReqMgr:delHandle("statistical_cytj", EVENTNAME)
+    ReqMgr:delHandle(self._reqKey or "statistical_cytj", EVENTNAME)
 end
 
 

@@ -70,7 +70,8 @@ function PengOrGangCardMgr:addProg(playerType, plane, cards, cardsType)
 
     if cardsType == GANG_TYPE_PG or cardsType == CONTROL_TYPE_PENG then
         if D3_WAIT_OPRATE_CARD and D3_WAIT_OPRATE_CARD:getParent() then
-            --[[for i,v in ipairs(D3_HIGHLIGHT_OUT_CARDS) do
+            --[[for i = #D3_HIGHLIGHT_OUT_CARDS, 1, -1 do
+    local v = D3_HIGHLIGHT_OUT_CARDS[i]
                 if v == D3_WAIT_OPRATE_CARD then
                     table.remove(D3_HIGHLIGHT_OUT_CARDS, i)
                 end

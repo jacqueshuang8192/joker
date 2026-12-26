@@ -34,19 +34,24 @@
             union_id=#{unionId}
     </select>
 
-    <!-- 添加群组成员都联盟-->
+    <!-- 添加群组成员到联盟（排除已在联盟中的成员，防止重复插入盟主或成员触发 TooManyResultsException）-->
     <insert id="addUnoinMember4Group" parameterType="hashMap">
         INSERT INTO
             t_group_union_member(`union_id`, `player_id`, `inviter_id`, `player_type`, `from_group_id`, `create_time`, `bonus`)
         SELECT
-            #{unionId}, player_id, #{playerId},
-            (CASE WHEN player_type=0 THEN 4 WHEN player_type=1 THEN 5 ELSE player_type END),
+            #{unionId}, t_player_group.player_id, #{playerId},
+            (CASE WHEN t_player_group.player_type=0 THEN 4 WHEN t_player_group.player_type=1 THEN 5 ELSE t_player_group.player_type END),
             #{groupId}, #{now},
-            (case when player_type=0 then #{bonus} else bonus end)
+            (case when t_player_group.player_type=0 then #{bonus} else t_player_group.bonus end)
         FROM
             t_player_group
         WHERE
-            group_id=#{groupId}
+            t_player_group.group_id=#{groupId}
+          AND NOT EXISTS (
+            SELECT 1 FROM t_group_union_member m
+            WHERE m.union_id = #{unionId}
+              AND m.player_id = t_player_group.player_id
+          )
     </insert>
 
     <!-- 设置联盟联盟成员分红-->

@@ -82,10 +82,10 @@ function HistoryLayer:zhanJi()
         date=tbl,
         type_="POST",
         callBack = function ( data )
-            local netData = data.netData
-            netData = json.decode(netData)
-            dump(netData,"playerXXX")
-            if netData.returnCode == "0" then
+            if tolua.isnull(self) or tolua.isnull(self.listView) or tolua.isnull(self.item) then return end
+            local okDec, netData = pcall(json.decode, data and data.netData)
+            if not okDec or type(netData) ~= "table" then return end
+            if tostring(netData.returnCode) == "0" and type(netData.data) == "table" then
                 for k,v in ipairs(netData.data) do
                     local item = self.item:clone()
                     local text_no = item:getChildByName("text_no")
@@ -101,13 +101,13 @@ function HistoryLayer:zhanJi()
                     local ya_text = item:getChildByName("ya_text")
                     local money = v.money
                     if appName == "真赢棋牌" then
-                        money = money/100
+                        money = (tonumber(money) or 0)/100
                     end
                     ya_text:setString(money)
                     local gold_text = item:getChildByName("gold_text")
                     local result = v.result
                     if appName == "真赢棋牌" then
-                        result = result/100
+                        result = (tonumber(result) or 0)/100
                     end
                     gold_text:setString(result)
                     self.listView:pushBackCustomItem(item)
@@ -118,7 +118,7 @@ function HistoryLayer:zhanJi()
         end
     })
 end
-function HistoryLayer:queryGold(type)
+function HistoryLayer:queryGold(queryType)
     local tbl = {}
     tbl["playerId1"] = USER_INFO["uid"]
     tbl["currentPage"] = 1
@@ -129,13 +129,13 @@ function HistoryLayer:queryGold(type)
         date=tbl,
         type_="POST",
         callBack = function ( data )
-            local netData = data.netData
-            netData = json.decode(netData)
-            dump(netData,"playerXXX")
-            if netData.returnCode == "0" then
+            if tolua.isnull(self) or tolua.isnull(self.listView) then return end
+            local okDec, netData = pcall(json.decode, data and data.netData)
+            if not okDec or type(netData) ~= "table" then return end
+            if tostring(netData.returnCode) == "0" and type(netData.data) == "table" then
                 for k,v in ipairs(netData.data) do
                     local item
-                    if type == 1 then
+                    if queryType == 1 then
                         item= self.item_z:clone()
                         local ya_text = item:getChildByName("ya_text")
                         ya_text:setString(v.toUserId)
@@ -158,7 +158,7 @@ function HistoryLayer:queryGold(type)
                     local gold_text = item:getChildByName("gold_text")
                     local roomcardNum = v.roomcardNum
                     if appName == "真赢棋牌" then
-                        roomcardNum = roomcardNum/100
+                        roomcardNum = (tonumber(roomcardNum) or 0)/100
                     end
                     gold_text:setString(roomcardNum)
                     self.listView:pushBackCustomItem(item)

@@ -20,6 +20,7 @@ import org.springframework.security.crypto.password.Pbkdf2PasswordEncoder;
 import org.springframework.stereotype.Service;
 
 @Service
+@org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
 public class UsernameService {
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final char[] INIT_PASSWORD_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789".toCharArray();
@@ -59,9 +60,14 @@ public class UsernameService {
 
     public Login login(String username, String password, int device, boolean enroll) throws Exception {
         String name = validate(username, password);
+        // 先无锁读取并完成 PBKDF2 校验，再加行锁完成会话落盘，避免高开销哈希阻塞行锁
+        var preview = credentials.find(name);
+        boolean matches = passwords.matches(password, preview == null ? dummyHash : preview.passwordHash());
+        if (!matches || preview == null) {
+            throw failure("用户名或密码错误");
+        }
         var credential = credentials.lock(name);
-        boolean matches = passwords.matches(password, credential == null ? dummyHash : credential.passwordHash());
-        if (!matches || credential == null) {
+        if (credential == null || !java.util.Objects.equals(credential.passwordHash(), preview.passwordHash())) {
             throw failure("用户名或密码错误");
         }
         users.lockUser(credential.userId());
@@ -81,26 +87,36 @@ public class UsernameService {
     public String change(String username, String oldPassword, String newPassword) {
         String name = validate(username,newPassword);
         validate(name,oldPassword);
-        var credential = credentials.lock(name);
-        boolean matches = passwords.matches(oldPassword, credential == null ? dummyHash : credential.passwordHash());
-        if (!matches || credential == null) throw failure("用户名或原密码错误");
+        var preview = credentials.find(name);
+        boolean matches = passwords.matches(oldPassword, preview == null ? dummyHash : preview.passwordHash());
+        if (!matches || preview == null) throw failure("用户名或原密码错误");
         if (oldPassword.equals(newPassword)) throw failure("新密码须与原密码不同");
-        return replace(credential,newPassword);
+        String encodedNew = passwords.encode(newPassword);
+        var credential = credentials.lock(name);
+        if (credential == null || !java.util.Objects.equals(credential.passwordHash(), preview.passwordHash())) {
+            throw failure("用户名或原密码错误");
+        }
+        return replaceEncoded(credential, encodedNew);
     }
 
     public String reset(String username, String code, String newPassword) {
         String name = validate(username,newPassword);
         String compact = code == null || code.length()>80 ? "" : code.replace("-","").replace(" ","").toUpperCase(Locale.ROOT);
         if (!compact.matches("[0-9A-F]{32}")) throw failure("用户名或恢复码无效");
+        String encodedNew = passwords.encode(newPassword);
         var credential = credentials.lock(name);
         if (credential == null || credential.recoveryHash() == null ||
                 !MessageDigest.isEqual(credential.recoveryHash(),digest(compact))) throw failure("用户名或恢复码无效");
-        return replace(credential,newPassword);
+        return replaceEncoded(credential, encodedNew);
     }
 
     private String replace(UsernameCredentialMapper.Credential credential, String password) {
+        return replaceEncoded(credential, passwords.encode(password));
+    }
+
+    private String replaceEncoded(UsernameCredentialMapper.Credential credential, String encodedPassword) {
         String code = newCode();
-        credentials.replace(credential.userId(),passwords.encode(password),digest(code));
+        credentials.replace(credential.userId(), encodedPassword, digest(code));
         // 登录和两种改密操作均持有本账号的行锁。撤销失败时服务事务回滚，可以用原凭据重试。
         var cache = CacheManager.getCache();
         try { cache.del("TOKEN_" + credential.userId()); }
@@ -125,7 +141,9 @@ public class UsernameService {
                 return candidate;
             }
         }
-        return "qy" + Long.toString(Math.abs(RANDOM.nextLong()), 36).substring(0, 10);
+        byte[] fallbackEntropy = new byte[5];
+        RANDOM.nextBytes(fallbackEntropy);
+        return "qy" + HexFormat.of().formatHex(fallbackEntropy);
     }
 
     public SetupResult setupForExistingPlayer(long userId, String requestedUsername, String requestedPassword, boolean autoGenerate) {
@@ -171,8 +189,47 @@ public class UsernameService {
             update.setUserid(userId);
             update.setNickName(name);
             users.updateSelective(update);
+            var cache = CacheManager.getCache();
+            try {
+                if (cache.exist(Constants.PLAYER_ + userId)) {
+                    cache.hset(Constants.PLAYER_ + userId, "nickName", name);
+                }
+            } finally {
+                CacheManager.releaseCache(cache);
+            }
         }
         return new SetupResult(name, initialPassword, code);
+    }
+
+    /**
+     * 运营客服申诉重置玩家登录密码与一次性恢复码：
+     * 若玩家尚未初始化用户名则自动补齐用户名与密码；若已有用户名则重置密码、换发恢复码并踢下线旧会话。
+     */
+    public SetupResult resetByOperator(long userId, String requestedPassword) {
+        users.lockUser(userId);
+        TUser user = users.findById(userId);
+        if (user == null || !Constants.USER_NOT_DEPRECATED.equals(user.getDeprecated())) {
+            throw failure("账号不可用");
+        }
+        var credential = credentials.lockByUserId(userId);
+        if (credential == null) {
+            return setupForExistingPlayer(userId, null, requestedPassword, true);
+        }
+        String name = credentials.findUsernameByUserId(userId);
+        if (name == null || name.isBlank()) {
+            throw failure("账号凭据异常，请联系技术核查");
+        }
+        String password;
+        String initialPassword = null;
+        if (requestedPassword == null || requestedPassword.isBlank()) {
+            password = randomInitialPassword();
+            initialPassword = password;
+        } else {
+            validate(name, requestedPassword);
+            password = requestedPassword;
+        }
+        String recoveryCode = replace(credential, password);
+        return new SetupResult(name, initialPassword, recoveryCode);
     }
 
     private static String randomInitialPassword() {

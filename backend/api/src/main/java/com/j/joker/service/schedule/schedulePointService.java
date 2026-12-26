@@ -137,23 +137,33 @@ public class schedulePointService {
 
             cache = CacheManager.getCache();
             JSONObject changeJson = JSONObject.parseObject(pointChangeStr);
+            if (changeJson == null) {
+                return false;
+            }
             Integer activityId = changeJson.getInteger("activityId");
             Integer index = changeJson.getInteger("index");
             Integer level = changeJson.getInteger("level");
             Integer clubId = changeJson.getInteger("clubId");
-            String time = StringUtil.stampToDate(changeJson.getInteger("changeTime") + "000");
+            Long changeTime = changeJson.getLong("changeTime");
             JSONArray changeUsers = changeJson.getJSONArray("change");
 
-            if (StringUtil.isEmpty(activityId) || StringUtil.isEmpty(clubId) || StringUtil.isEmpty(changeUsers) || changeUsers.size() <= 0 ) {
-
+            if (StringUtil.isEmpty(activityId) || StringUtil.isEmpty(clubId) || level == null
+                    || changeTime == null || StringUtil.isEmpty(changeUsers) || changeUsers.isEmpty()) {
                 return false;
-
+            }
+            // 先预检全部明细，避免中途字段缺失导致部分行已提交 DB
+            for (int i = 0; i < changeUsers.size(); i++) {
+                JSONObject userInfo = changeUsers.getJSONObject(i);
+                if (userInfo == null || userInfo.getInteger("uid") == null
+                        || userInfo.getInteger("change") == null || userInfo.getInteger("now") == null) {
+                    return false;
+                }
             }
 
-            ru2.sadd(changeClubIds, clubId + "");
+            String time = StringUtil.stampToDate(String.valueOf(changeTime * 1000L));
 
             JSONObject remarkInfoJson = new JSONObject();
-            TGame g = baseCacheController.queryGameById(Long.parseLong(level + ""), cache);
+            TGame g = baseCacheController.queryGameById(level.longValue(), cache);
             if (!StringUtil.isEmpty(g)) {
                 remarkInfoJson.put("gameName", g.getName());
             }
@@ -166,10 +176,6 @@ public class schedulePointService {
                 Integer profit = userInfo.getInteger("profit");
                 Integer type = userInfo.getInteger("type");
                 profit = StringUtil.isEmpty(profit) ? 0 : profit;
-
-                if (StringUtil.isEmpty(uid) || StringUtil.isEmpty(change) || StringUtil.isEmpty(now) || StringUtil.isEmpty(now) ) {
-                    return false;
-                }
                 Integer beform = now - change;
 
                 if (change != 0 ) {
@@ -189,6 +195,9 @@ public class schedulePointService {
                 }
 
             }
+
+            final String clubKey = String.valueOf(clubId);
+            com.j.joker.utils.TxSync.afterCommit(() -> ru2.sadd(changeClubIds, clubKey));
 
             return true;
         }catch (Exception e ) {

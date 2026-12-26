@@ -29,12 +29,12 @@ function SingleCell:initItem(obj, info)
     -- cell:getChildByName("jScore"):setVisible(false)
     -- cell:getChildByName("rScore"):setString(info.bombchip or "0")
     -- cell:getChildByName("sScore"):setString(info.turnchip or "0")
-    cell:getChildByName("tScore"):setString(info.Turningscore/100)
+    cell:getChildByName("tScore"):setString((tonumber(info.Turningscore) or 0)/100)
     local userInfo = g_mainScene.userInfoByViewId[info.Uid]--DDZ_USERINFO_TABLE[info.uid]
     print("initItem ----------------------", info.Uid)
     dump(g_mainScene.userInfoByViewId)
     self:setUserInfo(cell, userInfo)
-    if next(info.Cardbuf) then
+    if type(info.Cardbuf) == "table" and next(info.Cardbuf) then
         self:showHandlerCards(cell, info.Cardbuf)
     end
 end
@@ -101,6 +101,7 @@ function SingleCell:showHandlerCards(obj, cards)
 end
 
 function SingleCell:getUnformatPic(url)
+    if type(url) ~= "string" or url == "" then return nil end
     local strUrl = string.reverse(url)
     local nPos = string.find(strUrl,"/")
     if nPos == nil then
@@ -117,11 +118,12 @@ function SingleCell:getUnformatPic(url)
 end
 
 function SingleCell:setUserInfo(obj, info)
-    obj:getChildByName("name"):setString(require("hall.GameCommon"):formatNick(info.name, 4))
+    if info == nil then return end
+    obj:getChildByName("name"):setString(require("hall.GameCommon"):formatNick(info and info.name or "", 4))
 
     local strHead = self:getUnformatPic(info.icon_url)
-    local imgFullPath = device.writablePath..strHead
-    local fileexists = require("hall.tool.utils.fs").exists(imgFullPath)
+    local imgFullPath = (type(strHead) == "string" and strHead ~= "") and (device.writablePath .. strHead) or nil
+    local fileexists = imgFullPath and require("hall.tool.utils.fs").exists(imgFullPath) or false
     if fileexists then
         local headImg = obj:getChildByName("headImg")
         headImg:setPositionX(89)

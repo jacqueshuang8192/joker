@@ -29,12 +29,12 @@ function SingleCell:initItem(obj, info)
     -- cell:getChildByName("jScore"):setVisible(false)
     -- cell:getChildByName("rScore"):setString(info.bombchip or "0")
     -- cell:getChildByName("sScore"):setString(info.turnchip or "0")
-    cell:getChildByName("tScore"):setString(info.Turningscore/100)
+    cell:getChildByName("tScore"):setString((tonumber(info.Turningscore) or 0)/100)
     local userInfo = g_mainScene.userInfoByViewId[info.Uid]--DDZ_USERINFO_TABLE[info.uid]
     print("initItem ----------------------", info.Uid)
     dump(g_mainScene.userInfoByViewId)
     self:setUserInfo(cell, userInfo)
-    if info.Cardbuf ~= nil and next(info.Cardbuf) then
+    if type(info.Cardbuf) == "table" and next(info.Cardbuf) then
         self:showHandlerCards(cell, info.Cardbuf)
     end
 end
@@ -101,7 +101,7 @@ function SingleCell:showHandlerCards(obj, cards)
 end
 
 function SingleCell:getUnformatPic(url)
-    if url == nil or url == "" then return nil end
+    if type(url) ~= "string" or url == "" then return nil end
     local strUrl = string.reverse(url)
     local nPos = string.find(strUrl,"/")
     if nPos == nil then

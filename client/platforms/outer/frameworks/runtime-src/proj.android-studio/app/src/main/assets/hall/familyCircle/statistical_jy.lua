@@ -58,7 +58,10 @@ function statistical_jy:initUI()
 end
 
 function statistical_jy:initEvent()
-    ReqMgr:addHandle("statistical_jy", EVENTNAME)
+    self._reqKey = "statistical_jy_" .. tostring(self)
+    self.infoList = self.infoList or {}
+    self.itemList = self.itemList or {}
+    ReqMgr:addHandle(self._reqKey, EVENTNAME)
     self.btnClose:onClick(handler(self, self.onClickBtnClose), true)
 
     self.cytjBtn:onClick(handler(self, self.onClickcytjBtn), true)
@@ -109,7 +112,8 @@ function statistical_jy:reqInfo()
     -- data["type"] = self.type
     -- data["searchId"] = psearchid
     data["interfaceType"] = "J"
-    if self.family_id and tonumber(self.family_id) > 0 then
+    local fid = tonumber(self.family_id)
+        if fid and fid > 0 then
         data["groupId"] = self.family_id
     end
 
@@ -129,13 +133,14 @@ function statistical_jy:resultInfo( event )
     -- dump(netData)
     -- dump(data)
     -- data.listCount
-    if netData.returnCode == 0 then
+    if tolua and tolua.isnull and tolua.isnull(self) then return end
+    if tonumber(netData.returnCode) == 0 then
     --     self.txt_message:setVisible(data.listCount <= 0)
         
     --     self.tatolPage = math.max(math.ceil(data.listCount / self.page_num),1)
     --     self.curPage = param.page
     --     self.labelPage:setString(self.curPage.."/"..self.tatolPage)
-        self.infoList = data
+        self.infoList = type(data) == "table" and data or {}
         self:refreshList()
     else
     --     -- 返回错误
@@ -160,7 +165,7 @@ end
 
 function statistical_jy:addEventListenerScrollView(target, selector)
 
-    if #self.infoList < 20 then
+    if type(self.infoList) ~= "table" or #self.infoList < 20 then
         return
     end
 
@@ -178,7 +183,8 @@ function statistical_jy:addEventListenerScrollView(target, selector)
         if self.itemList[i] == nil then
             self.itemList[i] = self.roleInfoPanel:clone()
             self.infoScrollView:addChild(self.itemList[i])
-            self.itemList[i]:setPositionY(self.itemH*self.allNum - i*self.itemH)
+            local innerH = self.allInnerContH or (self.itemH * self.allNum)
+            self.itemList[i]:setPositionY(innerH - i * self.itemH)
             self:setRecordInfo(self.itemList[i],self.infoList[i])
         end
     end
@@ -194,6 +200,9 @@ function statistical_jy:refreshList()
     self.allTripH = self.contH - self.itemH * #self.infoList -- 总可滑动行程
     self.numPerPage = math.ceil(self.contH/self.itemH)
 
+    for idx, ch in ipairs(self.infoScrollView:getChildren()) do
+        if idx == 1 then ch:setVisible(false) else ch:removeSelf() end
+    end
     self.roleInfoPanel:setVisible(false)
 
     -- dump(self.infoList)
@@ -209,6 +218,7 @@ function statistical_jy:refreshList()
     if allInnerContH < 360 then
         allInnerContH = 360
     end
+    self.allInnerContH = allInnerContH
 
     for i = 1, endIndex do
         if i == 1 then
@@ -228,14 +238,15 @@ end
 
 function statistical_jy:setRecordInfo(recordNode,recordInfo)
     local infoNode = recordNode:getChildByName("info")
-    infoNode:getChildByName("Text_1"):setString( recordInfo.date  )
-    infoNode:getChildByName("Text_2"):setString( recordInfo.playCount )
-    infoNode:getChildByName("Text_3"):setString( recordInfo.useCards )
-    infoNode:getChildByName("Text_4"):setString( recordInfo.dyjCount )
+    recordInfo = type(recordInfo) == "table" and recordInfo or {}
+    infoNode:getChildByName("Text_1"):setString(tostring(recordInfo.date or ""))
+    infoNode:getChildByName("Text_2"):setString(tostring(recordInfo.playCount or 0))
+    infoNode:getChildByName("Text_3"):setString(tostring(recordInfo.useCards or 0))
+    infoNode:getChildByName("Text_4"):setString(tostring(recordInfo.dyjCount or 0))
 end
 
 function statistical_jy:onExit()
-    ReqMgr:delHandle("statistical_jy", EVENTNAME)
+    ReqMgr:delHandle(self._reqKey or "statistical_jy", EVENTNAME)
 end
 
 

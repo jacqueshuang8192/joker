@@ -30,14 +30,14 @@ function SingleCell:initItem(obj, info)
     local cell = obj:getChildByName("cell")
     cell:getChildByName("zdScore"):setString(info.bombchip or "0")
     cell:getChildByName("510kScore"):setString(info.k510chip or "0")
-    cell:getChildByName("nowScore"):setString(info.bombchip + info.k510chip)
+    cell:getChildByName("nowScore"):setString((tonumber(info.bombchip) or 0) + (tonumber(info.k510chip) or 0))
     cell:getChildByName("allScore"):setString(info.totalchip or "0")
     cell:getChildByName("rankScore"):setString(info.turnchip or "0")
     cell:getChildByName("win"):setTexture("qs510k/newImages/win_" .. info.rank ..".png")
 
     local userInfo = DDZ_USERINFO_TABLE[info.uid]
     self:setUserInfo(cell, userInfo)
-    if next(info.cards) then
+    if type(info.cards) == "table" and next(info.cards) then
         self:showHandlerCards(cell, info.cards)
     end
 end
@@ -61,6 +61,7 @@ function SingleCell:showHandlerCards(obj, cards)
 end
 
 function SingleCell:getUnformatPic(url)
+    if type(url) ~= "string" or url == "" then return nil end
     local strUrl = string.reverse(url)
     local nPos = string.find(strUrl,"/")
     if nPos == nil then
@@ -77,12 +78,13 @@ function SingleCell:getUnformatPic(url)
 end
 
 function SingleCell:setUserInfo(obj, info)
+    if info == nil then return end
     obj:getChildByName("name"):setPositionX(80)
     obj:getChildByName("name"):setString(require("hall.GameCommon"):formatNick(info.nick, 4))
 
     local strHead = self:getUnformatPic(info.icon_url)
-    local imgFullPath = device.writablePath..strHead
-    local fileexists = require("hall.tool.utils.fs").exists(imgFullPath)
+    local imgFullPath = (type(strHead) == "string" and strHead ~= "") and (device.writablePath .. strHead) or nil
+    local fileexists = imgFullPath and require("hall.tool.utils.fs").exists(imgFullPath) or false
     if fileexists then
         local headImg = obj:getChildByName("headImg")
         headImg:setPositionX(80)

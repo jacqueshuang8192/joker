@@ -68,8 +68,8 @@ public interface ClubManagementMapper {
 
     void debits(
             @Param("club") int club,
-            @Param("start") LocalDateTime start,
-            @Param("end") LocalDateTime end,
+            @Param("startSec") long startSec,
+            @Param("endSec") long endSec,
             @Param("completeOnly") boolean completeOnly,
             ResultHandler<Debit> handler);
 

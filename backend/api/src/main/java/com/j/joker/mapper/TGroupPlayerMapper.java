@@ -60,4 +60,12 @@ public interface TGroupPlayerMapper extends EntityMapper<TGroupPlayer> {
                           @Param("assignor") Integer assignor);
 
     List<TGroupPlayer> selectAllClub();
+
+    TGroupPlayer lockClub(@Param("groupId") Integer groupId);
+
+    int countActiveClubActivities(@Param("groupId") Integer groupId);
+
+    int deleteClubDistributions(@Param("clubId") Integer clubId, @Param("uid") Integer uid);
+
+    int deleteClubGameConfigs(@Param("groupId") Integer groupId);
 }

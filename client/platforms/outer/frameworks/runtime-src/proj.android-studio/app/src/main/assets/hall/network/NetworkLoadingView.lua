@@ -33,9 +33,11 @@ function NetworkLoadingView:showLoading(msg, shieldScreen)
 
         	cc.Sequence:create(cc.DelayTime:create(0.5),cc.CallFunc:create(function()
 
-	        	local s = SCENENOW["scene"]:getChildByName("loading")
+	        	local s = SCENENOW and SCENENOW["scene"] and SCENENOW["scene"]:getChildByName("loading")
 	        	if s then
-	        		local load_tt = s:getChildByName("root"):getChildByName("load_tt")
+	        		local rNode = s:getChildByName("root")
+	        		local load_tt = rNode and rNode:getChildByName("load_tt")
+	        		if load_tt then
 		        	if x == 1 then
 		        		load_tt:setString(msg)
 		        	elseif x == 2 then
@@ -45,6 +47,7 @@ function NetworkLoadingView:showLoading(msg, shieldScreen)
 		        	elseif x == 4 then
 		        		load_tt:setString(msg .. "...")
 		        	end
+	        		end
 	        	end
 
 	        	x = x + 1
@@ -57,6 +60,7 @@ function NetworkLoadingView:showLoading(msg, shieldScreen)
 
         ))
 
+        s:runAction(cc.Sequence:create(cc.DelayTime:create(22), cc.RemoveSelf:create()))
         SCENENOW["scene"]:addChild(s,99999)
 	end
 end

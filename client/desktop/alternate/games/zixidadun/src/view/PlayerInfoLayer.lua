@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 --[[
 * author:   zwm
 * date:     2019-04-11
@@ -1508,7 +1519,7 @@ function PlayerInfoLayer:getUserHeadInfo(info)
     result.longitude = info.longitude
     result.otherInfo = info.otherInfo
 
-    local otherInfo = json.decode(info.otherInfo) or {}
+    local otherInfo = _w40SafeJsonDecode(info.otherInfo) or {}
     result.city = otherInfo.city
     if otherInfo.ip then
         result.ip = otherInfo.ip
@@ -1641,6 +1652,7 @@ function PlayerInfoLayer:onClickBtnTip(sender, event)
             for j,k in ipairs(self.lefthandCard) do
                     if k[1]==v[1] and k[2]==v[2] then
                         table.remove(self.lefthandCard,j)
+                        break
                     end
             end
       end

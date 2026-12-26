@@ -17,7 +17,7 @@ local EVENTNAME = {
 }
 
 function SubordinateMembers:onExit()
-    ReqMgr:delHandle("SubordinateMembers", EVENTNAME)
+    ReqMgr:delHandle(self._reqKey or "SubordinateMembers", EVENTNAME)
 end
 
 function SubordinateMembers:ctor(parents,family_id,userId,owerId)
@@ -42,7 +42,8 @@ function SubordinateMembers:ctor(parents,family_id,userId,owerId)
 end
 
 function SubordinateMembers:initEvent()
-    ReqMgr:addHandle("SubordinateMembers", EVENTNAME)
+    self._reqKey = "SubordinateMembers_" .. tostring(self)
+    ReqMgr:addHandle(self._reqKey, EVENTNAME)
 
     self.r_page:onClick(handler(self, self.btn_r_page))
 	self.l_page:onClick(handler(self, self.btn_l_page))
@@ -81,27 +82,25 @@ end
 
 function SubordinateMembers:initCellInfo(tempRoot,userItem,index)
     local userId = userItem.playerId or ""
-    local xiaohaoYesterday = (userItem.xiaohaoYesterday or 0) / 100
-    local gongxianYesterday = (userItem.gongxianYesterday or 0) / 100
-	local teamPlayCountYesterday = userItem.teamPlayCountYesterday or 0
-	local playCountYesterday = userItem.playCountYesterday or 0
+    local xiaohaoYesterday = (tonumber(userItem.xiaohaoYesterday) or 0) / 100
+    local gongxianYesterday = (tonumber(userItem.gongxianYesterday) or 0) / 100
+	local teamPlayCountYesterday = tonumber(userItem.teamPlayCountYesterday) or 0
+	local playCountYesterday = tonumber(userItem.playCountYesterday) or 0
+	local playCountToday = tonumber(userItem.playCountToday) or 0
 
-    local playCountYesterday = userItem.playCountYesterday or 0
-	local playCountToday = userItem.playCountToday or 0
-
-	local dayingjiaCountYesterday = userItem.dayingjiaCountYesterday
-	local pointCount = userItem.pointCount / 100
-    local xiaohaoToday = (userItem.xiaohaoToday or 0) / 100
-    local gongxianToday = (userItem.gongxianToday or 0) / 100
+	local dayingjiaCountYesterday = tonumber(userItem.dayingjiaCountYesterday) or 0
+	local pointCount = (tonumber(userItem.pointCount) or 0) / 100
+    local xiaohaoToday = (tonumber(userItem.xiaohaoToday) or 0) / 100
+    local gongxianToday = (tonumber(userItem.gongxianToday) or 0) / 100
     xiaohaoToday = string.format("%0.2f", xiaohaoToday)
     xiaohaoYesterday = string.format("%0.2f", xiaohaoYesterday)
     gongxianToday = string.format("%0.2f", gongxianToday)
     gongxianYesterday = string.format("%0.2f", gongxianYesterday)
    
     tempRoot:getChildByName("partner_id"):setString(userId)
-    tempRoot:getChildByName("fnt_bigwin"):setString(pointCount)--昨日大赢家
-	tempRoot:getChildByName("fnt_gamenumber"):setString(playCountYesterday)--昨日团队局数
-	tempRoot:getChildByName("fnt_gamenumber_me"):setString(playCountToday)--昨日个人局数
+    tempRoot:getChildByName("fnt_bigwin"):setString(dayingjiaCountYesterday)--昨日大赢家
+	tempRoot:getChildByName("fnt_gamenumber"):setString(teamPlayCountYesterday)--昨日团队局数
+	tempRoot:getChildByName("fnt_gamenumber_me"):setString(playCountYesterday)--昨日个人局数
  	tempRoot:getChildByName("fnt_zuori_jifen"):setString(xiaohaoYesterday)--昨日积分
  	tempRoot:getChildByName("fnt_jinri_jifen"):setString(xiaohaoToday)--今日积分
  	tempRoot:getChildByName("fnt_zuori_gongxian"):setString(gongxianYesterday)--昨日贡献
@@ -157,29 +156,26 @@ function SubordinateMembers:InitGame( page )
 end
 
 function SubordinateMembers:FlushPartnerInfo(event)
-    if tolua.isnull(self) then
+    if tolua and tolua.isnull and tolua.isnull(self) then
         return
     end
-    local netData = event.netData
-    local param = event.param
+    local netData = event and event.netData or {}
+    local param = event and event.param or {}
     local returnCode = netData.returnCode
     local data = netData.data
     local error = netData.error
-    if not (returnCode == 0) then
-        viewMgr:showTip({text = error})
+    if tonumber(returnCode) ~= 0 or type(data) ~= "table" then
+        viewMgr:showTip({text = error or "加载下属成员列表失败"})
         return
     end
     dump(netData,"我的玩家列表-----------------------------")
 
-    self.AllHeHuoRenList = data.list
-    self.sonPlayerCount = data.sonPlayerCount
-    self.sonTempPlayCount = data.sonTempPlayCount
+    self.AllHeHuoRenList = type(data.list) == "table" and data.list or {}
+    self.sonPlayerCount = tonumber(data.sonPlayerCount) or 0
+    self.sonTempPlayCount = tonumber(data.sonTempPlayCount) or 0
 
-    self.tatolPage = math.ceil(data.listCount / self.page_num)
-    if self.tatolPage == 0 then
-        self.tatolPage = 1
-    end
-	self.curPage = param.page
+    self.tatolPage = math.max(1, math.ceil((tonumber(data.listCount) or #self.AllHeHuoRenList) / self.page_num))
+	self.curPage = param.page or 1
     self.r_text:setString(self.curPage.."/"..self.tatolPage)
     self:FlushPartnerList_new(data)
     
@@ -213,7 +209,7 @@ function SubordinateMembers:setData()
 	if data then 
 		self.txt_allXH:setString(data.teamPlayCountYesterday or 0)                -- 昨日开局总数
         -- self.txt_allXH:setString((self.sonPlayerCount or 0) .. "/" .. (self.sonTempPlayCount or 0))
-		self.z_jifen:setString(data.xiaohaoYesterday / 100 or 0)                    -- 昨日积分消耗
+		self.z_jifen:setString((tonumber(data.xiaohaoYesterday) or 0) / 100)      -- 昨日积分消耗
 	end
 end
 

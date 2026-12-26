@@ -47,9 +47,14 @@ public final class DouniuAdmission implements DouniuService.Admission {
     }
 
     @Override public boolean disablePlayer(int club,int actor,int target,int status,boolean owner) {
+        if (club <= 0 || actor <= 0 || target <= 0 || actor == target) return false;
         try (var redis = pool.getResource()) {
-            if (!owner && !redis.sismember("Club2UserIsManagerSet"+club,Integer.toString(actor))) return false;
-            redis.hset("DISABLE_USER_"+club,Integer.toString(target),Integer.toString(status));
+            if (!owner) {
+                // 副盟主（管理员）仅可冻结普通成员与合伙人，禁止越权冻结其他副盟主。
+                if (!redis.sismember("Club2UserIsManagerSet" + club, Integer.toString(actor))) return false;
+                if (redis.sismember("Club2UserIsManagerSet" + club, Integer.toString(target))) return false;
+            }
+            redis.hset("DISABLE_USER_" + club, Integer.toString(target), Integer.toString(status));
             return true;
         }
     }

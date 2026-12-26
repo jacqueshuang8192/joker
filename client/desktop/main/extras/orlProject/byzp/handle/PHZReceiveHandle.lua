@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 require("framework.init")
 local   PHZReceiveHandle = class("PHZReceiveHandle")
 local   PROTOCOL = import("byzp.handle.PaohuziCDProtocol")
@@ -191,7 +202,7 @@ function PHZReceiveHandle:SVR_LOGIN_ROOM_OK(pack)
 	dump(pack,"SVR_LOGIN_ROOM_OK")
     dump(pack.RoomInfo)
 
-    pack.RoomInfo = json.decode(pack.RoomInfo)
+    pack.RoomInfo = _w40SafeJsonDecode(pack.RoomInfo)
     if pack.club_id > 0 then
         USER_INFO['family_id'] = pack.club_id
         CLUB_ID = pack.club_id
@@ -861,7 +872,7 @@ end
 --玩家断线重连0x1009
 function PHZReceiveHandle:SVR_RELOAD_ROOM(pack)
     require(NetworkLoadingView_filePath):removeView(888)
-    pack.RoomInfo = json.decode(pack.RoomInfo)
+    pack.RoomInfo = _w40SafeJsonDecode(pack.RoomInfo)
     local other = string.split(pack.RoomInfo.other, ",")
     g_isHongPeng = nil
     for i,v in ipairs(other) do
@@ -1479,7 +1490,7 @@ function PHZReceiveHandle:SERVER_CMD_MESSAGE(pack)
         return
     end
     
-    local msg = json.decode(pack.msg)
+    local msg = _w40SafeJsonDecode(pack.msg)
     --dump(msg, "-----NiuniuroomHandle 接收服务器返回的组局信息-----")
     if msg ~= nil then
         local msgType = msg.msgType

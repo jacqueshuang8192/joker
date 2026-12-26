@@ -4,119 +4,296 @@
 --- DateTime: 2019/12/9 17:16
 ---
 
-
 local NewViewBaseLayer = require("hall.NewViewBaseLayer")
 local phoneBind = class("phoneBind", NewViewBaseLayer)
 local CommonTips = require("hall.tips.CommonTips")
 local FamilyUntils = require("hall.familyCircle.FamilyUntils")
+
+phoneBind.SMS_COOLDOWN_SEC = 60
+
+function phoneBind.trim(raw)
+    if type(raw) ~= "string" then
+        return ""
+    end
+    return (raw:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+function phoneBind.normalizePhone(raw)
+    local cleaned = phoneBind.trim(raw)
+    return (cleaned:gsub("[%s%-]+", ""))
+end
+
 function phoneBind:ctor()
     phoneBind.super.ctor(self, "hall/res/hallMain/phoneBind.csb")
     self.isCanLogin = true
+    self._smsRemain = 0
+    self._smsTimer = nil
+    -- 修正 CSB 模板中验证码行误写为“手机号”的静态文本
+    if self.Text_1_0 and self.Text_1_0.setString then
+        self.Text_1_0:setString("验证码")
+    end
+    self:_initStatusAndCountdownUI()
+end
+
+function phoneBind:_initStatusAndCountdownUI()
+    if self.root and not (tolua and tolua.isnull and tolua.isnull(self.root)) and ccui and ccui.Text then
+        local hint = ccui.Text:create("", "", 20)
+        hint:setName("phoneBindStatusHint")
+        hint:setAnchorPoint(cc.p(0.5, 0.5))
+        hint:setPosition(cc.p(726.4, 108.0))
+        if hint.setTextColor then
+            hint:setTextColor(cc.c4b(245, 224, 170, 255))
+        end
+        self.root:addChild(hint, 10)
+        self._statusHint = hint
+    end
+    if self.btnSendCode and not (tolua and tolua.isnull and tolua.isnull(self.btnSendCode)) and ccui and ccui.Layout and ccui.Text then
+        local sz = self.btnSendCode.getContentSize and self.btnSendCode:getContentSize() or { width = 177, height = 67 }
+        local w = (sz.width and sz.width > 0) and sz.width or 177
+        local h = (sz.height and sz.height > 0) and sz.height or 67
+        local mask = ccui.Layout:create()
+        mask:setName("smsCountdownMask")
+        mask:setContentSize(cc.size(math.max(120, w - 6), math.max(40, h - 10)))
+        mask:setAnchorPoint(cc.p(0.5, 0.5))
+        mask:setPosition(cc.p(w / 2, h / 2))
+        if mask.setBackGroundColorType then
+            mask:setBackGroundColorType(1)
+            mask:setBackGroundColor(cc.c3b(32, 38, 46))
+            mask:setBackGroundColorOpacity(235)
+        end
+        mask:setVisible(false)
+        self.btnSendCode:addChild(mask, 5)
+        self._smsMask = mask
+
+        local lbl = ccui.Text:create("60s 后重发", "", 22)
+        lbl:setName("smsCountdownLabel")
+        lbl:setAnchorPoint(cc.p(0.5, 0.5))
+        lbl:setPosition(cc.p(mask:getContentSize().width / 2, mask:getContentSize().height / 2))
+        if lbl.setTextColor then
+            lbl:setTextColor(cc.c4b(240, 236, 224, 255))
+        end
+        mask:addChild(lbl, 1)
+        self._smsLabel = lbl
+    end
+end
+
+function phoneBind:setStatusHint(text, isError)
+    self._lastStatusHint = text or ""
+    if self._statusHint and not (tolua and tolua.isnull and tolua.isnull(self._statusHint)) then
+        self._statusHint:setString(self._lastStatusHint)
+        if self._statusHint.setTextColor then
+            if isError then
+                self._statusHint:setTextColor(cc.c4b(255, 138, 128, 255))
+            else
+                self._statusHint:setTextColor(cc.c4b(214, 236, 200, 255))
+            end
+        end
+    end
+end
+
+function phoneBind:clearSmsCountdown()
+    if self._smsTimer then
+        local ok, dir = pcall(function() return cc.Director:getInstance() end)
+        local sched = ok and dir and dir.getScheduler and dir:getScheduler() or nil
+        if sched and sched.unscheduleScriptEntry then
+            pcall(function() sched:unscheduleScriptEntry(self._smsTimer) end)
+        end
+        self._smsTimer = nil
+    end
+    self._smsRemain = 0
+    if self._smsMask and not (tolua and tolua.isnull and tolua.isnull(self._smsMask)) then
+        self._smsMask:setVisible(false)
+    end
+    if self.btnSendCode and not (tolua and tolua.isnull and tolua.isnull(self.btnSendCode)) then
+        self.btnSendCode:setEnabled(true)
+        if self.btnSendCode.setBright then self.btnSendCode:setBright(true) end
+        if self.btnSendCode.setOpacity then self.btnSendCode:setOpacity(255) end
+    end
+end
+
+function phoneBind:tickSmsCountdown()
+    if tolua and tolua.isnull and tolua.isnull(self) then
+        self:clearSmsCountdown()
+        return
+    end
+    self._smsRemain = (self._smsRemain or 0) - 1
+    if self._smsRemain <= 0 then
+        self:clearSmsCountdown()
+        self:setStatusHint("未收到短信？可点击重新获取验证码", false)
+        return
+    end
+    if self._smsLabel and not (tolua and tolua.isnull and tolua.isnull(self._smsLabel)) then
+        self._smsLabel:setString(string.format("%ds 后重发", self._smsRemain))
+    end
+end
+
+function phoneBind:startSmsCountdown(seconds)
+    self:clearSmsCountdown()
+    local sec = tonumber(seconds) or phoneBind.SMS_COOLDOWN_SEC
+    if sec <= 0 then
+        return
+    end
+    self._smsRemain = sec
+    if self.btnSendCode and not (tolua and tolua.isnull and tolua.isnull(self.btnSendCode)) then
+        self.btnSendCode:setEnabled(false)
+        if self.btnSendCode.setBright then self.btnSendCode:setBright(false) end
+        if self.btnSendCode.setOpacity then self.btnSendCode:setOpacity(150) end
+    end
+    if self._smsLabel and not (tolua and tolua.isnull and tolua.isnull(self._smsLabel)) then
+        self._smsLabel:setString(string.format("%ds 后重发", self._smsRemain))
+    end
+    if self._smsMask and not (tolua and tolua.isnull and tolua.isnull(self._smsMask)) then
+        self._smsMask:setVisible(true)
+    end
+    local ok, dir = pcall(function() return cc.Director:getInstance() end)
+    local sched = ok and dir and dir.getScheduler and dir:getScheduler() or nil
+    if sched and sched.scheduleScriptFunc then
+        self._smsTimer = sched:scheduleScriptFunc(function()
+            self:tickSmsCountdown()
+        end, 1, false)
+    end
+end
+
+function phoneBind:onExit()
+    self:clearSmsCountdown()
+    if phoneBind.super and phoneBind.super.onExit then phoneBind.super.onExit(self) end
 end
 
 function phoneBind:onClickBtnComirt(sender, event)
-    local phone = self.phoneFild:getString()
-    if(self:checkPhone(phone)~=true)then
-        CommonTips:showTips(FamilyUntils:SetCommTipLabel("请输入正确的手机号！"))
+    if self._binding then return end
+    local rawPhone = self.phoneFild and self.phoneFild:getString() or ""
+    local phone = phoneBind.normalizePhone(rawPhone)
+    if self:checkPhone(rawPhone) ~= true then
         return
     end
-    local pwd = self.pwdFild:getString()
+    local pwd = phoneBind.trim(self.pwdFild and self.pwdFild:getString() or "")
     if pwd == "" then
+        self:setStatusHint("请输入登录密码", true)
+        CommonTips:showTips(FamilyUntils:SetCommTipLabel("请输入登录密码！"))
         return
     end
-    local code = self.codeFild:getString()
+    if #pwd < 6 or #pwd > 20 then
+        self:setStatusHint("登录密码长度须为 6 至 20 位", true)
+        CommonTips:showTips(FamilyUntils:SetCommTipLabel("登录密码长度须为 6 至 20 位！"))
+        return
+    end
+    local code = phoneBind.trim(self.codeFild and self.codeFild:getString() or "")
     if code == "" then
+        self:setStatusHint("请输入短信验证码", true)
+        CommonTips:showTips(FamilyUntils:SetCommTipLabel("请输入短信验证码！"))
         return
     end
+    if not code:match("^%d%d%d%d+$") or #code > 8 then
+        self:setStatusHint("请输入 4 至 8 位数字验证码", true)
+        CommonTips:showTips(FamilyUntils:SetCommTipLabel("请输入 4 至 8 位数字验证码！"))
+        return
+    end
+    self._binding = true
+    self:setStatusHint("正在提交绑定，请稍候…", false)
 
     local tbl = {}
     tbl["password"] = pwd
     tbl["code"] = code
     tbl["phone"] = phone
     tbl["userId"] = USER_INFO["uid"]
-    tbl["type"] =  "P"
+    tbl["type"] = "P"
     dump(tbl, "-----绑定-----")
     cct.createHttRq({
-
         url = HttpAddr .. "/bindPhoneBySms",
         date = tbl,
         type_ = "POST",
-
+        onFailure = function()
+            self._binding = false
+            if not (tolua and tolua.isnull and tolua.isnull(self)) then
+                self:setStatusHint("网络异常，请稍后重试", true)
+            end
+            CommonTips:showTips(FamilyUntils:SetCommTipLabel("网络异常，请稍后重试"))
+        end,
         callBack = function(data)
-            local returnCode = tonumber(json.decode(data.netData).returnCode)
-            dump(json.decode(data.netData),"json.decode(data.netData)")
-            if 0 == tonumber(returnCode) then
-                self:removeSelf()
+            self._binding = false
+            local raw = data and data.netData
+            local ok, body = true, raw
+            if type(raw) ~= "table" then ok, body = pcall(json.decode, raw) end
+            body = (ok and type(body) == "table") and body or {}
+            if 0 == tonumber(body.returnCode) then
+                if USER_INFO then USER_INFO["phone"] = phone end
+                self:clearSmsCountdown()
+                if not (tolua and tolua.isnull and tolua.isnull(self)) then self:removeSelf() end
                 CommonTips:showTips(FamilyUntils:SetCommTipLabel("绑定成功！"))
             else
-                CommonTips:showTips(FamilyUntils:SetCommTipLabel(json.decode(data.netData).error))
-
+                local errMsg = tostring(body.error or "绑定失败")
+                if not (tolua and tolua.isnull and tolua.isnull(self)) then
+                    self:setStatusHint(errMsg, true)
+                end
+                CommonTips:showTips(FamilyUntils:SetCommTipLabel(errMsg))
             end
-        end})
-
+        end
+    })
 end
---手机号验证
+
+-- 手机号严格校验（自动去除空格与短横线）
 function phoneBind:checkPhone(var)
-    local b = tonumber(var) -- b="number"
-    print(b)
-    if (b==nil) then
-        print("is not number")
+    local phone = phoneBind.normalizePhone(var)
+    if self.phoneFild and self.phoneFild.setString and type(var) == "string" and phone ~= var then
+        pcall(function() self.phoneFild:setString(phone) end)
+    end
+    if not phone:match("^1[3-9]%d%d%d%d%d%d%d%d%d$") then
+        self:setStatusHint("请输入11位有效手机号（1开头）", true)
+        CommonTips:showTips(FamilyUntils:SetCommTipLabel("请输入11位有效手机号（1开头）！"))
         return false
-
-
     end
-    print("var=========="..var)
-
-
-    if(#var ~= 11) then
-        CommonTips:showTips(FamilyUntils:SetCommTipLabel("请输入11位手机号码！"))
-        return false;
-    end
-    --local array = {"133","153","180","189","181", --电信
-    --               "130","131","132","145", --联通
-    --               "155","156","185","186",
-    --               "134","135","136","137", --移动
-    --               "138","139","147","150",
-    --               "151","152","157","158",
-    --               "159","182","187","188"
-    --}
-    --print(string.sub(var,0,3))
-    --for i = 1, #array do
-    --    if(array[i] == string.sub(var,0,3)) then
-    return true;
-    --    end
-    --end
-    --return false;
+    return true
 end
+
 function phoneBind:onClickBtnClose()
+    self:clearSmsCountdown()
     self:removeSelf()
 end
+
 function phoneBind:onClickBtnSendCode()
-    local phone = self.phoneFild:getString()
+    if self._sendingCode or (self._smsRemain or 0) > 0 then return end
+    local rawPhone = self.phoneFild and self.phoneFild:getString() or ""
+    local phone = phoneBind.normalizePhone(rawPhone)
     local this = self
-    if(self:checkPhone(phone)~=true)then
-        CommonTips:showTips(FamilyUntils:SetCommTipLabel("请输入正确的手机号！"))
+    if self:checkPhone(rawPhone) ~= true then
         return
     end
+    self._sendingCode = true
+    self:setStatusHint("正在发送短信验证码…", false)
     local tbl = {}
     tbl["phone"] = phone
-    --tbl["userId"] = USER_INFO["uid"]
-    tbl["type"] =  "P"
+    tbl["type"] = "P"
     dump(tbl, "-----发送验证-----")
     cct.createHttRq({
         url = HttpAddr .. "/sendSMS4bindPhone",
         date = tbl,
         type_ = "POST",
+        onFailure = function()
+            this._sendingCode = false
+            this:setStatusHint("网络异常，验证码发送失败", true)
+            CommonTips:showTips(FamilyUntils:SetCommTipLabel("网络异常，发送失败"))
+        end,
         callBack = function(data)
-            local returnCode = tonumber(json.decode(data.netData).returnCode)
-            dump(json.decode(data.netData),"json.decode(data.netData)")
-            if 0 == tonumber(returnCode) then
-                CommonTips:showTips(FamilyUntils:SetCommTipLabel("发送成功请不要重复发送！"))
-                this.btnSendCode:setEnabled(false)
+            this._sendingCode = false
+            local raw = data and data.netData
+            local ok, body = true, raw
+            if type(raw) ~= "table" then ok, body = pcall(json.decode, raw) end
+            body = (ok and type(body) == "table") and body or {}
+            if 0 == tonumber(body.returnCode) then
+                CommonTips:showTips(FamilyUntils:SetCommTipLabel("验证码已发送，60秒后可重新获取！"))
+                if this and not (tolua and tolua.isnull and tolua.isnull(this)) then
+                    this:setStatusHint("验证码已发送至 " .. phone:sub(1, 3) .. "****" .. phone:sub(8, 11), false)
+                    this:startSmsCountdown(phoneBind.SMS_COOLDOWN_SEC)
+                end
             else
-                CommonTips:showTips(FamilyUntils:SetCommTipLabel(json.decode(data.netData).error))
-
+                local errMsg = tostring(body.error or "发送失败")
+                if this and not (tolua and tolua.isnull and tolua.isnull(this)) then
+                    this:setStatusHint(errMsg, true)
+                end
+                CommonTips:showTips(FamilyUntils:SetCommTipLabel(errMsg))
             end
-        end})
+        end
+    })
 end
+
 return phoneBind

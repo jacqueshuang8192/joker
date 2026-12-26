@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 --                            _ooOoo_
 --                           o8888888o
 --                           88" . "88
@@ -438,9 +449,9 @@ function MenjiroomView:ctor()
 					type_= "POST",
 					callBack = function(data)
 						local responseData = data.netData
-						responseData = json.decode(responseData)
+						responseData = _w40SafeJsonDecode(responseData)
 						local returnCode = responseData.returnCode
-						if returnCode == "0" then
+						if tostring(returnCode or "") == "0" then
 							local data = tonumber(responseData.data)
 							-- dump(data, "检查当前组局状态")
 							if data == 1 then
@@ -926,9 +937,9 @@ function MenjiroomView:disbandGroup()
 		type_= "POST",
 		callBack = function(data)
 			local responseData = data.netData
-			responseData = json.decode(responseData)
+			responseData = _w40SafeJsonDecode(responseData)
 			local returnCode = responseData.returnCode
-			if returnCode == "0" then
+			if tostring(returnCode or "") == "0" then
 				local data = tonumber(responseData.data)
 				if data == 1 then
 					--创建组局
@@ -1311,13 +1322,13 @@ function MenjiroomView:showUserInfo(data)
 
 	--info["nickName"]
 	-- local url_icon = json.decode(info["user_info"])
-	local otherInfo = json.decode(data.otherInfo) or {}
+	local otherInfo = _w40SafeJsonDecode(data.otherInfo) or {}
 
 	local ip = data["ip"] or USER_INFO["ip"]
 	local updateUserInfoData = {}
 	if  data.otherInfo and data.otherInfo ~= "" then
 
-		updateUserInfoData["city"] = json.decode(data.otherInfo)["city"]
+		updateUserInfoData["city"] = _w40SafeJsonDecodeTable(data.otherInfo)["city"]
 	end
 	updateUserInfoData["latitude"] = data["latitude"] or ""
 	updateUserInfoData["longitude"] = data["longitude"] or ""
@@ -3980,7 +3991,7 @@ function MenjiroomView:showTaiFeiTips(chips)
 end
 function MenjiroomView:setGameConfigNew(jsonConfig)
 	dump(jsonConfig,"123456789987654321")
-	local json = json.decode(jsonConfig) or {}
+	local json = _w40SafeJsonDecode(jsonConfig) or {}
     local str = ""
     USER_INFO["gameConfig"] ={}
     if json["min_round_pk"] then

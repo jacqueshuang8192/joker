@@ -19,7 +19,11 @@ import java.sql.*;
 import java.util.*;
 
 /** 大厅的存取、转赠和领取在 data 的同一 SQL 事务内核对资格并保存回执。 */
-record HallWallet(Connection db, Jedis redis, String shard, int uid) {
+record HallWallet(Connection db, Jedis redis, String shard, int uid, List<String> migratedCardKeys) {
+    HallWallet(Connection db, Jedis redis, String shard, int uid) {
+        this(db, redis, shard, uid, new ArrayList<>());
+    }
+
     private static void require(boolean test, String message) {
         if (!test) throw new IllegalArgumentException(message);
     }
@@ -33,7 +37,7 @@ record HallWallet(Connection db, Jedis redis, String shard, int uid) {
 
     private long number(QueryWrapper query) throws SQLException {
         var next = value(query);
-        return next == null ? 0 : Long.parseLong(next);
+        return (next == null || next.isBlank()) ? 0L : Long.parseLong(next.trim());
     }
 
     private long countRows(String table, QueryCondition condition) throws SQLException {
@@ -50,7 +54,7 @@ record HallWallet(Connection db, Jedis redis, String shard, int uid) {
 
     private int config(String key) throws SQLException {
         String raw = setting(key);
-        return raw == null ? 0 : Math.toIntExact(Long.parseLong(raw));
+        return (raw == null || raw.isBlank()) ? 0 : Math.toIntExact(Long.parseLong(raw.trim()));
     }
 
     private static QueryCondition player(int id) {
@@ -73,39 +77,83 @@ record HallWallet(Connection db, Jedis redis, String shard, int uid) {
                 "玩家不存在");
     }
 
+    private void ensureShardRow() throws SQLException {
+        if (countRows(shard, field("mid").eq(uid)) == 0) {
+            insert(db, shard, Row.of("mid", uid));
+        }
+    }
+
     private void cards(int id, int delta) throws SQLException {
         if (delta == 0) return;
         if (number(select("t_user", "joker_card_sql").where(player(id))) == 0) {
             String cached = redis.hget("PLAYER_ROOM_CARD", Integer.toString(id));
+            Long sanitizedCached = null;
+            if (cached != null && !cached.isBlank()) {
+                try {
+                    sanitizedCached = Math.clamp(Long.parseLong(cached.trim()), 0L, (long) Integer.MAX_VALUE);
+                } catch (NumberFormatException ignored) {
+                    sanitizedCached = null;
+                }
+            }
             update(
                     db,
                     "t_user",
-                    Row.of("card_count", cached == null ? zeroIfMissing("card_count") : cached)
+                    Row.of("card_count", sanitizedCached == null ? zeroIfMissing("card_count") : sanitizedCached)
                             .set("joker_card_sql", 1),
                     player(id));
         }
-        var balance = field("card_count").add(delta);
+        var current = zeroIfMissing("card_count");
+        var guard = delta > 0
+                ? player(id).and(current.ge(0)).and(current.le(Integer.MAX_VALUE - delta))
+                : player(id).and(current.ge(-(long) delta));
         require(
                 update(
                                 db,
                                 "t_user",
-                                Row.of("card_count", balance),
-                                player(id).and(balance.between(0, Integer.MAX_VALUE)))
+                                Row.of("card_count", current.add(delta)),
+                                guard)
                         == 1,
                 "房卡余额不足或超限");
+        // 仅记录待清理的旧缓存键；待 SQL 事务真正 commit 成功后由调用方统一 HDEL，避免回滚时丢失存量房卡。
+        migratedCardKeys.add(Integer.toString(id));
     }
 
     private void coins(int delta) throws SQLException {
         if (delta == 0) return;
-        var balance = zeroIfMissing("money").add(delta);
+        if (delta > 0) ensureShardRow();
+        var current = zeroIfMissing("money");
+        var guard = delta > 0
+                ? field("mid").eq(uid).and(current.ge(0L)).and(current.le(Long.MAX_VALUE - delta))
+                : field("mid").eq(uid).and(current.ge(-(long) delta));
         require(
                 update(
                                 db,
                                 shard,
-                                Row.of("money", balance),
-                                field("mid").eq(uid).and(balance.between(0, Integer.MAX_VALUE)))
+                                Row.of("money", current.add(delta)),
+                                guard)
                         == 1,
                 "金币余额不足或超限");
+    }
+
+    /** 校验推荐人绑定链不存在环路，防止双向或多级循环互绑刷取推荐房卡。 */
+    private void ensureNoPromoterCycle(int promoter) throws SQLException {
+        Set<Long> visited = new HashSet<>();
+        long cur = promoter;
+        int hop = 0;
+        while (hop < 32 && cur > 0) {
+            require(cur != uid, "不可与已绑定自己的下级互相绑定");
+            require(visited.add(cur), "推荐关系链存在异常环路，无法绑定");
+            String next = value(select("t_yaoqing_bangding", "promoter_id")
+                    .where(field("user_id").eq(cur)).limit(1));
+            if (next == null || next.isBlank()) return;
+            try {
+                cur = Long.parseLong(next.trim());
+            } catch (NumberFormatException ignored) {
+                return;
+            }
+            hop++;
+        }
+        require(cur <= 0, "推荐关系链层级超限，无法绑定");
     }
 
     private Map<String, Object> reward(int card, int gold, int type, int agent)
@@ -207,6 +255,7 @@ record HallWallet(Connection db, Jedis redis, String shard, int uid) {
                                         && number(select("t_user", "is_yaoqing").where(player(uid)))
                                                 == 0,
                                 "已绑定推荐人");
+                        ensureNoPromoterCycle(a);
                         try (var bind =
                                 mapped(
                                         db,
@@ -272,16 +321,20 @@ record HallWallet(Connection db, Jedis redis, String shard, int uid) {
                     "可领取收益不足");
             coins(count);
         } else {
+            if (action == 0) ensureShardRow();
             int delta = action == 0 ? count : -count;
-            var vault = zeroIfMissing("money_repository").add(delta);
+            var currentVault = zeroIfMissing("money_repository");
+            var vaultGuard = delta > 0
+                    ? field("mid").eq(uid).and(currentVault.ge(0L)).and(currentVault.le(Long.MAX_VALUE - delta))
+                    : field("mid").eq(uid).and(currentVault.ge(-(long) delta));
             require(
                     update(
                                     db,
                                     shard,
-                                    Row.of("money_repository", vault),
-                                    field("mid").eq(uid).and(vault.ge(0)))
+                                    Row.of("money_repository", currentVault.add(delta)),
+                                    vaultGuard)
                             == 1,
-                    "仓库余额不足");
+                    action == 0 ? "保险柜余额超限或账户未就绪" : "仓库余额不足");
             coins(-delta);
         }
         insert(
@@ -358,20 +411,22 @@ record HallWallet(Connection db, Jedis redis, String shard, int uid) {
                     "奖励已领取");
         Map<String, Object> result;
         if (task == 4) {
-            require(countRows("t_user", field("agent_id").eq(uid)) >= term, "尚未达到绑定人数");
+            long boundByAgent = countRows("t_user", field("agent_id").eq(uid));
+            long boundByInvite = countRows("t_yaoqing_bangding", field("promoter_id").eq(uid));
+            require(Math.max(boundByAgent, boundByInvite) >= term, "尚未达到绑定人数");
             result = Map.of("msg", "已完成绑定任务");
         } else if (task == 5) {
             require(
                     number(select("t_user", "recharge_gold").where(player(uid))) >= term,
                     "尚未达到充值条件");
-            result = reward(0, Integer.parseInt(gift), 6, 1);
+            result = reward(0, Integer.parseInt(gift.trim()), 6, 1);
         } else {
             require(claimedToday(8) == 0, "今天已领取");
-            var v = Json.parseObject(gift);
+            var v = Json.parseObject(gift.trim());
             result =
                     reward(
-                            Integer.parseInt("" + v.getOrDefault("roomCard", 0)),
-                            Integer.parseInt("" + v.getOrDefault("gold", 0)),
+                            Integer.parseInt(String.valueOf(v.getOrDefault("roomCard", 0)).trim()),
+                            Integer.parseInt(String.valueOf(v.getOrDefault("gold", 0)).trim()),
                             8,
                             1);
         }

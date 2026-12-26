@@ -1,10 +1,14 @@
 local morra_create = class("morra_create")
 local action = nil
+local _w = nil
+local _w = nil
+local _w = nil
+local _w = nil
 
 function morra_create:showScene()
 	if SCENENOW["scene"] then
 		--释放之前的
-        s = SCENENOW["scene"]:getChildByName("morra_create")
+        local s = SCENENOW["scene"]:getChildByName("morra_create")
 
         if s then
             s:removeSelf()
@@ -20,8 +24,7 @@ function morra_create:showScene()
         else
             s = cc.CSLoader:createNode("hall/scene/res/" .. resFolder .."/morra/morra_create.csb")
         end
-        action = cc.CSLoader:createTimeline("hall/scene/res/" .. resFolder .."/morra/morra_create.csb")
-        action:retain()
+        local action = cc.CSLoader:createTimeline("hall/scene/res/" .. resFolder .."/morra/morra_create.csb")
         s:runAction(action)
         action:gotoFrameAndPlay(0,25,false)
         s:setName("morra_create")

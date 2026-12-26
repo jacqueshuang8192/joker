@@ -60,14 +60,14 @@ function RecordCell:initUIInfo(data)
     self.gameName:setString(data.activityName or "")
 
     require("hall.GameCommon"):getUserHead(data.photoUrl, data.userId, "", self.headImg, 64, false, data.nickName)
-    self.scoreTotal:setString(data.score/100 or "0")
+    self.scoreTotal:setString(tostring((tonumber(data.score) or 0) / 100))
 
 end
 
 function RecordCell:getRoomNumber( _roomNum )
     if not _roomNum then return " " end
     local tempRoomNum = tonumber(_roomNum)
-    if tonumber(_roomNum) <= 0 then return " " end
+    if not tempRoomNum or tempRoomNum <= 0 then return " " end
     local tempNum = 100000
     local tempStr = ""
     for i=1,6 do

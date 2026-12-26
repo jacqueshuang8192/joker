@@ -42,15 +42,23 @@ public class SupportChatOpsController {
         return chatService.listOpsSessions(who, status, scope, key, limit);
     }
 
-    /** 拉取单个客服会话的历史或增量消息，并在客服阅读时清零客服未读数。 */
+    /** 拉取单个客服会话的历史或增量消息（支持 beforeId 翻阅更早消息），并在客服阅读时清零客服未读数。 */
     @GetMapping("/sessions/{id}/messages")
     public Map<String, Object> messages(
             HttpServletRequest req,
             @PathVariable long id,
             @RequestParam(defaultValue = "0") long afterId,
+            @RequestParam(defaultValue = "0") long beforeId,
             @RequestParam(defaultValue = "true") boolean markRead) {
-        access.permit(req, "tickets");
-        return chatService.opsSessionMessages(id, afterId, markRead);
+        String who = access.permit(req, "tickets");
+        return chatService.opsSessionMessages(who, id, afterId, beforeId, markRead);
+    }
+
+    /** 导出单个客服会话的完整聊天记录 CSV。 */
+    @GetMapping("/sessions/{id}/transcript.csv")
+    public void exportTranscript(HttpServletRequest req, HttpServletResponse res, @PathVariable long id) throws java.io.IOException {
+        String who = access.permit(req, "tickets");
+        chatService.exportSessionTranscript(who, id, res);
     }
 
     /** 客服在线回复玩家（未分配会话自动由当前客服认领，未读数累加到玩家端）。 */

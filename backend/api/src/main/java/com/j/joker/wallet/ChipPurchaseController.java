@@ -1,5 +1,8 @@
 package com.j.joker.wallet;
 
+import com.j.joker.datasource.FlexStore;
+import static com.j.joker.datasource.FlexStore.field;
+import static com.j.joker.datasource.FlexStore.select;
 import com.j.joker.interceptor.PlayerSessionRequired;
 import com.j.joker.game.wallet.RoomOwnerRebate;
 import javax.sql.DataSource;
@@ -11,6 +14,8 @@ import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -18,8 +23,20 @@ import org.springframework.web.bind.annotation.*;
 @PlayerSessionRequired
 public class ChipPurchaseController {
     private final DataSource db;
+    private final FlexStore store;
 
-    public ChipPurchaseController(@Qualifier("flexDataSource") DataSource db) { this.db=db; }
+    public ChipPurchaseController(@Qualifier("flexDataSource") DataSource db, FlexStore store) {
+        this.db = db;
+        this.store = store;
+    }
+
+    @ExceptionHandler(IOException.class)
+    public ResponseEntity<Response> upstreamUnavailable() {
+        var r = new Response();
+        r.setReturnCode("503");
+        r.setError("钱包服务暂时繁忙，请稍后重试");
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(r);
+    }
 
     @PostMapping("/wallet/chipRebateQuote")
     public Response quote(@RequestParam("XYUid") int uid, @RequestParam int chips,
@@ -87,32 +104,74 @@ public class ChipPurchaseController {
         }
     }
 
-    /** 将玩家当前可用筹码按 1:1 比例全额兑回钱包金币（在桌或百人占用期间拒绝执行）。 */
+    /**
+     * 将玩家可用筹码按 1:1 比例兑回钱包金币：
+     * 支持全额兑回（chips=0）或指定数量部分兑回（chips>0），支持 requestId 幂等重试并返回 64 位精确金币余额。
+     */
     @PostMapping("/wallet/redeemChips")
-    public Response redeem(@RequestParam("XYUid") int uid) throws IOException {
+    public Response redeem(
+            @RequestParam("XYUid") int uid,
+            @RequestParam(defaultValue = "0") int chips,
+            @RequestParam(defaultValue = "") String requestId) throws IOException {
         var response = new Response();
+        String trimmedKey = requestId == null ? "" : requestId.trim();
+        if (chips < 0 || (!trimmedKey.isEmpty() && !trimmedKey.matches("[a-zA-Z0-9_-]{8,64}"))) {
+            response.setReturnCode("1");
+            response.setError("兑回数量或请求编号格式无效");
+            return response;
+        }
         try (var socket = new Socket()) {
             socket.connect(new InetSocketAddress(ConfigUtil.get("game.ip"), Integer.parseInt(ConfigUtil.get("game.port"))), 2000);
             socket.setSoTimeout(5000);
+            var key = trimmedKey.getBytes(StandardCharsets.US_ASCII);
             var out = new DataOutputStream(socket.getOutputStream());
-            // 协议 0x301d: 包头 14 字节 + uid(4) + rate(4, 1000 表示 1:1 兑回金币)
-            out.writeInt(22); out.writeShort(0x4259); out.writeShort(0);
+            // 协议 0x301d v2: 包头 14 字节 + uid(4) + rate(4,1000) + magic(-1,4) + chips(4) + keyLen(4) + key + \0(1)
+            out.writeInt(35 + key.length); out.writeShort(0x4259); out.writeShort(0);
             out.writeInt(0x301d); out.writeInt(0); out.writeShort(0);
             out.writeInt(uid); out.writeInt(1000);
+            out.writeInt(-1); out.writeInt(chips);
+            out.writeInt(key.length + 1); out.write(key); out.writeByte(0);
             out.flush();
             var in = new DataInputStream(socket.getInputStream());
-            if (in.readInt() != 22 || in.readUnsignedShort() != 0x4259) throw new IOException("筹码兑回回执长度错误");
+            if (in.readInt() != 34 || in.readUnsignedShort() != 0x4259) throw new IOException("筹码兑回回执长度错误");
             in.readShort();
             if (in.readInt() != 0x301d) throw new IOException("筹码兑回回执命令错误");
             in.skipNBytes(6);
-            int status = in.readInt(), goldAfter = in.readInt();
+            int status = in.readInt(), redeemedChips = in.readInt(), chipsAfter = in.readInt();
+            long goldAfter = in.readLong();
             if (status == 0) {
-                response.setData(Map.of("chipsAfter", 0, "goldAfter", goldAfter));
+                response.setData(Map.of(
+                        "redeemedChips", redeemedChips,
+                        "chipsAfter", chipsAfter,
+                        "goldAfter", goldAfter,
+                        "requestId", trimmedKey));
             } else {
                 response.setReturnCode("1");
-                response.setError("暂无可兑回筹码，或当前正处于对局/百人场占用中");
+                response.setError(chips > 0
+                        ? "可兑回筹码不足，或当前正处于对局/百人场占用中"
+                        : "暂无可兑回筹码，或当前正处于对局/百人场占用中");
             }
             return response;
         }
+    }
+
+    /** 查询玩家本人近期筹码购买与筹码兑回流水（含手续费、关联房主返利及变动后余额）。 */
+    @PostMapping("/wallet/chipRecords")
+    public Response chipRecords(@RequestParam("XYUid") long uid) {
+        var purchases = store.list(select("joker_chip_purchase",
+                        "request_id", "wanted", "fee_gold", "accepted", "chips_after", "money_after",
+                        "rebate_activity", "rebate_owner", "rebate_gold", "rebate_time")
+                .where(field("uid").eq(uid))
+                .orderBy(field("rebate_time").desc(), field("request_id").desc())
+                .limit(20));
+        var redemptions = store.list(select("joker_chip_redemption",
+                        "request_id", "wanted", "redeemed_chips", "gold_credited", "accepted",
+                        "chips_after", "money_after", "created_at")
+                .where(field("uid").eq(uid))
+                .orderBy(field("created_at").desc(), field("request_id").desc())
+                .limit(20));
+        var response = new Response();
+        response.setData(Map.of("purchases", purchases, "redemptions", redemptions));
+        return response;
     }
 }

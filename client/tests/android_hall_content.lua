@@ -1,7 +1,15 @@
--- 从仓库根目录用 LuaJIT 运行，使用 Android 实际加载的 JSON4Lua。
+-- 从仓库根目录用 LuaJIT 或 Lua 5.1~5.5 运行，使用 Android 实际加载的 JSON4Lua。
 local assets = "client/platforms/main/AndroidProject/frameworks/runtime-src/proj.android-studio/app/src/main/assets/"
 package.path = assets .. "?.lua;" .. package.path
-require("cocos.cocos2d.json")
+if module then
+    require("cocos.cocos2d.json")
+else
+    loadstring = loadstring or load
+    local env = setmetatable({module = function() end, loadstring = loadstring}, {__index = _G})
+    assert(loadfile(assets .. "cocos/cocos2d/json.lua", "t", env))()
+    json = env
+    package.loaded["cocos.cocos2d.json"] = env
+end
 
 local function document(path)
     local file = assert(io.open(assets .. path, "rb"))

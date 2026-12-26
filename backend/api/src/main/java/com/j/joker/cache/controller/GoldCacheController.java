@@ -83,14 +83,13 @@ public class GoldCacheController {
         String money = cache.hget(key1, "MONEY");
         if (StringUtil.isEmpty(sign)) {
             sign = userMapper.getSign(playerId);
-            cache.hset(key, SIGN, sign);
+            if (sign != null) cache.hset(key, SIGN, sign);
         }
         if (StringUtil.isEmpty(money)) {
-            long l = playerId % 10;
+            long l = Math.floorMod(playerId, 10L);
             money = bullFightGameInfoMapper.selectByMoney(l, playerId);
         }
-        result.put(sign, sign);
-        result.put("sign", sign);
+        result.put("sign", sign == null ? "" : sign);
 
 
         return result;
@@ -101,8 +100,8 @@ public class GoldCacheController {
         String sign = cache.hget(key, SIGN);
 
         if (StringUtil.isEmpty(context)) {
-            cache.hset(key, SIGN, null);
-            userMapper.updateSign(playerId, context);
+            cache.hset(key, SIGN, "");
+            userMapper.updateSign(playerId, "");
             return;
         }
         if (context.equals(sign)) {

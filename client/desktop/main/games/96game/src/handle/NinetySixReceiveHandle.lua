@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 local hallHandle = require("hall.HallHandle")
 local NinetySixDefine = require("96game.src.ctrl.NinetySixDefine")
 local PROTOCOL = import("96game.src.handle.NinetySixProtocol")
@@ -706,7 +717,7 @@ function NinetySixReceiveHandle:SERVER_CMD_MESSAGE(pack)
         return
     end
 
-    local msg = json.decode(pack.msg)
+    local msg = _w40SafeJsonDecode(pack.msg)
     dump(msg, "-----SERVER_CMD_MESSAGE 表情-----")
 
     if msg ~= nil then

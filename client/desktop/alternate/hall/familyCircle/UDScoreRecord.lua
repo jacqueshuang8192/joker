@@ -30,14 +30,14 @@ function UDScoreRecord:ctor(family_id, click_playerId)
     self:InitGame(self.curPage, self.click_playerId)
 end
 function UDScoreRecord:initEvent()
-	
-    ReqMgr:addHandle("UDScoreRecord", EVENTNAME)
+    self._reqKey = "UDScoreRecord_" .. tostring(self)
+    ReqMgr:addHandle(self._reqKey, EVENTNAME)
     self.r_page:onClick(handler(self, self.btn_r_page))
 	self.l_page:onClick(handler(self, self.btn_l_page))
 end
 
 function UDScoreRecord:onExit()
-    ReqMgr:delHandle("UDScoreRecord", EVENTNAME)
+    ReqMgr:delHandle(self._reqKey or "UDScoreRecord", EVENTNAME)
 end
 --test
 function UDScoreRecord:createTableView()
@@ -77,7 +77,8 @@ function UDScoreRecord:tableCellAtIndex(view, idx)
 end
 
 function UDScoreRecord:initCellInfo(tempRoot,userItem,index)
-    local changeTime = os.date("%m-%d %H:%M:%S", userItem.changeTime/1000)
+    userItem = userItem or {}
+    local changeTime = os.date("%m-%d %H:%M:%S", (tonumber(userItem.changeTime) or 0)/1000)
     local changePoint = tonumber(userItem.changePoint) or 0
     local nowPoint = tonumber(userItem.nowPoint) or 0
     changePoint = changePoint / 100
@@ -89,17 +90,17 @@ function UDScoreRecord:initCellInfo(tempRoot,userItem,index)
     end
     
     local activityId = userItem.activityId or ""
-    if userItem.type == 1 then
+    local itemType = tonumber(userItem.type)
+    if itemType == 1 then
         activityId = "上下分"
-    elseif userItem.type == 3 then
+    elseif itemType == 3 then
         activityId = "被抽水"
-    elseif userItem.type == 4 then
+    elseif itemType == 4 then
         activityId = "仓库存储"
-    elseif userItem.type == 5 then
+    elseif itemType == 5 then
         activityId = "赠送"
-    elseif userItem.type == 6 then
+    elseif itemType == 6 then
         activityId = "百人场"
-    else
     end
 
     tempRoot.txt_gameName:setString(gameName)
@@ -132,7 +133,7 @@ function UDScoreRecord:cellSizeForTable()
 end
 
 function UDScoreRecord:numberOfCellsInTableView()
-    if not (self and self.AllHeHuoRenList) then return end
+    if not (self and self.AllHeHuoRenList) then return 0 end
     return #self.AllHeHuoRenList or 0
 end
 
@@ -152,30 +153,27 @@ function UDScoreRecord:InitGame(page, playerId)
 end
 
 function UDScoreRecord:SELECT_POINT_CHANGE_HISTORY(event)
-    local netData = event.netData
-	local param = event.param
-	local returnCode = netData.returnCode
-	local data = netData.data
-    local error = netData.error
-    if not (returnCode == 0) then
-        viewMgr:showTip({text = error})
+    if tolua and tolua.isnull and tolua.isnull(self) then
         return
     end
-    self.AllHeHuoRenList = {}
-    self.AllHeHuoRenList = data.list
-	self.allPartnerList = data
-
-    self.tatolPage = math.ceil(data.listCount / self.page_num)
-	if self.tatolPage == 0 then
-        self.tatolPage = 1
+    local netData = event and event.netData or {}
+    local param = event and event.param or {}
+    local data = netData.data
+    if tonumber(netData.returnCode) ~= 0 or type(data) ~= "table" then
+        viewMgr:showTip({text = netData.error})
+        return
     end
-	self.curPage = param.page
-    self.r_text:setString(self.curPage.."/"..self.tatolPage)
+    self.AllHeHuoRenList = type(data.list) == "table" and data.list or {}
+    self.allPartnerList = data
+
+    local totalCount = tonumber(data.listCount) or tonumber(data.count) or #self.AllHeHuoRenList
+    self.tatolPage = math.max(1, math.ceil(totalCount / self.page_num))
+    self.curPage = tonumber(param.page) or 1
+    self.r_text:setString(self.curPage .. "/" .. self.tatolPage)
     self:FlushPartnerList_new(data)
 end
 
 function UDScoreRecord:FlushPartnerList_new(data)
-    if not data.list then return end
     self.userList:reloadData()
 end
 

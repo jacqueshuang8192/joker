@@ -9,10 +9,6 @@ local FamilyData = require("hall.familyCircle.FamilyData")
 local Section = require("hall.familyCircle.Section")
 local GetGameName = require("hall.familyCircle.GetGameName")
 
-local profitType = nil
-local profit = nil
-local tempList = nil
-local oneOrAll = nil
 function DrawView:ctor(parents,groupId)
     local csbPath = "hall/res/FriendScircle/drawView/drawView.csb"
     DrawView.super.ctor(self, csbPath)
@@ -21,6 +17,10 @@ function DrawView:ctor(parents,groupId)
     self.parents = parents
     self.family_id = groupId
     self.rateOrConstant = nil
+    self.profitType = nil
+    self.profit = 0
+    self.tempList = nil
+    self.oneOrAll = nil
 
     self:initUI()
     self:initEvent()
@@ -110,7 +110,7 @@ function DrawView:onClickBtn2( event )
     self:additionalLayout(value)
     self:setQuJian(value.gameConfig.secConstant)
     self.qujianStr = value.gameConfig.secConstant or ""
-    tempList = value
+    self.tempList = value
     self.content_vw.content_9.listViewText:hide()
     self.content_vw.content_8.listViewText:hide()
 end
@@ -174,7 +174,9 @@ function DrawView:initGameDataDraw()
         end
     end
     self.listViewTal:requestDoLayout()
-    self:onClickBtn1( {target = firstBtn} )
+    if firstBtn then
+        self:onClickBtn1( {target = firstBtn} )
+    end
 end
 
 function DrawView:labelLayout(list, btn_1)
@@ -207,7 +209,7 @@ function DrawView:labelLayout(list, btn_1)
                 local name = require("hall.GameCommon"):formatNick(v2.name or " ")
                 btn:setTitleText(name)
                 if firstBtn == nil then
-                    tempList = v2
+                    self.tempList = v2
                     firstBtn = btn
                 end
                 btn.value = v2
@@ -215,7 +217,9 @@ function DrawView:labelLayout(list, btn_1)
                 btn:onClick(handler(self, self.onClickBtn2))
             end
         end
-        self:onClickBtn2( {target = firstBtn} )
+        if firstBtn then
+            self:onClickBtn2( {target = firstBtn} )
+        end
         self.listViewTal:requestDoLayout()
         local index = self.listViewTal:getIndex(btn_1)
         self.listViewTal:jumpToItem(index,cc.p(1, 1), cc.p(1, 1))
@@ -237,7 +241,7 @@ function DrawView:ptScore(data)
             checkBoxTemp.select = true
             checkBoxTemp:setSelectedState(true)
             checkBoxTemp.isCheck = 1
-            oneOrAll = 2
+            self.oneOrAll = 2
         end
         self:toAddListenerCheckBox3(checkBoxTemp)
 
@@ -251,7 +255,7 @@ function DrawView:ptScore(data)
             checkBoxTemp2:setSelectedState(true)
             checkBoxTemp2.isCheck = 1
             checkBoxTemp2.oneOrAll = 1
-            oneOrAll = 1
+            self.oneOrAll = 1
         end
         self:toAddListenerCheckBox3(checkBoxTemp2)
     end
@@ -264,7 +268,7 @@ function DrawView:partakeLayout(data)
         if data.gameConfig.joinGamePoint == nil then
             data.gameConfig.joinGamePoint = 50
         end
-        self.content_vw.content_1.txt:setString(data.gameConfig.joinGamePoint/100)
+        self.content_vw.content_1.txt:setString((tonumber(data.gameConfig.joinGamePoint) or 0)/100)
         self:newEditBox2Float(self.content_vw.content_1.txt)
     end
 end
@@ -277,7 +281,7 @@ function DrawView:additionalLayout(data)
         if data.gameConfig.additionalPoint == nil then
             data.gameConfig.additionalPoint = 0
         end
-        txt:setString(data.gameConfig.additionalPoint/100)
+        txt:setString((tonumber(data.gameConfig.additionalPoint) or 0)/100)
         self:newEditBox2Float(txt)
     end
 end
@@ -292,8 +296,8 @@ function DrawView:baseAndOutChip(data)
         elseif type(data.gameConfig.baseChip) == "number" then
             base = data.gameConfig.baseChip
         end
-        local txt = self.content_vw.content_4.txt:setString(base)---倍率
-        self.content_vw.content_4.txt:setString(base)
+        local txt = self.content_vw.content_4.txt---倍率
+        txt:setString(base)
         self.content_vw.content_4.bt_del_num:onClick(function( event )
             local value = tonumber(txt:getString())
             if value and value > 1 then
@@ -315,11 +319,11 @@ function DrawView:baseAndOutChip(data)
         if data.gameConfig.readyPoint == nil then
             data.gameConfig.readyPoint = 2000
         end
-        self.content_vw.content_2.txt:setString(data.gameConfig.readyPoint/100)
+        self.content_vw.content_2.txt:setString((tonumber(data.gameConfig.readyPoint) or 0)/100)
 
         -- 台费
         if data.gameConfig.startCost then
-            self.content_vw.content_12.txt:setString(data.gameConfig.startCost/100)
+            self.content_vw.content_12.txt:setString((tonumber(data.gameConfig.startCost) or 0)/100)
         else
             self.content_vw.content_12.txt:setString(0)
         end
@@ -351,14 +355,12 @@ function DrawView:giveAndWin(data)
         local content_8 = self.content_vw.content_8--积分赠送
         local txt = self.content_vw.content_8.txt--积分赠送
         local str = ""
-        profitType = data.gameConfig.profitType
-        if profitType == 0 then
+        self.profitType = data.gameConfig.profitType
+        if self.profitType == 0 or self.profitType == nil then
+            self.profitType = 0
             str = "所有赢家"
         else
-            if profitType == nil then
-                profitType = 0
-            end
-            str = profitType.."个大赢家"
+            str = self.profitType.."个大赢家"
         end
         txt:setString(str)
         content_8.text_bg:onClick(function (event)
@@ -374,7 +376,7 @@ function DrawView:giveAndWin(data)
             end
             text_clone:onClick(function (event)
                 local target = event.target:getChildByName("text")
-                profitType = i
+                self.profitType = i
                 txt:setString(target:getString())
                 content_8.listViewText:setVisible(false)
             end)
@@ -407,7 +409,7 @@ function DrawView:giveAndWin(data)
                     if i > 0 then
                         self:set_content_11( false )
                         str = "赠送"..i.."次"
-                        profit = i
+                        self.profit = i
                     end
                     txt:setString(target:getString())
                     content_9.listViewText:setVisible(false)
@@ -428,17 +430,17 @@ function DrawView:giveAndWin(data)
             end
         end
 
-        profit = data.gameConfig.profit
-        self.rateOrConstant = data.gameConfig.rateOrConstant
         if data.gameConfig.profit == nil then
             data.gameConfig.profit = 0
         end
+        self.profit = tonumber(data.gameConfig.profit) or 0
+        self.rateOrConstant = data.gameConfig.rateOrConstant
         local txt = self.content_vw.content_11.txt
         if PROFIT_MUL_100_2SERVER then
-            txt:setString(profit / 100)
+            txt:setString(self.profit / 100)
             self:newEditBox2Float(txt)
         else
-            txt:setString(profit)
+            txt:setString(self.profit)
             self:newEditBox(txt)
         end
 
@@ -446,11 +448,11 @@ function DrawView:giveAndWin(data)
         if data.gameConfig.profitLimit == nil then
             data.gameConfig.profitLimit = 5000
         end
-        txt:setString(data.gameConfig.profitLimit/100)
+        txt:setString((tonumber(data.gameConfig.profitLimit) or 0)/100)
         self:newEditBox(txt)
         
         local txt = self.content_vw.content_12.txt--台费
-        txt:setString((data.gameConfig.startCost or 0)/100)
+        txt:setString((tonumber(data.gameConfig.startCost) or 0)/100)
         self:newEditBox2Float(txt)
     end
 end
@@ -472,7 +474,7 @@ function DrawView:toAddListenerCheckBox3(checkNode)
             sender.isCheck = 1
             sender:setSelectedState(true)
             sender.select = false
-            oneOrAll = sender.oneOrAll
+            self.oneOrAll = sender.oneOrAll
         elseif eventType == CHECKBOX_STATE_EVENT_UNSELECTED then
             dump("gfffffffffffffffff")
             sender.select = true
@@ -482,6 +484,11 @@ function DrawView:toAddListenerCheckBox3(checkNode)
 end
 
 function DrawView:onClickBtnComint()
+    if not self.tempList or not self.tempList.gameConfig then
+        viewMgr:showTip({text = "请先选择需要配置的玩法"})
+        return
+    end
+    local tempList = self.tempList
     local content_1 = tonumber(self.content_vw.content_1.txt:getString()) or 50--参与分
     local content_2 = tonumber(self.content_vw.content_2.txt:getString()) or 20--淘汰法
     local content_4 = tonumber(self.content_vw.content_4.txt:getString()) or 10--倍率
@@ -489,7 +496,7 @@ function DrawView:onClickBtnComint()
     local content_7 = tonumber(self.content_vw.content_7.txt:getString()) or 0--起抽
     local content_8 = tonumber(self.content_vw.content_8.txt:getString()) or 0--积分赠送
     local content_9 = tonumber(self.content_vw.content_9.txt:getString())--赠送设置 几个赢家
-    local content_11 = tonumber(self.content_vw.content_11.txt:getString())--固定多少分
+    local content_11 = tonumber(self.content_vw.content_11.txt:getString()) or 0--固定多少分
     local content_12 = tonumber(self.content_vw.content_12.txt:getString()) or 0--台费
     local content_13 = tonumber(self.content_vw.content_13.txt:getString()) or 0--距离限制
 
@@ -499,35 +506,36 @@ function DrawView:onClickBtnComint()
     if self.rateOrConstant == 2 then  --积分赠送
         tempList.gameConfig.profit = content_11
         if PROFIT_MUL_100_2SERVER then
-            tempList.gameConfig.profit = math.floor(content_11 * 100)
+            tempList.gameConfig.profit = math.floor(content_11 * 100 + 0.5)
         end
     else
-        tempList.gameConfig.profit = profit
+        tempList.gameConfig.profit = self.profit or 0
     end
     tempList.gameConfig.rateOrConstant = self.rateOrConstant--积分赠送
-    tempList.gameConfig.profitType = profitType  --所有赢家还是 几个赢家
-    tempList.gameConfig.oneOrAll = oneOrAll or 2 --模式
+    tempList.gameConfig.profitType = self.profitType or 0  --所有赢家还是 几个赢家
+    tempList.gameConfig.oneOrAll = self.oneOrAll or 2 --模式
 
-    tempList.gameConfig.profitLimit = content_7 * 100--起抽
+    tempList.gameConfig.profitLimit = math.floor(content_7 * 100 + 0.5)--起抽
     tempList.gameConfig.baseChip = content_4--倍率
-    tempList.gameConfig.readyPoint = content_2 * 100--淘汰分
-    tempList.gameConfig.joinGamePoint = content_1 * 100--参与分
-    tempList.gameConfig.additionalPoint = content_6 * 100--额外赠送
+    tempList.gameConfig.readyPoint = math.floor(content_2 * 100 + 0.5)--淘汰分
+    tempList.gameConfig.joinGamePoint = math.floor(content_1 * 100 + 0.5)--参与分
+    tempList.gameConfig.additionalPoint = math.floor(content_6 * 100 + 0.5)--额外赠送
 
     tempList.gameConfig.secConstant = self.qujianStr--额外赠送
     tempList.gameConfig.juLi = content_13  --距离限制
 
     if content_12 and content_12 >= 0 then
-        tempList.gameConfig.startCost = content_12 * 100--台费赠送
+        tempList.gameConfig.startCost = math.floor(content_12 * 100 + 0.5)--台费赠送
     end
 
-    dump(oneOrAll,"oneOrAll--")
     FamilyData:updateGameConfig(tempList.gameConfig , self.parents.family_id, tempList.id,handler(self , self.RemoveCreate))
 end
 
 function DrawView:RemoveCreate()
+    local tempList = self.tempList
+    if not tempList then return end
     dump(tempList.gameConfig.profit)
-    if not tolua.isnull(self.parents) then
+    if not tolua.isnull(self.parents) and self.parents.gameConfigList and self.parents.gameConfigList[tempList.gameType] then
         self.parents.gameConfigList[tempList.gameType][tempList.id] = tempList
     end
 end
@@ -583,15 +591,15 @@ function DrawView:newEditBox(node, maxLength, string)
     end)
 end
 
-function DrawView:newTextField(node, maxLength, string)
-    string = string or node:getString()
+function DrawView:newTextField(node, maxLength, placeholder, allowDecimal)
+    placeholder = placeholder or node:getString()
     maxLength = maxLength or 10
     local params = {
         size = node:getContentSize(),
         fontSize = node:getFontSize(),
         fontColor = node:getTextColor(),
         maxLength = maxLength,
-        placeHolder = string,
+        placeHolder = placeholder,
     }
     local textField =  node:getParent():getChildByName("textField")
     if textField then
@@ -608,46 +616,49 @@ function DrawView:newTextField(node, maxLength, string)
     textField:setText(node:getString())
     textField:setTouchSize(node:getContentSize())
     textField:setTouchAreaEnabled(true)
+    local function normalizeFinal(raw)
+        local num = tonumber(raw) or 0
+        if num < 0 then num = 0 end
+        if allowDecimal then
+            local rounded = tonumber(string.format("%.2f", num)) or 0
+            local intPart = math.floor(rounded)
+            return rounded == intPart and intPart or rounded
+        end
+        return math.floor(num)
+    end
     textField:addEventListener(function(sender,event)
         if event == ccui.TextFiledEventType.attach_with_ime then
             --光标进入
         elseif event == ccui.TextFiledEventType.detach_with_ime then
             --光标离开 关闭键盘
-            local num = tonumber(sender:getString()) or 0
-            num = math.floor(num)
-            if num < 0 then
-                num = 0
+            local val = normalizeFinal(sender:getString())
+            sender:setText(val)
+            node:setString(val)
+        elseif event == ccui.TextFiledEventType.insert_text or event == ccui.TextFiledEventType.delete_backward then
+            local raw = tostring(sender:getString() or "")
+            if allowDecimal then
+                local clean = raw:gsub("[^0-9.]", "")
+                local dotPos = clean:find(".", 1, true)
+                if dotPos then
+                    clean = clean:sub(1, dotPos) .. clean:sub(dotPos + 1):gsub("%.", ""):sub(1, 2)
+                end
+                sender:setText(clean)
+                node:setString(clean ~= "" and clean or "0")
+            else
+                local val = normalizeFinal(raw)
+                sender:setText(val)
+                node:setString(val)
             end
-            sender:setText(num)
-            node:setString(num)
-        elseif event == ccui.TextFiledEventType.insert_text then
-            --输入
-            local num = tonumber(sender:getString()) or 0
-            num = math.floor(num)
-            if num < 0 then
-                num = 0
-            end
-            sender:setText(num)
-            node:setString(num)
-        elseif event == ccui.TextFiledEventType.delete_backward then
-             --删除
-             local num = tonumber(sender:getString()) or 0
-            num = math.floor(num)
-            if num < 0 then
-                num = 0
-            end
-            sender:setText(num)
-            node:setString(num)
         end
     end)
 end
 
-function DrawView:newEditBox2Float(node, maxLength, string)
-    self:newTextField(node, maxLength, string)
+function DrawView:newEditBox2Float(node, maxLength, placeholder)
+    self:newTextField(node, maxLength, placeholder, true)
     do
         return
     end
-    string = string or node:getString()
+    placeholder = placeholder or node:getString()
     maxLength = maxLength or 10
 
     local params = {

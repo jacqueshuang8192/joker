@@ -29,7 +29,8 @@ import org.springframework.core.env.Environment;
 /** 房间主动连接内网 alloc。控制包使用明文 BY 帧，与玩家端口分开。 */
 public final class AllocConnection implements DouniuService.AllocEvents, AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(AllocConnection.class);
-    private final EventLoop loop;
+    private final EventLoop ioLoop;
+    private final io.netty.util.concurrent.EventExecutor workExecutor;
     private final DouniuService service;
     private final int serverId, level, gamePort, allocPort;
     private final String host, advertised;
@@ -41,7 +42,13 @@ public final class AllocConnection implements DouniuService.AllocEvents, AutoClo
     private volatile boolean stopping;
 
     public AllocConnection(EventLoop loop, Environment env, DouniuService service, int gamePort) {
-        this.loop = loop;
+        this(loop, loop, env, service, gamePort);
+    }
+
+    public AllocConnection(EventLoop ioLoop, io.netty.util.concurrent.EventExecutor workExecutor,
+                           Environment env, DouniuService service, int gamePort) {
+        this.ioLoop = ioLoop;
+        this.workExecutor = workExecutor;
         this.service = service;
         this.gamePort = gamePort;
         serverId = env.getProperty("DOUNIU_SERVER_ID", Integer.class, 1802);
@@ -57,11 +64,12 @@ public final class AllocConnection implements DouniuService.AllocEvents, AutoClo
         readyFile = marker == null ? null : Path.of(marker);
         readiness(false);
         service.setAllocator(this);
-        pending.addAll(service.pendingEnds());
+        var initialEnds = service.pendingEnds();
+        workExecutor.execute(() -> pending.addAll(initialEnds));
     }
 
     @Override public void seatsChanged(int tid, int count) {
-        loop.execute(() -> updateSeats(tid, count));
+        workExecutor.execute(() -> updateSeats(tid, count));
     }
 
     private void updateSeats(int tid, int count) {
@@ -77,7 +85,7 @@ public final class AllocConnection implements DouniuService.AllocEvents, AutoClo
     }
 
     @Override public void closed(DouniuService.End end) {
-        loop.execute(() -> {
+        workExecutor.execute(() -> {
             updateSeats(end.tid(), 0);
             pending.add(end);
             if (channel != null && channel.isActive()) reportEnd(channel, end);
@@ -96,12 +104,15 @@ public final class AllocConnection implements DouniuService.AllocEvents, AutoClo
 
     public void connect() {
         if (stopping) return;
-        var bootstrap = new Bootstrap().group(loop).channel(NioSocketChannel.class)
+        var bootstrap = new Bootstrap().group(ioLoop).channel(NioSocketChannel.class)
                 .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, 3000)
+                .option(ChannelOption.TCP_NODELAY, true)
                 .option(ChannelOption.SO_KEEPALIVE, true)
+                .option(ChannelOption.WRITE_BUFFER_WATER_MARK, new WriteBufferWaterMark(32 * 1024, 64 * 1024))
                 .handler(new ChannelInitializer<SocketChannel>() {
                     @Override protected void initChannel(SocketChannel ch) {
-                        ch.pipeline().addLast(new LengthFieldBasedFrameDecoder(10240, 0, 4, 0, 0), new Handler());
+                        ch.pipeline().addLast(new LengthFieldBasedFrameDecoder(10240, 0, 4, 0, 0));
+                        ch.pipeline().addLast(workExecutor, new Handler());
                     }
                 });
         bootstrap.connect(host, allocPort).addListener((ChannelFutureListener) result -> {
@@ -111,7 +122,7 @@ public final class AllocConnection implements DouniuService.AllocEvents, AutoClo
     }
 
     private void retry() {
-        if (!stopping) loop.schedule(this::connect, 2, TimeUnit.SECONDS);
+        if (!stopping) workExecutor.schedule(this::connect, 2, TimeUnit.SECONDS);
     }
 
     private static ChannelFuture send(Channel ch, int cmd, BinaryWriter body) {
@@ -128,13 +139,15 @@ public final class AllocConnection implements DouniuService.AllocEvents, AutoClo
         else body.i32(end.tid()).i32(end.activity()).i32(end.rounds());
         send(ch, end.requested() ? 0x150 : 0x157, body).addListener((ChannelFutureListener) result -> {
             if (result.isSuccess()) {
-                try {
-                    service.endSent(end);
-                    pending.remove(end);
-                } catch (RuntimeException failure) {
-                    LOG.warn("牛牛活动 {} 的退桌通知待重新确认", end.activity(), failure);
-                    ch.close();
-                }
+                workExecutor.execute(() -> {
+                    try {
+                        service.endSent(end);
+                        pending.remove(end);
+                    } catch (RuntimeException failure) {
+                        LOG.warn("牛牛活动 {} 的退桌通知待重新确认", end.activity(), failure);
+                        ch.close();
+                    }
+                });
             } else ch.close();
         });
     }
@@ -227,6 +240,11 @@ public final class AllocConnection implements DouniuService.AllocEvents, AutoClo
 
     @Override public void close() {
         stopping = true;
-        loop.execute(() -> { if (channel != null) channel.close(); });
+        readiness(false);
+        if (!workExecutor.isShuttingDown()) {
+            workExecutor.execute(() -> { if (channel != null) channel.close(); });
+        } else if (channel != null) {
+            channel.close();
+        }
     }
 }

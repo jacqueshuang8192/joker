@@ -38,8 +38,9 @@ function FamilyPartner:ctor(parents,roleType,family_id,userId,owerId)
 	self.item:hide()
 	self.btns:hide()
     self:initEvent()
+	self:initPartnerToolbar()
 	self:InitGame()
-	if userId ~= USER_INFO["uid"] then
+	if tonumber(userId) ~= tonumber(USER_INFO and USER_INFO["uid"]) then
 		self.btnGamePlayer:setVisible(false)
 		self.btnAdd:setVisible(false)
 	end
@@ -50,14 +51,15 @@ function FamilyPartner:ctor(parents,roleType,family_id,userId,owerId)
 end
 
 function FamilyPartner:initEvent()
-	local time = os.now()
+	local time = tostring(os.now()) .. "_" .. tostring(self)
+	self._reqKey = "FamilyPartner_" .. tostring(self)
 	self.EVENTNAME = {
 		SELECT_HHR_LIST_BY_DAYINGJIA = "/selectHhrListBydayingjia".."__"..time,
 		SELECT_MY_SON_CONFIG_DIST = "/selectMySonConfigDist".."__"..time,
 		ADDHHR = "/addHhr".."__"..time,
 		updateClubThresholdValue = "/updateClubThresholdValue".."__"..time,
 	}
-    ReqMgr:addHandle("FamilyPartner", self.EVENTNAME)
+    ReqMgr:addHandle(self._reqKey, self.EVENTNAME)
     self.r_page:onClick(handler(self, self.btn_r_page))
 	self.l_page:onClick(handler(self, self.btn_l_page))
 	self.search:onClick(handler(self, self.btn_search))
@@ -73,15 +75,15 @@ function FamilyPartner:onClickRoot( )
 	self.btns:hide()
 end
 
-function FamilyPartner:newTextField(node, maxLength, string, func)
-    string = string or node:getString()
+function FamilyPartner:newTextField(node, maxLength, placeholder, func)
+    placeholder = placeholder or node:getString()
     maxLength = maxLength or 10
     local params = {
         size = node:getContentSize(),
         fontSize = node:getFontSize(),
         fontColor = node:getTextColor(),
         maxLength = maxLength,
-        placeHolder = string,
+        placeHolder = placeholder,
     }
     node:hide()
     local textField = ccs.textField(params)
@@ -135,25 +137,23 @@ function FamilyPartner:initCellInfo(tempRoot,userItem)
 	dump(userItem)
 	local tempPlayName = userItem.nickName or ""
 	local tempPlayID = userItem.playerId or ""
-	local xiaohaoYesterday = (userItem.xiaohaoYesterday or 0) / 100
-	local gongxianYesterday = (userItem.gongxianYesterday or 0) / 100
+	local xiaohaoYesterday = (tonumber(userItem.xiaohaoYesterday) or 0) / 100
+	local gongxianYesterday = (tonumber(userItem.gongxianYesterday) or 0) / 100
 	local teamPlayCountYesterday = userItem.teamPlayCountYesterday or 0
 	local teamPlayCountToday = userItem.teamPlayCountToday or 0
 	local playCountToday = userItem.playCountToday or 0
 	local playCountYesterday = userItem.playCountYesterday or 0
 
-	local dayingjiaCountYesterday = userItem.dayingjiaCountYesterday
-	local xiaohaoToday = (userItem.xiaohaoToday or 0) / 100
-	local gongxianToday = (userItem.gongxianToday  or 0) / 100
-	local sonPool = userItem.sonPool / 100
-	if userItem.sonCount == nil then
-		userItem.sonCount =0
-	end
-	local sonCount = userItem.sonCount
+	local dayingjiaCountYesterday = tonumber(userItem.dayingjiaCountYesterday) or 0
+	local xiaohaoToday = (tonumber(userItem.xiaohaoToday) or 0) / 100
+	local gongxianToday = (tonumber(userItem.gongxianToday) or 0) / 100
+	local sonPool = (tonumber(userItem.sonPool) or 0) / 100
+	local sonCount = tonumber(userItem.sonCount) or 0
+	userItem.sonCount = sonCount
 	-- sonCount = string.format("%0.2f", sonCount)
 
 
-	local thresholdValue = (userItem.thresholdValue  or 0) / 100
+	local thresholdValue = (tonumber(userItem.thresholdValue) or 0) / 100
 	tempRoot.txt_yjf.color = tempRoot.txt_yjf:getTextColor()
 	if sonPool - thresholdValue <= 100 then
 		tempRoot.txt_yjf:setTextColor(cc.c3b(255,0,0))
@@ -161,21 +161,23 @@ function FamilyPartner:initCellInfo(tempRoot,userItem)
 	tempRoot.txt_yjf:setString(thresholdValue)
 	tempRoot.txt_yjf:onClick(function()
 	end)
-	local function_name =  function(thresholdValue, node)
+	local function_name = function(newThreshold, node)
+		local val = tonumber(newThreshold) or 0
+		userItem.thresholdValue = val * 100
 		local data = {
 			hehuorenId = userItem.playerId ,
 			XYUid = USER_INFO["uid"] ,
 			groupId = self.family_id ,
-			thresholdValue = thresholdValue * 100 ,
-
+			thresholdValue = val * 100 ,
 		}
 		ReqMgr:request(self.EVENTNAME.updateClubThresholdValue, data, handler(self , self.updateClubThresholdValue))
 
-		if tonumber(sonPool) - thresholdValue <= 100 then
+		if (tonumber(sonPool) or 0) - val <= 100 then
 			node:setTextColor(cc.c3b(255,0,0))
 		else
 			node:setTextColor(tempRoot.txt_yjf.color)
 		end
+		self:refreshPartnerToolbar()
 	end
 	self:newTextField(tempRoot.txt_yjf, 7, nil, function_name)
 	if isHideYjf then
@@ -189,9 +191,7 @@ function FamilyPartner:initCellInfo(tempRoot,userItem)
 	gongxianYesterday = string.format("%0.2f", gongxianYesterday)--昨日贡献
  	tempRoot:getChildByName("partner_id"):setString(tempPlayID)
 	tempRoot:getChildByName("fnt_bigwin"):setString(dayingjiaCountYesterday)--昨日大赢家
-
-	tempRoot:getChildByName("fnt_gamenumber"):setString(playCountYesterday)--昨日局数
-	tempRoot:getChildByName("fnt_bigwin"):setString(playCountToday)--个人局数
+	tempRoot:getChildByName("fnt_gamenumber"):setString(tostring(playCountYesterday) .. "/" .. tostring(playCountToday))--昨日/今日个人局数
 
 	tempRoot:getChildByName("fnt_zuori_jifen"):setString(teamPlayCountYesterday)--昨日局数
 	tempRoot:getChildByName("fnt_jinri_jifen"):setString(teamPlayCountToday)--个人局数
@@ -216,16 +216,27 @@ function FamilyPartner:initCellInfo(tempRoot,userItem)
 	tempRoot:onClick(handler(self, self.showPartnerInfo))
 	tempRoot:setSwallowTouches(false)
  	local headportrait = tempRoot:getChildByName("headportrait")
- 	require("hall.GameCommon"):getUserHead(userItem.photo, "", "", headportrait, 54.94 , false, "", true)
+ 	require("hall.GameCommon"):getUserHead(userItem.photo or "", "", "", headportrait, 54.94 , false, "", true)
+end
+
+function FamilyPartner:updateClubThresholdValue(event)
+	if tolua and tolua.isnull and tolua.isnull(self) then
+		return
+	end
+	local netData = event and event.netData or {}
+	if tonumber(netData.returnCode) ~= 0 then
+		viewMgr:showTip({text = netData.error or "修改预警分失败"})
+	end
 end
 
 function FamilyPartner:onClickCz( event )
-	local target = event.target
-	local x = event.x
-	local y = event.y
-	local target = event.target
-	self.click_playerId = target:getParent().data.playerId
-	self.btns:setPosition(x, y)
+	local target = event and event.target
+	local parentNode = target and target:getParent()
+	if not parentNode or type(parentNode.data) ~= "table" then
+		return
+	end
+	self.click_playerId = parentNode.data.playerId
+	self.btns:setPosition(event.x, event.y)
 	self.btns:setVisible(not self.btns:isVisible())
 end
 
@@ -233,6 +244,7 @@ end
 function FamilyPartner:InitGame(page, searchId)
 	self.btns:hide()
 	page = page or 1
+	self.searchId = searchId
     local data = {
 		groupId = self.family_id, 
 		playerId = self.userId, 
@@ -244,53 +256,62 @@ function FamilyPartner:InitGame(page, searchId)
 end
 
 function FamilyPartner:SELECT_HHR_LIST_BY_DAYINGJIA(event)
-	local netData = event.netData
-    local param = event.param
-    local returnCode = netData.returnCode
+	if tolua and tolua.isnull and tolua.isnull(self) then
+		return
+	end
+	local netData = event and event.netData or {}
+    local param = event and event.param or {}
+    local returnCode = tonumber(netData.returnCode)
     local data = netData.data
     local error = netData.error
-	if returnCode == 1 then 
-		viewMgr:showTip({text = "该联盟还没有成员"})
+	if returnCode ~= 0 or type(data) ~= "table" then 
+		self.AllHeHuoRenList = {}
+		self:renderPartnerItems({})
+		self:refreshPartnerToolbar()
+		viewMgr:showTip({text = error or "该联盟还没有成员"})
 		return
 	end
 
-	dump(data)
 	self.allPartnerList = data
-	self.AllHeHuoRenList = {}
-	self.AllHeHuoRenList = data.list
+	self.AllHeHuoRenList = data.list or {}
 
-	self.tatolPage = math.ceil(data.listCount / self.page_num)
+	self.tatolPage = math.ceil((tonumber(data.listCount) or #self.AllHeHuoRenList) / self.page_num)
 	if self.tatolPage == 0 then
         self.tatolPage = 1
     end
-	self.curPage = param.page
+	self.curPage = param.page or 1
 	self.r_text:setString(self.curPage.."/"..self.tatolPage)
 	self:FlushPartnerList_new(data)
 
-	self.labelXH:setString("团队昨日/今日局数: "..data.teamPlayCountYesterday.."/"..data.teamPlayCountToday)
+	self.labelXH:setString("团队昨日/今日局数: "..tostring(data.teamPlayCountYesterday or 0).."/"..tostring(data.teamPlayCountToday or 0))
 	self.txt_allXH:hide()
-	if data.cardCountTeamYesterday then --只有盟主才会返回钻石,其他人不会返回,以这个为依据,如果没有返回的话还是用以前的那个(注:合伙人可以调整当前点位)
-		self.labelYE:setString("昨日/今日消耗钻石: "..data.cardCountTeamYesterday.."/"..data.cardCountTeamToday)
-	else
-		self.labelYE:setString("我的点位: "..(data.myBonus or 0) )
+	if data.cardCountTeamYesterday ~= nil then
+		self.labelYE:setString("昨日/今日消耗钻石: " .. tostring(data.cardCountTeamYesterday) .. "/" .. tostring(data.cardCountTeamToday or 0))
+	elseif not (data.clubFreeGameCountToday and data.clubUseCardCountToday) then
+		self.labelYE:setString("我的点位: " .. tostring(data.myBonus or 0))
 	end
+	self:refreshPartnerToolbar()
 end
 
 
 function FamilyPartner:btn_r_page()
-	local page = self.curPage + 1
-	if page <= 0 or page > self.tatolPage or self.curPage == page then
+	local cur = tonumber(self.curPage) or 1
+	local total = tonumber(self.tatolPage) or 1
+	local page = cur + 1
+	if page <= 0 or page > total or cur == page then
 		return
 	end
-	self:InitGame(page)
+	self:InitGame(page, self.searchId)
 end
 
 function FamilyPartner:btn_l_page()
-	local page = self.curPage - 1
-	if page <= 0 or page > self.tatolPage or self.curPage == page then
+	local cur = tonumber(self.curPage) or 1
+	local total = tonumber(self.tatolPage) or 1
+	local page = cur - 1
+	if page <= 0 or page > total or cur == page then
 		return
 	end
-	self:InitGame(page)
+	self:InitGame(page, self.searchId)
 end
 
 function FamilyPartner:initLQNode()
@@ -327,39 +348,48 @@ function FamilyPartner:onClickBtnSureLQ()
 end
 
 function FamilyPartner:postLQJIFEN(_tixianJiFen)
+	if self._submitting then
+		viewMgr:showTip({text = "操作处理中，请稍候"})
+		return
+	end
+	self._submitting = true
+	local this = self
 	local interfaceName = "/heHuoRenTixian"
     local httpType = "POST"
      local data = {
-            groupId = self.parents.family_id,
+            groupId = self.family_id or (self.parents and self.parents.family_id),
             playerId = USER_INFO.uid,
             tixianCount = _tixianJiFen
      }
-    local function callback(returnCode, data)
+    local function callback(returnCode, respData)
+        if tolua and tolua.isnull and tolua.isnull(this) then
+            return
+        end
+        this._submitting = false
         if 0 == returnCode then 
             CommonTips:showTips(FamilyUntils:SetCommTipLabel("领取成功"))
-            self.tempNode:setVisible(false)
-            self:refreshHhrList()
-        end 
-        if 1 == returnCode then 
-            CommonTips:showTips(FamilyUntils:SetCommTipLabel("领取失败"))
+            this.tempNode:setVisible(false)
+            this:refreshHhrList()
+        else
+            local errMsg = (type(respData) == "table" and respData.error) or "领取失败"
+            CommonTips:showTips(FamilyUntils:SetCommTipLabel(tostring(errMsg)))
         end
     end
     cct.createHttRq({
         url = HttpAddr .. interfaceName,
         date = data,
         type_= httpType,
-        callBack = function(data)
-        	-- print("========领取返回！！！========")
-        	-- dump(data)
-            local responseData = data.netData
+        onError = function()
+            if not (tolua and tolua.isnull and tolua.isnull(this)) then this._submitting = false end
+        end,
+        callBack = function(resp)
+            if not (tolua and tolua.isnull and tolua.isnull(this)) then this._submitting = false end
+            local responseData = resp and resp.netData
             if responseData then
-                responseData = json.decode(responseData)
-                if callback then
-                    local returnCode = tonumber(responseData.returnCode)
-                    callback(returnCode, responseData)
+                local ok, decoded = pcall(json.decode, responseData)
+                if ok and type(decoded) == "table" and callback then
+                    callback(tonumber(decoded.returnCode), decoded)
                 end
-
-            else
             end
         end})
 end
@@ -396,39 +426,21 @@ function FamilyPartner:FlushPartnerList_new(data)
 		self.labelMyWJ:setString(tempStr)
 	end
 
-	if tempData.mySonAllPoint then
-		local tempStr = '我的积分池:' .. string.format("%0.2f", tempData.mySonAllPoint/100)
+	if tempData.mySonAllPoint ~= nil then
+		local tempStr = '我的积分池:' .. string.format("%0.2f", (tonumber(tempData.mySonAllPoint) or 0) / 100)
 		self.labelMyJF:setString(tempStr)
 	end
 
 	if not next(tempData) then return end
-	data = data.list
-	if not data then
-		return
-	end
-
-	self.img_hhr_none:setVisible(false)
-	local data_num = #data
-	if data_num <= 0 then
-		self.img_hhr_none:setVisible(true)
-	end
-
+	data = type(data.list) == "table" and data.list or {}
 	self.txt_allXH:setString((tempData.sonPlayerCount or 0) .. "/" .. (tempData.sonTempPlayCount or 0))
-
-	self.ListView_1:removeAllItems()
-	for idx,value in ipairs(data) do
-		local item = self.item:clone()
-		item:show()
-		GameUtils.setNodeNameBindObj(item)
-		self:initCellInfo(item,value)
-		self.ListView_1:pushBackCustomItem(item)
-	end
+	local shown = FamilyPartner.transformPartnerList(data, self._sortMode or "default", self._warnOnly == true)
+	self:renderPartnerItems(shown)
 end
 
 function FamilyPartner:showNetPartenr( event )
-	local target = event.target
 	local playerId = self.click_playerId
-	local s = FamilyPartner.new(self, self.roleType, self.family_id, playerId)
+	local s = FamilyPartner.new(self, self.roleType, self.family_id, playerId, self.owerId)
 	s:addTo(SCENENOW.scene)
 	return
 end
@@ -454,8 +466,11 @@ function FamilyPartner:showDelectTip( _userId,isCanDelect )
 end
 
 function FamilyPartner:showPartnerInfo(event)
-	local target = event.target
-	local data = target.data
+	local target = event and event.target
+	local data = target and target.data
+	if type(data) ~= "table" then
+		return
+	end
 	if isShowDianWei then
 		local newdata = {}
 		newdata.groupId = self.family_id
@@ -472,18 +487,21 @@ function FamilyPartner:showPartnerInfo(event)
 end
 
 function FamilyPartner:SELECT_MY_SON_CONFIG_DIST(event)
-	local netData = event.netData
-    local param = event.param
-    local returnCode = netData.returnCode
-    if returnCode ~= 0 then
-        viewMgr:showTip({text = netData.error or "读取分成失败"})
-        return
-    end
-    local data = netData.data or {}
+	if tolua and tolua.isnull and tolua.isnull(self) then
+		return
+	end
+	local netData = event and event.netData or {}
+	if tonumber(netData.returnCode) ~= 0 then
+		viewMgr:showTip({text = netData.error or "读取分成失败"})
+		return
+	end
+	local data = type(netData.data) == "table" and netData.data or {}
 	local PointSetView = require("hall.familyCircle.PointSetView")
 	local newData = {}
 	for k,v in pairs(data) do
-		newData[tonumber(k)] = v
+		if tonumber(k) then
+			newData[tonumber(k)] = v
+		end
 	end
 	local view = PointSetView.new(self.family_id, self.curPlayerId, newData)
 	view:addTo(SCENENOW.scene)
@@ -491,7 +509,11 @@ end
 
 
 function FamilyPartner:delectPlayer(_userId)
-	print("======DelectJLB======")
+	if self._submitting then
+		viewMgr:showTip({text = "操作处理中，请稍候"})
+		return
+	end
+	self._submitting = true
     local this = self
     local interfaceName = "/removeHhr"
     local httpType = "POST"
@@ -499,26 +521,30 @@ function FamilyPartner:delectPlayer(_userId)
      local data = {
 		playerId = _userId,
 		ownerId = USER_INFO.uid,
-		groupId = tonumber(self.parents.family_id),
+		groupId = tonumber(self.family_id or (self.parents and self.parents.family_id)),
      }
-
-     dump(data,"FamilyPartner:delectPlayer(_userId)")
 
     cct.createHttRq({
         url = HttpAddr .. interfaceName,
         date = data,
         type_= httpType,
-
-        callBack = function(data)
-            local returnCode = tonumber(json.decode(data.netData).returnCode)
-            if 0 == returnCode then 
+        onError = function()
+            if not (tolua and tolua.isnull and tolua.isnull(this)) then this._submitting = false end
+        end,
+        callBack = function(resp)
+            if not (tolua and tolua.isnull and tolua.isnull(this)) then this._submitting = false end
+            local ok, body = pcall(json.decode, resp and resp.netData)
+            if not ok or type(body) ~= "table" then return end
+            local returnCode = tonumber(body.returnCode)
+            if 0 == returnCode then
 				viewMgr:showTip({text = "移除合伙人成功！"})
-            	this:InitGame()
-            elseif 1 == returnCode then 
-            	local strError = tostring(json.decode(data.netData).error)
+            	if not (tolua and tolua.isnull and tolua.isnull(this)) then
+            	    this:InitGame()
+            	end
+            else
+            	local strError = tostring(body.error or "移除合伙人失败")
             	CommonTips:showTips(FamilyUntils:SetCommTipLabel(strError))
-            	dump("======删除成员失败！=====")
-            end 
+            end
         end})
 end
 
@@ -528,11 +554,11 @@ end
 
 --add by zzy 
 function FamilyPartner:onClickBtnSure()
-	-- dump("onClickBtnSure")
-	-- dump(self.allPartnerList)
 	local str = self.txt_id:getString()
 	local strNum = tonumber(str)
-	self:InitGame(nil, strNum)
+	self.curPage = 1
+	self.searchId = strNum
+	self:InitGame(1, strNum)
 end
 
 
@@ -580,12 +606,19 @@ function FamilyPartner:onClickBtnProfit(...)
 end
 
 function FamilyPartner:InvitePlayer(callData)
-	print(callData,"======InvitePlayer======")
-	local number = callData.number
+	if tolua and tolua.isnull and tolua.isnull(self) then
+		return
+	end
+	if self._submitting then
+		viewMgr:showTip({text = "操作处理中，请稍候"})
+		return
+	end
+	local number = type(callData) == "table" and callData.number or nil
     if not number then
         viewMgr:showTip({text = "操作失败！"})
         return
     end
+    self._submitting = true
     local data = {
         playerId1 = USER_INFO.uid,
         playerId2 = number,
@@ -596,34 +629,353 @@ function FamilyPartner:InvitePlayer(callData)
 end
 
 function FamilyPartner:ADDHHR(event)
-    local netData = event.netData
-    local param = event.param
-    local returnCode = netData.returnCode
-    local data = netData.data
-    local error = netData.error
-    if netData.returnCode == 0 then
+    self._submitting = false
+    if tolua and tolua.isnull and tolua.isnull(self) then
+        return
+    end
+    local netData = event and event.netData or {}
+    if tonumber(netData.returnCode) == 0 then
         self:InitGame()
-        if g_hallMainLayer then
+        if g_hallMainLayer and not (tolua and tolua.isnull and tolua.isnull(g_hallMainLayer)) then
             g_hallMainLayer:loadClub()
         end
         viewMgr:showTip({text = "操作成功！"})
     else
-        viewMgr:showTip({text = error})
+        viewMgr:showTip({text = netData.error or "操作失败"})
     end
 end
 
 function FamilyPartner:btn_search()
-	local addNumber = addNumber.new(handler(self, self.setUserId))
+	local addNumber = addNumber.new(handler(self, self.setUserId), {allowEmpty = true, tip = "请输入查询ID(留空显示全部)"})
     :addTo(SCENENOW.scene)
 end
 
 function FamilyPartner:setUserId(callData)
-	local number = callData.number or ""
-	local str = self.txt_id:setString(number)
+	if tolua and tolua.isnull and tolua.isnull(self) then
+		return
+	end
+	local number = (type(callData) == "table" and callData.number) or ""
+	self.txt_id:setString(tostring(number))
 end
 
 function FamilyPartner:onExit()
-    ReqMgr:delHandle("FamilyPartner", self.EVENTNAME)
+    self._submitting = false
+    ReqMgr:delHandle(self._reqKey or "FamilyPartner", self.EVENTNAME)
+    if FamilyPartner.super and FamilyPartner.super.onExit then
+        FamilyPartner.super.onExit(self)
+    end
+end
+
+
+-- ==================== Wave 45 UX Upgrade #2: 合伙人健康汇总、一键排序、低池预警筛选与搜索重置/刷新 ====================
+local FP_REFRESH_COOLDOWN = 3
+
+local function fpIsAlive(node)
+    return node ~= nil and not (tolua and tolua.isnull and tolua.isnull(node))
+end
+
+local function fpPalette()
+    local okT, theme = pcall(require, "hall.Theme")
+    if okT and type(theme) == "table" and theme.brass and theme.ink then
+        return {
+            barBg     = cc.c3b(20, 38, 34),
+            chipIdle  = cc.c3b(32, 54, 48),
+            chipOn    = theme.brass,
+            warnOn    = cc.c3b(198, 66, 52),
+            btnBg     = cc.c3b(44, 76, 68),
+            textMain  = theme.paper or cc.c3b(245, 240, 228),
+            textDark  = theme.ink or cc.c3b(22, 26, 24),
+            mutedTxt  = theme.lightMuted or cc.c3b(205, 215, 208),
+            font      = theme.font or "Arial",
+        }
+    end
+    return {
+        barBg     = cc.c3b(24, 42, 38),
+        chipIdle  = cc.c3b(36, 58, 54),
+        chipOn    = cc.c3b(218, 174, 92),
+        warnOn    = cc.c3b(198, 66, 52),
+        btnBg     = cc.c3b(46, 78, 70),
+        textMain  = cc.c3b(245, 240, 228),
+        textDark  = cc.c3b(22, 26, 24),
+        mutedTxt  = cc.c3b(210, 220, 214),
+        font      = "Arial",
+    }
+end
+
+local function fpFmtNum(v)
+    local n = tonumber(v) or 0
+    if math.abs(n - math.floor(n + 0.5)) < 1e-6 then
+        return tostring(math.floor(n + 0.5))
+    end
+    return (string.format("%.2f", n):gsub("0+$", ""):gsub("%.$", ""))
+end
+
+function FamilyPartner.isLowPoolWarning(item)
+    if type(item) ~= "table" then return false end
+    local pool = (tonumber(item.sonPool) or 0) / 100
+    local thresh = (tonumber(item.thresholdValue) or 0) / 100
+    return (pool - thresh) <= 100
+end
+
+function FamilyPartner.computePageStats(list)
+    local st = { count = 0, totalPool = 0, totalTodayContrib = 0, warnCount = 0 }
+    if type(list) ~= "table" then return st end
+    for _, item in ipairs(list) do
+        if type(item) == "table" then
+            st.count = st.count + 1
+            st.totalPool = st.totalPool + ((tonumber(item.sonPool) or 0) / 100)
+            st.totalTodayContrib = st.totalTodayContrib + ((tonumber(item.gongxianToday) or 0) / 100)
+            if FamilyPartner.isLowPoolWarning(item) then
+                st.warnCount = st.warnCount + 1
+            end
+        end
+    end
+    return st
+end
+
+function FamilyPartner.transformPartnerList(list, sortMode, warnOnly)
+    local out = {}
+    if type(list) ~= "table" then return out end
+    for _, item in ipairs(list) do
+        if type(item) == "table" then
+            if not warnOnly or FamilyPartner.isLowPoolWarning(item) then
+                table.insert(out, item)
+            end
+        end
+    end
+    if sortMode == "pool" then
+        table.sort(out, function(a, b)
+            return (tonumber(a.sonPool) or 0) > (tonumber(b.sonPool) or 0)
+        end)
+    elseif sortMode == "contrib" then
+        table.sort(out, function(a, b)
+            return (tonumber(a.gongxianToday) or 0) > (tonumber(b.gongxianToday) or 0)
+        end)
+    end
+    return out
+end
+
+local function fpMakePillBtn(parent, name, title, x, y, w, h, bgColor, textColor, fontName, fontSize, onTap)
+    if not (ccui and ccui.Layout and ccui.Layout.create and ccui.Button and ccui.Button.create) then
+        return nil, nil
+    end
+    local old = parent.getChildByName and parent:getChildByName(name)
+    if old then old:removeFromParent() end
+    local bgSolid = (ccui.LayoutBackGroundColorType and ccui.LayoutBackGroundColorType.solid) or 1
+    local touchEnded = (ccui.TouchEventType and ccui.TouchEventType.ended) or 2
+
+    local box = ccui.Layout:create()
+    box:setName(name)
+    box:setAnchorPoint(cc.p(0, 0.5))
+    box:setContentSize(cc.size(w, h))
+    box:setPosition(cc.p(x, y))
+    if box.setBackGroundColorType then box:setBackGroundColorType(bgSolid) end
+    if box.setBackGroundColor then box:setBackGroundColor(bgColor) end
+    if box.setBackGroundColorOpacity then box:setBackGroundColorOpacity(232) end
+    if box.setTouchEnabled then box:setTouchEnabled(false) end
+
+    local btn = ccui.Button:create()
+    btn:setName(name .. "_btn")
+    if btn.setScale9Enabled then btn:setScale9Enabled(true) end
+    btn:setContentSize(cc.size(w, h))
+    btn:setAnchorPoint(cc.p(0.5, 0.5))
+    btn:setPosition(cc.p(w * 0.5, h * 0.5))
+    if btn.setTitleFontName then btn:setTitleFontName(fontName) end
+    if btn.setTitleFontSize then btn:setTitleFontSize(fontSize) end
+    if btn.setTitleText then btn:setTitleText(title) end
+    if btn.setTitleColor then btn:setTitleColor(textColor) end
+    if btn.addTouchEventListener and type(onTap) == "function" then
+        btn:addTouchEventListener(function(_, evType)
+            if evType == touchEnded then onTap() end
+        end)
+    end
+    box:addChild(btn)
+    parent:addChild(box, 10)
+    return box, btn
+end
+
+function FamilyPartner:initPartnerToolbar()
+    if not fpIsAlive(self.root) then return end
+    local pal = fpPalette()
+    self._fpPalette = pal
+    self._sortMode = self._sortMode or "default"
+    self._warnOnly = self._warnOnly == true
+    self._lastRefreshAt = self._lastRefreshAt or 0
+
+    -- 顶部左侧本页健康汇总胶囊 (AABB: [50..518, 644..678], 距 Text_1 净空 25.5px)
+    if ccui and ccui.Layout and ccui.Layout.create and ccui.Text and ccui.Text.create then
+        local bgSolid = (ccui.LayoutBackGroundColorType and ccui.LayoutBackGroundColorType.solid) or 1
+        local oldSum = self.root.getChildByName and self.root:getChildByName("panelPartnerSummary")
+        if oldSum then oldSum:removeFromParent() end
+        local sumPanel = ccui.Layout:create()
+        sumPanel:setName("panelPartnerSummary")
+        sumPanel:setAnchorPoint(cc.p(0, 0.5))
+        sumPanel:setContentSize(cc.size(468, 34))
+        sumPanel:setPosition(cc.p(50.0, 661.0))
+        if sumPanel.setBackGroundColorType then sumPanel:setBackGroundColorType(bgSolid) end
+        if sumPanel.setBackGroundColor then sumPanel:setBackGroundColor(pal.barBg) end
+        if sumPanel.setBackGroundColorOpacity then sumPanel:setBackGroundColorOpacity(225) end
+        local lbl = ccui.Text:create("正在加载合伙人数据…", pal.font, 16)
+        lbl:setName("lblPartnerSummary")
+        lbl:setAnchorPoint(cc.p(0, 0.5))
+        lbl:setPosition(cc.p(12, 17))
+        if lbl.setTextColor then lbl:setTextColor(cc.c4b(pal.textMain.r, pal.textMain.g, pal.textMain.b, 255)) end
+        sumPanel:addChild(lbl)
+        self.root:addChild(sumPanel, 10)
+        self._panelPartnerSummary = sumPanel
+        self._lblPartnerSummary = lbl
+
+        -- 列表空态提示（仅列表为空时显示）
+        local oldEmpty = self.root.getChildByName and self.root:getChildByName("lblPartnerEmpty")
+        if oldEmpty then oldEmpty:removeFromParent() end
+        local emptyLbl = ccui.Text:create("当前条件下暂无合伙人", pal.font, 22)
+        emptyLbl:setName("lblPartnerEmpty")
+        emptyLbl:setAnchorPoint(cc.p(0.5, 0.5))
+        emptyLbl:setPosition(cc.p(640.0, 294.0))
+        if emptyLbl.setTextColor then emptyLbl:setTextColor(cc.c4b(pal.mutedTxt.r, pal.mutedTxt.g, pal.mutedTxt.b, 255)) end
+        emptyLbl:setVisible(false)
+        self.root:addChild(emptyLbl, 10)
+        self._lblPartnerEmpty = emptyLbl
+    end
+
+    -- 顶部右侧排序与预警筛选胶囊 (x=752..1182, y=644..678)
+    self._sortChips = {}
+    local sortDefs = {
+        { key = "default", name = "btnSortDefault", title = "默认",     x = 752.0, w = 82 },
+        { key = "pool",    name = "btnSortPool",    title = "积分池↓",   x = 844.0, w = 104 },
+        { key = "contrib", name = "btnSortContrib", title = "今日贡献↓", x = 958.0, w = 116 },
+    }
+    for _, def in ipairs(sortDefs) do
+        local box, btn = fpMakePillBtn(
+            self.root, def.name, def.title, def.x, 661.0, def.w, 34,
+            pal.chipIdle, pal.textMain, pal.font, 16, function() self:setSortMode(def.key) end
+        )
+        self._sortChips[def.key] = { box = box, btn = btn }
+    end
+    self._btnFilterWarnBox, self._btnFilterWarn = fpMakePillBtn(
+        self.root, "btnFilterWarn", "仅看预警", 1084.0, 661.0, 98, 34,
+        pal.chipIdle, pal.textMain, pal.font, 16, function() self:toggleWarnOnly() end
+    )
+
+    -- 操作栏中段空隙双快捷按钮 (AABB: x=418..626, y=570..610, 0.00 px 重叠)
+    self._btnResetPartnerBox, self._btnResetPartnerSearch = fpMakePillBtn(
+        self.root, "btnResetPartnerSearch", "显示全部", 418.0, 590.0, 104, 40,
+        pal.btnBg, pal.textMain, pal.font, 18, function() self:onClickResetPartnerSearch() end
+    )
+    self._btnRefreshPartnersBox, self._btnRefreshPartners = fpMakePillBtn(
+        self.root, "btnRefreshPartners", "刷新列表", 532.0, 590.0, 94, 40,
+        pal.btnBg, pal.textMain, pal.font, 18, function() self:onClickRefreshPartners() end
+    )
+    self:refreshPartnerToolbar()
+end
+
+function FamilyPartner:renderPartnerItems(displayList)
+    displayList = type(displayList) == "table" and displayList or {}
+    if fpIsAlive(self.img_hhr_none) then
+        self.img_hhr_none:setVisible(#displayList <= 0 and not self._warnOnly and self.searchId == nil)
+    end
+    if fpIsAlive(self.ListView_1) then
+        self.ListView_1:removeAllItems()
+        for _, value in ipairs(displayList) do
+            local item = self.item:clone()
+            item:show()
+            GameUtils.setNodeNameBindObj(item)
+            self:initCellInfo(item, value)
+            self.ListView_1:pushBackCustomItem(item)
+        end
+    end
+end
+
+function FamilyPartner:refreshPartnerToolbar()
+    local pal = self._fpPalette or fpPalette()
+    local raw = type(self.AllHeHuoRenList) == "table" and self.AllHeHuoRenList or {}
+    local st = FamilyPartner.computePageStats(raw)
+    local shown = FamilyPartner.transformPartnerList(raw, self._sortMode or "default", self._warnOnly == true)
+
+    if fpIsAlive(self._lblPartnerSummary) then
+        local warnStr = st.warnCount > 0 and (" · ⚠预警" .. tostring(st.warnCount)) or " · 预警0"
+        self._lblPartnerSummary:setString(string.format(
+            "本页 %d 人 · 总池 %s · 今日贡献 %s%s",
+            st.count, fpFmtNum(st.totalPool), fpFmtNum(st.totalTodayContrib), warnStr
+        ))
+    end
+
+    if type(self._sortChips) == "table" then
+        for k, chip in pairs(self._sortChips) do
+            local active = (k == (self._sortMode or "default"))
+            if fpIsAlive(chip.box) and chip.box.setBackGroundColor then
+                chip.box:setBackGroundColor(active and pal.chipOn or pal.chipIdle)
+            end
+            if fpIsAlive(chip.btn) and chip.btn.setTitleColor then
+                chip.btn:setTitleColor(active and pal.textDark or pal.textMain)
+            end
+        end
+    end
+
+    if fpIsAlive(self._btnFilterWarnBox) and self._btnFilterWarnBox.setBackGroundColor then
+        self._btnFilterWarnBox:setBackGroundColor(self._warnOnly and pal.warnOn or pal.chipIdle)
+    end
+    if fpIsAlive(self._btnFilterWarn) and self._btnFilterWarn.setTitleColor then
+        self._btnFilterWarn:setTitleColor(pal.textMain)
+    end
+
+    if fpIsAlive(self._lblPartnerEmpty) then
+        local showImgNone = fpIsAlive(self.img_hhr_none) and (#shown == 0) and not self._warnOnly and self.searchId == nil
+        if fpIsAlive(self.img_hhr_none) then
+            self.img_hhr_none:setVisible(showImgNone)
+        end
+        if #shown == 0 and not showImgNone then
+            local msg = self._warnOnly and "本页暂无低积分池预警合伙人"
+                or (self.searchId ~= nil and ("未找到合伙人 ID：" .. tostring(self.searchId)) or "当前暂无合伙人记录")
+            self._lblPartnerEmpty:setString(msg)
+            self._lblPartnerEmpty:setVisible(true)
+        else
+            self._lblPartnerEmpty:setVisible(false)
+        end
+    end
+end
+
+function FamilyPartner:setSortMode(mode)
+    local valid = { default = true, pool = true, contrib = true }
+    self._sortMode = valid[mode] and mode or "default"
+    local shown = FamilyPartner.transformPartnerList(self.AllHeHuoRenList or {}, self._sortMode, self._warnOnly == true)
+    self:renderPartnerItems(shown)
+    self:refreshPartnerToolbar()
+    return shown
+end
+
+function FamilyPartner:toggleWarnOnly()
+    self._warnOnly = not (self._warnOnly == true)
+    local shown = FamilyPartner.transformPartnerList(self.AllHeHuoRenList or {}, self._sortMode or "default", self._warnOnly)
+    self:renderPartnerItems(shown)
+    self:refreshPartnerToolbar()
+    return self._warnOnly, shown
+end
+
+function FamilyPartner:onClickResetPartnerSearch()
+    if fpIsAlive(self.txt_id) and self.txt_id.setString then
+        self.txt_id:setString("玩家ID")
+    end
+    self.searchId = nil
+    self._sortMode = "default"
+    self._warnOnly = false
+    self.curPage = 1
+    self:InitGame(1, nil)
+    self:refreshPartnerToolbar()
+end
+
+function FamilyPartner:onClickRefreshPartners()
+    local now = os.time()
+    local last = tonumber(self._lastRefreshAt) or 0
+    if now - last < FP_REFRESH_COOLDOWN then
+        if viewMgr and viewMgr.showTip then
+            viewMgr:showTip({ text = "刷新过于频繁，请稍后再试" })
+        end
+        return false
+    end
+    self._lastRefreshAt = now
+    self:InitGame(self.curPage or 1, self.searchId)
+    return true
 end
 
 return FamilyPartner

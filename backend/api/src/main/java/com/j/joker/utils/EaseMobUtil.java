@@ -42,15 +42,18 @@ public class EaseMobUtil {
             httpPost.addHeader(nameValuePair.getName(), nameValuePair.getValue());
         }
         httpPost.setEntity(new StringEntity(objectNode.toString(), "UTF-8"));
-        RequestConfig requestConfig = RequestConfig.custom().setSocketTimeout(8000).setConnectTimeout(8000).build();
+        RequestConfig requestConfig = RequestConfig.custom()
+                .setConnectTimeout(5000)
+                .setConnectionRequestTimeout(5000)
+                .setSocketTimeout(8000).build();
         httpPost.setConfig(requestConfig);
-        HttpClient httpClient = new DefaultHttpClient();
         ICache cache = null;
-        try {
-            HttpResponse tokenResponse = httpClient.execute(httpPost);
+        try (org.apache.http.impl.client.CloseableHttpClient httpClient =
+                     org.apache.http.impl.client.HttpClients.custom().setDefaultRequestConfig(requestConfig).build();
+             org.apache.http.client.methods.CloseableHttpResponse tokenResponse = httpClient.execute(httpPost)) {
             HttpEntity entity = tokenResponse.getEntity();
 
-            String results = EntityUtils.toString(entity, "UTF-8");
+            String results = entity == null ? "{}" : EntityUtils.toString(entity, "UTF-8");
 
             ObjectMapper mapper = new ObjectMapper();
 
@@ -69,7 +72,6 @@ public class EaseMobUtil {
                 json.put("message", "环信消息发送超时");
                 cache.rpush(EASEMOB_TIME_OUT_QUEUE_KEY, json.toJSONString());
             }
-            se.printStackTrace();
             throw new InfServerException(Constants.RETURN_CODE_FAIL, "环信消息发送超时");
         } catch (Exception e) {
             cache = CacheManager.getCache();
@@ -81,7 +83,6 @@ public class EaseMobUtil {
                 json.put("message", "环信消息发送失败");
                 cache.rpush(EASEMOB_TIME_OUT_QUEUE_KEY, json.toJSONString());
             }
-            e.printStackTrace();
             throw new InfServerException(Constants.RETURN_CODE_FAIL, "环信消息发送失败");
         } finally {
             if(cache != null) {
@@ -96,27 +97,25 @@ public class EaseMobUtil {
         }
         headers.add(new BasicNameValuePair("Content-Type", "application/json"));
         HttpPut httpPut = new HttpPut();
-        URL url = new URL("http", "a1.easemob.com", path);
+        URL url = new URL("https", "a1.easemob.com", path);
         httpPut.setURI(url.toURI());
         
         for (NameValuePair nameValuePair : headers) {
             httpPut.addHeader(nameValuePair.getName(), nameValuePair.getValue());
         }
         httpPut.setEntity(new StringEntity(objectNode.toString(), "UTF-8"));
-        
-        HttpClient httpClient = new DefaultHttpClient();
-        HttpResponse tokenResponse = httpClient.execute(httpPut);
-        HttpEntity entity = tokenResponse.getEntity();
-
-        String results = EntityUtils.toString(entity, "UTF-8");
-        
-        ObjectMapper mapper = new ObjectMapper();
-
-        JsonFactory factory2 = mapper.getJsonFactory();
-        JsonParser jp = factory2.createJsonParser(results);
-        JsonNode json = mapper.readTree(jp);
-
-        return json;
+        RequestConfig requestConfig = RequestConfig.custom().setConnectTimeout(5000).setConnectionRequestTimeout(5000).setSocketTimeout(8000).build();
+        httpPut.setConfig(requestConfig);
+        try (org.apache.http.impl.client.CloseableHttpClient httpClient =
+                     org.apache.http.impl.client.HttpClients.custom().setDefaultRequestConfig(requestConfig).build();
+             org.apache.http.client.methods.CloseableHttpResponse tokenResponse = httpClient.execute(httpPut)) {
+            HttpEntity entity = tokenResponse.getEntity();
+            String results = entity == null ? "{}" : EntityUtils.toString(entity, "UTF-8");
+            ObjectMapper mapper = new ObjectMapper();
+            JsonFactory factory2 = mapper.getJsonFactory();
+            JsonParser jp = factory2.createJsonParser(results);
+            return mapper.readTree(jp);
+        }
     }
     
     public static JsonNode getDeleteResponse(String path, JSONObject objectNode, List<NameValuePair> headers) throws Exception{
@@ -125,25 +124,23 @@ public class EaseMobUtil {
         }
         headers.add(new BasicNameValuePair("Content-Type", "application/json"));
         HttpDelete  httpDelete = new HttpDelete ();
-        URL url = new URL("http", "a1.easemob.com", path);
+        URL url = new URL("https", "a1.easemob.com", path);
         httpDelete.setURI(url.toURI());
         
         for (NameValuePair nameValuePair : headers) {
             httpDelete.addHeader(nameValuePair.getName(), nameValuePair.getValue());
         }
-        
-        HttpClient httpClient = new DefaultHttpClient();
-        HttpResponse tokenResponse = httpClient.execute(httpDelete);
-        HttpEntity entity = tokenResponse.getEntity();
-
-        String results = EntityUtils.toString(entity, "UTF-8");
-        
-        ObjectMapper mapper = new ObjectMapper();
-
-        JsonFactory factory2 = mapper.getJsonFactory();
-        JsonParser jp = factory2.createJsonParser(results);
-        JsonNode json = mapper.readTree(jp);
-
-        return json;
+        RequestConfig requestConfig = RequestConfig.custom().setConnectTimeout(5000).setConnectionRequestTimeout(5000).setSocketTimeout(8000).build();
+        httpDelete.setConfig(requestConfig);
+        try (org.apache.http.impl.client.CloseableHttpClient httpClient =
+                     org.apache.http.impl.client.HttpClients.custom().setDefaultRequestConfig(requestConfig).build();
+             org.apache.http.client.methods.CloseableHttpResponse tokenResponse = httpClient.execute(httpDelete)) {
+            HttpEntity entity = tokenResponse.getEntity();
+            String results = entity == null ? "{}" : EntityUtils.toString(entity, "UTF-8");
+            ObjectMapper mapper = new ObjectMapper();
+            JsonFactory factory2 = mapper.getJsonFactory();
+            JsonParser jp = factory2.createJsonParser(results);
+            return mapper.readTree(jp);
+        }
     }
 }

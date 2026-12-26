@@ -24,7 +24,6 @@ import org.apache.http.conn.ManagedHttpClientConnection;
 import org.apache.http.conn.routing.HttpRoute;
 import org.apache.http.conn.socket.ConnectionSocketFactory;
 import org.apache.http.conn.socket.PlainConnectionSocketFactory;
-import org.apache.http.conn.ssl.NoopHostnameVerifier;
 import org.apache.http.conn.ssl.SSLConnectionSocketFactory;
 import org.apache.http.cookie.Cookie;
 import org.apache.http.entity.ByteArrayEntity;
@@ -77,10 +76,16 @@ public class HttpHelper {
     private Map<String, String> headers = new HashMap<String, String>();
 
     static {
-        RequestConfig config = RequestConfig.copy(RequestConfig.DEFAULT).setConnectionRequestTimeout(30000).setSocketTimeout(40000).build();
+        RequestConfig config = RequestConfig.copy(RequestConfig.DEFAULT)
+                .setConnectTimeout(10000)
+                .setConnectionRequestTimeout(15000)
+                .setSocketTimeout(30000).build();
         SSLContext sslcontext = SSLContexts.createSystemDefault();
         HttpMessageWriterFactory<HttpRequest> requestWriterFactory = new DefaultHttpRequestWriterFactory();
-        Registry<ConnectionSocketFactory> socketFactoryRegistry = RegistryBuilder.<ConnectionSocketFactory>create().register("http", PlainConnectionSocketFactory.INSTANCE).register("https", new SSLConnectionSocketFactory(sslcontext, NoopHostnameVerifier.INSTANCE)).build();
+        Registry<ConnectionSocketFactory> socketFactoryRegistry = RegistryBuilder.<ConnectionSocketFactory>create()
+                .register("http", PlainConnectionSocketFactory.INSTANCE)
+                .register("https", new SSLConnectionSocketFactory(sslcontext, SSLConnectionSocketFactory.getDefaultHostnameVerifier()))
+                .build();
         HttpConnectionFactory<HttpRoute, ManagedHttpClientConnection> connFactory = new ManagedHttpClientConnectionFactory(requestWriterFactory, new DefaultHttpResponseParserFactory());
         PoolingHttpClientConnectionManager connManager = new PoolingHttpClientConnectionManager(socketFactoryRegistry, connFactory, new SystemDefaultDnsResolver());
         connManager.setMaxTotal(100);
@@ -360,7 +365,13 @@ public class HttpHelper {
         HttpURLConnection connection = null;
         try {
             URL urls = new URL(url);// 创建连接
+            String scheme = urls.getProtocol();
+            if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+                throw new IOException("不支持的协议: " + scheme);
+            }
             connection = (HttpURLConnection) urls.openConnection();
+            connection.setConnectTimeout(5000);
+            connection.setReadTimeout(10000);
             connection.setUseCaches(false);
             connection.setInstanceFollowRedirects(redirect);
             connection.setRequestMethod("GET"); // 设置请求方式
@@ -377,42 +388,48 @@ public class HttpHelper {
     }
 
     public static String sendPostHttp(String url, String params) {
-        logger.debug("HTTP处理过程发送了参数:" + url + "参数" + params);
+        logger.debug("HTTP处理过程发送了参数:" + url);
+        HttpURLConnection connection = null;
         try {
             URL urls = new URL(url);// 创建连接
-            HttpURLConnection connection = (HttpURLConnection) urls.openConnection();
+            String scheme = urls.getProtocol();
+            if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+                throw new IOException("不支持的协议: " + scheme);
+            }
+            connection = (HttpURLConnection) urls.openConnection();
+            connection.setConnectTimeout(5000);
+            connection.setReadTimeout(15000);
             connection.setDoOutput(true);
             connection.setDoInput(true);
             connection.setUseCaches(false);
-            connection.setInstanceFollowRedirects(true);
+            connection.setInstanceFollowRedirects(false);
             connection.setRequestMethod("POST"); // 设置请求方式
             connection.setRequestProperty("Accept", "application/json"); // 设置接收数据的格式
-            connection.setRequestProperty("Content-Type", "application/json"); // 设置发送数据的格式
+            connection.setRequestProperty("Content-Type", "application/json; charset=UTF-8"); // 设置发送数据的格式
             connection.connect();
-            OutputStreamWriter out = new OutputStreamWriter(
-                    connection.getOutputStream(), "UTF-8"); // utf-8编码
-            out.append(params);
-            out.flush();
-            out.close();
-            // 读取响应
-            int length = (int) connection.getContentLength();// 获取长度
-            InputStream is = connection.getInputStream();
-            if (length != -1) {
-                byte[] data = new byte[length];
-                byte[] temp = new byte[512];
-                int readLen = 0;
-                int destPos = 0;
+            try (OutputStreamWriter out = new OutputStreamWriter(connection.getOutputStream(), "UTF-8")) {
+                if (params != null) out.append(params);
+                out.flush();
+            }
+            try (InputStream is = connection.getInputStream();
+                 java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream()) {
+                byte[] temp = new byte[4096];
+                int readLen;
+                int total = 0;
+                final int maxBytes = 4 * 1024 * 1024;
                 while ((readLen = is.read(temp)) > 0) {
-                    System.arraycopy(temp, 0, data, destPos, readLen);
-                    destPos += readLen;
+                    total += readLen;
+                    if (total > maxBytes) throw new IOException("HTTP响应体超过 4MB 上限");
+                    baos.write(temp, 0, readLen);
                 }
-                String result = new String(data, "UTF-8"); // utf-8编码
-                System.out.println(result);
-                return result;
+                return baos.toString("UTF-8");
             }
         } catch (IOException e) {
-            // TODO Auto-generated catch block
-            e.printStackTrace();
+            logger.warn("sendPostHttp 请求失败: {}", e.getMessage());
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
         }
         return "error"; // 自定义错误信息   overtime
     }
@@ -465,15 +482,16 @@ public class HttpHelper {
         }
         try {
             HttpResponse response = httpclient.execute(request, localContext);
-//            System.out.println(IOUtils.toString(response.getEntity().getContent()));
-            switch (response.getStatusLine().getStatusCode()) {
-                case 200:
+            HttpEntity entity = response.getEntity();
+            try {
+                if (response.getStatusLine().getStatusCode() == 200) {
                     parseCookie(localContext, url);
-                    if (response.getEntity().isStreaming()) {
-                        return response.getEntity().getContent();
-                    }
-                default:
-                    throw new RuntimeException("请求URL失败，返回状态：" + response.getStatusLine().getStatusCode());
+                    byte[] bytes = entity == null ? new byte[0] : EntityUtils.toByteArray(entity);
+                    return new java.io.ByteArrayInputStream(bytes);
+                }
+                throw new RuntimeException("请求URL失败，返回状态：" + response.getStatusLine().getStatusCode());
+            } finally {
+                EntityUtils.consumeQuietly(entity);
             }
         } catch (Exception e) {
             logger.error(e.getMessage());
@@ -510,26 +528,28 @@ public class HttpHelper {
     private void parseCookie(HttpClientContext context, String url) {
         List<Cookie> cookies = context.getCookieStore().getCookies();
         String urlPrefix = getUrlPerfix(url);
-        List<Cookie> oldCookies = cookiesMap.get(urlPrefix);
-        if (oldCookies != null) {
-            for (Cookie cookie : cookies) {
-                for (Cookie oldCookie : oldCookies) {
-                    if (cookie.getName().equals(oldCookie.getName())) {
-                        oldCookies.remove(oldCookie);
-                        oldCookies.add(cookie);
-                    }
+        synchronized (cookiesMap) {
+            List<Cookie> oldCookies = cookiesMap.get(urlPrefix);
+            if (oldCookies != null) {
+                for (Cookie cookie : cookies) {
+                    oldCookies.removeIf(oldCookie -> cookie.getName().equals(oldCookie.getName()));
+                    oldCookies.add(cookie);
                 }
+            } else {
+                cookiesMap.put(urlPrefix, new ArrayList<>(cookies));
             }
-        } else cookiesMap.put(urlPrefix, cookies);
+        }
     }
 
     private String getCookieStr(String url) {
         String urlPrefix = getUrlPerfix(url);
-        List<Cookie> cookieList = cookiesMap.get(urlPrefix);
         StringBuilder sb = new StringBuilder();
-        if (cookieList != null && cookieList.size() > 0) {
-            for (Cookie cookie : cookiesMap.get(urlPrefix)) {
-                sb.append(cookie.getName()).append(":").append(cookie.getValue()).append(";");
+        synchronized (cookiesMap) {
+            List<Cookie> cookieList = cookiesMap.get(urlPrefix);
+            if (cookieList != null && !cookieList.isEmpty()) {
+                for (Cookie cookie : cookieList) {
+                    sb.append(cookie.getName()).append(":").append(cookie.getValue()).append(";");
+                }
             }
         }
         return sb.toString();
@@ -540,27 +560,20 @@ public class HttpHelper {
     }
 
     private String responseProc(HttpResponse response) throws IOException {
-//        System.out.println(org.apache.commons.io.IOUtils.toString(response.getEntity().getContent()));
-        switch (response.getStatusLine().getStatusCode()) {
-            case 200: {
-                //获取HttpEntity
-                HttpEntity entity = response.getEntity();
-//                System.out.println("$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$" + System.currentTimeMillis());
-                //获取响应的结果信息
-                    return EntityUtils.toString(entity, "UTF-8");
-                }
-            case 302: {
-                return sendGetHttp(response.getFirstHeader("location").getValue(), "");
-            }
-            case 303:
-            case 304: {
-                Header[] headers = response.getAllHeaders();
-                for (Header header : headers) {
+        int code = response.getStatusLine().getStatusCode();
+        HttpEntity entity = response.getEntity();
+        if (code == 200) {
+            return entity == null ? "" : EntityUtils.toString(entity, "UTF-8");
+        }
+        try {
+            if (code == 303 || code == 304) {
+                for (Header header : response.getAllHeaders()) {
                     logger.debug(header.getName() + " : " + header.getValue());
                 }
             }
-            default:
-                throw new HttpResponseException(response.getStatusLine().getStatusCode(), response.getStatusLine().getReasonPhrase());
+            throw new HttpResponseException(code, response.getStatusLine().getReasonPhrase());
+        } finally {
+            EntityUtils.consumeQuietly(entity);
         }
     }
 

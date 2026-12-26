@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.mapper.UnionCrossClubMapper">
+
+  <!-- 1. 联盟列表（有界上限，零财务表） -->
+  <select id="listUnions" resultType="java.util.LinkedHashMap">
+    SELECT id,
+           COALESCE(union_name, '') AS union_name,
+           COALESCE(cost_pattern, 0) AS cost_pattern,
+           COALESCE(commission, 0) AS commission,
+           create_time
+    FROM t_group_union
+    ORDER BY id DESC
+    LIMIT #{limit}
+  </select>
+
+  <!-- 2. 联盟下属来源俱乐部成员分布（命中 idx_union_id_from_group_id_player_type） -->
+  <select id="listUnionClubAggregates" resultType="java.util.LinkedHashMap">
+    SELECT union_id,
+           from_group_id,
+           COUNT(DISTINCT player_id) AS member_count,
+           SUM(CASE WHEN player_type = 2 THEN 1 ELSE 0 END) AS partner_count,
+           SUM(CASE WHEN player_type = 0 THEN 1 ELSE 0 END) AS owner_count
+    FROM t_group_union_member
+    WHERE union_id IN
+    <foreach collection="unionIds" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+    GROUP BY union_id, from_group_id
+  </select>
+
+  <!-- 3. 俱乐部主档有界清单 -->
+  <select id="listClubs" resultType="java.util.LinkedHashMap">
+    SELECT group_id,
+           show_group_id,
+           COALESCE(group_name, '') AS group_name,
+           COALESCE(ower_id, 0) AS ower_id,
+           COALESCE(point_pool, 0) AS point_pool,
+           COALESCE(profit_club_count, 0) AS profit_club_count,
+           COALESCE(choushui_count, 0) AS choushui_count,
+           create_time
+    FROM t_group_player
+    ORDER BY group_id DESC
+    LIMIT #{limit}
+  </select>
+
+  <!-- 4. 各俱乐部成员结构与虚拟积分池聚合（命中 idx_t_player_group_group_player） -->
+  <select id="aggregateClubMemberships" resultType="java.util.LinkedHashMap">
+    SELECT group_id,
+           COUNT(*) AS total_members,
+           SUM(CASE WHEN COALESCE(is_robot, 0) = 0 THEN 1 ELSE 0 END) AS real_members,
+           SUM(CASE WHEN COALESCE(is_robot, 0) != 0 THEN 1 ELSE 0 END) AS robot_members,
+           SUM(CASE WHEN player_type = 2 AND COALESCE(is_robot, 0) = 0 THEN 1 ELSE 0 END) AS partner_count,
+           COALESCE(SUM(CASE WHEN COALESCE(is_robot, 0) = 0 THEN COALESCE(point_count, 0) ELSE 0 END), 0) AS total_points,
+           COALESCE(SUM(CASE WHEN COALESCE(is_robot, 0) = 0 THEN COALESCE(repository_point, 0) ELSE 0 END), 0) AS total_vault_points,
+           MAX(create_time) AS last_join_time
+    FROM t_player_group
+    WHERE group_id IN
+    <foreach collection="clubIds" item="cid" open="(" separator="," close=")">#{cid}</foreach>
+    GROUP BY group_id
+  </select>
+
+  <!-- 5. 跨俱乐部重合度分析样本（主键倒序尾窗 20000 行封顶；过滤在服务层执行以保留准确截断标记） -->
+  <select id="listRecentRealMemberships" resultType="java.util.LinkedHashMap">
+    SELECT recent.player_id,
+           recent.group_id,
+           recent.player_type,
+           COALESCE(recent.is_robot, 0) AS is_robot
+    FROM (
+      SELECT id, player_id, group_id, player_type, is_robot
+      FROM t_player_group
+      ORDER BY id DESC
+      LIMIT #{limit}
+    ) recent
+    ORDER BY recent.id DESC
+  </select>
+
+  <!-- 6. 俱乐部窗口内有效完赛局数（命中 joker_club_round_time(group_id, end_time)） -->
+  <select id="aggregateClubRounds" resultType="java.util.LinkedHashMap">
+    SELECT group_id,
+           COUNT(*) AS round_count,
+           MAX(end_time) AS last_round_time
+    FROM t_free_game_round
+    WHERE group_id IN
+    <foreach collection="clubIds" item="cid" open="(" separator="," close=")">#{cid}</foreach>
+      AND end_time &gt;= #{sinceLocal}
+      AND end_time &lt; #{untilLocal}
+    GROUP BY group_id
+  </select>
+
+  <!-- 7. 俱乐部窗口内牛牛抽水账单（命中 ix_club_bill_club_time(club_id, created_at)，FROM_UNIXTIME 防时区偏移） -->
+  <select id="aggregateClubBills" resultType="java.util.LinkedHashMap">
+    SELECT club_id AS group_id,
+           COUNT(*) AS bill_rounds,
+           COALESCE(SUM(COALESCE(fee_total, 0)), 0) AS fee_total,
+           MAX(UNIX_TIMESTAMP(created_at)) AS last_bill_sec
+    FROM joker_douniu_club_bill
+    WHERE club_id IN
+    <foreach collection="clubIds" item="cid" open="(" separator="," close=")">#{cid}</foreach>
+      AND created_at &gt;= FROM_UNIXTIME(#{fromSec})
+      AND created_at &lt; FROM_UNIXTIME(#{untilSec})
+    GROUP BY club_id
+  </select>
+
+  <!-- 8. 俱乐部窗口内 302 房卡开桌数（命中 ix_activity_business_day(level, create_date)） -->
+  <select id="aggregateClubActivities" resultType="java.util.LinkedHashMap">
+    SELECT group_id,
+           COUNT(*) AS room_count,
+           MAX(create_date) AS last_room_time
+    FROM t_activity
+    WHERE level = 302
+      AND create_date &gt;= #{sinceLocal}
+      AND create_date &lt; #{untilLocal}
+      AND group_id IS NOT NULL
+      AND group_id &gt; 0
+    GROUP BY group_id
+  </select>
+
+  <!-- 9. 用户基础标识（严禁查询资产/房卡/订单字段，100% support 安全） -->
+  <select id="lookupUserIdentities" resultType="java.util.LinkedHashMap">
+    SELECT userid AS uid,
+           COALESCE(nick_name, '') AS nick_name,
+           COALESCE(state, '1') AS state
+    FROM t_user
+    WHERE userid IN
+    <foreach collection="uids" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+  </select>
+</mapper>

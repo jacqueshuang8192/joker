@@ -2,6 +2,14 @@
    - 保持 8px 圆角、40px 标准桌面高度（移动端 44px）、一致的边框与钴蓝聚焦环；
    - 输入类控件采用柔和内陷质感，下拉触发器采用轻盈浮起质感，层级清晰。 */
 
+.op-fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
 .field {
   display: grid;
   gap: 6px;
@@ -585,6 +593,12 @@
   flex: 1;
   min-height: 40px;
   padding-inline: 12px 4px;
+}
+.op-inline > .filter-input,
+.op-subbar > .filter-input {
+  width: auto;
+  min-width: min(100%, 14rem);
+  max-width: 22rem;
 }
 .filter-input > .semi-icon {
   color: #7c8aa0;

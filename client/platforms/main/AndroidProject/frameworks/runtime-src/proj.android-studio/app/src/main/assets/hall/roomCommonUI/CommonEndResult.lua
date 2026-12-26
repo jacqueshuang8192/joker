@@ -21,7 +21,7 @@ function CommonEndResult:ctor(data)
     self.data = data or {}
     self.playerNum = self.data.user_mount or 0
 	dump(data,'gameResult------x')
-	if data["activity_id"] then
+	if self.data["activity_id"] then
 		self.btnExtend:setVisible(true);
 		self.btnReturn:setPositionX(626.93);
 		self.btnShare:setPositionX(986.99);
@@ -48,7 +48,7 @@ function CommonEndResult:refreshListView()
 	if self.playerNum == 0 then return end
 	local cell = require("hall.roomCommonUI.CommonResultCell")
 	local tempIndex = 1
-	for k,v in pairs(self.data.playerlist) do
+	for k,v in pairs(self.data.playerlist or {}) do
 		self:addPlayerCell(cell,v,tempIndex)
 		tempIndex = tempIndex + 1
 	end

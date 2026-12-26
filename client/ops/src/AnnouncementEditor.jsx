@@ -43,10 +43,57 @@ function initialDoc(rich, plain) {
   };
 }
 
+const CONTROL_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
+
+function sanitizeDoc(doc) {
+  if (!doc || !Array.isArray(doc.content)) return doc;
+  return {
+    ...doc,
+    content: doc.content.map((block) => ({
+      ...block,
+      ...(Array.isArray(block.content)
+        ? {
+            content: block.content.map((run) =>
+              typeof run.text === "string"
+                ? { ...run, text: run.text.replace(CONTROL_CHARS, "") }
+                : run,
+            ),
+          }
+        : {}),
+    })),
+  };
+}
+
 function plainText(doc) {
-  return doc.content.map((block) =>
-    (block.type === "bullet" ? "• " : "") + (block.content || []).map((run) => run.text).join(""),
-  ).join("\n");
+  return doc.content
+    .map(
+      (block) =>
+        (block.type === "bullet" ? "• " : "") +
+        (block.content || []).map((run) => String(run.text || "").replace(CONTROL_CHARS, "")).join(""),
+    )
+    .join("\n");
+}
+
+/** 校验公告富文本/纯文本是否包含至少一段非空白正文，防止提交仅有空项目符号 "• " 的无效公告。 */
+export function hasAnnouncementText(rich, plain) {
+  if (rich) {
+    try {
+      const parsed = typeof rich === "string" ? JSON.parse(rich) : rich;
+      if (parsed && Array.isArray(parsed.content)) {
+        return parsed.content.some((block) =>
+          (block.content || []).some(
+            (run) => String(run.text || "").replace(CONTROL_CHARS, "").trim().length > 0,
+          ),
+        );
+      }
+    } catch {
+      // 回退至纯文本校验
+    }
+  }
+  return String(plain || "")
+    .replace(CONTROL_CHARS, "")
+    .split(/\r\n|\r|\n/)
+    .some((line) => line.replace(/^•\s*/, "").trim().length > 0);
 }
 
 function Preview({ doc }) {
@@ -71,16 +118,21 @@ export default function AnnouncementEditor({ initial }) {
   const [active, setActive] = useState({});
   const [preview, setPreview] = useState(false);
   const id = useId();
-  const plain = plainText(doc);
+  const cleanDoc = sanitizeDoc(doc);
+  const plain = plainText(cleanDoc);
   useEffect(() => {
     function updateToolbar({editor: view}) {
       setActive({ block: view.state.selection.$from.parent.type.name, bold: view.isActive("bold") });
     }
     const view = new Editor({
       element: element.current, extensions, content: original.current, injectCSS: false,
-      editorProps: {attributes: {role: "textbox", "aria-multiline": "true", "aria-labelledby": id}},
+      editorProps: {
+        attributes: {role: "textbox", "aria-multiline": "true", "aria-labelledby": id},
+        transformPastedText: (text) => text.replace(CONTROL_CHARS, ""),
+        transformPastedHTML: (html) => html.replace(CONTROL_CHARS, ""),
+      },
       onTransaction: updateToolbar,
-      onUpdate: ({editor: view}) => setDoc(view.getJSON()),
+      onUpdate: ({editor: view}) => setDoc(sanitizeDoc(view.getJSON())),
     });
     editor.current = view;
     updateToolbar({editor: view});
@@ -102,9 +154,9 @@ export default function AnnouncementEditor({ initial }) {
       </div>
       <div ref={element} className="announcement-input" />
     </div>
-    {preview && <Preview doc={doc} />}
+    {preview && <Preview doc={cleanDoc} />}
     <span className="announcement-count" data-over={plain.length > 2000}>{plain.length} / 2000</span>
     <input type="hidden" name="content" value={plain} />
-    <input type="hidden" name="rich_content" value={JSON.stringify(doc)} />
+    <input type="hidden" name="rich_content" value={JSON.stringify(cleanDoc)} />
   </div>;
 }

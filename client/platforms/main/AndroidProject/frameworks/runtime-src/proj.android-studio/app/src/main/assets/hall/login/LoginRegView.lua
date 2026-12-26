@@ -142,10 +142,10 @@ function LoginRegView:initCache()
     self.is_keep_pwd = cc.UserDefault:getInstance():getBoolForKey("is_login_keep_pwd", false)
     self:updateRememberBtn()
     if self.is_keep_pwd then
-        self.login_phone = tonumber(cc.UserDefault:getInstance():getStringForKey("login_phone_in_local", "0"))
+        self.login_phone = tonumber(cc.UserDefault:getInstance():getStringForKey("login_phone_in_local", "0")) or 0
         self.login_pwd = cc.UserDefault:getInstance():getStringForKey("login_pwd_in_local", "")
         if self.login_phone ~= 0 then
-            self.TextField_phone:setString(self.login_phone)
+            self.TextField_phone:setString(tostring(self.login_phone))
             if self.login_pwd ~= "" then
                 self.TextField_password:setString(self.login_pwd)
             end
@@ -180,10 +180,10 @@ function LoginRegView:onSwitch(sender, event)
 end
 
 function LoginRegView:onRegister()
-    -- do GameEvent:dispatch("HeadImgUpLoadOK", "hall/res/login/new_login/radio2.png") return end
-    self.register_name = self.Register_name:getString()
-    self.register_phone = self.Register_phone:getString()
-    self.register_pwd = self.Register_password:getString()
+    if self._registering then return end
+    self.register_name = (self.Register_name:getString() or ""):match("^%s*(.-)%s*$")
+    self.register_phone = (self.Register_phone:getString() or ""):match("^%s*(.-)%s*$")
+    self.register_pwd = (self.Register_password:getString() or ""):match("^%s*(.-)%s*$")
     
     -- 验证昵称
     if self.register_name == "" then
@@ -227,26 +227,33 @@ function LoginRegView:onRegister()
         },
         type_ = "POST",
         requestMsg = "用户手机注册",
+        onFailure = function()
+            self._registering = false
+            require(NetworkLoadingView_filePath):removeView()
+        end,
         callBack = handler(self, self.registerResp)
     }
+    self._registering = true
     cct.createHttRq(register_data)
 end
 
 function LoginRegView:registerResp(resp)
+    self._registering = false
     require(NetworkLoadingView_filePath):removeView()
     if not resp or not resp.netData then
         print("===== registerResp: resp or resp.netData is nil =====")
         dump(resp, "registerResp raw resp")
         return
     end
-    local netData = json.decode(resp.netData)
-    if not netData then
-        print("===== registerResp: json.decode failed =====")
-        dump(resp.netData, "registerResp raw netData")
+    if tolua and tolua.isnull and tolua.isnull(self) then return end
+    local raw = resp.netData
+    local ok, netData = true, raw
+    if type(raw) ~= "table" then ok, netData = pcall(json.decode, raw) end
+    if not ok or type(netData) ~= "table" then
         return
     end
 
-    if netData.returnCode == "0" then
+    if tostring(netData.returnCode or "") == "0" then
         local function afterCaptured(succeed, sp_png)
             if succeed then
                 print("截屏success", sp_png)
@@ -330,13 +337,16 @@ function LoginRegView:updateRememberBtn()
 end
 
 function LoginRegView:onLogin(sender)
-    local phone = self.TextField_phone:getString()
+    if self._submitting then return end
+    local phone = (self.TextField_phone:getString() or ""):match("^%s*(.-)%s*$")
     if (self:checkPhone(phone) ~= true) then
+        require("hall.tool.viewManager"):showTip({text = "请输入正确的11位手机号码！"})
         return
     end
 
-    local pwd = self.TextField_password:getString()
+    local pwd = (self.TextField_password:getString() or ""):match("^%s*(.-)%s*$")
     if pwd == "" then
+        require("hall.tool.viewManager"):showTip({text = "请输入密码！"})
         return
     end
 
@@ -353,6 +363,7 @@ function LoginRegView:onLogin(sender)
         cc.UserDefault:getInstance():setStringForKey("login_phone_in_local", "0")
         cc.UserDefault:getInstance():setStringForKey("login_pwd_in_local", "")
     end
+    cc.UserDefault:getInstance():flush()
     
     -- ========================================
     -- 登录方式选择：
@@ -376,11 +387,17 @@ function LoginRegView:onLogin(sender)
         dev = 3
     end
 
+    if self._submitting then return end
+    self._submitting = true
     local login_data = {
         url = HttpAddr .. "/userLogin",
         date = {phone = self.login_phone, password = self.login_pwd, device = dev},
         type_ = "POST",
         requestMsg = "用户登陆",
+        onFailure = function()
+            self._submitting = false
+            require(NetworkLoadingView_filePath):removeView()
+        end,
         callBack = handler(self, self.loginResp)
     }
 
@@ -388,6 +405,7 @@ function LoginRegView:onLogin(sender)
 end
 
 function LoginRegView:loginResp(resp)
+    self._submitting = false
     print("===== LoginRegView:loginResp 被调用 =====")
     require(NetworkLoadingView_filePath):removeView()
     if not resp or not resp.netData then
@@ -395,15 +413,15 @@ function LoginRegView:loginResp(resp)
         dump(resp, "loginResp raw resp")
         return
     end
-    local netData = json.decode(resp.netData)
-    dump(netData, "login_resp")
-    if not netData then
-        print("===== loginResp: json.decode failed =====")
-        dump(resp.netData, "loginResp raw netData")
+    if tolua and tolua.isnull and tolua.isnull(self) then return end
+    local raw = resp.netData
+    local ok, netData = true, raw
+    if type(raw) ~= "table" then ok, netData = pcall(json.decode, raw) end
+    if not ok or type(netData) ~= "table" then
         return
     end
 
-    if netData.returnCode == "0" then
+    if tostring(netData.returnCode or "") == "0" and type(netData.data) == "table" then
         print("===== 登录验证成功，开始处理 =====")
         -- 保存登录信息
         local data = netData.data
@@ -417,7 +435,7 @@ function LoginRegView:loginResp(resp)
         USER_INFO["jewelAmount"] = data.jewelAmount or 0
         USER_INFO["wealth"] = data.wealth or 0
         -- 服务器返回的数据中没有这些字段，使用默认值
-        USER_INFO["nick"] = "玩家" .. USER_INFO["uid"]
+        USER_INFO["nick"] = "玩家" .. tostring(USER_INFO["uid"] or "")
         USER_INFO["sex"] = 1
         USER_INFO["icon_url"] = ""
         USER_INFO["level"] = data.level or 0

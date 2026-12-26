@@ -5,19 +5,23 @@ import com.j.joker.impl.protocol.Protocol;
 import com.j.joker.interfaces.IGroupGame;
 import org.apache.log4j.Logger;
 
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.net.Socket;
 import java.io.DataInputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Created by ceeuoo on 8/24/2016.
  */
 public class GroupGameImpl extends Protocol implements IGroupGame {
     private static final Logger logger = Logger.getLogger(GroupGameImpl.class);
+    private static final int CONNECT_TIMEOUT_MS = 5000;
+    private static final int READ_TIMEOUT_MS = 10000;
     private final String ip;
     private final int port;
     private final byte[] protocolNo;
@@ -28,20 +32,24 @@ public class GroupGameImpl extends Protocol implements IGroupGame {
         this.protocolNo = protocolNo;
     }
 
+    private Socket openSocket() throws IOException {
+        Socket socket = new Socket();
+        socket.connect(new InetSocketAddress(ip, port), CONNECT_TIMEOUT_MS);
+        socket.setSoTimeout(READ_TIMEOUT_MS);
+        socket.setTcpNoDelay(true);
+        return socket;
+    }
+
     @Override
     public int createRoom(Long userId, int level, int baseChip, int needChip, String inviteCode,
                           Long activityId, int round, String json, String description, String discription2Server,
                           Integer minCoinsGold, Integer max_playerCount, String creatorNickname,
                           String creatorPortrait, String password, int groupId, Integer configId,
                           Integer gameType, String groupName) throws Exception {
-        Socket socket = new Socket(ip, port);
-        socket.setSoTimeout(10 * 1000);
-        OutputStream out = socket.getOutputStream();
-        InputStream in = socket.getInputStream();
-
-        if (StringUtil.isEmpty(configId)) {
-            configId = 0;
-        }
+        int safeConfigId = StringUtil.isEmpty(configId) ? 0 : configId;
+        int safeMinCoins = Objects.requireNonNullElse(minCoinsGold, 0);
+        int safeMaxPlayers = Objects.requireNonNullElse(max_playerCount, 0);
+        int safeGameType = Objects.requireNonNullElse(gameType, 0);
         StringBuilder stringBuilder = new StringBuilder("userId:");
         stringBuilder.append(userId).append("level:").append(level)
                 .append("baseChip:").append(baseChip)
@@ -50,28 +58,26 @@ public class GroupGameImpl extends Protocol implements IGroupGame {
                 .append("activityId:").append(activityId)
                 .append("round:").append(round)
                 .append("json:").append(json)
-                .append("configId:").append(configId)
-                .append("gameType:").append(gameType)
+                .append("configId:").append(safeConfigId)
+                .append("gameType:").append(safeGameType)
                 .append("groupName:").append(groupName);
         logger.info(stringBuilder.toString());
 
-        try {
+        try (Socket socket = openSocket();
+             OutputStream out = socket.getOutputStream();
+             InputStream in = socket.getInputStream()) {
             List<Byte> fields = createRoomFields(userId, level, baseChip, needChip, inviteCode,
-                    activityId, round, json, discription2Server, minCoinsGold, max_playerCount,
+                    activityId, round, json, discription2Server, safeMinCoins, safeMaxPlayers,
                     creatorPortrait, password);
             writeInt(fields, groupId);
-            writeInt(fields, configId);
-            writeInt(fields, gameType);
+            writeInt(fields, safeConfigId);
+            writeInt(fields, safeGameType);
             writeString(fields, groupName);
             out.write(finishPacket(fields));
             out.flush();
             return readCreatedTable(in, "创建组局回显：");
         } catch (Exception e) {
             throw new RuntimeException(e);
-        } finally {
-            out.close();
-            in.close();
-            socket.close();
         }
     }
 
@@ -80,36 +86,27 @@ public class GroupGameImpl extends Protocol implements IGroupGame {
                                     Long activityId, int round, String json, String description,
                                     String discription2Server, Integer minCoinsGold, Integer max_playerCount,
                                     String creatorNickname, String creatorPortrait, String password) throws Exception {
-        Socket socket = new Socket(ip, port);
-        socket.setSoTimeout(10 * 1000);
-        OutputStream out = socket.getOutputStream();
-        InputStream in = socket.getInputStream();
-
-        try {
+        int safeMinCoins = Objects.requireNonNullElse(minCoinsGold, 0);
+        int safeMaxPlayers = Objects.requireNonNullElse(max_playerCount, 0);
+        try (Socket socket = openSocket();
+             OutputStream out = socket.getOutputStream();
+             InputStream in = socket.getInputStream()) {
             List<Byte> fields = createRoomFields(userId, level, baseChip, needChip, inviteCode,
-                    activityId, round, json, discription2Server, minCoinsGold, max_playerCount,
+                    activityId, round, json, discription2Server, safeMinCoins, safeMaxPlayers,
                     creatorPortrait, password);
             out.write(finishPacket(fields));
             out.flush();
-            System.out.println("yyy");
             return readCreatedTable(in, "创建密码房组局回显：");
         } catch (Exception e) {
             throw new RuntimeException(e);
-        } finally {
-            out.close();
-            in.close();
-            socket.close();
         }
     }
 
     @Override
     public int dissolveRoom(Long activityId, int tid) throws Exception {
-        Socket socket = new Socket(ip, port);
-        socket.setSoTimeout(10 * 1000);
-        OutputStream out = socket.getOutputStream();
-        InputStream in = socket.getInputStream();
-
-        try {
+        try (Socket socket = openSocket();
+             OutputStream out = socket.getOutputStream();
+             InputStream in = socket.getInputStream()) {
             List<Byte> fields = super.initPacketHead(protocolNo);
             // PerfromB2ARemoveGroup 按桌号查询对应活动。
             writeInt(fields, tid);
@@ -123,20 +120,14 @@ public class GroupGameImpl extends Protocol implements IGroupGame {
             return returnCode;
         } catch (Exception e) {
             throw new RuntimeException(e);
-        } finally {
-            out.close();
-            in.close();
-            socket.close();
         }
     }
 
     @Override
     public int exitFreeGameByDbDateAndGame(Integer table_id, String userId, String activityId) throws Exception {
-        Socket socket = new Socket(ip, port);
-        socket.setSoTimeout(10 * 1000);
-        OutputStream out = socket.getOutputStream();
-        InputStream in = socket.getInputStream();
-        try {
+        try (Socket socket = openSocket();
+             OutputStream out = socket.getOutputStream();
+             InputStream in = socket.getInputStream()) {
             // The public API validates both IDs. Only user and table are sent on the wire.
             Long.parseLong(activityId);
             int playerId = (int) Long.parseLong(userId);
@@ -153,10 +144,6 @@ public class GroupGameImpl extends Protocol implements IGroupGame {
             return returnCode;
         } catch (Exception e) {
             throw new RuntimeException(e);
-        } finally {
-            out.close();
-            in.close();
-            socket.close();
         }
     }
 

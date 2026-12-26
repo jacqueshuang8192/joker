@@ -93,12 +93,15 @@ function XPLPVideoScene:ctor(data, level)
     DESIGN_SCREEN_HEIGHT = size.height
 
 
-    SCREEN_WIDTH = cc.Director:getInstance():getOpenGLView():getFrameSize().width
-    SCREEN_HEIGHT = cc.Director:getInstance():getOpenGLView():getFrameSize().height
+    local glView = cc.Director:getInstance():getOpenGLView()
+    self._origDesignSize = glView:getDesignResolutionSize()
+    self._origResolutionPolicy = glView.getResolutionPolicy and glView:getResolutionPolicy() or cc.ResolutionPolicy.SHOW_ALL
+    SCREEN_WIDTH = glView:getFrameSize().width
+    SCREEN_HEIGHT = glView:getFrameSize().height
 
-    local scaleY=SCREEN_HEIGHT/DESIGN_SCREEN_HEIGHT
-    cc.Director:getInstance():getOpenGLView():setFrameSize(SCREEN_WIDTH, SCREEN_HEIGHT)
-    cc.Director:getInstance():getOpenGLView():setDesignResolutionSize(SCREEN_WIDTH/scaleY, DESIGN_SCREEN_HEIGHT, cc.ResolutionPolicy.SHOW_ALL)--cc
+    local scaleY = (DESIGN_SCREEN_HEIGHT and DESIGN_SCREEN_HEIGHT > 0) and (SCREEN_HEIGHT / DESIGN_SCREEN_HEIGHT) or 1
+    glView:setFrameSize(SCREEN_WIDTH, SCREEN_HEIGHT)
+    glView:setDesignResolutionSize(SCREEN_WIDTH / scaleY, DESIGN_SCREEN_HEIGHT, cc.ResolutionPolicy.SHOW_ALL)
 
 	XPLP_SCENE = self._scene
     
@@ -185,16 +188,20 @@ function XPLPVideoScene:bindMsgProc()
 end
 
 function XPLPVideoScene:_getScaleParam2()
-    local frameHeight = CONFIG_WIN_HEIGHT
-    local disHeight = CONFIG_DESIGN_HEIGHT
-    return (CONFIG_WIN_WIDTH/CONFIG_DESIGN_WIDTH)*(disHeight/(frameHeight or 0))
-    -- return ((frameHeight or 0)/(disHeight or 1))*(CONFIG_DESIGN_WIDTH/CONFIG_WIN_WIDTH)
+    local fw, fh = tonumber(CONFIG_WIN_WIDTH), tonumber(CONFIG_WIN_HEIGHT)
+    local dw, dh = tonumber(CONFIG_DESIGN_WIDTH), tonumber(CONFIG_DESIGN_HEIGHT)
+    if not fw or not fh or not dw or not dh or fw <= 0 or fh <= 0 or dw <= 0 or dh <= 0 then
+        return 1
+    end
+    return (fw / dw) * (dh / fh)
 end
 function XPLPVideoScene:_getScaleParam()
-    local frameHeight = CONFIG_WIN_HEIGHT
-    local disHeight = CONFIG_DESIGN_HEIGHT
-
-    return ((frameHeight or 0)/(disHeight or 1))*(CONFIG_DESIGN_WIDTH/CONFIG_WIN_WIDTH)
+    local fw, fh = tonumber(CONFIG_WIN_WIDTH), tonumber(CONFIG_WIN_HEIGHT)
+    local dw, dh = tonumber(CONFIG_DESIGN_WIDTH), tonumber(CONFIG_DESIGN_HEIGHT)
+    if not fw or not fh or not dw or not dh or fw <= 0 or fh <= 0 or dw <= 0 or dh <= 0 then
+        return 1
+    end
+    return (fh / dh) * (dw / fw)
 end
 
 function XPLPVideoScene:changeBgImg()
@@ -410,7 +417,7 @@ end
 
 function XPLPVideoScene:showGameConfig(gameConfigtbl)
     local gameConfigStr = ""
-	for k, v in pairs(gameConfigtbl) do
+	for k, v in pairs(type(gameConfigtbl) == "table" and gameConfigtbl or {}) do
         if k == "pay_type" then
             if v == "fangka" then
                 gameConfigStr = gameConfigStr .. "房主开房 "
@@ -638,9 +645,9 @@ function XPLPVideoScene:showInfo(userInfo, plane)
 
     plane:setVisible(true)
 
-    local photoUrl = userInfo["photoUrl"]
-    local nickname = userInfo["nick"]
-    local coins = userInfo["coins"]
+    local photoUrl = userInfo["photoUrl"] or ""
+    local nickname = userInfo["nick"] or userInfo["nickName"] or ""
+    local coins = tonumber(userInfo["coins"]) or 0
 
     local portrait = plane:getChildByName("portrait")
     local nick_lb = plane:getChildByName("nick_lb")
@@ -669,7 +676,7 @@ function XPLPVideoScene:updateUserCoins(plane, coins)
     end
     dump("------------------------1111")
     local coins_lb = plane:getChildByName("coins_lb")
-    local coins_str = coins/100
+    local coins_str = (tonumber(coins) or 0) / 100
     if coins_str > 100000 then
         --coins = math.floor(coins / 10000)
         dump(coins_str, "-------------2222")
@@ -1206,7 +1213,7 @@ function XPLPVideoScene:showMenHu(msg)
     else
         --接炮的话  删掉fromid方位出的牌
         if self._lastOutCard then
-            self._lastOutCard:removeFromParent()
+            if self._lastOutCard and not (tolua and tolua.isnull and tolua.isnull(self._lastOutCard)) then self._lastOutCard:removeFromParent(); self._lastOutCard = nil end
         end
     end
 
@@ -1258,7 +1265,7 @@ function XPLPVideoScene:showMingGangCard(msg)
         self:showBuGangGroup(viewPos, msg.card)
     else
         self._optCards[viewPos][msg.card] = true
-        self._lastOutCard:removeFromParent()
+        if self._lastOutCard and not (tolua and tolua.isnull and tolua.isnull(self._lastOutCard)) then self._lastOutCard:removeFromParent(); self._lastOutCard = nil end
         self:showGangGroup(viewPos, msg.card)
 
     end
@@ -1480,7 +1487,7 @@ function XPLPVideoScene:showPenCard(msg)
 
     if #surpCards ~= #cards then
         self._viewIdHandCards[viewPos] = surpCards
-        self._lastOutCard:removeFromParent()
+        if self._lastOutCard and not (tolua and tolua.isnull and tolua.isnull(self._lastOutCard)) then self._lastOutCard:removeFromParent(); self._lastOutCard = nil end
 
         self:reShowHandCards(viewPos)
     end
@@ -1555,7 +1562,7 @@ function XPLPVideoScene:showChiCard(msg)
 
     if #surpCards ~= #cards then
         self._viewIdHandCards[viewPos] = surpCards
-        self._lastOutCard:removeFromParent()
+        if self._lastOutCard and not (tolua and tolua.isnull and tolua.isnull(self._lastOutCard)) then self._lastOutCard:removeFromParent(); self._lastOutCard = nil end
         self:reShowHandCards(viewPos)
     end
 end
@@ -1753,12 +1760,22 @@ end
 -------------------------------------------------------------------------------------------------------------------------------------
 
 function XPLPVideoScene:onExit()
-    dump("---------------退出快乐麻将")
-    -- GamePlaneOperator:clearGameDatas()
-
+    if XPLPVideoScene.super and XPLPVideoScene.super.onExit then
+        XPLPVideoScene.super.onExit(self)
+    end
+    if self._origDesignSize then
+        local glView = cc.Director:getInstance():getOpenGLView()
+        if glView then
+            glView:setDesignResolutionSize(
+                self._origDesignSize.width,
+                self._origDesignSize.height,
+                self._origResolutionPolicy or cc.ResolutionPolicy.SHOW_ALL
+            )
+        end
+    end
+    XPLP_SCENE = nil
     G_game = nil
     TpackageName = nil
-
 end
 
 return XPLPVideoScene

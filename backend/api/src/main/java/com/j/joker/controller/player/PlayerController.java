@@ -164,12 +164,13 @@ public class PlayerController extends BaseController {
 			HttpServletRequest request) {
 		Response response = new Response();
 		try {
+			if (!com.j.joker.utils.RateLimiter.allow("player:qreg", request, null, 15, 0, 60_000L)) {
+				throw new InfServerException(Constants.RETURN_CODE_FAIL, "注册过于频繁，请稍后再试");
+			}
 			if (StringUtils.isNotBlank(wechat)) throw new InfServerException(Constants.RETURN_CODE_FAIL,"请使用新版微信授权登录");
 			String code = codeGen.getCode();
 			if (code == null) {
-				response.setReturnCode(Constants.RETURN_CODE_FAIL);
-				response.setError("注册失败");
-				return JSON.toJSONString(response);
+				throw new InfServerException(Constants.RETURN_CODE_FAIL, "注册失败");
 			}
 			String password = RadomUtil.getCharAndNumr(6, Constants.RADOM_OUT_NUM);
 			if (StringUtils.isBlank(nickname)) {
@@ -212,6 +213,9 @@ public class PlayerController extends BaseController {
 			HttpServletRequest request) {
 		Response response = new Response();
 		try {
+			if (!com.j.joker.utils.RateLimiter.allow("player:preg", request, phone, 10, 4, 60_000L)) {
+				throw new InfServerException(Constants.RETURN_CODE_FAIL, "注册过于频繁，请稍后再试");
+			}
 
 			nickname = emojiFilter.emojiChange(nickname);
 			OAuthVo vo = playerService.quickRegisterByPhone(phone, nickname, passWord, photo, sex);
@@ -247,6 +251,9 @@ public class PlayerController extends BaseController {
 			HttpServletRequest request) {
 		Response response = new Response();
 		try {
+			if (!com.j.joker.utils.RateLimiter.allow("player:upload", request, request.getParameter("XYUid"), 20, 10, 60_000L)) {
+				throw new InfServerException(Constants.RETURN_CODE_FAIL, "上传过于频繁，请稍后再试");
+			}
 			String photoUrl = playerService.uploadPhoto(photo);
 			response.setData(photoUrl);
 			response.setReturnCode(Constants.RETURN_CODE_SUCCESS);
@@ -317,13 +324,10 @@ public class PlayerController extends BaseController {
 			HttpServletRequest request) {
 		Response response = new Response();
 		try {
-//			int minutes = Integer.parseInt(ConfigUtil.get("sms.effectiveTime"));
-//			boolean isValid = userService.isCodeValid(phone, code, minutes);
-//			if (!isValid) {
-//				response.setReturnCode(Constants.RETURN_CODE_CHECKCODE_INVALID);
-//				return JSONObject.toJSONString(response);
-//			}
-			String s = playerService.bindPhone(XYUid, phone);
+			if (StringUtil.isEmpty(code)) {
+				throw new InfServerException(Constants.RETURN_CODE_CHECKCODE_INVALID, "请输入短信验证码");
+			}
+			String s = playerService.bindPhone(XYUid, phone, code);
 			JSONObject jsonObject = new JSONObject();
 			jsonObject.put("cardCount",s);
 			response.setReturnCode(Constants.RETURN_CODE_SUCCESS);
@@ -685,16 +689,14 @@ public class PlayerController extends BaseController {
         Response response = new Response();
 
         try {
-            playerService.userBindingAgent(Long.parseLong(XYUid),Long.parseLong(agentId) );
+            long targetAgentId = Long.parseLong(agentId);
+            playerService.userBindingAgent(Long.parseLong(XYUid), targetAgentId);
 			JSONObject object = new JSONObject();
 			if (XYUid != null) {
-				TSecUser secUser = new TSecUser();
-				secUser.setUserid(Long.parseLong(agentId));
-				secUser=secUserMapper.selectOne(secUser);
-				String nickNme = secUser.getFullname();
+				TSecUser secUser = secUserMapper.findById(targetAgentId);
+				String nickNme = secUser != null && secUser.getFullname() != null ? secUser.getFullname() : "";
 				object.put("agentId", agentId);
 				object.put("nickNme", nickNme);
-				
 			}
 			response.setData(object);
             response.setReturnCode(Constants.RETURN_CODE_SUCCESS);
@@ -722,9 +724,15 @@ public class PlayerController extends BaseController {
 			return JSON.toJSONString(response);
 		} catch (Exception e) {
 			log.error("玩家绑定代理：", e);
-			ICache cache = CacheManager.getCache();
-			cache.hset("BINDING_AGENT_BY_GOLD_ERR",XYUid,agentId);
-			CacheManager.releaseCache(cache);
+			ICache cache = null;
+			try {
+				cache = CacheManager.getCache();
+				String safeAgent = agentId == null ? "" : (agentId.length() > 32 ? agentId.substring(0, 32) : agentId);
+				cache.hset("BINDING_AGENT_BY_GOLD_ERR", XYUid, safeAgent);
+			} catch (Exception ignored) {
+			} finally {
+				if (cache != null) CacheManager.releaseCache(cache);
+			}
 			CommonUtil.BuildErrorResponse(e, response);
 			return JSON.toJSONString(response);
 		}
@@ -968,17 +976,21 @@ public class PlayerController extends BaseController {
 //    }
 
 	public static JSONObject doGetJson(String url) throws IOException {
-		JSONObject jsonObject=null;
-		DefaultHttpClient defaultHttpClient=new DefaultHttpClient();
-		HttpGet httpGet=new HttpGet(url);
-		HttpResponse httpResponse = defaultHttpClient.execute(httpGet);
-		HttpEntity httpEntity=httpResponse.getEntity();
-		if(httpEntity!=null){
-			String result= EntityUtils.toString(httpEntity,"UTF-8");
-			jsonObject=JSONObject.parseObject(result);
-			//System.out.println("jsonObject:  "+jsonObject);
+		JSONObject jsonObject = null;
+		org.apache.http.client.config.RequestConfig cfg = org.apache.http.client.config.RequestConfig.custom()
+				.setConnectTimeout(5000).setConnectionRequestTimeout(5000).setSocketTimeout(10000).build();
+		try (org.apache.http.impl.client.CloseableHttpClient client =
+					 org.apache.http.impl.client.HttpClients.custom().setDefaultRequestConfig(cfg).build()) {
+			HttpGet httpGet = new HttpGet(url);
+			httpGet.setConfig(cfg);
+			try (org.apache.http.client.methods.CloseableHttpResponse httpResponse = client.execute(httpGet)) {
+				HttpEntity httpEntity = httpResponse.getEntity();
+				if (httpEntity != null) {
+					String result = EntityUtils.toString(httpEntity, "UTF-8");
+					jsonObject = JSONObject.parseObject(result);
+				}
+			}
 		}
-		httpGet.releaseConnection();
 		return jsonObject;
 	}
 
@@ -1116,6 +1128,9 @@ public class PlayerController extends BaseController {
 			HttpServletRequest request) {
 		Response response = new Response();
 		try {
+			if (!com.j.joker.utils.RateLimiter.allow("player:bindsms", request, XYUid == null ? phone : XYUid.toString(), 10, 5, 60_000L)) {
+				throw new InfServerException(Constants.RETURN_CODE_FAIL, "短信请求过于频繁，请稍后再试");
+			}
 			response =  playerService.sendSMS4bindPhone(XYUid,phone);
 		} catch (InfServerException ie) {
 			log.error("查看这个Id是否是代理：", ie);

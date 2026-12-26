@@ -68,7 +68,10 @@ public class MetadataBeanRefUtil {
 	            field.getType());
 //					String fieldKeyName = parKeyName(field.getName());
 //	        String  fieldKeyName = field.getName();
-	        FieldMeta meta = field.getAnnotation(FieldMeta.class);  
+	        FieldMeta meta = field.getAnnotation(FieldMeta.class);
+	        if (meta == null) {
+	          continue;
+	        }
 	        String fieldKeyName = meta.name();
 	        String value = valMap.get(fieldKeyName);
 	        if (null != value && !"".equals(value)) {

@@ -41,7 +41,11 @@ final class MaintenanceStore {
         this.directory = directory.toAbsolutePath().normalize();
         this.mysql = mysql;
         Files.createDirectories(this.directory);
-        Files.setPosixFilePermissions(this.directory, PosixFilePermissions.fromString("rwx------"));
+        try {
+            Files.setPosixFilePermissions(this.directory, PosixFilePermissions.fromString("rwx------"));
+        } catch (UnsupportedOperationException ignored) {
+            // 非 POSIX 文件系统（如 Windows 或部分挂载卷）跳过 POSIX 权限位设置
+        }
     }
 
     static String configuredDirectory() {
@@ -123,15 +127,21 @@ final class MaintenanceStore {
         return read(valid(id) + ".info");
     }
 
+    private static String requiredProp(Properties p, String key) {
+        String val = p.getProperty(key);
+        if (val == null || val.isBlank()) throw new IllegalArgumentException("备份元数据缺少字段 " + key);
+        return val.trim();
+    }
+
     private Backup metadata(String id, Properties p) {
         return new Backup(
                 id,
-                p.getProperty("database"),
-                p.getProperty("created"),
-                p.getProperty("kind"),
-                p.getProperty("operator"),
-                Long.parseLong(p.getProperty("bytes")),
-                p.getProperty("sha256"));
+                requiredProp(p, "database"),
+                requiredProp(p, "created"),
+                requiredProp(p, "kind"),
+                requiredProp(p, "operator"),
+                Long.parseLong(requiredProp(p, "bytes")),
+                requiredProp(p, "sha256"));
     }
 
     private void job(String state, String message, String id) throws IOException {
@@ -154,10 +164,15 @@ final class MaintenanceStore {
             for (Path entry : list) {
                 String name = entry.getFileName().toString();
                 String id = name.substring(0, name.length() - 5);
-                items.add(metadata(id, info(id)));
+                try {
+                    items.add(metadata(id, info(id)));
+                } catch (IOException | RuntimeException bad) {
+                    org.slf4j.LoggerFactory.getLogger(MaintenanceStore.class)
+                            .warn("跳过损坏的备份元数据文件 {}: {}", name, safeReason(bad));
+                }
             }
         }
-        items.sort(Comparator.comparing(Backup::created).reversed());
+        items.sort(Comparator.comparing(Backup::created, Comparator.nullsLast(Comparator.reverseOrder())));
         Properties last =
                 Files.isRegularFile(file("last.job")) ? read("last.job") : new Properties();
         Job current =
@@ -260,13 +275,67 @@ final class MaintenanceStore {
     void cancel(String id) throws IOException {
         exclusive(
                 () -> {
+                    String checkedId = valid(id);
                     if (Files.exists(file("restoring.job"))
+                            || !Files.isRegularFile(file("pending.job"))
                             || !Objects.equals(
-                                    read("pending.job").getProperty("backup"), valid(id)))
+                                    read("pending.job").getProperty("backup"), checkedId))
                         throw new IllegalStateException("该还原单已经变更");
                     Files.delete(file("pending.job"));
-                    job("cancelled", "已取消待执行的还原单", id);
+                    job("cancelled", "已取消待执行的还原单", checkedId);
                     return null;
+                });
+    }
+
+    void deleteBackup(String id) throws IOException {
+        exclusive(
+                () -> {
+                    String checkedId = valid(id);
+                    if (Files.exists(file("restoring.job"))) {
+                        throw new IllegalStateException("还原恢复期间不可删除备份文件");
+                    }
+                    if (Files.isRegularFile(file("pending.job"))
+                            && Objects.equals(read("pending.job").getProperty("backup"), checkedId)) {
+                        throw new IllegalStateException("该备份已登记为待还原快照，请先取消还原单");
+                    }
+                    Path infoFile = file(checkedId + ".info");
+                    Path archiveFile = file(checkedId + ".sql.gz");
+                    if (!Files.exists(infoFile) && !Files.exists(archiveFile)) {
+                        throw new IllegalArgumentException("指定的备份快照不存在");
+                    }
+                    Files.deleteIfExists(infoFile);
+                    Files.deleteIfExists(archiveFile);
+                    syncDirectory();
+                    return null;
+                });
+    }
+
+    /** 读取备份卷可用与总磁盘空间，供运营人员评估备份与维护窗口余量。 */
+    Map<String, Long> diskSpace() {
+        try {
+            FileStore fs = Files.getFileStore(directory);
+            return Map.of("usableBytes", fs.getUsableSpace(), "totalBytes", fs.getTotalSpace());
+        } catch (IOException ignored) {
+            return Map.of("usableBytes", -1L, "totalBytes", -1L);
+        }
+    }
+
+    /** 维护窗口前主动复核指定备份快照的 SHA-256 摘要、实例/库归属以及当前库结构指纹一致性。 */
+    Map<String, Object> verifyBackup(String id) throws IOException {
+        return exclusive(
+                () -> {
+                    String checkedId = valid(id);
+                    verifyFile(checkedId);
+                    var manifest = info(checkedId);
+                    boolean schemaMatches = Objects.equals(mysql.fingerprint(), manifest.getProperty("fingerprint"));
+                    Map<String, Object> out = new LinkedHashMap<>();
+                    out.put("id", checkedId);
+                    out.put("database", manifest.getProperty("database", ""));
+                    out.put("sha256", manifest.getProperty("sha256", ""));
+                    out.put("bytes", Files.size(file(checkedId + ".sql.gz")));
+                    out.put("schemaMatches", schemaMatches);
+                    out.put("verifiedAt", Instant.now().toString());
+                    return out;
                 });
     }
 

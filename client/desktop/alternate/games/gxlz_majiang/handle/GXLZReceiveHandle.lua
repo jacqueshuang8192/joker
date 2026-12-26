@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 
 -- --加载麻将设置类（麻将公共方法类）
 -- require("majiang.setting_help")
@@ -346,7 +357,7 @@ function GXLZReceiveHandle:SERVER_CMD_FORWARD_MESSAGE(pack)
 
     for k,v in pairs(msgList) do
     	if v ~= nil and v ~= "" then
-    		local msg = json.decode(v)
+    		local msg = _w40SafeJsonDecode(v)
             if msg ~= nil then
                 if msg.uid ~= nil then
                     if GXLZ_SEAT_TABLE and next(GXLZ_SEAT_TABLE)~=nil then
@@ -1448,7 +1459,7 @@ function GXLZReceiveHandle:showPlayer(pack)
     -- scenes:show_hasselect(other_index, true)
 
     --获取用户信息
-    local info = json.decode(pack.user_info)
+    local info = _w40SafeJsonDecode(pack.user_info)
 
     local nick_name 
     local user_gold
@@ -3676,7 +3687,7 @@ function GXLZReceiveHandle:showRoundResult(pack)
 	dump(GXLZ_ROOM, "-----显示房间信息-----")
 
 	--登录用户信息（自己）
-	local now_user_info = json.decode(USER_INFO["user_info"])
+	local now_user_info = _w40SafeJsonDecode(USER_INFO["user_info"])
 
 	--获取单轮结算界面
     local s = cc.CSLoader:createNode("majiang/common/GameRoundResult.csb")
@@ -3744,7 +3755,7 @@ function GXLZReceiveHandle:showRoundResult(pack)
     	else
     		--其他用户信息
     		local user_info = GXLZ_ROOM.UserInfo[v.uid]
-    		local other_user_info = json.decode(user_info.user_info)
+    		local other_user_info = _w40SafeJsonDecode(user_info.user_info)
     		name_tt:setString(other_user_info.nickName)
 
     		dump(bm.zuan_seat, "----庄家座位-----")
@@ -4656,7 +4667,7 @@ function GXLZReceiveHandle:SERVER_CMD_MESSAGE(pack)
 		return
 	end
 
-	local msg = json.decode(pack.msg)
+	local msg = _w40SafeJsonDecode(pack.msg)
 	dump(msg, "-----SERVER_CMD_MESSAGE 表情-----")
 	if msg ~= nil then
 		local msgType = msg.msgType

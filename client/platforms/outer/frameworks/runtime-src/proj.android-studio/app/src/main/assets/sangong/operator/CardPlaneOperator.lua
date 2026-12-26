@@ -134,7 +134,7 @@ function CardPlaneOperator:showCards(playerType, plane, cards, firstsendcard, is
                         local moveAction = cc.MoveTo:create(0.2,cc.p(target_point_x,target_point_y))
                         local scaleAction = cc.ScaleTo:create(0.15,MyCardScale)
                         local endCallFunc = cc.CallFunc:create(function()
-                            local gameConfigTable = json.decode(g_sangongMainScene.gameConfig)
+                            local gameConfigTable = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(g_sangongMainScene.gameConfig)
                             -- if  value ~= 0 then
                             --     card:flipCard()
                             -- end
@@ -217,11 +217,12 @@ function CardPlaneOperator:showCardsBack(plane,callback)
         card:setScale(OtherCardScale)
         card:setPosition(cc.p(center_point_x,center_point_y))
         card:flipCard()
-        card:retain()
         if CHECK_SCHEDULER_GLOBAL then
             SCHEDULER.unscheduleGlobal(CHECK_SCHEDULER_GLOBAL)
+            CHECK_SCHEDULER_GLOBAL = nil
         end
-        CHECK_SCHEDULER_GLOBAL =SCHEDULER.performWithDelayGlobal(function ()
+        CHECK_SCHEDULER_GLOBAL = SCHEDULER.performWithDelayGlobal(function ()
+            CHECK_SCHEDULER_GLOBAL = nil
             callback()
             if tolua.isnull(card) then
                 return
@@ -426,7 +427,10 @@ function CardPlaneOperator:restartMoveCard()
                 SCHEDULER.unscheduleGlobal(CHECK_SCHEDULER_GLOBAL)
             end
             CHECK_SCHEDULER_GLOBAL = SCHEDULER.performWithDelayGlobal(function ()
-                local parent =  card_panel:getParent()
+                CHECK_SCHEDULER_GLOBAL = nil
+                if not card_panel or (tolua and tolua.isnull and tolua.isnull(card_panel)) then return end
+                local parent = card_panel:getParent()
+                if not parent or (tolua and tolua.isnull and tolua.isnull(parent)) then return end
                 card_panel:setScale(1)
                 local WorldMiddlePosition = card_panel:convertToNodeSpace(cc.p(SCREEN_WIDTH/2,SCREEN_HEIGHT/2))
                 local center_point_x =  WorldMiddlePosition.x

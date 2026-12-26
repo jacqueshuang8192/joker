@@ -1,3 +1,11 @@
+local function cvSafeDecode(raw)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, res = pcall(json.decode, raw)
+    if ok and type(res) == "table" then return res end
+    return nil
+end
+
 local clubView = class("clubView")
 
 local clubData = require("hall.view.clubView.clubData")
@@ -1041,8 +1049,8 @@ function clubView:loadClubList(data)
     self.toAddSubInfo = {}
     self.clubBuId = 0
 
-    for clubId,v in pairs(data) do
-    	v = json.decode(v)
+    for clubId,rawClub in pairs(data) do
+    	local v = cvSafeDecode(rawClub) or {}
 		dump(v,"联盟数据")
 		dump(clubId, "索引------")
 		--------------标签---------------
@@ -1050,7 +1058,10 @@ function clubView:loadClubList(data)
 
 		local clubId = tonumber(clubId)
 
-		local config = json.decode(v.config) or {}
+		local config = cvSafeDecode(v.config) or {}
+		local is_config = config.is_config
+		local is_invitation = config.is_invitation
+		local is_agree = config.is_agree
 		local clubName = v.groupName or ""
 		local clubRoomNum = v.clubRoomNum or 0
 		local owerId = v.owerId or 0
@@ -1063,7 +1074,7 @@ function clubView:loadClubList(data)
 		allClubsData[clubId]:setclubSettingData("is_invitation", is_invitation)
 		allClubsData[clubId]:setclubSettingData("is_agree", is_agree)
 
-		allClubsData[clubId]:setFloorInfo(json.decode(config.SelectGameConfig))
+		allClubsData[clubId]:setFloorInfo(cvSafeDecode(config.SelectGameConfig))
 
 		allClubsData[clubId]:setclubName(clubName)
 		allClubsData[clubId]:setclubOwnerUid(owerId)
@@ -1125,7 +1136,7 @@ function clubView:loadClubList(data)
 			    	self.clubfloorinfo_txt:setString(floorNick)
 			    end
 
-				self.join_bt:setVisible(not is_config == 0)
+				self.join_bt:setVisible(tonumber(is_config) ~= 0)
 				    self.clubBuId = curSelectedClubId
                 -----------标签联盟-----------------------
 				if 	curClubData:getclubOwnerUid() == USER_INFO["uid"] then
@@ -1146,7 +1157,7 @@ function clubView:loadClubList(data)
                     self.club_Fk_One:setString(USER_INFO["cardCount"])
 				else
 					self.setting_bt:setVisible(false)
-					self.invitation_bt:setVisible(is_invitation == 1)
+					self.invitation_bt:setVisible(tonumber(is_invitation) == 1)
 					self.delete_bt:loadTextures("hall/view/clubview/images/newclub/AutoAtlas-2_87.png", nil, nil)
 					--self.clubId_txt:setString("联盟ID：" .. curSelectedClubId .. "        群主ID：" .. curClubData:getclubOwnerUid())
 					self.club_Name:setString("联盟ID："..curSelectedClubId)
@@ -1506,9 +1517,12 @@ function clubView:updateItemContent(item, userInfos)
 
         if head_img then
 
-	    	if userInfos[i] and json.decode(userInfos[i]) then
+	    	local rawSeat = type(userInfos) == "table" and userInfos[i] or nil
+	    	if type(rawSeat) == "table" and type(rawSeat.userinfo) == "string" then rawSeat = rawSeat.userinfo end
+	    	local parsedSeat = cvSafeDecode(rawSeat)
+	    	if parsedSeat then
 
-	    		local data = json.decode(userInfos[i])
+	    		local data = parsedSeat
 		        local photoUrl = data.portrait
 
 		        require("hall.GameCommon"):getUserHead(photoUrl, "", "", head_img, 50, false, "", true)
@@ -1541,13 +1555,14 @@ function clubView:loadClubRoomList(data)
 	for i, v in ipairs(data) do
 
 		-- local table_info = json.decode(v.table_info)
-		local table_info = v.table_info
+		local table_info = cvSafeDecode(v.table_info) or {}
 		local ownerInfo = table_info.creatorNickname
 		local baseChip = table_info.baseChip or 0
 		local inviteCode = table_info.inviteCode 
 
 		local pageIndex = i <= 6 and 0 or 1
-		local table_list_view = self.room_list_plane:getItem(pageIndex)
+		local table_list_view = self.room_list_plane and self.room_list_plane:getItem(pageIndex)
+		if not table_list_view then break end
 
 		local room_list_item = table_list_view:getChildByTag(i)
 		if room_list_item then
@@ -1766,7 +1781,7 @@ function clubView:requestClubMembers(clubId,loadType)
 	
 	else
 		clubMemberCache[clubId] = nil
-		data={groupId = clubId}
+		local data = {groupId = clubId}
 
 	    local function callback(returnCode, data)
            	if returnCode == 0 then

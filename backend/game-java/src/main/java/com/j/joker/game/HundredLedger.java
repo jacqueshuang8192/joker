@@ -59,8 +59,14 @@ final class HundredLedger {
     }
 
     private static Room lockRoom(Connection db,int tid) throws SQLException {
-        try (var q=prepare(db, select(ROOM, "level_id", "banker_seats", "min_capital", "max_rounds",
-                "area_limit", "bet_seconds", "round_id").where(field("tid").eq(tid)).forUpdate());
+        return readRoom(db, tid, true);
+    }
+
+    private static Room readRoom(Connection db, int tid, boolean forUpdate) throws SQLException {
+        var query = select(ROOM, "level_id", "banker_seats", "min_capital", "max_rounds",
+                "area_limit", "bet_seconds", "round_id").where(field("tid").eq(tid));
+        if (forUpdate) query.forUpdate();
+        try (var q=prepare(db, query);
              var r=q.executeQuery()) {
             if (!r.next()) throw new IllegalArgumentException("百人桌不存在");
             var room=new Room(tid,r.getInt(1),r.getInt(2),r.getInt(3),r.getInt(4),r.getInt(5),r.getInt(6),r.getString(7));
@@ -108,7 +114,15 @@ final class HundredLedger {
         var occupied=hold(db,uid);
         if (player==null || RedisRoomAssignments.read(redis,uid)!=null || (occupied!=null && !occupied.round.equals(id))) return -1;
         String cached=redis.hget("MEMDATA_"+uid,"CHIPS");
-        if (cached!=null && Integer.parseInt(cached)!=player.chips()) throw new SQLException("玩家筹码缓存与分表不一致 "+uid);
+        if (cached != null) {
+            int parsed;
+            try {
+                parsed = Integer.parseInt(cached.trim());
+            } catch (NumberFormatException badCache) {
+                throw new SQLException("玩家筹码缓存格式异常 " + uid, badCache);
+            }
+            if (parsed != player.chips()) throw new SQLException("玩家筹码缓存与分表不一致 " + uid);
+        }
         return player.chips();
     }
 
@@ -194,7 +208,7 @@ final class HundredLedger {
                 .and(field("retiring").ne(0).or(field("served").ge(room.maxRounds))));
     }
 
-    void tick(Jedis redis) throws SQLException {
+    void tick(DataGame game, Jedis redis) throws SQLException {
         try (var db=database.connect();var list=prepare(db, select(ROOM, "tid").orderBy(field("tid").asc()));var rows=list.executeQuery()) {
             var ids=new ArrayList<Integer>();
             while (rows.next()) ids.add(rows.getInt(1));
@@ -204,12 +218,24 @@ final class HundredLedger {
                     Room room=lockRoom(db,tid);
                     Round r=round(db,room.roundId);
                     long now=System.currentTimeMillis();
-                    if (r!=null && r.receipt==null && now>=r.deadline) close(db,room,r,now);
-                    else if (r==null || (r.receipt!=null && now-r.closedAt>=10000)) start(db,redis,room,now);
+                    boolean closed = false;
+                    if (r!=null && r.receipt==null && now>=r.deadline) {
+                        close(db,room,r,now);
+                        closed = true;
+                    } else if (r==null || (r.receipt!=null && now-r.closedAt>=10000)) {
+                        start(db,redis,room,now);
+                    }
                     db.commit();
+                    // 每桌封盘入账后立即投影 Redis 筹码缓存，避免同一轮 tick 内后续百人桌开盘校验误判跨桌排队庄家缓存漂移
+                    if (closed) wallets.recover(game, redis);
                 } catch (Exception e) {
-                    db.rollback();
+                    try {
+                        db.rollback();
+                    } catch (SQLException rb) {
+                        e.addSuppressed(rb);
+                    }
                     org.slf4j.LoggerFactory.getLogger(HundredLedger.class).warn("百人桌 {} 推进失败，将重试",tid,e);
+                    if (!db.isValid(1)) break;
                 }
             }
         }
@@ -258,10 +284,11 @@ final class HundredLedger {
                 .orderBy(field("closed_at").desc()).limit(20);
     }
 
-    /** 最近二十局的公开结果和本人的结算。榜单按每人实际下单额和赢局数汇总。 */
+    /** 最近二十局的公开结果和本人的结算。榜单按真实玩家实际下单额、净输赢和赢局数汇总（排除虚拟系统庄家）。 */
     private Map<String,Object> records(Connection db,Room room,int viewer) throws SQLException {
         var rounds=new ArrayList<Map<String,Object>>();
         var totals=new TreeMap<Integer,Long>();
+        var netTotals=new HashMap<Integer,Long>();
         var wins=new HashMap<Integer,Integer>();
         try(var q=prepare(db, closedRounds(room.tid, "id", "cards", "receipt", "closed_at"));
             var rows=q.executeQuery()) {
@@ -277,16 +304,24 @@ final class HundredLedger {
                     item.put("bankerPoints",deal.housePoints()); item.put("playerPoints",deal.playerPoints());
                 } else item.put("cards",cards);
                 for(var r:receipts) {
+                    if(r.uid == SYSTEM_BANKER_UID) continue;
                     if(r.uid==viewer) {item.put("delta",r.turnBlc);item.put("after",r.chips);}
                     wins.merge(r.uid,r.turnBlc>0?1:0,Integer::sum);
+                    netTotals.merge(r.uid,r.turnBlc,Long::sum);
                 }
-                for(var bet:bets(db,id)) totals.merge(bet.uid(),(long)bet.chips(),Long::sum);
+                var myBets=new ArrayList<Map<String,Integer>>();
+                for(var bet:bets(db,id)) {
+                    totals.merge(bet.uid(),(long)bet.chips(),Long::sum);
+                    if(bet.uid()==viewer) myBets.add(Map.of("area",bet.area(),"chips",bet.chips()));
+                }
+                if(!myBets.isEmpty()) item.put("myBets",myBets);
                 rounds.add(item);
             }
         }
         var ranking=wins.keySet().stream().sorted(Comparator.<Integer>comparingLong(id->totals.getOrDefault(id,0L))
                 .reversed().thenComparingInt(Integer::intValue)).limit(100)
-                .map(id->Map.of("uid",id,"totalScore",totals.getOrDefault(id,0L)/100,"times",wins.get(id))).toList();
+                .map(id->Map.of("uid",id,"totalScore",totals.getOrDefault(id,0L)/100,
+                        "netScore",netTotals.getOrDefault(id,0L)/100,"times",wins.get(id))).toList();
         return Map.of("rounds",rounds,"ranking",ranking);
     }
 
@@ -304,6 +339,8 @@ final class HundredLedger {
         });
         var queue=queue(db,room.tid);
         view.put("queue",queue.stream().map(QueueEntry::uid).toList());
+        view.put("retiring",queue.stream().anyMatch(e->e.uid==uid && e.retiring));
+        view.put("retiringBankers",queue.stream().filter(QueueEntry::retiring).map(QueueEntry::uid).toList());
         var wallet=wallets.read(db,uid,false);
         view.put("chips",wallet==null?0:wallet.chips());
         view.put("phase",r==null?"WAITING":r.receipt==null?"OPEN":"SETTLED");
@@ -343,18 +380,19 @@ final class HundredLedger {
         int tid=in.readInt(),uid=in.readInt(),action=in.readInt();
         String roundId=DataPacket.string(in), key=DataPacket.string(in);
         int area=in.readInt(), chips=in.readInt();
-        if (in.isReadable() || uid<=0) throw new IllegalArgumentException("百人桌内部请求无效");
+        if (in.isReadable() || uid<=0 || uid==SYSTEM_BANKER_UID) throw new IllegalArgumentException("百人桌内部请求无效");
         try(var db=database.connect()) {
             db.setAutoCommit(false);
             try {
-                Room room=lockRoom(db,tid);
-                Round r=round(db,room.roundId);
+                boolean readOnlyAction = (action == 0 || action == 4 || action == 5);
+                Room room = readRoom(db, tid, !readOnlyAction);
+                if (action == 5) {
+                    var history = records(db, room, uid);
+                    db.commit();
+                    return history;
+                }
+                Round r = round(db, room.roundId);
                 switch(action) {
-                    case 5 -> {
-                        var history=records(db,room,uid);
-                        db.commit();
-                        return history;
-                    }
                     case 0,4 -> {
                         if (!roundId.isEmpty()) {
                             r=round(db,roundId);
@@ -364,9 +402,13 @@ final class HundredLedger {
                     case 1 -> {
                         if(available(db,redis,uid,r==null?null:r.id)<room.minimum) throw new IllegalArgumentException("未达到上庄门槛或筹码已占用");
                         var entries=queue(db,tid);
-                        if(entries.stream().noneMatch(e->e.uid==uid)) {
+                        var existing=entries.stream().filter(e->e.uid==uid).findFirst();
+                        if(existing.isEmpty()) {
                             if(entries.size()>=100) throw new IllegalArgumentException("上庄队列已满");
                             GameSql.insert(db, BANKER, Row.of("tid", tid).set("uid", uid));
+                        } else if(existing.get().retiring) {
+                            GameSql.update(db, BANKER, Row.of("retiring", false),
+                                    field("tid").eq(tid).and(field("uid").eq(uid)));
                         }
                     }
                     case 2 -> {

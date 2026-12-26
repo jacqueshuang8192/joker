@@ -27,16 +27,8 @@ public class InitResitService implements InitializingBean {
     @Override
     public void afterPropertiesSet() throws Exception {
 
-        RedisUtil ru = RedisUtil.getRu();
-        RedisUtil3 ru3 = RedisUtil3.getRu();
         RedisUtil1 ru1 = RedisUtil1.getRu();
-
-        System.out.println("初始化redis锁--》");
-
-        ru.del("WAIT_CLOSE_GROUP_LOCK");
-        ru.del("JIFENPROFIT_LOCK");
-        ru3.del("GAME_RESULT_QUEUE_LOCK");
-        ru.del("USER_POINT_CHANGE_LOCK");
+        // 分布式调度锁均自带 120s TTL，启动时绝不可强制 DEL，避免滚动发布或多实例启动击穿在线节点的持锁保护。
 
 
         //初始化邀请码

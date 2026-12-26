@@ -40,17 +40,43 @@ export function WechatSettingsPanel({ onUpdated }) {
             relayScope: data.relayScope || "profile",
             officialAppSecret: "",
             relayClientSecret: "",
+            clearOfficialSecret: false,
+            clearRelaySecret: false,
           };
+          const syncKey = JSON.stringify([
+            data.mode,
+            data.officialAppId,
+            data.officialSecretConfigured,
+            data.relayApiBase,
+            data.relayClientId,
+            data.relaySecretConfigured,
+            data.relayScope,
+          ]);
           return (
             <Form
+              key={syncKey}
               initial={initial}
               fields={[{ name: "mode", label: "微信登录方式", options: WECHAT_MODES }]}
               submit="保存微信配置"
-              onSave={async (form) => {
-                await request("wechat-config", form);
+              onSave={async (form, el) => {
+                const fd = el ? new FormData(el) : null;
+                const clearOfficialSecret = fd ? fd.get("clearOfficialSecret") === "on" : false;
+                const clearRelaySecret = fd ? fd.get("clearRelaySecret") === "on" : false;
+                if (clearOfficialSecret && String(form.officialAppSecret || "").trim()) {
+                  throw new Error("不能同时填写新的官方 AppSecret 并勾选清空密钥。");
+                }
+                if (clearRelaySecret && String(form.relayClientSecret || "").trim()) {
+                  throw new Error("不能同时填写新的第三方 Client Secret 并勾选清空密钥。");
+                }
+                await request("wechat-config", {
+                  ...form,
+                  clearOfficialSecret,
+                  clearRelaySecret,
+                });
+                el?.reset();
                 notify("微信登录配置已保存。");
                 state.reload();
-                onUpdated();
+                onUpdated?.();
                 return "微信登录配置已保存。";
               }}
             >
@@ -88,6 +114,12 @@ export function WechatSettingsPanel({ onUpdated }) {
                     },
                   ]}
                 />
+                {data.officialSecretConfigured && (
+                  <label className="op-inline">
+                    <input type="checkbox" name="clearOfficialSecret" />
+                    清空数据库已保存的官方 AppSecret（回退使用部署环境变量）
+                  </label>
+                )}
               </fieldset>
 
               {/* 第三方无限回调登录系统配置组 */}
@@ -129,6 +161,12 @@ export function WechatSettingsPanel({ onUpdated }) {
                     },
                   ]}
                 />
+                {data.relaySecretConfigured && (
+                  <label className="op-inline">
+                    <input type="checkbox" name="clearRelaySecret" />
+                    清空已保存的第三方 Client Secret
+                  </label>
+                )}
                 <div className="settings-callback">
                   <div>
                     <strong>业务回调地址（redirect_uri）</strong>

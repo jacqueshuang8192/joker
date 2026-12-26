@@ -301,6 +301,7 @@ function CardView:handMoveCardNodes( posX, cardNode )
             for idx, node in ipairs(handCards_b) do
                 if node == cardNode then
                     table.remove(handCards_b, idx)
+                    break
                 end
             end
         end

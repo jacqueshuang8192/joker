@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 local run_scene_name = TpackageName .. '.gameScene'
 local hallHandle = require('hall.HallHandle')
 local Lottery = require(TpackageName .. '.lottery.Lottery')
@@ -358,7 +369,7 @@ function NiuNiuReceiveHandle:SVR_LOGIN_ROOM(pack)
     --通过接口传来的字符串获取具体配置信息
     local gameConfigTable
     if type(gameConfig) == 'string' then
-        gameConfigTable = json.decode(gameConfig)
+        gameConfigTable = _w40SafeJsonDecode(gameConfig)
         g_mainScene.gameConfigTable = gameConfigTable
         dump(gameConfigTable, 'gameConfigTable')
         if gameConfigTable['times'] then
@@ -569,7 +580,7 @@ function NiuNiuReceiveHandle:SVR_LOGIN_ROOM(pack)
     -- 8 outcard
     -- 9 isspectator
     ----------------------------------------------------------------
-    USERS_READY_STATE[USER_INFO['uid']] = 0
+    USERS_READY_STATE[USER_INFO['uid']] = (pack.user_status >= 1 and pack.user_status < 9) and 1 or 0
 
     if pack.user_status == 0 or pack.user_status == 9 then --没准备或者是围观
         -- RELATIVE_SEAT_ID = 0
@@ -2358,7 +2369,7 @@ function NiuNiuReceiveHandle:SERVER_CMD_FORWARD_MESSAGE(pack)
 
     for k, v in pairs(msgList) do
         if v and v ~= '' then
-            local msg = json.decode(v)
+            local msg = _w40SafeJsonDecode(v)
             if msg and msg.uid then
                 dump(msg, '更新对应玩家的数据')
                 require('hall.view.userInfoView.userInfoView'):upDateUserInfo(msg.uid, msg)
@@ -2373,7 +2384,7 @@ function NiuNiuReceiveHandle:SERVER_CMD_MESSAGE(pack)
         return
     end
 
-    local msg = json.decode(pack.msg)
+    local msg = _w40SafeJsonDecode(pack.msg)
     --dump(msg, "-----NiuNiuReceiveHandle 接收服务器返回的组局信息-----")
     if msg ~= nil then
         local msgType = msg.msgType

@@ -32,13 +32,17 @@
 
     <!-- 自建负责人使用不可复用的账号 ID。停用、撤权后列回待认领，以相同登录名重建的账号不能继承旧任务。 -->
     <select id="pending" resultType="java.util.LinkedHashMap">
-        SELECT t.*, TIMESTAMPDIFF(HOUR,t.pending_since,CURRENT_TIMESTAMP) AS pending_hours
+        SELECT t.*,
+        <choose>
+            <when test="kind == 'redemptions'">GREATEST(0, TIMESTAMPDIFF(HOUR, t.pending_since, #{nowLocal})) AS pending_hours</when>
+            <otherwise>GREATEST(0, TIMESTAMPDIFF(HOUR, t.pending_since, CURRENT_TIMESTAMP)) AS pending_hours</otherwise>
+        </choose>
         FROM (
             SELECT <include refid="sourceId"/> AS id,
             <choose>
                 <when test="kind == 'cases'">
-                    c.uid,c.category AS reference,c.created_at AS pending_since,c.assignee AS owner,
-                    COALESCE(e.created_at,c.created_at) AS last_activity,e.detail AS handoff,e.operator_name AS last_operator
+                    c.uid,c.category AS reference,c.title,c.staff_unread,c.created_at AS pending_since,c.assignee AS owner,
+                    COALESCE(e.created_at,c.last_activity_at) AS last_activity,e.detail AS handoff,e.operator_name AS last_operator
                 </when>
                 <otherwise>
                     <choose>
@@ -47,7 +51,7 @@
                             FROM_UNIXTIME(NULLIF(COALESCE(NULLIF(o.callback_time,0),o.create_at),0)) AS pending_since,
                         </when>
                         <when test="kind == 'recon'">
-                            i.order_no AS reference,i.bill_amount,i.local_amount,i.result,b.business_day,b.channel,b.created_at AS pending_since,
+                            NULL AS uid,i.order_no AS reference,i.bill_amount,i.local_amount,i.result,b.business_day,b.channel,b.created_at AS pending_since,
                         </when>
                         <otherwise>
                             x.user_id AS uid,x.goods_name AS reference,x.time AS pending_since,
@@ -77,11 +81,351 @@
         ) t
         <where>
             <choose>
-                <when test="scope == 'mine'">t.owner=#{login}</when>
-                <when test="scope == 'unclaimed'">t.owner IS NULL</when>
-                <when test="scope == 'stale'">COALESCE(t.last_activity,t.pending_since)&lt;=CURRENT_TIMESTAMP-INTERVAL 24 HOUR</when>
+                <when test="scope == 'mine'">AND t.owner=#{login}</when>
+                <when test="scope == 'unclaimed'">AND t.owner IS NULL</when>
+                <when test="scope == 'stale'">
+                    <choose>
+                        <when test="kind == 'cases'">
+                            AND ((t.last_activity IS NOT NULL AND t.last_activity &lt;= #{cutoff24h})
+                              OR (t.last_activity IS NULL AND t.pending_since &lt;= CURRENT_TIMESTAMP - INTERVAL 24 HOUR))
+                        </when>
+                        <when test="kind == 'redemptions'">
+                            AND ((t.last_activity IS NOT NULL AND t.last_activity &lt;= CURRENT_TIMESTAMP - INTERVAL 24 HOUR)
+                              OR (t.last_activity IS NULL AND t.pending_since &lt;= #{cutoff24h}))
+                        </when>
+                        <otherwise>
+                            AND COALESCE(t.last_activity,t.pending_since)&lt;=CURRENT_TIMESTAMP-INTERVAL 24 HOUR
+                        </otherwise>
+                    </choose>
+                </when>
             </choose>
+            <if test="keyword != null and keyword != ''">
+                AND (CAST(t.id AS CHAR) = #{keyword}
+                     OR (t.uid IS NOT NULL AND CAST(t.uid AS CHAR) = #{keyword})
+                     OR t.reference LIKE CONCAT('%', #{keyword}, '%')
+                     OR (t.owner IS NOT NULL AND t.owner LIKE CONCAT('%', #{keyword}, '%'))
+                     OR (t.handoff IS NOT NULL AND t.handoff LIKE CONCAT('%', #{keyword}, '%')))
+            </if>
         </where>
-        ORDER BY t.id DESC LIMIT 26
+        ORDER BY t.id DESC LIMIT #{limit}
+    </select>
+
+    <select id="countPending" resultType="long">
+        SELECT COUNT(*) FROM <include refid="sourceTable"/>
+        WHERE <include refid="pendingSource"/>
+    </select>
+
+    <!-- 主键降序有界扫描最近 20000 条工单并结合 ix_case_event 定位首次响应，杜绝全表扫与无索引 created_at 慢查询 -->
+    <sql id="pkBoundedCaseSla">
+        SELECT COALESCE(NULLIF(CASE WHEN c.state = 'resolved' THEN c.resolved_by ELSE c.assignee END, ''),
+                        NULLIF(c.assignee, ''), '未分配') AS operator_name,
+               COALESCE(NULLIF(c.category, ''), '未分类') AS category,
+               COALESCE(NULLIF(c.source_kind, ''), 'manual') AS source_kind,
+               c.state,
+               c.created_at,
+               c.resolved_at,
+               CASE WHEN fr_at IS NOT NULL
+                    THEN GREATEST(0, TIMESTAMPDIFF(MINUTE,
+                         TIMESTAMPADD(SECOND, UNIX_TIMESTAMP(c.created_at) + 28800, '1970-01-01 00:00:00'),
+                         fr_at)) END AS first_resp_min,
+               CASE WHEN c.state = 'resolved' AND c.resolved_at IS NOT NULL
+                    THEN GREATEST(0, TIMESTAMPDIFF(MINUTE,
+                         TIMESTAMPADD(SECOND, UNIX_TIMESTAMP(c.created_at) + 28800, '1970-01-01 00:00:00'),
+                         c.resolved_at)) END AS close_min
+        FROM (
+            SELECT c0.id, c0.category, c0.source_kind, c0.state, c0.assignee, c0.resolved_by, c0.created_at, c0.resolved_at,
+                   (SELECT MIN(e.created_at)
+                    FROM joker_ops_case_event e
+                    WHERE e.case_id = c0.id
+                      AND e.action IN ('客服回复', '认领', '指派', '跟进', '结单')) AS fr_at
+            FROM (
+                SELECT id, category, source_kind, state, assignee, resolved_by, created_at, resolved_at
+                FROM joker_ops_case
+                ORDER BY id DESC
+                LIMIT 20000
+            ) c0
+            WHERE c0.created_at &gt;= FROM_UNIXTIME(#{fromSec})
+              AND c0.created_at &lt; FROM_UNIXTIME(#{untilSec})
+        ) c
+    </sql>
+
+    <select id="caseSlaByOperator" resultType="java.util.LinkedHashMap">
+        SELECT operator_name,
+               COUNT(*) AS total_cases,
+               SUM(CASE WHEN state = 'resolved' THEN 1 ELSE 0 END) AS resolved_cases,
+               SUM(CASE WHEN state = 'open' THEN 1 ELSE 0 END) AS open_cases,
+               SUM(CASE WHEN (state = 'open' AND TIMESTAMPDIFF(HOUR, created_at, CURRENT_TIMESTAMP) &gt;= 24)
+                          OR (state = 'resolved' AND close_min IS NOT NULL AND close_min &gt;= 1440)
+                        THEN 1 ELSE 0 END) AS overdue_cases,
+               COUNT(first_resp_min) AS first_resp_count,
+               SUM(CASE WHEN first_resp_min IS NOT NULL AND first_resp_min &lt;= 120 THEN 1 ELSE 0 END) AS first_resp_within_2h,
+               SUM(CASE WHEN close_min IS NOT NULL AND close_min &lt;= 1440 THEN 1 ELSE 0 END) AS resolved_within_24h,
+               ROUND(AVG(first_resp_min), 1) AS avg_first_response_min,
+               ROUND(AVG(close_min), 1) AS avg_close_min
+        FROM (<include refid="pkBoundedCaseSla"/>) scoped
+        GROUP BY operator_name
+        ORDER BY resolved_cases DESC, total_cases DESC
+    </select>
+
+    <select id="caseSlaByCategory" resultType="java.util.LinkedHashMap">
+        SELECT category,
+               COUNT(*) AS total_cases,
+               SUM(CASE WHEN state = 'resolved' THEN 1 ELSE 0 END) AS resolved_cases,
+               SUM(CASE WHEN state = 'open' THEN 1 ELSE 0 END) AS open_cases,
+               SUM(CASE WHEN (state = 'open' AND TIMESTAMPDIFF(HOUR, created_at, CURRENT_TIMESTAMP) &gt;= 24)
+                          OR (state = 'resolved' AND close_min IS NOT NULL AND close_min &gt;= 1440)
+                        THEN 1 ELSE 0 END) AS overdue_cases,
+               COUNT(first_resp_min) AS first_resp_count,
+               SUM(CASE WHEN close_min IS NOT NULL AND close_min &lt;= 1440 THEN 1 ELSE 0 END) AS resolved_within_24h,
+               ROUND(AVG(first_resp_min), 1) AS avg_first_response_min,
+               ROUND(AVG(close_min), 1) AS avg_close_min
+        FROM (<include refid="pkBoundedCaseSla"/>) scoped
+        GROUP BY category
+        ORDER BY total_cases DESC, category ASC
+    </select>
+
+    <select id="caseSlaBySource" resultType="java.util.LinkedHashMap">
+        SELECT source_kind,
+               COUNT(*) AS total_cases,
+               SUM(CASE WHEN state = 'resolved' THEN 1 ELSE 0 END) AS resolved_cases,
+               SUM(CASE WHEN state = 'open' THEN 1 ELSE 0 END) AS open_cases,
+               SUM(CASE WHEN close_min IS NOT NULL AND close_min &lt;= 1440 THEN 1 ELSE 0 END) AS resolved_within_24h,
+               ROUND(AVG(first_resp_min), 1) AS avg_first_response_min,
+               ROUND(AVG(close_min), 1) AS avg_close_min
+        FROM (<include refid="pkBoundedCaseSla"/>) scoped
+        GROUP BY source_kind
+        ORDER BY total_cases DESC, source_kind ASC
+    </select>
+
+    <select id="caseAgingBuckets" resultType="java.util.LinkedHashMap">
+        SELECT bucket,
+               COUNT(*) AS case_count,
+               SUM(CASE WHEN assignee IS NULL OR assignee = '' THEN 1 ELSE 0 END) AS unclaimed_count,
+               SUM(CASE WHEN staff_unread &gt; 0 THEN 1 ELSE 0 END) AS unread_count
+        FROM (
+            SELECT assignee, staff_unread,
+                   CASE
+                     WHEN TIMESTAMPDIFF(HOUR, created_at, CURRENT_TIMESTAMP) &lt; 2 THEN 'lt_2h'
+                     WHEN TIMESTAMPDIFF(HOUR, created_at, CURRENT_TIMESTAMP) &lt; 12 THEN '2h_12h'
+                     WHEN TIMESTAMPDIFF(HOUR, created_at, CURRENT_TIMESTAMP) &lt; 24 THEN '12h_24h'
+                     WHEN TIMESTAMPDIFF(HOUR, created_at, CURRENT_TIMESTAMP) &lt; 72 THEN '24h_72h'
+                     ELSE 'gt_72h'
+                   END AS bucket
+            FROM joker_ops_case
+            WHERE state = 'open'
+        ) aged
+        GROUP BY bucket
+    </select>
+
+    <select id="urgentOpenCases" resultType="java.util.LinkedHashMap">
+        SELECT id, uid, category, title, assignee, source_kind, staff_unread, created_at,
+               TIMESTAMPDIFF(HOUR, created_at, CURRENT_TIMESTAMP) AS age_hours
+        FROM joker_ops_case
+        WHERE state = 'open'
+        ORDER BY id ASC
+        LIMIT 15
+    </select>
+
+    <select id="caseEventWorkloadByOperator" resultType="java.util.LinkedHashMap">
+        SELECT operator_name,
+               COUNT(*) AS total_events,
+               SUM(CASE WHEN action = '客服回复' THEN 1 ELSE 0 END) AS public_replies,
+               SUM(CASE WHEN action = '跟进' THEN 1 ELSE 0 END) AS internal_notes,
+               SUM(CASE WHEN action = '结单' THEN 1 ELSE 0 END) AS closures
+        FROM (
+            SELECT id, action, operator_name, created_at
+            FROM joker_ops_case_event
+            ORDER BY id DESC
+            LIMIT 50000
+        ) ev
+        WHERE ev.created_at &gt;= #{sinceLocal}
+          AND ev.action IN ('客服回复', '跟进', '结单', '认领', '指派', '重开工单')
+          AND ev.operator_name IS NOT NULL AND ev.operator_name &lt;&gt; ''
+        GROUP BY operator_name
+    </select>
+
+    <select id="hourlyCaseArrivals" resultType="java.util.LinkedHashMap">
+        SELECT hour_bj, COUNT(*) AS case_count
+        FROM (
+            SELECT MOD(FLOOR((UNIX_TIMESTAMP(c0.created_at) + 28800) / 3600), 24) AS hour_bj
+            FROM (
+                SELECT id, created_at
+                FROM joker_ops_case
+                ORDER BY id DESC
+                LIMIT 20000
+            ) c0
+            WHERE c0.created_at &gt;= FROM_UNIXTIME(#{fromSec})
+              AND c0.created_at &lt; FROM_UNIXTIME(#{untilSec})
+        ) h
+        GROUP BY hour_bj
+        ORDER BY hour_bj ASC
+    </select>
+
+    <!-- 在线客服会话首响 SLA：使用 Java 北京时间参数 cutoff30m 避免容器 UTC 时区偏移 -->
+    <select id="chatSlaByOperator" resultType="java.util.LinkedHashMap">
+        SELECT operator_name,
+               COUNT(*) AS total_sessions,
+               SUM(CASE WHEN status = 'closed' THEN 1 ELSE 0 END) AS closed_sessions,
+               SUM(CASE WHEN first_staff_at IS NOT NULL THEN 1 ELSE 0 END) AS replied_sessions,
+               SUM(CASE WHEN status = 'open' AND last_sender = 'player'
+                         AND last_message_at &lt;= #{cutoff30m} THEN 1 ELSE 0 END) AS overdue_30m,
+               ROUND(AVG(CASE WHEN first_staff_at IS NOT NULL AND first_player_at IS NOT NULL
+                              THEN GREATEST(0, TIMESTAMPDIFF(MINUTE, first_player_at, first_staff_at)) END), 1) AS avg_first_response_min
+        FROM (
+            SELECT COALESCE(NULLIF(staff_msg.sender_name, ''), NULLIF(base.assignee, ''), '未分配') AS operator_name,
+                   base.status,
+                   base.last_sender,
+                   base.last_message_at,
+                   base.first_player_at,
+                   staff_msg.created_at AS first_staff_at
+            FROM (
+                SELECT s.id AS session_id, s.status, s.assignee, s.last_sender, s.last_message_at,
+                       pm.id AS first_player_id,
+                       pm.created_at AS first_player_at,
+                       (SELECT MIN(sm.id) FROM joker_support_message sm
+                        WHERE sm.session_id = s.id AND sm.sender_type = 'staff'
+                          AND pm.id IS NOT NULL AND sm.id &gt; pm.id) AS first_staff_id
+                FROM joker_support_session s
+                LEFT JOIN joker_support_message pm
+                  ON pm.id = (SELECT MIN(m.id) FROM joker_support_message m
+                              WHERE m.session_id = s.id AND m.sender_type = 'player'
+                                AND m.created_at &gt;= #{sinceLocal})
+                WHERE s.status IN ('open', 'closed')
+                  AND s.last_message_at &gt;= #{sinceLocal}
+            ) base
+            LEFT JOIN joker_support_message staff_msg ON staff_msg.id = base.first_staff_id
+        ) agg
+        GROUP BY operator_name
+        ORDER BY replied_sessions DESC, total_sessions DESC
+    </select>
+
+    <select id="chatBacklogSummary" resultType="java.util.LinkedHashMap">
+        SELECT COUNT(*) AS open_sessions,
+               SUM(CASE WHEN last_sender = 'player' THEN 1 ELSE 0 END) AS waiting_player,
+               SUM(CASE WHEN last_sender = 'player' AND last_message_at &lt;= #{cutoff30m} THEN 1 ELSE 0 END) AS overdue_30m,
+               SUM(CASE WHEN last_sender = 'player' AND last_message_at &lt;= #{cutoff24h} THEN 1 ELSE 0 END) AS overdue_24h
+        FROM joker_support_session
+        WHERE status = 'open'
+    </select>
+
+    <select id="chatAgingBuckets" resultType="java.util.LinkedHashMap">
+        SELECT bucket,
+               COUNT(*) AS session_count,
+               SUM(CASE WHEN assignee IS NULL OR assignee = '' THEN 1 ELSE 0 END) AS unclaimed_count
+        FROM (
+            SELECT assignee,
+                   CASE
+                     WHEN TIMESTAMPDIFF(MINUTE, last_message_at, #{nowLocal}) &lt; 15 THEN 'lt_15m'
+                     WHEN TIMESTAMPDIFF(MINUTE, last_message_at, #{nowLocal}) &lt; 30 THEN '15m_30m'
+                     WHEN TIMESTAMPDIFF(MINUTE, last_message_at, #{nowLocal}) &lt; 120 THEN '30m_2h'
+                     WHEN TIMESTAMPDIFF(HOUR, last_message_at, #{nowLocal}) &lt; 24 THEN '2h_24h'
+                     ELSE 'gt_24h'
+                   END AS bucket
+            FROM joker_support_session
+            WHERE status = 'open' AND last_sender = 'player'
+        ) aged
+        GROUP BY bucket
+    </select>
+
+    <select id="chatMessageWorkloadByOperator" resultType="java.util.LinkedHashMap">
+        SELECT sender_name AS operator_name,
+               COUNT(*) AS staff_messages,
+               COUNT(DISTINCT session_id) AS touched_sessions
+        FROM (
+            SELECT id, session_id, sender_type, sender_name, created_at
+            FROM joker_support_message
+            ORDER BY id DESC
+            LIMIT 50000
+        ) sm
+        WHERE sm.sender_type = 'staff'
+          AND sm.created_at &gt;= #{sinceLocal}
+          AND sm.sender_name IS NOT NULL AND sm.sender_name &lt;&gt; ''
+        GROUP BY sender_name
+    </select>
+
+    <select id="hourlyChatPlayerMessages" resultType="java.util.LinkedHashMap">
+        SELECT HOUR(sm.created_at) AS hour_bj, COUNT(*) AS message_count
+        FROM (
+            SELECT id, sender_type, created_at
+            FROM joker_support_message
+            ORDER BY id DESC
+            LIMIT 50000
+        ) sm
+        WHERE sm.sender_type = 'player'
+          AND sm.created_at &gt;= #{sinceLocal}
+        GROUP BY HOUR(sm.created_at)
+        ORDER BY hour_bj ASC
+    </select>
+
+    <select id="queueBacklogSummary" resultType="java.util.LinkedHashMap">
+        SELECT COUNT(*) AS open_count,
+               SUM(CASE WHEN t.owner IS NULL THEN 1 ELSE 0 END) AS unclaimed_count,
+               SUM(CASE WHEN
+               <choose>
+                   <when test="kind == 'cases'">
+                       (t.last_activity IS NOT NULL AND t.last_activity &lt;= #{cutoff24h})
+                       OR (t.last_activity IS NULL AND t.pending_since &lt;= CURRENT_TIMESTAMP - INTERVAL 24 HOUR)
+                   </when>
+                   <when test="kind == 'redemptions'">
+                       (t.last_activity IS NOT NULL AND t.last_activity &lt;= CURRENT_TIMESTAMP - INTERVAL 24 HOUR)
+                       OR (t.last_activity IS NULL AND t.pending_since &lt;= #{cutoff24h})
+                   </when>
+                   <otherwise>
+                       COALESCE(t.last_activity, t.pending_since) &lt;= CURRENT_TIMESTAMP - INTERVAL 24 HOUR
+                   </otherwise>
+               </choose>
+               THEN 1 ELSE 0 END) AS stale_24h
+        FROM (
+            SELECT
+            <choose>
+                <when test="kind == 'cases'">
+                    c.created_at AS pending_since,
+                    NULLIF(c.assignee, '') AS owner,
+                    c.last_activity_at AS last_activity
+                </when>
+                <otherwise>
+                    <choose>
+                        <when test="kind == 'unassigned'">
+                            FROM_UNIXTIME(NULLIF(COALESCE(NULLIF(o.callback_time,0),o.create_at),0)) AS pending_since,
+                        </when>
+                        <when test="kind == 'recon'">
+                            b.created_at AS pending_since,
+                        </when>
+                        <otherwise>
+                            x.time AS pending_since,
+                        </otherwise>
+                    </choose>
+                    CASE WHEN f.owner_id=-1 AND #{adminEnabled} THEN 'admin'
+                         WHEN f.owner_id=-3 AND #{financeEnabled} AND #{writer}='financeWrite' THEN 'finance'
+                         WHEN FIND_IN_SET(#{writer},r.permissions)&gt;0 THEN a.login END AS owner,
+                    f.updated_at AS last_activity
+                </otherwise>
+            </choose>
+            FROM <include refid="sourceTable"/>
+            <if test="kind != 'cases'">
+                <if test="kind == 'recon'">JOIN joker_recon_batch b ON b.id=i.batch_id</if>
+                LEFT JOIN joker_ops_duty_follow f ON f.kind=#{kind} AND f.source_id=<include refid="sourceId"/>
+                LEFT JOIN joker_ops_account a ON a.id=f.owner_id AND a.enabled=1
+                LEFT JOIN joker_ops_role r ON r.id=a.role_id
+            </if>
+            WHERE <include refid="pendingSource"/>
+        ) t
+    </select>
+
+    <select id="countCompletedInWindow" resultType="long">
+        <choose>
+            <when test="kind == 'cases'">
+                SELECT COUNT(*) FROM joker_ops_case WHERE state = 'resolved' AND resolved_at &gt;= #{sinceLocal}
+            </when>
+            <when test="kind == 'recon'">
+                SELECT COUNT(*) FROM joker_recon_item WHERE resolution IS NOT NULL AND resolved_at &gt;= FROM_UNIXTIME(#{fromSec})
+            </when>
+            <when test="kind == 'redemptions'">
+                SELECT COUNT(*) FROM t_exchange_history WHERE status &lt;&gt; 0 AND fulfilled_at &gt;= #{sinceLocal}
+            </when>
+            <otherwise>
+                SELECT COUNT(*) FROM joker_ops_audit WHERE action = '登记历史订单渠道' AND created_at &gt;= FROM_UNIXTIME(#{fromSec})
+            </otherwise>
+        </choose>
     </select>
 </mapper>

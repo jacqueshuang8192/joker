@@ -33,12 +33,23 @@ function listView:setScrollView(_scrollView)
    self.scrollView = _scrollView
 end
 
-function listView:reload(datas) 
+function listView:stopCreateTimer()
+	if self._createItemTimer then
+		cc.Director:getInstance():getScheduler():unscheduleScriptEntry(self._createItemTimer)
+		self._createItemTimer = nil
+	end
+end
+
+function listView:reload(datas)
+	self:stopCreateTimer()
+	if not self.scrollView or (tolua and tolua.isnull and tolua.isnull(self.scrollView)) then
+		return
+	end
 
 	local metaItem = self.metaItem
 
 	local items = self.scrollView:getChildren()
-	local preDataSourceSize = self.dataSourceSize
+	local preDataSourceSize = self.dataSourceSize or 0
 
 	self:setDataSource(datas)
 	local curDataSourceSize =  self.dataSourceSize
@@ -58,12 +69,17 @@ function listView:reload(datas)
 			loadedItemNums = loadedItemNums + 1
 			local item = items[index]  
 			local itemData = curDatas[index]
+			if not self.scrollView or (tolua and tolua.isnull and tolua.isnull(self.scrollView)) then
+				return
+			end
 			if item == nil then 
 				item = metaItem:clone()
 				self.scrollView:pushBackCustomItem(item)	
 			end
 
-			self.itemHandler(item, index, itemData)
+			if type(self.itemHandler) == "function" then
+				self.itemHandler(item, index, itemData)
+			end
 			local yield = coroutine.yield(datas)
 
 		end
@@ -73,21 +89,28 @@ function listView:reload(datas)
 	coroutine.resume(loadItemCo,datas)
 
 	local createItemTimer = nil
+	local function stopTimer()
+	    createItemTimer = nil
+	    self:stopCreateTimer()
+	end
 
 	local function update()
+	    if not self.scrollView or tolua.isnull(self.scrollView) or coroutine.status(loadItemCo) == "dead" then
+	        stopTimer()
+	        return
+	    end
 	    if loadedItemNums < curDataSourceSize then
-	    	-- dump(loadedItemNums, "loadedItemNums")
 	        coroutine.resume(loadItemCo)
 	    else
-			-- dump(#self.scrollView:getChildren(),"容器规模")
-	        cc.Director:getInstance():getScheduler():unscheduleScriptEntry(createItemTimer)
+	        stopTimer()
 	    end
 	end
 
 	local function startTimer()
-	     if createNodeTimer == nil then
-	         createItemTimer = cc.Director:getInstance():getScheduler():scheduleScriptFunc(update, 0, false)
-	     end
+	    if self._createItemTimer == nil and loadedItemNums < curDataSourceSize then
+	        createItemTimer = cc.Director:getInstance():getScheduler():scheduleScriptFunc(update, 0, false)
+	        self._createItemTimer = createItemTimer
+	    end
 	end
 
 	startTimer()
@@ -106,7 +129,11 @@ function listView:reload(datas)
 
 end
 
-function listView:init(datas) 
+function listView:init(datas)
+	self:stopCreateTimer()
+	if not self.scrollView or (tolua and tolua.isnull and tolua.isnull(self.scrollView)) then
+		return
+	end
 
 	self:setDataSource(datas)
 	local metaItem = self.metaItem
@@ -125,32 +152,39 @@ function listView:init(datas)
 
 			loadedItemNums = loadedItemNums + 1
 			local item = metaItem:clone()
-			self.itemHandler(item, index, itemData)
-			self.scrollView:pushBackCustomItem(item)
-			local yield = coroutine.yield(datas)
-
-			-- end)
+			if self.itemHandler then self.itemHandler(item, i, data) end
+			if self.scrollView and not tolua.isnull(self.scrollView) then
+				self.scrollView:pushBackCustomItem(item)
+			end
+			coroutine.yield(datas)
 		end
-
-		-- self.table_list:setInnerContainerSize(cc.size(innerContainerSize.width,itemHeight*loadedItemNums))
 	end)
-	
+
+	local createItemTimer = nil
+	local function stopTimer()
+	    createItemTimer = nil
+	    self:stopCreateTimer()
+	end
+
 	coroutine.resume(loadItemCo,datas)
 
 	local function update()
-	    if loadedItemNums <= dataSourceSize then
+	    if not self.scrollView or tolua.isnull(self.scrollView) or coroutine.status(loadItemCo) == "dead" then
+	        stopTimer()
+	        return
+	    end
+	    if loadedItemNums < dataSourceSize then
 	        coroutine.resume(loadItemCo)
 	    else
-	        cc.Director:getInstance():getScheduler():unscheduleScriptEntry(createItemTimer)
+	        stopTimer()
 	    end
 	end
 
-	local createItemTimer = nil
-
 	local function startTimer()
-	     if createNodeTimer == nil then
-	         createItemTimer = cc.Director:getInstance():getScheduler():scheduleScriptFunc(update, 0, false)
-	     end
+	    if self._createItemTimer == nil and loadedItemNums < dataSourceSize then
+	        createItemTimer = cc.Director:getInstance():getScheduler():scheduleScriptFunc(update, 0, false)
+	        self._createItemTimer = createItemTimer
+	    end
 	end
 
 	startTimer()
@@ -179,23 +213,28 @@ function listView:insert(itemData, index)
 		table.insert(self.dataSoure, index, itemData)
 	end
 
-	local item = metaItem:clone()
+	local item = self.metaItem:clone()
 	self.scrollView:pushBackCustomItem(item)
 	self.itemHandler(item, index, itemData)
 end
 
 function listView:remove(index) 
 	table.remove(self.dataSoure,index)
-	self.crollView:removeChildByTag(index)  --/self.crollView:getChildByTag(index):setVisible(false)
+	self.scrollView:removeChildByTag(index)
 end
 
-function listView:clear() 
+function listView:clear()
+	self:stopCreateTimer()
 	self.dataSoure= {}
-	self.scrollView:removeAllChildren()
+	self.dataSourceSize = 0
+	if self.scrollView and not (tolua and tolua.isnull and tolua.isnull(self.scrollView)) then
+		self.scrollView:removeAllChildren()
+	end
 end
 
-function listView:finalize() 
-	-- package.loaded["hall.scene.group.customScrollView.listView"] = nil
+function listView:finalize()
+	self:stopCreateTimer()
+
 end
 
 return listView

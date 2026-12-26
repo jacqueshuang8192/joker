@@ -395,12 +395,14 @@ end
 
 function GameSceneView:update( dt )
     if self.timing and #self.timing >= 1 then
-        for idx, timing in ipairs(self.timing) do
-            timing.time = timing.time - dt
-            self.timing[idx].time = timing.time
-            if timing.time <= 0 then
-                timing.func()
-                table.remove(self.timing, idx)
+        for idx = #self.timing, 1, -1 do
+            local timing = self.timing[idx]
+            if timing then
+                timing.time = timing.time - dt
+                if timing.time <= 0 then
+                    table.remove(self.timing, idx)
+                    if timing.func then timing.func() end
+                end
             end
         end
     end
@@ -566,8 +568,10 @@ end
 
 function GameSceneView:recycleChips(seat_id)
     local UserInfoView = self:getPlayerBySeatId( seat_id )
+    if not UserInfoView then return 0 end
     local targetPos = UserInfoView:getWorldpoint()
-    local chids = self.chips_dui_vw:getChildren()
+    local chids = self.chips_dui_vw and self.chips_dui_vw:getChildren() or {}
+    if #chids == 0 then return 0.1 end
     local time_init = 1.5 / #chids
     local time = 0.1
 	for idx, node in ipairs(chids) do
@@ -659,12 +663,13 @@ function GameSceneView:settlement(pack)
 end
 
 function GameSceneView:AllCompare()
-	local effect = display.newSprite("#allCompare1.png")
     local frames = display.newFrames("allCompare%d.png", 1, 13)
 	if frames == nil then
 		display.addSpriteFrames("zhajinhua_jb/res/GameScene/allCompare.plist", "zhajinhua_jb/res/GameScene/allCompare.png")
 		frames = display.newFrames("allCompare%d.png", 1, 13)
     end
+	local effect = display.newSprite("#allCompare1.png")
+	if not effect or not frames then return end
     SoundUtils:playEffect("allin")
     local function stopAllSounds( )
         audio.stopAllSounds()
@@ -677,6 +682,7 @@ function GameSceneView:AllCompare()
 end
 
 function GameSceneView:onExit( )
+    self:unscheduleUpdate()
     self:stopAllActions()
 end
 

@@ -218,10 +218,10 @@ export function Dialog({
     trigger = useRef(document.activeElement);
   useEffect(() => {
     const dialog = ref.current;
-    dialog.showModal();
+    if (dialog && !dialog.open) dialog.showModal();
     return () => {
-      dialog.close();
-      trigger.current?.focus?.();
+      if (dialog?.open) dialog.close();
+      if (trigger.current?.isConnected) trigger.current.focus?.();
     };
   }, []);
   function cancel(e) {
@@ -266,16 +266,16 @@ export function Dialog({
 
 // 空结果只有 []。预留该报表的列标题；有记录时使用接口实际返回的字段。
 const reportHeaders = {
-  members: "userid nick_name state agent_id create_date last_login",
+  members: "userid nick_name username state agent_id create_date last_login",
   agents: "id username userid parentid status cardcount discount addtime",
   applications: "id username userid status parentid addtime",
   rebates:
     "id userid money agentid agentincome parentid parentincome grandparentid grandparentincome surplus create_time",
   agentReports:
     "id agent_id date player_count play_count order_count use_money surplus",
-  clubs: "group_id group_name ower_id show_group_id create_time",
+  clubs: "group_id show_group_id group_name ower_id owner_name create_time",
   unions: "id union_name cost_pattern commission create_time",
-  clubMembers: "id group_id player_id up_player_id player_type create_time",
+  clubMembers: "id group_id show_group_id group_name player_id nick_name up_player_id player_type create_time",
   promoters: "id user_id promoter_id promoter_name date yaoqing_roomcards",
   issued:
     "request_id uid agent_id cards balance_after reason operator_name created_at",
@@ -284,6 +284,7 @@ const reportHeaders = {
   publishedArticles: "id title updated_at",
   articles: "id title content published updated_at",
   tests: "userid level isTest status create_time",
+  gameMessages: "id uid level type msg date",
   games: "game_Id name level type is_show status",
 };
 
@@ -296,14 +297,49 @@ export function Report({
   columns,
   labels,
   extra,
+  summary,
+  filters,
+  params,
+  renderers,
+  initialKey = "",
+  navSeq,
   refresh = 0,
   format,
   empty,
 }) {
+  const normalizedInitialKey =
+    initialKey !== undefined && initialKey !== null
+      ? String(initialKey).trim()
+      : "";
   const [page, setPage] = useState(0),
-    [key, setKey] = useState(""),
-    [entry, setEntry] = useState("");
-  const resource = useLoad(query("workbench/reports/" + kind, { key, page }));
+    [key, setKey] = useState(normalizedInitialKey),
+    [entry, setEntry] = useState(normalizedInitialKey);
+  const paramsKey = params ? JSON.stringify(params) : "";
+  const prevParamsKeyRef = useRef(paramsKey);
+  const effectivePage = prevParamsKeyRef.current === paramsKey ? page : 0;
+  useEffect(() => {
+    if (prevParamsKeyRef.current !== paramsKey) {
+      prevParamsKeyRef.current = paramsKey;
+      setPage(0);
+    }
+  }, [paramsKey]);
+  const initialSig = `${normalizedInitialKey}::${navSeq ?? ""}`;
+  const prevInitialSigRef = useRef(initialSig);
+  useEffect(() => {
+    if (prevInitialSigRef.current !== initialSig) {
+      prevInitialSigRef.current = initialSig;
+      setEntry(normalizedInitialKey);
+      setKey(normalizedInitialKey);
+      setPage(0);
+    }
+  }, [initialSig, normalizedInitialKey]);
+  const resource = useLoad(
+    query("workbench/reports/" + kind, {
+      ...(params || {}),
+      key,
+      page: effectivePage,
+    }),
+  );
   const searchInput = useRef(null);
   const inputId = useId();
   const initialRefresh = useRef(refresh);
@@ -326,7 +362,8 @@ export function Report({
     searchInput.current?.focus();
   }
   return (
-    <Panel title={title} action={extra}>
+    <Panel title={title} action={typeof extra === "function" ? extra(key) : extra}>
+      {typeof summary === "function" ? summary(key) : summary}
       <form
         role="search"
         aria-label={title}
@@ -360,6 +397,7 @@ export function Report({
             )}
           </div>
         </div>
+        {filters}
         <div className="op-actions">
           <Primary htmlType="submit">查询</Primary>
           <Action onClick={() => resource.reload()} title="刷新当前列表">
@@ -374,13 +412,14 @@ export function Report({
               rows={format ? rows.slice(0, 50).map(format) : rows.slice(0, 50)}
               columns={columns}
               labels={labels}
+              renderers={renderers}
               action={action}
               title={title}
               emptyColumns={reportHeaders[kind]?.split(" ")}
               empty={empty ?? (key ? "没有符合筛选条件的记录。" : "暂无记录。")}
             />
             <Pager
-              page={page}
+              page={effectivePage}
               more={rows.length > 50}
               change={setPage}
               count={Math.min(rows.length, 50)}
@@ -389,6 +428,28 @@ export function Report({
         )}
       </Load>
     </Panel>
+  );
+}
+
+/** 兼容 HTTP 局域网与非安全上下文的标准 UUID v4 生成器（基于 crypto.getRandomValues）。 */
+export function uuidV4() {
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 15) | 64;
+    bytes[8] = (bytes[8] & 63) | 128;
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    return [
+      hex.slice(0, 8),
+      hex.slice(8, 12),
+      hex.slice(12, 16),
+      hex.slice(16, 20),
+      hex.slice(20),
+    ].join("-");
+  }
+  return (
+    Date.now().toString(16).padStart(12, "0").slice(-12) +
+    "-4000-8000-" +
+    Math.random().toString(16).slice(2, 14).padEnd(12, "0")
   );
 }
 
@@ -405,11 +466,7 @@ export async function checkedRequest(operator, path, payload, previousOperator =
   const oldKey = keyFor(previousOperator);
   let requestId = sessionStorage.getItem(key) ?? sessionStorage.getItem(oldKey);
   if (!requestId) {
-    const bytes = crypto.getRandomValues(new Uint8Array(16));
-    bytes[6] = (bytes[6] & 15) | 64;
-    bytes[8] = (bytes[8] & 63) | 128;
-    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-    requestId = [hex.slice(0,8), hex.slice(8,12), hex.slice(12,16), hex.slice(16,20), hex.slice(20)].join("-");
+    requestId = uuidV4();
   }
   sessionStorage.setItem(key, requestId);
   if (oldKey !== key && sessionStorage.getItem(oldKey) === requestId) sessionStorage.removeItem(oldKey);
@@ -432,6 +489,7 @@ export async function checkedRequest(operator, path, payload, previousOperator =
 
 export function FixedQuery({
   path,
+  exportPath,
   title,
   fields,
   extra,
@@ -439,21 +497,38 @@ export function FixedQuery({
   columns,
   labels,
   format,
+  refresh = 0,
 }) {
   const [address, setAddress] = useState(null);
+  const [exportHref, setExportHref] = useState(null);
   const result = useLoad(address);
+  const prevRefresh = useRef(refresh);
+  useEffect(() => {
+    if (prevRefresh.current !== refresh) {
+      prevRefresh.current = refresh;
+      if (address) result.reload();
+    }
+  }, [refresh, address]);
   return (
     <Panel title={title}>
-      <Form
-        fields={fields}
-        inline
-        submit="查询"
-        onSave={(data) => {
-          const next = query(path, data);
-          if (next === address) result.reload();
-          else setAddress(next);
-        }}
-      />
+      <div className="split-line">
+        <Form
+          fields={fields}
+          inline
+          submit="查询"
+          onSave={(data) => {
+            const next = query(path, data);
+            if (exportPath) setExportHref(query(exportPath, data));
+            if (next === address) result.reload();
+            else setAddress(next);
+          }}
+        />
+        {exportPath && exportHref && (
+          <a className="op-link" href={exportHref} download>
+            导出当前流水（CSV）
+          </a>
+        )}
+      </div>
       {extra}
       {address && (
         <Load state={result}>
@@ -472,8 +547,13 @@ export function FixedQuery({
   );
 }
 
-export function SelectView({ items, children, label }) {
-  const [tab, setTab] = useState(Object.keys(items)[0]);
+export function SelectView({ items, children, label, initialView, navSeq }) {
+  const [tab, setTab] = useState(() =>
+    initialView && initialView in items ? initialView : Object.keys(items)[0],
+  );
+  useEffect(() => {
+    if (initialView && initialView in items) setTab(initialView);
+  }, [initialView, navSeq]);
   return (
     <>
       <Tabs items={items} value={tab} onChange={setTab} label={label} />

@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 local GroupEndingLayer = class("GroupEndingLayer")
 
 --显示一局结算的结算界面
@@ -63,7 +74,7 @@ function GroupEndingLayer:showGroupResult(pack)
     		local uid = v.uid
 
     		--获取用户信息以及结算情况
-	    	local user_info = json.decode(v.user_info)
+	    	local user_info = _w40SafeJsonDecode(v.user_info)
 
 	    	if conditions then
 	    		--todo
@@ -105,7 +116,7 @@ function GroupEndingLayer:showGroupResult(pack)
     		local uid = v.uid
 
     		--获取用户信息以及结算情况
-	    	local user_info = json.decode(v.user_info)
+	    	local user_info = _w40SafeJsonDecode(v.user_info)
 
 	    	--定义结果分项
 	    	-- local ResultItemCsb_filePath = ResultItemCsb_filePath or "mhxl_majiang/GameResult_Item.csb"
@@ -255,7 +266,7 @@ function GroupEndingLayer:showGroupResult(pack)
 	    	-- end
 
 	    	local socre_tt = bottom_ly:getChildByName("socre_tt")
-	    	socre_tt:setString(tostring(tonumber(chips/100)))
+	    	socre_tt:setString(tostring((tonumber(chips) or 0) / 100))
 
     	end
 

@@ -56,7 +56,7 @@ function SingleResultLayer:initItem(obj, info)
     local cell = obj:getChildByName("cell")
     cell:getChildByName("tScore"):setString(info.Turningscore)
     self:setUserInfo(cell, info)
-    -- if next(info.Cardbuf) then
+    -- if type(info.Cardbuf) == "table" and next(info.Cardbuf) then
     --     self:showHandlerCards(cell, info.Cardbuf)
     -- end
 end
@@ -121,6 +121,7 @@ end
 -- end
 
 function SingleResultLayer:getUnformatPic(url)
+    if type(url) ~= "string" or url == "" then return nil end
     local strUrl = string.reverse(url)
     local nPos = string.find(strUrl,"/")
     if nPos == nil then
@@ -137,6 +138,7 @@ function SingleResultLayer:getUnformatPic(url)
 end
 
 function SingleResultLayer:setUserInfo(obj, info)
+    if info == nil then return end
     local userInfo = nil
     if USER_INFO["uid"] == info.uid then
         userInfo = USER_INFO
@@ -145,11 +147,11 @@ function SingleResultLayer:setUserInfo(obj, info)
     end
     if userInfo == nil then return end
 
-    obj:getChildByName("name"):setString(require("hall.GameCommon"):formatNick(userInfo.nick, 4))
+    obj:getChildByName("name"):setString(require("hall.GameCommon"):formatNick(userInfo and userInfo.nick or "", 4))
 
     local strHead = self:getUnformatPic(userInfo.icon_url)
-    local imgFullPath = device.writablePath..strHead
-    local fileexists = require("hall.tool.utils.fs").exists(imgFullPath)
+    local imgFullPath = (type(strHead) == "string" and strHead ~= "") and (device.writablePath .. strHead) or nil
+    local fileexists = imgFullPath and require("hall.tool.utils.fs").exists(imgFullPath) or false
     if fileexists then
         obj:getChildByName("headImg"):loadTexture(imgFullPath, 0)
     end

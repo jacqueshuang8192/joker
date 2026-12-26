@@ -9,32 +9,37 @@
 local disclaimer_content = cc.FileUtils:getInstance():getStringFromFile("hall/playerInstruction/PlayerInstructionLayer.json")
 local decoded, rules = pcall(json.decode, disclaimer_content)
 local disclaimer_config = decoded and type(rules) == "table" and rules or {}
--- 游戏ID和游戏名字的对应表 
+
+-- 为 JSON 内简略或新增的纯 Java 大厅玩法提供完整中文规则说明
+local BUILTIN_RULES = {
+    ["百人龙虎"] = "百人龙虎玩法规则\n一：基本规则\n1、百人龙虎分为经典桌与拼庄桌，使用标准 52 张扑克牌（不含大小王），每局向「龙」「虎」各派发 1 张牌比点数大小。\n2、牌面点数从大到小依次为：K > Q > J > 10 > 9 > 8 > 7 > 6 > 5 > 4 > 3 > 2 > A（不比花色，同点即为和局）。\n\n二：下注与赔率\n1、可押注区域为「龙」「虎」「和」三门，100 筹码折合 1.00 分。\n2、龙赢 1 赔 1，虎赢 1 赔 1，开出和局时「和」区 1 赔 6（具体抽水或返还规则以牌桌顶部实时公示为准）。\n\n三：上庄规则\n满足牌桌上庄筹码门槛的玩家可申请排队坐庄；拼庄桌支持多位玩家按比例联合坐庄，无人上庄时由系统坐庄。",
+    ["百人神兽"] = "百人神兽玩法规则\n一：基本规则\n1、每局向「庄家」及「青龙」「白虎」「朱雀」「玄武」四门各发牌比大小，闲家可在四神兽门任意押注。\n2、单牌比点与花色：同点数时按 黑桃 > 红桃 > 梅花 > 方块 决出胜负，四门分别独立与庄家牌比大小。\n\n二：结算与坐庄\n1、所押神兽门牌面大于庄家即获胜，小于庄家则由庄家赢取该门注额。\n2、支持经典独庄与多人拼庄模式，所有下注订单均在落盘后幂等确认，断线重连不丢单。",
+    ["百家乐"] = "百家乐玩法规则\n一：基本规则\n1、使用标准扑克牌（无大小王），A 计 1 点，2-9 按牌面计点，10/J/Q/K 计 0 点；各家总点数取个位数，9 点最大。\n2、每局先向「闲」「庄」各发 2 张起手牌；任一方起手 8 点或 9 点为「例牌」直接定胜负，否则按国际标准第三张补牌规则自动补牌。\n\n二：押注区域与赔率\n1、闲赢：1 赔 1；庄赢：1 赔 1（具体免佣/抽水约定以桌顶实时规则条为准）。\n2、和局：庄闲最终点数相同时「和」区 1 赔 8。\n3、庄对 / 闲对：庄家或闲家起手前两张牌点数相同时，对应对子区 1 赔 11。",
+    ["溆浦老牌"] = "溆浦老牌玩法规则\n一：基本规则\n1、溆浦老牌采用传统万、条、筒三门字牌体系，支持好友桌多人同台对战，首局房主坐庄，胡牌者接庄，流局连庄。\n2、行牌顺序按逆时针依次摸打，可碰、可杠、可吃（仅吃上家弃牌），胡牌优先级高于碰杠，碰杠优先级高于吃牌。\n\n二：计分与结算\n1、自摸由其余在座玩家共同支付底分及门子番数；点炮由放炮方承担对应胡牌积分，杠分按明杠、暗杠独立计入局末总分。\n2、牌墙摸空无人胡牌则判流局，所有逐局手牌与出牌步骤均可在好友桌「我的战绩 -> 查看牌谱」中完整回放。",
+    ["溆浦跑胡子"] = "溆浦跑胡子玩法规则\n一：基本规则\n1、使用小写「一」至「十」与大写「壹」至「拾」各 4 张，共 80 张字牌；3 人同玩，庄家起手 21 张，闲家各 20 张，墩上留 19 张。\n2、支持对、坎、提、偎、跑、碰、顺子及大小字绞牌（如两小九配一大玖，或一二三、二七十句话）。\n\n二：行牌与胡息结算\n1、摸牌除提、偎外均须亮张示众，无人胡、跑、碰时方可由本家或下家吃牌，吃牌须遵守过张与比牌规则。\n2、累计达到最低起胡胡息且凑齐 7 方门子即可胡牌，按总胡息折算囤数并结合自摸、红黑胡等名堂番数结算积分。",
+}
+
+-- 游戏ID和游戏名字的对应表（覆盖好友桌、牛牛与百人场全部主力玩法）
 local GAME_ID_TO_NAME = 
 {
-    [1] ={ [395] = {fontS = "font_hzMJ_s.png", fontN = "font_hzMJ.png", name="欢乐拼十", desc="牛牛"},},
-    -- [2] ={[340] = {fontS = "font_paodekuai_s.png", fontN = "font_paodekuai.png", name="比鸡", desc="比鸡"},},
-    [3] ={[308] = {fontS = "font_hzMJ_s.png", fontN = "font_hzMJ.png", name="红中麻将", desc="红中麻将"},},
-    [4] ={ [325] = {fontS = "font_paodekuai_s.png", fontN = "font_paodekuai.png", name="跑得快", desc="跑得快"},},
-    -- [5] ={ [317] = {fontS = "font_paohuzi_s.png", fontN = "font_paohuzi.png", name="欢乐三张", desc="炸金花"},},
-    [6] ={ [345] = {fontS = "font_paohuzi_s.png", fontN = "font_paohuzi.png", name="娄底放炮", desc="娄底放炮罚"},},
-    -- [7] ={[324] = {fontS = "font_paohuzi_s.png", fontN = "font_paohuzi.png", name="斗地主", desc="斗地主"},},
-    -- [8] ={ [329] = {fontS = "font_paohuzi_s.png", fontN = "font_paohuzi.png", name="柳州麻将", desc="柳州麻将"},},
-    -- [9] ={[359] = {fontS = "font_paohuzi_s.png", fontN = "font_paohuzi.png", name="八一字牌", desc="八一字牌"},},
-    -- [10] ={[315] = {fontS = "font_paijiu_s.png", fontN = "font_paijiu.png",name="牌九", desc="牌九"},},
-    -- [11] ={[316] = {fontS = "font_tuiduizi_s.png", fontN = "font_tuiduizi.png", name="二八杠", desc="二八杠"},},
-    -- [12] ={[357] = {fontS = "font_paohuzi_s.png", fontN = "font_tuiduizi.png", name="转转麻将", desc="转转麻将"},},
-    -- [13] ={[360] = {fontS = "font_paohuzi_s.png", fontN = "font_tuiduizi.png", name="欢乐三公", desc="欢乐三公"},},
-    -- [14] ={[362] = {fontS = "font_paohuzi_s.png", fontN = "font_tuiduizi.png", name="金州水鱼", desc="金州水鱼"},},
-    -- [15] ={[363] = {fontS = "font_paohuzi_s.png", fontN = "font_tuiduizi.png", name="十三水", desc="十三水"},},
-    -- [16] ={[348] = {fontS = "font_paohuzi_s.png", fontN = "font_tuiduizi.png", name="闷胡血流", desc="闷胡血流"},},
-    [17] ={[365] = {fontS = "font_paohuzi_s.png", fontN = "font_tuiduizi.png", name="新十三水", desc="新十三水"},},
-    -- [18] ={[367] = {fontS = "font_paohuzi_s.png", fontN = "font_tuiduizi.png", name="福建十三水", desc="福建十三水"},},
-    -- [19] ={[366] = {fontS = "font_paohuzi_s.png", fontN = "font_tuiduizi.png", name="梅州红中宝", desc="梅州红中宝"},},
-    -- [20] ={[611] = {fontS = "font_paohuzi_s.png", fontN = "font_tuiduizi.png", name="常德字牌", desc="常德字牌"},},
-    -- [21] ={[376] = {fontS = "font_paohuzi_s.png", fontN = "font_tuiduizi.png", name="卡二条", desc="卡二条"},},
-    [21] ={[391] = {fontS = "font_paohuzi_s.png", fontN = "font_tuiduizi.png", name="溆浦老牌", desc="溆浦老牌"},},
-    [22] ={[392] = {fontS = "font_paohuzi_s.png", fontN = "font_tuiduizi.png", name="溆浦跑胡子", desc="溆浦跑胡子"},},
+    [1]  = {[395]  = {fontS = "font_hzMJ_s.png",    fontN = "font_hzMJ.png",    name="欢乐拼十",   desc="牛牛"}},
+    [2]  = {[324]  = {fontS = "font_paohuzi_s.png", fontN = "font_paohuzi.png", name="斗地主",     desc="斗地主"}},
+    [3]  = {[325]  = {fontS = "font_paodekuai_s.png", fontN = "font_paodekuai.png", name="跑得快", desc="跑得快"}},
+    [4]  = {[308]  = {fontS = "font_hzMJ_s.png",    fontN = "font_hzMJ.png",    name="红中麻将",   desc="红中麻将"}},
+    [5]  = {[101]  = {fontS = "font_paijiu_s.png",  fontN = "font_paijiu.png",  name="百人龙虎",   desc="百人龙虎"}},
+    [6]  = {[102]  = {fontS = "font_paijiu_s.png",  fontN = "font_paijiu.png",  name="百人神兽",   desc="百人神兽"}},
+    [7]  = {[9103] = {fontS = "font_paijiu_s.png",  fontN = "font_paijiu.png",  name="百家乐",     desc="百家乐"}},
+    [8]  = {[317]  = {fontS = "font_paohuzi_s.png", fontN = "font_paohuzi.png", name="欢乐金花",   desc="炸金花"}},
+    [9]  = {[360]  = {fontS = "font_paohuzi_s.png", fontN = "font_tuiduizi.png", name="快乐三公",  desc="欢乐三公"}},
+    [10] = {[365]  = {fontS = "font_paohuzi_s.png", fontN = "font_tuiduizi.png", name="新十三水",  desc="新十三水"}},
+    [11] = {[315]  = {fontS = "font_paijiu_s.png",  fontN = "font_paijiu.png",  name="牌九",       desc="牌九"}},
+    [12] = {[329]  = {fontS = "font_paohuzi_s.png", fontN = "font_paohuzi.png", name="柳州麻将",   desc="柳州麻将"}},
+    [13] = {[366]  = {fontS = "font_paohuzi_s.png", fontN = "font_tuiduizi.png", name="梅州红中宝", desc="梅州红中宝"}},
+    [14] = {[342]  = {fontS = "font_paohuzi_s.png", fontN = "font_tuiduizi.png", name="常德跑胡子", desc="常德字牌"}},
+    [15] = {[345]  = {fontS = "font_paohuzi_s.png", fontN = "font_paohuzi.png", name="娄底放炮罚", desc="娄底放炮罚"}},
+    [16] = {[359]  = {fontS = "font_paohuzi_s.png", fontN = "font_paohuzi.png", name="八一字牌",   desc="八一字牌"}},
+    [17] = {[391]  = {fontS = "font_paohuzi_s.png", fontN = "font_tuiduizi.png", name="溆浦老牌",  desc="溆浦老牌"}},
+    [18] = {[392]  = {fontS = "font_paohuzi_s.png", fontN = "font_tuiduizi.png", name="溆浦跑胡子", desc="溆浦跑胡子"}},
 }
 
 
@@ -183,7 +188,8 @@ function PlayerInstructionLayer:showInstructionByGameID(gameId)
     end
     -- dump(disclaimer_content)
     -- dump(disclaimer_config[desc])
-    local content = disclaimer_config[desc] or "此玩法的说明暂未加载"
+    local rawContent = disclaimer_config[desc]
+    local content = (type(rawContent) == "string" and #rawContent >= 30) and rawContent or (BUILTIN_RULES[desc] or rawContent or "此玩法的说明暂未加载")
 
     require("hall.PopupReader").render(self.contentListView, {{title=desc, body=content}})
 end

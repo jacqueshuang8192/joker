@@ -20,12 +20,21 @@ end)
 -- title 标题
 -- content 内容
 
-function CommonTips:showTips(data)
-    if data.type == 3 then 
-        viewMgr:showTip({text = data.content})
+function CommonTips:showTips(data, _, legacyType, legacyContent)
+    if type(data) == "string" then
+        data = {
+            title = data,
+            type = tonumber(legacyType) or 3,
+            content = tostring(legacyContent or ""),
+        }
+    end
+    if type(data) ~= "table" then return end
+    if tonumber(data.type) == 3 then 
+        viewMgr:showTip({text = tostring(data.content or "")})
         return
     end
     data.callBackSure = data.callBackSure or data.callBackSingleSure
+    if not (SCENENOW and SCENENOW["scene"] and not tolua.isnull(SCENENOW["scene"])) then return end
     if SCENENOW["scene"]:getChildByTag(99998) ~= nil then
         SCENENOW["scene"]:removeChildByTag(99998)
     end
@@ -90,12 +99,13 @@ function CommonTips:initUI(size)
 end
 
 function CommonTips:showUIInfo(data)
-    if data.type == 1 then
+    local tipType = tonumber(data.type)
+    if tipType == 1 then
         self.btnCancel:setVisible(false)
         self.btnSure:setVisible(true)
         local size = self.root.bg:getContentSize()
         self.btnSure:setPositionX(size.width / 2)
-    elseif data.type == 2 then
+    elseif tipType == 2 then
         self.btnSure:setVisible(true)
         self.btnCancel:setVisible(true)
     end
@@ -104,17 +114,23 @@ function CommonTips:showUIInfo(data)
 end
 
 function CommonTips:onClickBtnCancel(event)
-    if self.data.callBackCancel then
-        self.data.callBackCancel()
+    local cb = self.data and self.data.callBackCancel
+    if type(cb) == "function" then
+        cb()
     end
-    self:removeSelf()
+    if not tolua.isnull(self) then
+        self:removeSelf()
+    end
 end
 
 function CommonTips:onClickBtnSure(event)
-    if self.data.callBackSure and type(self.data.callBackSure) == "function" then
-        self.data.callBackSure()
+    local cb = self.data and self.data.callBackSure
+    if type(cb) == "function" then
+        cb()
     end
-    self:removeSelf()
+    if not tolua.isnull(self) then
+        self:removeSelf()
+    end
 end
 
 function CommonTips:setMask()

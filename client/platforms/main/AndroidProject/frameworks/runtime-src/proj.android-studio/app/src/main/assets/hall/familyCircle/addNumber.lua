@@ -129,6 +129,7 @@ end
 
 function addNumber:onClickBtnAddPartner()
     local strCode = table.concat(self.saveEnterNum)
+    self.param = type(self.param) == "table" and self.param or {}
     if strCode == "" and not self.param.allowEmpty then
         viewMgr:showTip({text = self.param.empty_error or "请输入有效数字"})
         return
@@ -146,12 +147,11 @@ function addNumber:onClickBtnAddPartner()
         viewMgr:showTip({text = self.param.maxNum_error})
         return
     end
-    self.callback(data)
+    if type(self.callback) == "function" then self.callback(data) end
     self:onClickBtnClose()
 end
 
 function addNumber:onClickBtnAddPartner_All()
-    print(debug.traceback())
 	if self.param.curPoint then
 		local data = clone(self.param)
 		data.number = self.param.curPoint

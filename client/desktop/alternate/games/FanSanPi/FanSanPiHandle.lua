@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 require("framework.init")
 local hallHandle = require("hall.HallHandle")
 local PROTOCOL          = import("FanSanPi.FanSanPiProtocol")
@@ -145,7 +156,7 @@ function FanSanPiHandle:SERVER_CMD_FORWARD_MESSAGE(pack)
     local msgList = pack.msgList
     for k,v in pairs(msgList) do
         if v ~= nil and v ~= "" then
-            local msg = json.decode(v)
+            local msg = _w40SafeJsonDecode(v)
             if msg ~= nil and msg ~= "" then
                 if msg.uid ~= nil and msg.uid ~= "" then
                     require("hall.view.userInfoView.userInfoView"):upDateUserInfo(msg.uid, msg)
@@ -183,7 +194,7 @@ function FanSanPiHandle:SERVER_CMD_MESSAGE(pack)
     if bm.isInGame == false then
         return
     end
-    local msg = json.decode(pack.msg)
+    local msg = _w40SafeJsonDecode(pack.msg)
     if msg ~= nil then
         local msgType = msg.msgType
         if msgType ~= nil and msgType ~= "" then
@@ -353,7 +364,7 @@ function FanSanPiHandle:SVR_LOGIN_ROOM( pack )
     end
 
     if not MAXPEOPLE then
-        MenjiroomView:change_seat(json.decode(pack["gameConfig"]).maxSeatCount)
+        MenjiroomView:change_seat(_w40SafeJsonDecodeTable(pack["gameConfig"]).maxSeatCount)
     end
 	
     if g_isWatch == 0 then
@@ -1609,7 +1620,7 @@ function FanSanPiHandle:SVR_MSG_FACE(pack)
         sexT = USER_INFO["sex"]
 
     else
-        local othInfo = json.decode(ZJH_USERINFO_TABLE[pack.uid])
+        local othInfo = _w40SafeJsonDecode(ZJH_USERINFO_TABLE[pack.uid])
         if othInfo ~= nil then
             sexT = tonumber(othInfo.sex)
         end
@@ -1831,7 +1842,7 @@ function FanSanPiHandle:G2H_CMD_REFRESH_DISSOLVE_LIST(pack)
         --[[if bm.User ~= nil then
             if ZJH_USERINFO_TABLE ~= nil then
                 for k,v in pairs(ZJH_USERINFO_TABLE) do
-                    local user_data = json.decode(v)
+                    local user_data = _w40SafeJsonDecode(v)
                     if k == USER_INFO["uid"] then
                         if user_data["photoUrl"] ~= nil then
                             myPlayer_table["icon"] = user_data["photoUrl"]

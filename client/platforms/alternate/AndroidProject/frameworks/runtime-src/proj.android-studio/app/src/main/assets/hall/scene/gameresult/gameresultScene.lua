@@ -354,7 +354,7 @@ function gameresultScene:showScene(data, backHall_action, share_action, extend_a
 
                 
                 if total then
-                    total = tonumber(total/100)
+                    total = (tonumber(total) or 0) / 100
                     total_tt:setString(total)
                     if  SCENENOW["scene"].gameID ~= nil and SCENENOW["scene"].gameID == 340 then
                         total_tt:setScale(1.5)

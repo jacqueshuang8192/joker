@@ -25,15 +25,16 @@ import com.j.joker.core.util.ConfigUtil;
  */
 public class OSSUtil {
 
-	private static String endpoint = null;
-	private static String accessKeyId = null;
-	private static String accessKeySecret = null;
-	private static String domain = null;
-	static{
-		endpoint = ConfigUtil.get("oss.endpoint");
-		accessKeyId = ConfigUtil.get("oss.accessKeyId");
-		accessKeySecret = ConfigUtil.get("oss.accessKeySecret");
-		domain = ConfigUtil.get("oss.domain");
+	private static OSSClient createClient() {
+		com.aliyun.oss.ClientConfiguration cfg = new com.aliyun.oss.ClientConfiguration();
+		cfg.setConnectionTimeout(5000);
+		cfg.setSocketTimeout(15000);
+		cfg.setMaxErrorRetry(2);
+		return new OSSClient(
+				ConfigUtil.get("oss.endpoint"),
+				ConfigUtil.get("oss.accessKeyId"),
+				ConfigUtil.get("oss.accessKeySecret"),
+				cfg);
 	}
 
 	/**
@@ -44,7 +45,7 @@ public class OSSUtil {
 	 * @throws Exception
 	 */
 	public static void simpleUpload(String content, String fileName,String bucketName) throws Exception {
-		OSSClient client = new OSSClient(endpoint, accessKeyId, accessKeySecret);
+		OSSClient client = createClient();
 		try {
 			client.putObject(bucketName, fileName, new ByteArrayInputStream(content.getBytes()));
 		} catch (Exception e) {
@@ -56,13 +57,11 @@ public class OSSUtil {
 	}
 
 	public static String getSignedUrl(String bucketName,String fileName,Date expiration) throws Exception{
-		OSSClient client = new OSSClient(endpoint, accessKeyId, accessKeySecret);
+		OSSClient client = createClient();
 		URL url = null;
 		try {
 			url = client.generatePresignedUrl(bucketName, fileName, expiration);
 		} catch (Exception e) {
-//			OSSObject object = client.getObject(bucketName, fileName);
-//			object.
 			throw e;
 		}finally{
 			client.shutdown();
@@ -71,16 +70,12 @@ public class OSSUtil {
 	}
 	
 	public static String getFullyHttpUrl(String fileName){
-		return OSSUtil.domain+fileName;
+		return ConfigUtil.get("oss.domain") + fileName;
 	}
 	
 	public static void main(String[] args) throws Exception {
-		System.out.println(endpoint);
-		System.out.println(accessKeyId);
-		System.out.println(accessKeySecret);
 		Date expiration = new Date(new Date().getTime() + 3600 * 1000);
-
-		OSSClient client = new OSSClient(endpoint, accessKeyId, accessKeySecret);
+		OSSClient client = createClient();
 
 		URL url = client.generatePresignedUrl("lepaihui", "filename", expiration);	
 		System.out.println(url);
@@ -165,12 +160,16 @@ public class OSSUtil {
 	}
 
 	public static String uploadObject2OSS(InputStream is,String fileName,Long fileSize,String bucketName,String folder) throws Exception {
-		OSSClient client = new OSSClient(endpoint, accessKeyId, accessKeySecret);
+		if (fileName == null || fileName.isBlank() || fileName.contains("..") || fileName.indexOf('\r') >= 0 || fileName.indexOf('\n') >= 0
+				|| (folder != null && (folder.contains("..") || folder.indexOf('\r') >= 0 || folder.indexOf('\n') >= 0))) {
+			throw new IllegalArgumentException("非法 OSS 对象路径");
+		}
+		OSSClient client = createClient();
 		String resultStr = null;
 		try {
 			ObjectMetadata metadata = new ObjectMetadata();
-			//上传的文件的长度
-			metadata.setContentLength(is.available());
+			//上传的文件的长度（优先使用明确传入的字节长度，避免网络流 available() 截断）
+			metadata.setContentLength(fileSize != null && fileSize > 0 ? fileSize : is.available());
 			//指定该Object被下载时的网页的缓存行为  
 			metadata.setCacheControl("no-cache");
 			//指定该Object下设置Header  
@@ -180,10 +179,11 @@ public class OSSUtil {
 			//文件的MIME，定义文件的类型及网页编码，决定浏览器将以什么形式、什么编码读取文件。如果用户没有指定则根据Key或文件名的扩展名生成，  
 			//如果没有扩展名则填默认值application/octet-stream  
 			metadata.setContentType(getContentType(fileName));
-			//指定该Object被下载时的名称（指示MINME用户代理如何显示附加的文件，打开或下载，及文件名称）  
-			metadata.setContentDisposition("filename/filesize=" + fileName + "/" + fileSize + "Byte.");
+			//指定该Object被下载时的名称（已拦截 CR/LF 与目录穿越字符）
+			String safeDispName = fileName.replaceAll("[^A-Za-z0-9._-]", "_");
+			metadata.setContentDisposition("attachment; filename=\"" + safeDispName + "\"");
 			//上传文件   (上传文件流的形式)  
-			PutObjectResult putResult = client.putObject(bucketName, folder + fileName, is, metadata);
+			PutObjectResult putResult = client.putObject(bucketName, (folder == null ? "" : folder) + fileName, is, metadata);
 			//解析结果  
 			resultStr = putResult.getETag();
 		}catch (Exception e ) {
@@ -196,24 +196,30 @@ public class OSSUtil {
 	}
 
 	/**
-	      * 通过文件名判断并获取OSS服务文件上传时文件的contentType
-	      * @param fileName 文件名
-	      * @return 文件的contentType
-	      */
+	 * 通过文件名判断并获取OSS服务文件上传时文件的contentType
+	 * @param fileName 文件名
+	 * @return 文件的contentType
+	 */
 	public static String getContentType(String fileName){
-		//文件的后缀名  
-		String fileExtension = fileName.substring(fileName.lastIndexOf("."));
+		int dot = fileName == null ? -1 : fileName.lastIndexOf(".");
+		if (dot < 0) {
+			return "application/octet-stream";
+		}
+		String fileExtension = fileName.substring(dot);
 		if(".bmp".equalsIgnoreCase(fileExtension)) {
 			return "image/bmp";
 		}
 		if(".gif".equalsIgnoreCase(fileExtension)) {
 			return "image/gif";
 		}
-		if(".jpeg".equalsIgnoreCase(fileExtension) || ".jpg".equalsIgnoreCase(fileExtension) || ".png".equalsIgnoreCase(fileExtension)){
-			return "image/jpeg";
+		if(".png".equalsIgnoreCase(fileExtension)) {
+			return "image/png";
 		}
-		if(".html".equalsIgnoreCase(fileExtension)) {
-			return "text/html";
+		if(".webp".equalsIgnoreCase(fileExtension)) {
+			return "image/webp";
+		}
+		if(".jpeg".equalsIgnoreCase(fileExtension) || ".jpg".equalsIgnoreCase(fileExtension)){
+			return "image/jpeg";
 		}
 		if(".txt".equalsIgnoreCase(fileExtension)) {
 			return "text/plain";
@@ -221,17 +227,17 @@ public class OSSUtil {
 		if(".vsd".equalsIgnoreCase(fileExtension)) {
 			return "application/vnd.visio";
 		}
-		if(".ppt".equalsIgnoreCase(fileExtension) || "pptx".equalsIgnoreCase(fileExtension)) {
+		if(".ppt".equalsIgnoreCase(fileExtension) || ".pptx".equalsIgnoreCase(fileExtension)) {
 			return "application/vnd.ms-powerpoint";
 		}
-		if(".doc".equalsIgnoreCase(fileExtension) || "docx".equalsIgnoreCase(fileExtension)) {
+		if(".doc".equalsIgnoreCase(fileExtension) || ".docx".equalsIgnoreCase(fileExtension)) {
 			return "application/msword";
 		}
 		if(".xml".equalsIgnoreCase(fileExtension)) {
 			return "text/xml";
 		}
-		//默认返回类型  
-		return "image/jpeg";
+		// 未知后缀或 .html 一律回退二进制流，防止存储型 XSS
+		return "application/octet-stream";
 	}
 
 

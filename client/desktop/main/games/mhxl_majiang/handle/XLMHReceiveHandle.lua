@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 
 -- --加载麻将设置类（麻将公共方法类）
 -- require("majiang.setting_help")
@@ -364,7 +375,7 @@ function XLMHReceiveHandle:SERVER_CMD_FORWARD_MESSAGE(pack)
 
     for k,v in pairs(msgList) do
     	if v ~= nil and v ~= "" then
-    		local msg = json.decode(v)
+    		local msg = _w40SafeJsonDecode(v)
             if msg ~= nil then
                 if msg.uid ~= nil then
                     if XLMH_SEAT_TABLE and next(XLMH_SEAT_TABLE)~=nil then
@@ -2057,7 +2068,8 @@ function XLMHReceiveHandle:SVR_PLAYER_USER_BROADCAST(pack)
             cardUtils:getNewCardAfterMenPai(seatId, value)
         else
             if D3_WAIT_OPRATE_CARD and D3_WAIT_OPRATE_CARD:getParent() then
-                for i,v in ipairs(D3_HIGHLIGHT_OUT_CARDS) do
+                for i = #D3_HIGHLIGHT_OUT_CARDS, 1, -1 do
+                    local v = D3_HIGHLIGHT_OUT_CARDS[i]
                     if v == D3_WAIT_OPRATE_CARD then
                         table.remove(D3_HIGHLIGHT_OUT_CARDS, i)
                     end
@@ -4107,7 +4119,7 @@ function XLMHReceiveHandle:showRoundResult(pack)
 	-- dump(XLMH_ROOM, "-----显示房间信息-----")
 
 	--登录用户信息（自己）
-	local now_user_info = json.decode(USER_INFO["user_info"])
+	local now_user_info = _w40SafeJsonDecode(USER_INFO["user_info"])
 
 	--获取单轮结算界面
     local s = cc.CSLoader:createNode("majiang/common/GameRoundResult.csb")
@@ -4175,7 +4187,7 @@ function XLMHReceiveHandle:showRoundResult(pack)
     	else
     		--其他用户信息
     		local user_info = XLMH_ROOM.UserInfo[v.uid]
-    		local other_user_info = json.decode(user_info.user_info)
+    		local other_user_info = _w40SafeJsonDecode(user_info.user_info)
     		name_tt:setString(other_user_info.nickName)
 
     		dump(bm.zuan_seat, "----庄家座位-----")
@@ -5140,7 +5152,7 @@ function XLMHReceiveHandle:SERVER_CMD_MESSAGE(pack)
 		return
 	end
 
-	local msg = json.decode(pack.msg)
+	local msg = _w40SafeJsonDecode(pack.msg)
 	dump(msg, "-----SERVER_CMD_MESSAGE 表情-----")
 	if msg ~= nil then
 		local msgType = msg.msgType

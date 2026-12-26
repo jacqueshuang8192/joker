@@ -21,12 +21,26 @@ local EVENTNAME = {
     BAIRENPOOL_TIXIAN = "/baiRenPoolTixian",
 }
 
+local SAFE_REFRESH_COOLDOWN = 3
+local SAFE_EXTRACT_CONFIRM_WINDOW_SEC = 5
+
+local function safeIsAlive(node)
+    return node ~= nil and not (tolua and tolua.isnull and tolua.isnull(node))
+end
+
 function Safe:onExit()
-    ReqMgr:delHandle("Safe", EVENTNAME)
+    self._submitting = false
+    self._extractArmedAt = nil
+    self._quickAllArmedAt = nil
+    ReqMgr:delHandle(self._reqKey or "Safe", EVENTNAME)
+    if Safe.super and Safe.super.onExit then
+        Safe.super.onExit(self)
+    end
 end
 
 function Safe:ctor(family_id, roleType, parent, curPoint)
-    ReqMgr:addHandle("Safe", EVENTNAME)
+    self._reqKey = "Safe_" .. tostring(self)
+    ReqMgr:addHandle(self._reqKey, EVENTNAME)
 
     --add by zzy 
     self.parent = parent
@@ -43,8 +57,12 @@ function Safe:ctor(family_id, roleType, parent, curPoint)
     self._pageIdx = 1
     self.family_id = tonumber(family_id)
     self.roleType = tonumber(roleType)
-    self.owerId = owerId
+    self.owerId = parent and parent.owerId or nil
     self.data = {}
+    self._rawHistoryRows = {}
+    self._historyFilter = "all"
+    self._submitting = false
+    self:initSafeToolbar()
     self:InitGame(family_id, roleType)
     self.curPoint = curPoint or 0
     self:initEvent()
@@ -56,20 +74,20 @@ function Safe:ctor(family_id, roleType, parent, curPoint)
 end
 
 function Safe:handleRepositoryHandleHistory(event)
-
-    local netData = event.netData
-	local param = event.param
-	local data = netData.data
-    if netData.returnCode == 0 then
-        dump(netData.data,"保险柜-----------------------------------"..(self.roleType or "file is safe,line 58, roleType is nil"))
+    if tolua and tolua.isnull and tolua.isnull(self) then
+        return
+    end
+    local netData = event and event.netData or {}
+    local data = type(netData.data) == "table" and netData.data or {}
+    if tonumber(netData.returnCode) == 0 then
         if self.roleType == 0 then -- 盟主
-            self:setData(netData.data)
-        elseif self.roleType == 2 then-- 合伙人
-            self:setData_1(netData.data)
+            self:setData(data)
+        elseif self.roleType == 2 then -- 合伙人
+            self:setData_1(data)
             self:RequestCludScore()
-        elseif self.roleType == 3 then-- 普通玩家
+        else -- 管理员(1)与普通成员(3)均走个人保险箱存取视图
             self:RequestCludScore()
-            self:setData_2(netData.data)
+            self:setData_2(data)
         end
     end
 end
@@ -83,30 +101,37 @@ function Safe:RequestCludScore()
 end
 
 function Safe:goto_club( event )
-    local netData = event.netData
-    local param = event.param
-    local returnCode = netData.returnCode
-    local data = netData.data
-    local error = netData.error
-    if netData.returnCode == 0 and self and self.txt_12 then
-        self.curPoint = data.point / 100
+    if not safeIsAlive(self) then return end
+    local netData = event and event.netData or {}
+    local data = type(netData.data) == "table" and netData.data or {}
+    if tonumber(netData.returnCode) == 0 and self.txt_12 then
+        local pt = tonumber(data and data.point) or 0
+        self.curPoint = pt / 100
         self.txt_12:setString(self.curPoint)--当前积分：
-        self.parent:updateUserScore(data.point)
+        if self.parent and not (tolua and tolua.isnull and tolua.isnull(self.parent)) and self.parent.updateUserScore then
+            self.parent:updateUserScore(pt)
+        end
     end
 end
 
 function Safe:handleHeHuoRenTixian(event)
+    self._submitting = false
+    self._extractArmedAt = nil
+    self._quickAllArmedAt = nil
     dump(event,"handleHeHuoRenTixian - event")
-    local netData = event.netData
-    local param = event.param
-    local returnCode = netData.returnCode
-    local data = netData.data
-    local error = netData.error
-    if netData.returnCode == 0 and not tolua.isnull(self) then
+    local netData = event and event.netData or {}
+    local isAliveSelf = not (tolua and tolua.isnull and tolua.isnull(self))
+    if tonumber(netData.returnCode) == 0 then
         viewMgr:showTip({text = "操作成功"})
-        self:InitGame(self.family_id, self.roleType)
+        if isAliveSelf then
+            self:InitGame(self.family_id, self.roleType)
+        end
     else
-        viewMgr:showTip({text = "操作失败"})
+        local errMsg = (type(netData.error) == "string" and netData.error ~= "") and netData.error or "操作失败"
+        viewMgr:showTip({text = errMsg})
+        if isAliveSelf then
+            self:refreshSafeToolbar()
+        end
     end
 end
 
@@ -129,19 +154,31 @@ function Safe:onClickAdd()
 end
 
 function Safe:onClickDel()
-    local tip = "当前积分："..self.curPoint
-    local AddNumber = AddNumber.new(handler(self, self.addNumberCallback), {intType = -1, tip = tip})
+    local availVault = 0
+    if self.roleType == 0 then
+        availVault = (tonumber(self.data and self.data.profitOwnerPoint) or 0) / 100
+    else
+        availVault = (tonumber(self.data and self.data.repositoryPoint) or 0) / 100
+    end
+    local tip = "可提取积分：" .. tostring(availVault)
+    local AddNumber = AddNumber.new(handler(self, self.addNumberCallback), {intType = -1, tip = tip, curPoint = availVault})
     self:addChild(AddNumber,9999)
 end
 
 function Safe:addNumberCallback(data)
-    local profitOwnerPoint = data.number or 0
+    if tolua and tolua.isnull and tolua.isnull(self) then return end
+    if self._submitting then
+        viewMgr:showTip({text = "操作处理中，请稍候"})
+        return
+    end
+    local profitOwnerPoint = tonumber(data and data.number) or 0
     if profitOwnerPoint == 0 then
         viewMgr:showTip({text = "操作失败"})
         return
     end
-    profitOwnerPoint = profitOwnerPoint * data.intType
-    profitOwnerPoint = tonumber(profitOwnerPoint)*100
+    local sign = (tonumber(data and data.intType) or 1) >= 0 and 1 or -1
+    profitOwnerPoint = sign * math.floor(math.abs(profitOwnerPoint) * 100 + 0.5)
+    self._submitting = true
     local parma = {}
     if profitOwnerPoint > 0 then
         parma.url = EVENTNAME.SAVE_POINT2_REPOSITORY
@@ -198,128 +235,63 @@ function Safe:initUi()
     self.vpnl_3:setVisible(false)
     if self.roleType == 0 then -- 盟主
         self.vpnl_1:setVisible(true)
-    elseif self.roleType == 2 then-- 合伙人
+    elseif self.roleType == 2 then -- 合伙人
         self.vpnl_2:setVisible(true)
-    elseif self.roleType == 3 then-- 普通玩家
+    else -- 管理员(1)与普通成员(3)
         self.vpnl_3:setVisible(true)
     end
 end
 -- 盟主
 function Safe:setData(data)
-    dump(data,"盟主保险柜-----------------------------------")
+    data = type(data) == "table" and data or {}
     self.data = data
-    local pointPool = tonumber(data.pointPool or "0") / 100
-    local profitPoint = tonumber(data.profitPoint or "0") / 100
-    local maxPoint = tonumber(data.maxPoint or "0") / 100
+    local maxRaw = tonumber(data.maxPoint) or 0
+    local poolRaw = tonumber(data.pointPool) or 0
+    local profitRaw = tonumber(data.profitPoint) or 0
+    local ownerProfitRaw = tonumber(data.profitOwnerPoint) or 0
+    local yesterdayRaw = tonumber(data.xiaohaoYesterday) or 0
+    local todayRaw = tonumber(data.xiaohaoToday) or 0
+    local bairenRaw = tonumber(data.ClubBaiRenPool) or 0
     self.PageView:removeAllPages()
-    self.txt_1:setString(maxPoint)--总积分：
-    self.txt_2:setString(pointPool)--积分池：
-    self.txt_4:setString(profitPoint)--剩余所有未提取积分(包括合伙人maxPoint)：
-    self.txt_3:setString((data.maxPoint - data.profitPoint - data.pointPool)/100)--当前可使用积分：
-    self.txt_5:setString(data.xiaohaoYesterday / 100)--昨日积分消耗：
-    self.txt_6:setString(data.profitOwnerPoint / 100)--剩余未提取积分：
-    self.txt_7:setString(data.xiaohaoToday / 100)--今日积分消耗：
-    self.txt_14:setString(data.ClubBaiRenPool / 100)--百人场
-    self.txt_15:setString(data.ClubBaiRenPool / 100)--百人场消耗：
+    self.txt_1:setString(maxRaw / 100)--总积分：
+    self.txt_2:setString(poolRaw / 100)--积分池：
+    self.txt_4:setString(profitRaw / 100)--剩余所有未提取积分(包括合伙人maxPoint)：
+    self.txt_3:setString((maxRaw - profitRaw - poolRaw) / 100)--当前可使用积分：
+    self.txt_5:setString(yesterdayRaw / 100)--昨日积分消耗：
+    self.txt_6:setString(ownerProfitRaw / 100)--剩余未提取积分：
+    self.txt_7:setString(todayRaw / 100)--今日积分消耗：
+    self.txt_14:setString(bairenRaw / 100)--百人场
+    self.txt_15:setString(bairenRaw / 100)--百人场消耗：
 
-    local list = #data.list
-    local num = 4 -- 1页有四条数据
-    local layous = {}
-    local page_height = self.PageView:getContentSize().height
-    local item_height = self.item:getContentSize().height
-    self.pageCount = math.ceil(list / num)
-    for i = 1, self.pageCount do 
-        local layout = ccui.Layout:create()
-        self.PageView:addPage(layout)
-        layous[i] = layout
-    end
-
-    for index, data in ipairs(data.list) do
-        local layouIndex = math.ceil(index / num)
-        local layout = layous[layouIndex]
-        local item = self.item:clone()
-        GameUtils.setNodeNameBindObj(item)
-        layout:addChild(item)
-        local itemIdx = math.ceil(index % num)
-        if itemIdx == 0 then itemIdx = num end
-        local x = page_height - (item_height * itemIdx + ((itemIdx-1) * 10) )
-        item:setVisible(true)
-        item:setPosition(cc.p(0, x))
-        local time_str = os.date("%Y-%m-%d %H:%M:%S", data.createTime/1000)
-        item.id:setString(data.playerId)
-        local point = data.point / 100
-        if data.type == 0 then
-            item.Text_19_1:setString("提取积分：")
-        elseif data.type == 1 then
-            item.Text_19_1:setString("存储积分：")
-        elseif data.type == 2 then
-            item.Text_19_1:setString("提取百人场池：")
-        elseif data.type == 3 then
-            item.Text_19_1:setString("盟主清除积分：")
-        end
-        item.score:setString(point)
-        item.time:setString(time_str)
-    end
-    self:initPageIdx(1)
+    local rows = type(data.list) == "table" and data.list or {}
+    self._rawHistoryRows = rows
+    local filtered = Safe.filterHistory(rows, self._historyFilter or "all")
+    self:renderHistoryRows(filtered)
+    self:refreshSafeToolbar()
 end
 -- 合伙人
 function Safe:setData_1(data)
-    dump(data,"合伙人保险柜-----------------------------------")
+    data = type(data) == "table" and data or {}
     self.data = data
     
-    self.txt_8:setString(data.xiaohaoYesterday / 100)   --昨日消耗
-    self.txt_9:setString(data.repositoryPoint / 100)   --保险箱余额
-    self.txt_10:setString(data.xiaohaoToday / 100)  --今日消耗
-    self.txt_11:setString(data.bonus.."%")  --分成比例
-    self.ListView_1:removeAllItems()
-
-    for index, data in ipairs(data.list) do
-        local item = self.item:clone()
-        GameUtils.setNodeNameBindObj(item)
-        self.ListView_1:pushBackCustomItem(item)
-        item:setVisible(true)
-        local time_str = os.date("%Y-%m-%d %H:%M:%S",data.createTime/1000)
-        item.id:setString(data.playerId)
-        item.time:setString(time_str)
-        local point = data.point / 100
-        if data.type == 0 then
-            item.Text_19_1:setString("提取积分：")
-        elseif data.type == 1 then
-            item.Text_19_1:setString("存储积分：")
-        elseif data.type == 2 then
-            item.Text_19_1:setString("提取百人场池：")
-        elseif data.type == 3 then
-            item.Text_19_1:setString("盟主清除积分：")
-        end
-        item.score:setString(point)
-    end
+    self.txt_8:setString((tonumber(data.xiaohaoYesterday) or 0) / 100)   --昨日消耗
+    self.txt_9:setString((tonumber(data.repositoryPoint) or 0) / 100)   --保险箱余额
+    self.txt_10:setString((tonumber(data.xiaohaoToday) or 0) / 100)  --今日消耗
+    self.txt_11:setString(tostring(tonumber(data.bonus) or 0) .. "%")  --分成比例
+    self._rawHistoryRows = type(data.list) == "table" and data.list or {}
+    local filtered = Safe.filterHistory(self._rawHistoryRows, self._historyFilter or "all")
+    self:renderHistoryRows(filtered)
+    self:refreshSafeToolbar()
 end
--- 普通玩家
+-- 普通玩家与管理员
 function Safe:setData_2(data)
-    dump(data,"普通玩家保险柜-----------------------------------")
+    data = type(data) == "table" and data or {}
     self.data = data
-    self.txt_13:setString(data.repositoryPoint / 100)--已存入积分：
-   
-    for index, data in ipairs(data.list) do
-        local item = self.item:clone()
-        GameUtils.setNodeNameBindObj(item)
-        self.ListView_2:pushBackCustomItem(item)
-        item:setVisible(true)
-        local time_str = os.date("%Y-%m-%d %H:%M:%S",data.createTime/1000)
-        item.id:setString(data.playerId)
-        item.time:setString(time_str)
-        local point = data.point / 100
-        if data.type == 0 then
-            item.Text_19_1:setString("提取积分：")
-        elseif data.type == 1 then
-            item.Text_19_1:setString("存储积分：")
-        elseif data.type == 2 then
-            item.Text_19_1:setString("提取百人场池：")
-        elseif data.type == 3 then
-            item.Text_19_1:setString("盟主清除积分：")
-        end
-        item.score:setString(point)
-    end
+    self.txt_13:setString((tonumber(data.repositoryPoint) or 0) / 100)--已存入积分：
+    self._rawHistoryRows = type(data.list) == "table" and data.list or {}
+    local filtered = Safe.filterHistory(self._rawHistoryRows, self._historyFilter or "all")
+    self:renderHistoryRows(filtered)
+    self:refreshSafeToolbar()
 end
 
 --add by zzy 2019-7-10
@@ -363,22 +335,36 @@ function Safe:onClickBtnReturn()
 end
 
 function Safe:onClickBtnExtract(sender)
-    if not (self.data and self.data.profitOwnerPoint) then 
-        return
+    if self._submitting then
+        viewMgr:showTip({text = "操作处理中，请稍候"})
+        return false
     end
-    local profitOwnerPoint = math.floor(self.data.profitOwnerPoint/100)
-    if profitOwnerPoint > 0 then
-        local parma = {}
-        parma.url = "/heHuoRenTixian"
-        parma.tbl = {
-            ["playerId"] = USER_INFO["uid"],
-            ["groupId"] = self.family_id,
-            ["tixianCount"] = profitOwnerPoint*100,
-        }
-        ReqMgr:request(EVENTNAME.HEHUOREN_TIXIAN, parma.tbl, handler(self , self.handleHeHuoRenTixian))
-    else
+    local rawProfit = tonumber(self.data and self.data.profitOwnerPoint) or 0
+    local profitOwnerPoint = math.floor(rawProfit / 100)
+    if profitOwnerPoint <= 0 then
         viewMgr:showTip({text = "没有可以提取的分"})
+        return false
     end
+    local now = os.time()
+    if not self._extractArmedAt or (now - self._extractArmedAt > SAFE_EXTRACT_CONFIRM_WINDOW_SEC) then
+        self._extractArmedAt = now
+        if safeIsAlive(self._lblSafeSummary) then
+            self._lblSafeSummary:setString("⚠ 再次点击提取确认全额提取 " .. tostring(profitOwnerPoint) .. " 分")
+        end
+        viewMgr:showTip({text = "再次点击提取以确认全额提取 " .. tostring(profitOwnerPoint) .. " 分（5秒内有效）"})
+        return false
+    end
+    self._extractArmedAt = nil
+    self._submitting = true
+    local parma = {}
+    parma.url = "/heHuoRenTixian"
+    parma.tbl = {
+        ["playerId"] = USER_INFO["uid"],
+        ["groupId"] = self.family_id,
+        ["tixianCount"] = profitOwnerPoint * 100,
+    }
+    ReqMgr:request(EVENTNAME.HEHUOREN_TIXIAN, parma.tbl, handler(self , self.handleHeHuoRenTixian))
+    return true
 end
 
 -- 左翻页
@@ -422,10 +408,8 @@ function Safe:initBaiRenUI()
 end
 
 function Safe:onClickBtnExtractBairen(sender)
-    if not (self.data and self.data.ClubBaiRenPool) then 
-        return
-    end
-    local ClubBaiRenPool = math.floor(self.data.ClubBaiRenPool/100)
+    local rawBr = tonumber(self.data and self.data.ClubBaiRenPool) or 0
+    local ClubBaiRenPool = math.floor(rawBr / 100)
     if ClubBaiRenPool > 0 then
 
         local tip = "当前百人场池："..ClubBaiRenPool
@@ -438,13 +422,18 @@ function Safe:onClickBtnExtractBairen(sender)
 end
 
 function Safe:addBaiRenCallback(data)
-
-    local ClubBaiRenPool = data.number
-    if ClubBaiRenPool == 0 then
+    if tolua and tolua.isnull and tolua.isnull(self) then return end
+    if self._submitting then
+        viewMgr:showTip({text = "操作处理中，请稍候"})
+        return
+    end
+    local ClubBaiRenPool = tonumber(data and data.number) or 0
+    if ClubBaiRenPool <= 0 then
         viewMgr:showTip({text = "操作失败"})
         return
     end
-    ClubBaiRenPool = tonumber(ClubBaiRenPool)*100
+    ClubBaiRenPool = math.floor(ClubBaiRenPool * 100 + 0.5)
+    self._submitting = true
 
     local parma = {}
 
@@ -457,6 +446,384 @@ function Safe:addBaiRenCallback(data)
 
     ReqMgr:request(parma.url, parma.tbl, handler(self , self.handleHeHuoRenTixian))
    
+end
+
+
+-- ==================== Wave 45 UX Upgrade #1: 保险箱统计汇总、流水分类筛选、防误触二次确认与快捷全提 ====================
+local function safePalette()
+    local okT, theme = pcall(require, "hall.Theme")
+    if okT and type(theme) == "table" and theme.brass and theme.ink then
+        return {
+            barBg     = cc.c3b(20, 38, 34),
+            chipIdle  = cc.c3b(32, 54, 48),
+            chipOn    = theme.brass,
+            btnBg     = cc.c3b(44, 76, 68),
+            warnBg    = cc.c3b(198, 128, 38),
+            textMain  = theme.paper or cc.c3b(245, 240, 228),
+            textDark  = theme.ink or cc.c3b(22, 26, 24),
+            mutedTxt  = theme.lightMuted or cc.c3b(205, 215, 208),
+            font      = theme.font or "Arial",
+        }
+    end
+    return {
+        barBg     = cc.c3b(24, 42, 38),
+        chipIdle  = cc.c3b(36, 58, 54),
+        chipOn    = cc.c3b(218, 174, 92),
+        btnBg     = cc.c3b(46, 78, 70),
+        warnBg    = cc.c3b(198, 128, 38),
+        textMain  = cc.c3b(245, 240, 228),
+        textDark  = cc.c3b(22, 26, 24),
+        mutedTxt  = cc.c3b(210, 220, 214),
+        font      = "Arial",
+    }
+end
+
+function Safe.classifyRecord(row)
+    local t = tonumber(type(row) == "table" and row.type)
+    if t == 0 then return "out" end
+    if t == 1 then return "in" end
+    return "other"
+end
+
+function Safe.computeLedgerStats(rows)
+    local st = { count = 0, outCount = 0, inCount = 0, otherCount = 0, totalOut = 0, totalIn = 0, totalOther = 0 }
+    if type(rows) ~= "table" then return st end
+    for _, row in ipairs(rows) do
+        if type(row) == "table" then
+            st.count = st.count + 1
+            local pt = (tonumber(row.point) or 0) / 100
+            local k = Safe.classifyRecord(row)
+            if k == "out" then
+                st.outCount = st.outCount + 1
+                st.totalOut = st.totalOut + pt
+            elseif k == "in" then
+                st.inCount = st.inCount + 1
+                st.totalIn = st.totalIn + pt
+            else
+                st.otherCount = st.otherCount + 1
+                st.totalOther = st.totalOther + pt
+            end
+        end
+    end
+    return st
+end
+
+function Safe.filterHistory(rows, filterKey)
+    local out = {}
+    if type(rows) ~= "table" then return out end
+    if not filterKey or filterKey == "all" then
+        for _, r in ipairs(rows) do table.insert(out, r) end
+        return out
+    end
+    for _, r in ipairs(rows) do
+        if Safe.classifyRecord(r) == filterKey then
+            table.insert(out, r)
+        end
+    end
+    return out
+end
+
+local function safeFmtNum(v)
+    local n = tonumber(v) or 0
+    if math.abs(n - math.floor(n + 0.5)) < 1e-6 then
+        return tostring(math.floor(n + 0.5))
+    end
+    return (string.format("%.2f", n):gsub("0+$", ""):gsub("%.$", ""))
+end
+
+local function safeMakePillBtn(parent, name, title, x, y, w, h, bgColor, textColor, fontName, fontSize, onTap)
+    if not (ccui and ccui.Layout and ccui.Layout.create and ccui.Button and ccui.Button.create) then
+        return nil, nil
+    end
+    local old = parent.getChildByName and parent:getChildByName(name)
+    if old then old:removeFromParent() end
+    local bgSolid = (ccui.LayoutBackGroundColorType and ccui.LayoutBackGroundColorType.solid) or 1
+    local touchEnded = (ccui.TouchEventType and ccui.TouchEventType.ended) or 2
+
+    local box = ccui.Layout:create()
+    box:setName(name)
+    box:setAnchorPoint(cc.p(0, 0.5))
+    box:setContentSize(cc.size(w, h))
+    box:setPosition(cc.p(x, y))
+    if box.setBackGroundColorType then box:setBackGroundColorType(bgSolid) end
+    if box.setBackGroundColor then box:setBackGroundColor(bgColor) end
+    if box.setBackGroundColorOpacity then box:setBackGroundColorOpacity(232) end
+    if box.setTouchEnabled then box:setTouchEnabled(false) end
+
+    local btn = ccui.Button:create()
+    btn:setName(name .. "_btn")
+    if btn.setScale9Enabled then btn:setScale9Enabled(true) end
+    btn:setContentSize(cc.size(w, h))
+    btn:setAnchorPoint(cc.p(0.5, 0.5))
+    btn:setPosition(cc.p(w * 0.5, h * 0.5))
+    if btn.setTitleFontName then btn:setTitleFontName(fontName) end
+    if btn.setTitleFontSize then btn:setTitleFontSize(fontSize) end
+    if btn.setTitleText then btn:setTitleText(title) end
+    if btn.setTitleColor then btn:setTitleColor(textColor) end
+    if btn.addTouchEventListener and type(onTap) == "function" then
+        btn:addTouchEventListener(function(_, evType)
+            if evType == touchEnded then onTap() end
+        end)
+    end
+    box:addChild(btn)
+    parent:addChild(box, 10)
+    return box, btn
+end
+
+function Safe:initSafeToolbar()
+    if not safeIsAlive(self.root) then return end
+    local pal = safePalette()
+    self._safePalette = pal
+    self._historyFilter = self._historyFilter or "all"
+    self._rawHistoryRows = self._rawHistoryRows or {}
+    self._lastRefreshAt = self._lastRefreshAt or 0
+    self._extractArmedAt = nil
+    self._quickAllArmedAt = nil
+
+    -- 顶部左侧汇总胶囊 (AABB: [58..510, 644..678], 全 3 种角色 0.00 px 重叠)
+    if ccui and ccui.Layout and ccui.Layout.create and ccui.Text and ccui.Text.create then
+        local bgSolid = (ccui.LayoutBackGroundColorType and ccui.LayoutBackGroundColorType.solid) or 1
+        local oldSum = self.root.getChildByName and self.root:getChildByName("panelSafeSummary")
+        if oldSum then oldSum:removeFromParent() end
+        local sumPanel = ccui.Layout:create()
+        sumPanel:setName("panelSafeSummary")
+        sumPanel:setAnchorPoint(cc.p(0, 0.5))
+        sumPanel:setContentSize(cc.size(452, 34))
+        sumPanel:setPosition(cc.p(58.0, 661.0))
+        if sumPanel.setBackGroundColorType then sumPanel:setBackGroundColorType(bgSolid) end
+        if sumPanel.setBackGroundColor then sumPanel:setBackGroundColor(pal.barBg) end
+        if sumPanel.setBackGroundColorOpacity then sumPanel:setBackGroundColorOpacity(225) end
+        local lbl = ccui.Text:create("正在加载保险箱流水…", pal.font, 17)
+        lbl:setName("lblSafeSummary")
+        lbl:setAnchorPoint(cc.p(0, 0.5))
+        lbl:setPosition(cc.p(12, 17))
+        if lbl.setTextColor then lbl:setTextColor(cc.c4b(pal.textMain.r, pal.textMain.g, pal.textMain.b, 255)) end
+        sumPanel:addChild(lbl)
+        self.root:addChild(sumPanel, 10)
+        self._panelSafeSummary = sumPanel
+        self._lblSafeSummary = lbl
+
+        -- 空态提示（仅筛选/查询结果为空时显示）
+        local oldEmpty = self.root.getChildByName and self.root:getChildByName("lblSafeEmpty")
+        if oldEmpty then oldEmpty:removeFromParent() end
+        local emptyLbl = ccui.Text:create("暂无保险箱存取记录", pal.font, 22)
+        emptyLbl:setName("lblSafeEmpty")
+        emptyLbl:setAnchorPoint(cc.p(0.5, 0.5))
+        emptyLbl:setPosition(cc.p(640.0, 260.0))
+        if emptyLbl.setTextColor then emptyLbl:setTextColor(cc.c4b(pal.mutedTxt.r, pal.mutedTxt.g, pal.mutedTxt.b, 255)) end
+        emptyLbl:setVisible(false)
+        self.root:addChild(emptyLbl, 10)
+        self._lblSafeEmpty = emptyLbl
+    end
+
+    -- 顶部右侧 4 个类型筛选胶囊 + 刷新按钮 (x=742..1186, y=644..678)
+    local chipDefs = {
+        { key = "all",   name = "btnSafeFilterAll",   title = "全部", x = 742.0, w = 82 },
+        { key = "out",   name = "btnSafeFilterOut",   title = "提取", x = 834.0, w = 82 },
+        { key = "in",    name = "btnSafeFilterIn",    title = "存储", x = 926.0, w = 82 },
+        { key = "other", name = "btnSafeFilterOther", title = "其他", x = 1018.0, w = 72 },
+    }
+    self._safeFilterChips = {}
+    for _, def in ipairs(chipDefs) do
+        local box, btn = safeMakePillBtn(
+            self.root, def.name, def.title, def.x, 661.0, def.w, 34,
+            pal.chipIdle, pal.textMain, pal.font, 17, function() self:setHistoryFilter(def.key) end
+        )
+        self._safeFilterChips[def.key] = { box = box, btn = btn }
+    end
+
+    self._btnSafeRefreshBox, self._btnSafeRefresh = safeMakePillBtn(
+        self.root, "btnSafeRefresh", "刷新", 1102.0, 661.0, 84, 34,
+        pal.btnBg, pal.textMain, pal.font, 17, function() self:onClickRefreshSafe() end
+    )
+
+    -- 底部右侧快捷“全部提取”按钮（仅合伙人/普通成员 roleType ~= 0 显示，避免与盟主分页冲突）
+    self._btnQuickAllBox, self._btnQuickExtractAll = safeMakePillBtn(
+        self.root, "btnQuickExtractAll", "全部提取", 1044.0, 46.0, 180, 34,
+        pal.btnBg, pal.textMain, pal.font, 17, function() self:onClickQuickExtractAll() end
+    )
+    self:refreshSafeToolbar()
+end
+
+function Safe:renderHistoryRows(rows)
+    rows = type(rows) == "table" and rows or {}
+    local function fillItem(item, row)
+        local time_str = os.date("%Y-%m-%d %H:%M:%S", math.floor((tonumber(row.createTime) or 0) / 1000))
+        if item.id then item.id:setString(tostring(row.playerId or "")) end
+        local point = (tonumber(row.point) or 0) / 100
+        local rType = tonumber(row.type)
+        if item.Text_19_1 then
+            if rType == 0 then
+                item.Text_19_1:setString("提取积分：")
+            elseif rType == 1 then
+                item.Text_19_1:setString("存储积分：")
+            elseif rType == 2 then
+                item.Text_19_1:setString("提取百人场池：")
+            elseif rType == 3 then
+                item.Text_19_1:setString("盟主清除积分：")
+            end
+        end
+        if item.score then item.score:setString(point) end
+        if item.time then item.time:setString(time_str) end
+    end
+
+    if self.roleType == 0 then
+        if safeIsAlive(self.PageView) then
+            self.PageView:removeAllPages()
+            local num = 4
+            local layous = {}
+            local page_height = self.PageView:getContentSize().height
+            local item_height = safeIsAlive(self.item) and self.item:getContentSize().height or 60
+            self.pageCount = math.max(1, math.ceil(#rows / num))
+            for i = 1, self.pageCount do
+                local layout = ccui.Layout:create()
+                self.PageView:addPage(layout)
+                layous[i] = layout
+            end
+            for index, row in ipairs(rows) do
+                local layouIndex = math.ceil(index / num)
+                local layout = layous[layouIndex]
+                local item = self.item:clone()
+                GameUtils.setNodeNameBindObj(item)
+                layout:addChild(item)
+                local itemIdx = math.ceil(index % num)
+                if itemIdx == 0 then itemIdx = num end
+                local yPos = page_height - (item_height * itemIdx + ((itemIdx - 1) * 10))
+                item:setVisible(true)
+                item:setPosition(cc.p(0, yPos))
+                fillItem(item, row)
+            end
+            self:initPageIdx(1)
+        end
+    else
+        local lv = (self.roleType == 2) and self.ListView_1 or self.ListView_2
+        if safeIsAlive(lv) then
+            lv:removeAllItems()
+            for _, row in ipairs(rows) do
+                local item = self.item:clone()
+                GameUtils.setNodeNameBindObj(item)
+                lv:pushBackCustomItem(item)
+                item:setVisible(true)
+                fillItem(item, row)
+            end
+        end
+    end
+end
+
+function Safe:refreshSafeToolbar()
+    local pal = self._safePalette or safePalette()
+    local raw = type(self._rawHistoryRows) == "table" and self._rawHistoryRows or {}
+    local st = Safe.computeLedgerStats(raw)
+    local filterKey = self._historyFilter or "all"
+    local filtered = Safe.filterHistory(raw, filterKey)
+    local labels = { all = "全部", out = "提取", ["in"] = "存储", other = "其他" }
+
+    if safeIsAlive(self._lblSafeSummary) then
+        if filterKey == "all" then
+            self._lblSafeSummary:setString(string.format(
+                "流水 %d 条 · 提 %s · 存 %s",
+                st.count, safeFmtNum(st.totalOut), safeFmtNum(st.totalIn)
+            ))
+        else
+            local fst = Safe.computeLedgerStats(filtered)
+            local subSum = filterKey == "out" and fst.totalOut or (filterKey == "in" and fst.totalIn or fst.totalOther)
+            self._lblSafeSummary:setString(string.format(
+                "筛选 %d/%d 条 · %s %s",
+                #filtered, st.count, labels[filterKey] or filterKey, safeFmtNum(subSum)
+            ))
+        end
+    end
+
+    if type(self._safeFilterChips) == "table" then
+        for k, chip in pairs(self._safeFilterChips) do
+            local active = (k == filterKey)
+            if safeIsAlive(chip.box) and chip.box.setBackGroundColor then
+                chip.box:setBackGroundColor(active and pal.chipOn or pal.chipIdle)
+            end
+            if safeIsAlive(chip.btn) and chip.btn.setTitleColor then
+                chip.btn:setTitleColor(active and pal.textDark or pal.textMain)
+            end
+        end
+    end
+
+    if safeIsAlive(self._btnQuickAllBox) then
+        local showQuick = (tonumber(self.roleType) ~= 0)
+        self._btnQuickAllBox:setVisible(showQuick)
+        if showQuick and safeIsAlive(self._btnQuickExtractAll) then
+            local availWhole = math.floor((tonumber(self.data and self.data.repositoryPoint) or 0) / 100)
+            local armed = self._quickAllArmedAt and (os.time() - self._quickAllArmedAt <= SAFE_EXTRACT_CONFIRM_WINDOW_SEC)
+            self._btnQuickExtractAll:setTitleText(armed and "确认全提?" or (availWhole > 0 and ("全提 " .. tostring(availWhole)) or "全部提取"))
+            if self._btnQuickAllBox.setBackGroundColor then
+                self._btnQuickAllBox:setBackGroundColor(armed and pal.warnBg or pal.btnBg)
+            end
+        end
+    end
+
+    if safeIsAlive(self._lblSafeEmpty) then
+        if #filtered == 0 then
+            self._lblSafeEmpty:setString(filterKey == "all" and "暂无保险箱存取记录" or ("暂无「" .. (labels[filterKey] or "") .. "」类型记录"))
+            self._lblSafeEmpty:setVisible(true)
+        else
+            self._lblSafeEmpty:setVisible(false)
+        end
+    end
+end
+
+function Safe:setHistoryFilter(filterKey)
+    local valid = { all = true, out = true, ["in"] = true, other = true }
+    self._historyFilter = valid[filterKey] and filterKey or "all"
+    local filtered = Safe.filterHistory(self._rawHistoryRows or {}, self._historyFilter)
+    self:renderHistoryRows(filtered)
+    self:refreshSafeToolbar()
+    return filtered
+end
+
+function Safe:onClickRefreshSafe()
+    local now = os.time()
+    local last = tonumber(self._lastRefreshAt) or 0
+    if now - last < SAFE_REFRESH_COOLDOWN then
+        if viewMgr and viewMgr.showTip then
+            viewMgr:showTip({ text = "刷新过于频繁，请稍后再试" })
+        end
+        return false
+    end
+    self._lastRefreshAt = now
+    self._extractArmedAt = nil
+    self._quickAllArmedAt = nil
+    self:InitGame(self.family_id, self.roleType)
+    return true
+end
+
+function Safe:onClickQuickExtractAll()
+    if tonumber(self.roleType) == 0 then return false end
+    if self._submitting then
+        if viewMgr and viewMgr.showTip then viewMgr:showTip({ text = "操作处理中，请稍候" }) end
+        return false
+    end
+    local availRaw = tonumber(self.data and self.data.repositoryPoint) or 0
+    local availWhole = math.floor(availRaw / 100)
+    if availWhole <= 0 then
+        if viewMgr and viewMgr.showTip then viewMgr:showTip({ text = "没有可以提取的分" }) end
+        return false
+    end
+    local now = os.time()
+    if not self._quickAllArmedAt or (now - self._quickAllArmedAt > SAFE_EXTRACT_CONFIRM_WINDOW_SEC) then
+        self._quickAllArmedAt = now
+        self:refreshSafeToolbar()
+        if viewMgr and viewMgr.showTip then
+            viewMgr:showTip({ text = "再次点击确认全部提取 " .. tostring(availWhole) .. " 分（5秒内有效）" })
+        end
+        return false
+    end
+    self._quickAllArmedAt = nil
+    self._submitting = true
+    self:refreshSafeToolbar()
+    ReqMgr:request(EVENTNAME.HEHUOREN_TIXIAN, {
+        ["playerId"] = USER_INFO["uid"],
+        ["groupId"] = self.family_id,
+        ["tixianCount"] = availWhole * 100,
+    }, handler(self, self.handleHeHuoRenTixian))
+    return true
 end
 
 return Safe

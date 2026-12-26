@@ -87,7 +87,6 @@ function PokerCard:ctor()
     self.backBg_:setScaleY(CARD_HEIGHT/Card_back_img_size_table[CURRENTCARDBACKINDEX].height)
 
     self.backBg_:setAnchorPoint(cc.p(0.5,0)) 
-    self.backBg_:retain()
     self.cardUint_ = 1
     
 

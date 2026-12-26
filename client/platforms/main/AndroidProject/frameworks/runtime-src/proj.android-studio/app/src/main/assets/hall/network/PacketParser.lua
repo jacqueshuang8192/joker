@@ -66,7 +66,7 @@ function PacketParser:read(buf,service)
     local success = true
     while true do
         if not self.buf_ then
-            self.buf_ = cc.utils.ByteArray.new(cc.utils.ByteArray.ENDIAN_LITTLE)
+            self.buf_ = cc.utils.ByteArray.new(cc.utils.ByteArray.ENDIAN_BIG)
         else 
             self.buf_:setPos(self.buf_:getLen() + 1)
         end
@@ -197,30 +197,27 @@ function PacketParser:readData_(ctx, buf, dtype, thisFmt)
         end
 
         local len = buf:readUInt()
-
-        if not self.isEncrypt then
-            -- print("read data string len:%d",len)
-        end
-        -- 防止server出尔反尔，个别协议中出现字符串不以\0结尾的情况，这里做个判断
-        local pos = buf:getPos()
-        buf:setPos(pos + len -1)
-        local lastByte = buf:readByte()
-        buf:setPos(pos)
-
-        if lastByte == 0 then
-            ret = buf:readStringBytes(len - 1)
-            buf:readByte() -- 消费掉最后一个字节
+        if len == 0 then
+            ret = ""
         else
-            --self.logger_:error("#################################### NOT END WITH 0")
-            if not self.isEncrypt  then
-                --todo
-                print("#################################### NOT END WITH 0")
+            -- 防止server出尔反尔，个别协议中出现字符串不以\0结尾的情况，这里做个判断
+            local pos = buf:getPos()
+            buf:setPos(pos + len - 1)
+            local lastByte = buf:readByte()
+            buf:setPos(pos)
+            if lastByte == 0 then
+                ret = len > 1 and buf:readStringBytes(len - 1) or ""
+                buf:readByte() -- 消费掉最后一个字节
+            else
+                if not self.isEncrypt then
+                    print("#################################### NOT END WITH 0")
+                end
+                ret = buf:readStringBytes(len)
             end
-            
-            ret = buf:readStringBytes(len)
         end
     elseif dtype == TYPE.ARRAY then
         ret = {}
+        local len = 0
         local contentFmt = thisFmt.fmt
         if not thisFmt.fixedLength then
             --配置文件中未指定长度，从包体中得到

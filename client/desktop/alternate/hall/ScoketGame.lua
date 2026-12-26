@@ -134,21 +134,49 @@ function SocketService:onConnected(evt)
     --停止所有旧的心跳检测
     self:unscheduleHeartBeat()
     --开始心跳检测
-    self:scheduleHeartBeat(30)  -- 30秒发送一次心跳包
+    self:scheduleHeartBeat(2)
     print("socket成功连接")
     showingReconnect = false
     beginreConnect = false
     --移除重连弹框
-    SCENENOW["scene"]:removeChildByName("reconnect_tips")
+    if SCENENOW and SCENENOW["scene"] and not tolua.isnull(SCENENOW["scene"]) then
+        SCENENOW["scene"]:removeChildByName("reconnect_tips")
+    end
     reconnect_num = 0
 
 end
 
 --断开Socket连接
 function SocketService:disconnect()
-    parser_:reset()
-    socket_:disconnect()
-    socket_ = nil
+    if parser_ then
+        parser_:reset()
+    end
+    if socket_ then
+        socket_:disconnect()
+        socket_ = nil
+    end
+end
+-- 玩家主动退出时先解绑断线重连，再释放底层 TCP 或 WebSocket。
+-- 普通掉线继续沿用 disconnect 的重连行为。
+function SocketService:closeSession()
+    self:unscheduleHeartBeat()
+    if check_networking_scheduler then
+        scheduler.unscheduleGlobal(check_networking_scheduler)
+        check_networking_scheduler = nil
+    end
+    local old = socket_
+    socket_, host_, port_ = nil, nil, nil
+    if old then
+        old:removeAllEventListeners()
+        old.isRetryConnect = false
+        if old.reconnectScheduler then
+            scheduler.unscheduleGlobal(old.reconnectScheduler)
+            old.reconnectScheduler = nil
+        end
+        old:close()
+    end
+    parser_, protocol_, game_protocol, _handle, game_handle = nil, nil, nil, nil, nil
+    reconnect_num, beginreConnect, showingReconnect = 0, false, false
 end
 --Socket断开
 --这里有可能是服务器发过来的断开
@@ -395,7 +423,11 @@ function SocketService:startHeart()
                                 end)
 
                                 RELOGIN_TIMER = callfunc
-                                SCENENOW["scene"]:runAction(RELOGIN_TIMER)
+                                if SCENENOW and SCENENOW["scene"] and not tolua.isnull(SCENENOW["scene"]) then
+                                    SCENENOW["scene"]:runAction(RELOGIN_TIMER)
+                                else
+                                    self:showReloginTip()
+                                end
 
                             end
                         end
@@ -534,11 +566,22 @@ function SocketService:onData(evt)
     --if bm.server.isConnectedCheck ==false then
     --    return
     --end
-    local buf = cc.utils.ByteArray.new(cc.utils.ByteArray.ENDIAN_LITTLE)
+    local buf = cc.utils.ByteArray.new(cc.utils.ByteArray.ENDIAN_BIG)
     buf:writeBuf(evt.data)
     buf:setPos(1)
     print("===== [DEBUG] 开始解析数据包 =====")
-    local success, packets = parser_:read(buf)
+    local success, packets
+    local ok, err = xpcall(function()
+        if parser_ then
+            success, packets = parser_:read(buf)
+        end
+    end, function(msg)
+        print("parser_:read error:", tostring(msg))
+        return msg
+    end)
+    if not ok then
+        return
+    end
     print("===== [DEBUG] 解析完成 =====")
     print("===== 解析结果 =====", "success:", success, "packets count:", packets and #packets or 0)
     
@@ -546,7 +589,7 @@ function SocketService:onData(evt)
     local protocol_str = "当前所在：" .. tostring(USER_INFO["joinGameName"]) .. "，当前协议下的协议号："
     if parser_.config_ ~= nil then
         for k,v in pairs(parser_.config_) do
-            protocol_str = protocol_str .. string.format("%#x", tostring(k)) .. "，"
+            protocol_str = protocol_str .. string.format("%#x", tonumber(k) or 0) .. "，"
         end
     end
 
@@ -555,7 +598,8 @@ function SocketService:onData(evt)
         dump("数据解析异常，" .. protocol_str, "-----协议解析输出-----")
 
         if device.platform == "windows" then
-            error("数据解析异常，" .. protocol_str)
+            print("数据解析异常，" .. protocol_str)
+            return
         else
 
             --local gameList = require(GameList_filePath):getList()
@@ -586,7 +630,7 @@ function SocketService:onData(evt)
                     clockUtils:receive()
 
                 else
-                    print("===== 收到协议包 =====", string.format("%#x", tostring(v.cmd)))
+                    print("===== 收到协议包 =====", string.format("%#x", tonumber(v.cmd) or 0))
                     print("===== [DEBUG] 完整数据包内容 =====")
                     dump(v, "数据包内容")
                     
@@ -600,7 +644,9 @@ function SocketService:onData(evt)
                     --    SCENENOW["scene"]:removeChildByName("loading")
                     --end
                     print("===== 调用 handle:callFunc 处理包 =====")
-                    _handle:callFunc(v)
+                    if _handle and _handle.callFunc then
+                        _handle:callFunc(v)
+                    end
 
                 end
 
@@ -622,7 +668,7 @@ function SocketService:onData(evt)
 
             if #packets > 0 then
                 for k,v in pairs(packets) do
-                    protocol_str = protocol_str .. "当前解析协议号：" .. string.format("%#x", tostring(v.cmd)) .. "，"
+                    protocol_str = protocol_str .. "当前解析协议号：" .. string.format("%#x", tonumber(v.cmd) or 0) .. "，"
 
                     if v.cmd == 0x110 then
                         isDump = false
@@ -650,7 +696,7 @@ function SocketService:onData(evt)
 end
 
 function SocketService:procForVideoMsg(data)
-    local buf = cc.utils.ByteArray.new(cc.utils.ByteArray.ENDIAN_LITTLE)
+    local buf = cc.utils.ByteArray.new(cc.utils.ByteArray.ENDIAN_BIG)
     buf:writeBuf(data)
     buf:setPos(1)
 
@@ -659,7 +705,7 @@ function SocketService:procForVideoMsg(data)
     local protocol_str = "当前所在：" .. tostring(USER_INFO["joinGameName"]) .. "，当前协议下的协议号："
     if parser_.config_ ~= nil then
         for k,v in pairs(parser_.config_) do
-            protocol_str = protocol_str .. string.format("%#x", tostring(k)) .. "，"
+            protocol_str = protocol_str .. string.format("%#x", tonumber(k) or 0) .. "，"
         end
     end
 
@@ -678,7 +724,7 @@ function SocketService:procForVideoMsg(data)
 
             if #packets > 0 then
                 for k,v in pairs(packets) do
-                    protocol_str = protocol_str .. "当前解析协议号：" .. string.format("%#x", tostring(v.cmd)) .. "，"
+                    protocol_str = protocol_str .. "当前解析协议号：" .. string.format("%#x", tonumber(v.cmd) or 0) .. "，"
 
                     if v.cmd == 0x110 then
                         isDump = false
@@ -729,7 +775,7 @@ function SocketService:read(buf)
     while true do
 
         if not self.buf_ then
-            self.buf_ = cc.utils.ByteArray.new(cc.utils.ByteArray.ENDIAN_LITTLE)
+            self.buf_ = cc.utils.ByteArray.new(cc.utils.ByteArray.ENDIAN_BIG)
         else
             dump("hrehrthtr0000")
             self.buf_:setPos(self.buf_:getLen())
@@ -796,7 +842,7 @@ function SocketService:read(buf)
 
                         -- 开始解析
                         -- 解密
-                        local debuffer = cc.utils.ByteArray.new(cc.utils.ByteArray.ENDIAN_LITTLE)
+                        local debuffer = cc.utils.ByteArray.new(cc.utils.ByteArray.ENDIAN_BIG)
                         if not self.isEncrypt then
                             debuffer = Encrypt:DecryptBuffer(self.buf_)
                         else

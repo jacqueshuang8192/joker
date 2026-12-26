@@ -28,11 +28,17 @@ public class IdentityProvider {
         }
     }
 
-    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+    // 禁止自动跟随 HTTP 重定向，避免第三方回调接口通过 302 跳转到内网元数据或回环服务。
+    private final HttpClient http = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(5))
+            .followRedirects(HttpClient.Redirect.NEVER)
+            .build();
     private final ObjectMapper json;
+    private final boolean allowLocalRelay;
 
     public IdentityProvider(ObjectMapper json) {
         this.json = json;
+        this.allowLocalRelay = "true".equalsIgnoreCase(System.getenv("JOKER_OPS_ALLOW_LOCAL_RELAY"));
     }
 
     private static String enc(String value) {
@@ -73,6 +79,11 @@ public class IdentityProvider {
 
     private RelayStart callRelayStart(String apiBase, String clientId, String clientSecret, String state, String scope)
             throws IOException, InterruptedException {
+        try {
+            WechatConfigStore.assertRelayTargetAllowed(apiBase, allowLocalRelay, true);
+        } catch (org.springframework.web.server.ResponseStatusException ex) {
+            throw new RelayException("blocked_target", ex.getReason() == null ? "第三方回调地址不可用" : ex.getReason());
+        }
         String form = "client_id=" + enc(clientId)
                 + "&client_secret=" + enc(clientSecret)
                 + "&state=" + enc(state)
@@ -100,6 +111,11 @@ public class IdentityProvider {
     /** 调用第三方微信公众号无限回调系统兑换登录身份：POST {apiBase}/api/login-exchange.php */
     public RelayUser relayExchange(String apiBase, String clientId, String clientSecret, String ticket, String verifier)
             throws IOException, InterruptedException {
+        try {
+            WechatConfigStore.assertRelayTargetAllowed(apiBase, allowLocalRelay, true);
+        } catch (org.springframework.web.server.ResponseStatusException ex) {
+            throw new RelayException("blocked_target", ex.getReason() == null ? "第三方回调地址不可用" : ex.getReason());
+        }
         String form = "client_id=" + enc(clientId)
                 + "&client_secret=" + enc(clientSecret)
                 + "&ticket=" + enc(ticket)

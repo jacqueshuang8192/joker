@@ -32,4 +32,18 @@ public class ImsMsgService {
        return msg;
     }
 
+    /** 将已核验通过或超限失效的短信验证码标记为已消费，使用独立新事务确保调用方回滚时防爆破锁定仍然生效。 */
+    @org.springframework.transaction.annotation.Transactional(
+            propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW,
+            rollbackFor = Exception.class)
+    public void markUsed(Integer id) {
+        if (id == null) return;
+        msgMapper.markUsedIfUnused(id);
+    }
+
+    /** 原子消费未使用验证码，防止并发请求重复通过同一验证码。 */
+    public boolean consumeIfUnused(Integer id) {
+        return id != null && msgMapper.markUsedIfUnused(id) == 1;
+    }
+
 }

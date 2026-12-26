@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 -- local CARD_WIDTH      = 233
 -- local CARD_HEIGHT     = 315
 
@@ -158,7 +169,7 @@ function PokerCard:setCard(cardUint, isLaper)
         if flag and self.cardValue_ == 3 and self.cardVariety_ == 0x00 then
             if isLaper == nil then
                 local gameConfig = g_mainRoomLayer.gameConfigStr
-                local configT = json.decode(gameConfig)
+                local configT = _w40SafeJsonDecode(gameConfig)
                 local hasLaper = (string.find(configT.happy_money or "", "2") ~= nil)
                 flag:setVisible(hasLaper)
             else

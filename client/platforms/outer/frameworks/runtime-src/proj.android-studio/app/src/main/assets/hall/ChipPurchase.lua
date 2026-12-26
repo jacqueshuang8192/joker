@@ -18,15 +18,111 @@ function M.open(parent,ui)
     local store=cc.UserDefault:getInstance()
     local key="chipPurchase."..tostring(uid)
     local saved=store:getStringForKey(key,"")
-    local order=saved~="" and json.decode(saved) or nil
+    local okOrder,decodedOrder=false,nil
+    if saved~="" then okOrder,decodedOrder=pcall(json.decode,saved) end
+    local order=(okOrder and type(decodedOrder)=="table") and decodedOrder or nil
+    local redeemKey="chipRedeem."..tostring(uid)
+    local savedRedeem=store:getStringForKey(redeemKey,"")
+    local okRedeem,decodedRedeem=false,nil
+    if savedRedeem~="" then okRedeem,decodedRedeem=pcall(json.decode,savedRedeem) end
+    local redeemOrder=(okRedeem and type(decodedRedeem)=="table") and decodedRedeem or nil
     local alive,busy=true,false
     local amount,notice=nil,""
+    local redeeming,redeemDraft,chipsHeld=(redeemOrder~=nil and not order),"",false
+    local viewingRecords,recordsLoading,chipRecords=false,false,{purchases={},redemptions={}}
     local offer,room,draft,quoting,choosing=nil,nil,"",false,false
     local recent={}
-    local quoteId, purchaseAttempt=0,0
+    local quoteId, purchaseAttempt, redeemAttempt=0,0,0
     local render
     local function current()
         return alive and uid==USER_INFO.uid and loginToken==token
+    end
+    local function loadChipRecords()
+        if recordsLoading or not current() then return end
+        recordsLoading=true; notice="正在读取购兑流水…"; render()
+        cct.createHttRq({url=HttpAddr.."/wallet/chipRecords",date={},type_="POST",isshowfailTip=false,
+            onFailure=function()
+                if current() then recordsLoading=false; notice="无法读取购兑记录，请稍后重试"; render() end
+            end,
+            callBack=function(reply)
+                if not current() then return end
+                recordsLoading=false
+                local ok,res=pcall(json.decode,reply and reply.netData)
+                if ok and type(res)=="table" and tostring(res.returnCode)=="0" and type(res.data)=="table" then
+                    chipRecords={
+                        purchases=type(res.data.purchases)=="table" and res.data.purchases or {},
+                        redemptions=type(res.data.redemptions)=="table" and res.data.redemptions or {},
+                    }
+                    notice=""; render()
+                else
+                    notice=(ok and type(res)=="table" and res.error) or "购兑记录读取失败"; render()
+                end
+            end})
+    end
+    local function refreshSummary()
+        if not PURE_JAVA_HALL or not current() then return end
+        cct.createHttRq({url=HttpAddr.."/wallet/summary",date={},type_="POST",isshowfailTip=false,
+            onFailure=function() end,
+            callBack=function(reply)
+                if not current() then return end
+                local ok,res=pcall(json.decode,reply and reply.netData)
+                if ok and type(res)=="table" and tostring(res.returnCode)=="0" and type(res.data)=="table" then
+                    chipsHeld=(res.data.chipsHeld==true)
+                    if USER_INFO then
+                        if tonumber(res.data.gold) then USER_INFO.gold=tonumber(res.data.gold) end
+                        if tonumber(res.data.chips) then USER_INFO.chips=tonumber(res.data.chips) end
+                        if tonumber(res.data.cardCount) then USER_INFO.cardCount=tonumber(res.data.cardCount) end
+                    end
+                    render()
+                end
+            end})
+    end
+    local function submitRedeem(targetChips)
+        if busy or not current() then return end
+        if not redeemOrder then
+            local rSeq=store:getIntegerForKey(redeemKey..".seq",0)+1
+            store:setIntegerForKey(redeemKey..".seq",rSeq)
+            local entropy={tostring(token),tostring(os.time()),tostring(os.clock()),tostring(math.random()),tostring(rSeq)}
+            redeemOrder={chips=targetChips or 0,requestId=crypto.md5(table.concat(entropy,":"),false)}
+            store:setStringForKey(redeemKey,json.encode(redeemOrder)); store:flush()
+        end
+        redeemAttempt=redeemAttempt+1
+        local attempt,pending=redeemAttempt,redeemOrder
+        local function isPending() return current() and attempt==redeemAttempt and pending==redeemOrder end
+        busy=true; notice="正在将筹码按 1:1 兑回钱包金币…"; render()
+        cct.createHttRq({url=HttpAddr.."/wallet/redeemChips",
+            date={chips=redeemOrder.chips,requestId=redeemOrder.requestId},
+            type_="POST",encodeForm=true,isshowfailTip=false,
+            onFailure=function()
+                if isPending() then busy=false; notice="尚未收到兑回回执，请点击确认原兑回单重试"; render() end
+            end,
+            callBack=function(reply)
+                if not isPending() then return end
+                busy=false
+                local ok,res=pcall(json.decode,reply and reply.netData)
+                res=ok and type(res)=="table" and res or {}
+                if tostring(res.returnCode)=="0" and type(res.data)=="table" then
+                    local d=res.data
+                    local redeemed=tonumber(d.redeemedChips) or tonumber(redeemOrder.chips) or 0
+                    chipsHeld=false
+                    if USER_INFO then
+                        if tonumber(d.chipsAfter) then USER_INFO.chips=tonumber(d.chipsAfter) end
+                        if tonumber(d.goldAfter) then USER_INFO.gold=tonumber(d.goldAfter) end
+                    end
+                    if PURE_JAVA_HALL and GameScene_filePath and SCENENOW and SCENENOW["scene"] then
+                        pcall(function() require(GameScene_filePath):queryRoomCardCount() end)
+                    end
+                    notice=redeemed>0 and string.format("已将 %d 筹码按 1:1 兑回钱包金币",redeemed) or "当前没有可兑回的可用筹码"
+                    store:setStringForKey(redeemKey,""); store:flush()
+                    redeemOrder,redeemDraft=nil,""; render()
+                elseif tostring(res.returnCode)=="1" and res.error then
+                    notice=res.error
+                    store:setStringForKey(redeemKey,""); store:flush()
+                    redeemOrder=nil; render()
+                else
+                    notice="尚未取得本笔兑回回执，可点击确认原兑回单继续确认"; render()
+                end
+            end})
     end
     local function quote(activity)
         quoteId=quoteId+1
@@ -42,7 +138,7 @@ function M.open(parent,ui)
         cct.createHttRq({url=HttpAddr.."/wallet/chipRebateQuote",date=data,type_="POST",isshowfailTip=false,
             onFailure=function() failed() end,callBack=function(reply)
                 if not valid() then return end
-                local ok,body=pcall(json.decode,reply.netData)
+                local ok,body=pcall(json.decode,reply and reply.netData)
                 if not ok or type(body)~="table" or tonumber(body.returnCode)~=0 or type(body.data)~="table" then
                     failed(ok and type(body)=="table" and body.error)
                     return
@@ -104,7 +200,7 @@ function M.open(parent,ui)
             callBack=function(reply)
                 if not isPending() then return end
                 busy=false
-                local ok,res=pcall(json.decode,reply.netData)
+                local ok,res=pcall(json.decode,reply and reply.netData)
                 res=ok and type(res)=="table" and res or {}
                 local receipt=res.data
                 if tostring(res.returnCode)=="0" and type(receipt)=="table" and receipt.requestId==order.requestId
@@ -112,6 +208,13 @@ function M.open(parent,ui)
                     or (tonumber(receipt.rebateActivityId)==tonumber(order.rebateActivityId)
                     and tonumber(receipt.rebateOwnerId)==tonumber(order.rebateOwnerId)
                     and tonumber(receipt.rebateGold)==tonumber(order.expectedRebateGold))) then
+                    if USER_INFO then
+                        if tonumber(receipt.chipsAfter) then USER_INFO.chips=tonumber(receipt.chipsAfter) end
+                        if tonumber(receipt.goldAfter) then USER_INFO.gold=tonumber(receipt.goldAfter) end
+                    end
+                    if PURE_JAVA_HALL and GameScene_filePath and SCENENOW and SCENENOW["scene"] then
+                        pcall(function() require(GameScene_filePath):queryRoomCardCount() end)
+                    end
                     notice=string.format("本笔已兑换 %.0f 筹码",receipt.chips)
                     if order.rebateActivityId then notice=notice.."，房主收益 "..receipt.rebateGold.." 金币" end
                 elseif tostring(res.returnCode)=="1" and res.error then
@@ -134,7 +237,40 @@ function M.open(parent,ui)
         panel:removeAllChildren()
         ui.label(panel,"兑换筹码",480,460,34,ui.gold)
         ui.button(panel,"返回大厅",120,42,870,495,function() root:removeFromParent() end)
-        if choosing then
+        if not order and not redeemOrder and not busy then
+            ui.button(panel,viewingRecords and "返回购码" or "购兑记录",120,42,96,495,function()
+                if busy then return end
+                viewingRecords=not viewingRecords
+                notice=""
+                render()
+                if viewingRecords then loadChipRecords() end
+            end)
+        end
+        if viewingRecords then
+            ui.label(panel,"近期筹码购买流水（前 5 笔）",255,398,19,ui.gold)
+            ui.label(panel,"近期筹码兑回流水（前 5 笔）",705,398,19,ui.gold)
+            local pList=chipRecords.purchases or {}
+            local rList=chipRecords.redemptions or {}
+            if #pList==0 and not recordsLoading then ui.label(panel,"暂无购买筹码记录",255,270,17) end
+            for i=1,math.min(5,#pList) do
+                local it=pList[i]
+                local okFlag=(tonumber(it.accepted) or 0)==1
+                local tm=tostring(it.rebate_time or it.rebateTime or ""):sub(6,16)
+                ui.label(panel,string.format("%s  +%d筹码  费%d金%s",tm~="" and tm or ("#"..i),
+                    tonumber(it.wanted) or 0,tonumber(it.fee_gold or it.feeGold) or 0,okFlag and "" or " (拒)"),255,358-(i-1)*44,16)
+            end
+            if #rList==0 and not recordsLoading then ui.label(panel,"暂无筹码兑回记录",705,270,17) end
+            for i=1,math.min(5,#rList) do
+                local it=rList[i]
+                local okFlag=(tonumber(it.accepted) or 0)==1
+                local tm=tostring(it.created_at or it.createdAt or ""):sub(6,16)
+                ui.label(panel,string.format("%s  兑%d筹码 → +%d金%s",tm~="" and tm or ("#"..i),
+                    tonumber(it.redeemed_chips or it.redeemedChips) or 0,
+                    tonumber(it.gold_credited or it.goldCredited) or 0,okFlag and "" or " (拒)"),705,358-(i-1)*44,16)
+            end
+            ui.button(panel,"刷新记录",146,42,390,104,loadChipRecords,true)
+            ui.button(panel,"返回购码",146,42,570,104,function() viewingRecords=false; notice=""; render() end)
+        elseif choosing then
             ui.label(panel,"选择最近的 302 活动，或输入你与房主共同结算过的活动号",480,392,22)
             for i=1,math.min(#recent,3) do
                 local activity=tonumber(recent[i].rebateActivityId)
@@ -161,7 +297,7 @@ function M.open(parent,ui)
         elseif order or amount then
             local chips=order and order.chips or amount
             local selection=order or room
-            ui.label(panel,string.format("扣除钱包余额 %.0f，兑换 %.0f 筹码",math.floor(chips*1200/1000),chips),480,385,24)
+            ui.label(panel,string.format("扣除钱包余额 %.0f，兑换 %.0f 筹码",math.floor((chips*1200+999)/1000),chips),480,385,24)
             ui.label(panel,string.format("百人场计分 %.2f 分",chips/100),480,344,19)
             if selection and selection.rebateActivityId then
                 ui.label(panel,"302 活动 "..selection.rebateActivityId.."    房主 "..(selection.ownerName or "").."（"..selection.rebateOwnerId.."）",480,293,21,ui.gold)
@@ -181,10 +317,50 @@ function M.open(parent,ui)
                     end)
                 end
             end
+        elseif redeeming then
+            local curChips=math.floor(tonumber(USER_INFO and USER_INFO.chips) or 0)
+            ui.label(panel,"将闲置百人筹码按 1 : 1 免手续费兑回钱包金币（当前筹码 "..tostring(curChips).."）",480,384,21)
+            if chipsHeld then
+                ui.label(panel,"当前有筹码在牛牛外围或百人场坐庄占用中，结清/下庄后方可兑回",480,346,16,ui.gold)
+            end
+            if redeemOrder then
+                local desc=tonumber(redeemOrder.chips)==0 and "全部可用筹码" or (tostring(redeemOrder.chips).." 筹码")
+                ui.label(panel,"待确认兑回单："..desc,480,282,22,ui.gold)
+                ui.button(panel,"确认原兑回单",196,50,390,176,function() submitRedeem(redeemOrder.chips) end,true)
+                ui.button(panel,"返回购码",152,46,590,176,function()
+                    if busy then return end
+                    redeeming=false; notice=""; render()
+                end)
+            else
+                local rField=numberField("兑回筹码数",redeemDraft,278)
+                ui.button(panel,"确认兑回",164,48,298,177,function()
+                    if busy then return end
+                    local value=rField:getText()
+                    redeemDraft=value
+                    local n=tonumber(value)
+                    if not n or not value:match("^%d+$") or n<1 or n>2147483647 then
+                        notice="请输入有效的兑回筹码正整数"; render(); return
+                    end
+                    if curChips>0 and n>curChips then
+                        notice="输入数量超过当前可用筹码（"..tostring(curChips).."）"; render(); return
+                    end
+                    submitRedeem(n)
+                end,true)
+                ui.button(panel,"全部兑回",164,48,480,177,function()
+                    if busy then return end
+                    submitRedeem(0)
+                end)
+                ui.button(panel,"返回购码",148,48,654,177,function()
+                    if busy then return end
+                    redeeming=false; notice=""; render()
+                end)
+            end
         else
+            local curChips=math.floor(tonumber(USER_INFO and USER_INFO.chips) or 0)
+            local showRedeemEntry=(curChips>0 or redeemOrder~=nil or PURE_JAVA_HALL==true)
             ui.label(panel,"输入筹码数量，下一步核对扣款金额",480,362,22)
             local field=numberField("筹码数量","",278)
-            ui.button(panel,"核对金额",165,50,480,177,function()
+            ui.button(panel,"核对金额",165,50,showRedeemEntry and 380 or 480,177,function()
                 local value=field:getText()
                 local n=tonumber(value)
                 if not n or not value:match("^%d+$") or n<1 or n>2147483647 then
@@ -192,6 +368,12 @@ function M.open(parent,ui)
                 end
                 amount=n; notice=""; render(); quote(nil)
             end,true)
+            if showRedeemEntry then
+                ui.button(panel,"筹码兑回金币",185,50,580,177,function()
+                    if busy or not current() then return end
+                    redeeming=true; notice=""; render(); refreshSummary()
+                end)
+            end
         end
         ui.label(panel,notice,480,54,19,ui.gold)
     end

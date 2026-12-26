@@ -1,0 +1,227 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.mapper.ReconSettlementSlaMapper">
+
+  <!-- 1. 窗口内已付订单按北京时间营业日与渠道聚合（双索引 UNION ALL，严格与 FinanceMapper.xml 对齐，不排除运营隐藏单） -->
+  <select id="listDailyChannelOrders" resultType="java.util.LinkedHashMap">
+    SELECT FLOOR((o.eff_ts - #{fromSec}) / 86400) AS day_idx,
+           COALESCE(NULLIF(TRIM(o.joker_channel), ''), 'unassigned') AS channel,
+           COUNT(*) AS paid_orders,
+           COALESCE(SUM(COALESCE(o.price, 0)), 0) AS paid_amount
+    FROM (
+      SELECT orderid, joker_channel, price, callback_time AS eff_ts
+      FROM ims_tporders
+      WHERE ordersstatus = 1
+        AND callback_time &gt;= #{fromSec}
+        AND callback_time &lt; #{untilSec}
+      UNION ALL
+      SELECT orderid, joker_channel, price, create_at AS eff_ts
+      FROM ims_tporders
+      WHERE ordersstatus = 1
+        AND (callback_time IS NULL OR callback_time &lt;= 0)
+        AND create_at &gt;= #{fromSec}
+        AND create_at &lt; #{untilSec}
+    ) o
+    <where>
+      <if test="channel != null and channel != ''">
+        COALESCE(NULLIF(TRIM(o.joker_channel), ''), 'unassigned') = #{channel}
+      </if>
+    </where>
+    GROUP BY day_idx, channel
+    ORDER BY day_idx DESC, channel ASC
+  </select>
+
+  <!-- 2. 窗口内已导入对账批次（命中 ix_recon_day(business_day, channel)） -->
+  <select id="listReconBatches" resultType="java.util.LinkedHashMap">
+    SELECT id,
+           business_day,
+           channel,
+           imported,
+           bill_count,
+           issue_count,
+           created_by,
+           UNIX_TIMESTAMP(created_at) AS created_sec
+    FROM joker_recon_batch
+    WHERE business_day &gt;= #{fromDay}
+      AND business_day &lt; #{untilDay}
+      <if test="channel != null and channel != ''">
+        AND channel = #{channel}
+      </if>
+    ORDER BY business_day DESC, channel ASC
+    LIMIT 500
+  </select>
+
+  <!-- 3. 批次差异项与核销时效汇总（命中 ix_recon_batch） -->
+  <select id="summarizeReconItemsByBatches" resultType="java.util.LinkedHashMap">
+    SELECT i.batch_id,
+           COUNT(*) AS total_items,
+           SUM(CASE WHEN i.result != 'matched' AND i.resolved_at IS NULL THEN 1 ELSE 0 END) AS open_issues,
+           SUM(CASE WHEN i.result != 'matched' AND i.resolved_at IS NOT NULL THEN 1 ELSE 0 END) AS resolved_issues,
+           SUM(CASE WHEN i.result = 'missing_order' AND i.resolved_at IS NULL THEN 1 ELSE 0 END) AS open_missing_order,
+           SUM(CASE WHEN i.result = 'missing_receipt' AND i.resolved_at IS NULL THEN 1 ELSE 0 END) AS open_missing_receipt,
+           SUM(CASE WHEN i.result = 'amount' AND i.resolved_at IS NULL THEN 1 ELSE 0 END) AS open_amount,
+           SUM(CASE WHEN i.result = 'channel' AND i.resolved_at IS NULL THEN 1 ELSE 0 END) AS open_channel,
+           SUM(CASE WHEN i.result IN ('ambiguous', 'unpaid', 'date') AND i.resolved_at IS NULL THEN 1 ELSE 0 END) AS open_other,
+           SUM(CASE WHEN i.result != 'matched' AND i.resolved_at IS NULL AND b.created_at &lt;= FROM_UNIXTIME(#{cutoff24hSec}) THEN 1 ELSE 0 END) AS open_over_24h,
+           SUM(CASE WHEN i.result != 'matched' AND i.resolved_at IS NULL AND b.created_at &lt;= FROM_UNIXTIME(#{cutoff72hSec}) THEN 1 ELSE 0 END) AS open_over_72h,
+           AVG(CASE WHEN i.result != 'matched' AND i.resolved_at IS NOT NULL
+                    THEN GREATEST(0, TIMESTAMPDIFF(MINUTE, b.created_at, i.resolved_at)) / 60.0
+                    ELSE NULL END) AS avg_resolve_hours
+    FROM joker_recon_item i
+    INNER JOIN joker_recon_batch b ON b.id = i.batch_id
+    WHERE i.batch_id IN
+    <foreach collection="batchIds" item="bid" open="(" separator="," close=")">#{bid}</foreach>
+    GROUP BY i.batch_id
+  </select>
+
+  <!-- 4. 窗口内未处理对账差异明细（按营业日升序优先暴露最久积压，严格限定 [fromDay, untilDay)） -->
+  <select id="listOpenReconDiscrepancies" resultType="java.util.LinkedHashMap">
+    SELECT i.id,
+           i.batch_id,
+           b.business_day,
+           b.channel,
+           i.order_no,
+           i.bill_amount,
+           i.local_id,
+           i.local_amount,
+           i.local_channel,
+           i.result,
+           UNIX_TIMESTAMP(b.created_at) AS batch_created_sec
+    FROM joker_recon_batch b
+    INNER JOIN joker_recon_item i ON i.batch_id = b.id
+    WHERE b.business_day &gt;= #{fromDay}
+      AND b.business_day &lt; #{untilDay}
+      AND i.result != 'matched'
+      AND i.resolved_at IS NULL
+      <if test="channel != null and channel != ''">
+        AND b.channel = #{channel}
+      </if>
+    ORDER BY b.business_day ASC, i.id ASC
+    LIMIT #{limit}
+  </select>
+
+  <!-- 5. 代理分佣结算待审队列积压与超期分布（命中 ix_agent_settlement_state_time） -->
+  <select id="summarizeSettlementPending" resultType="java.util.LinkedHashMap">
+    SELECT COUNT(*) AS pending_count,
+           COALESCE(SUM(amount_cents), 0) AS pending_cents,
+           SUM(CASE WHEN settle_kind = 'withdraw' THEN 1 ELSE 0 END) AS pending_withdraw_cnt,
+           SUM(CASE WHEN settle_kind = 'stock_exchange' THEN 1 ELSE 0 END) AS pending_exchange_cnt,
+           SUM(CASE WHEN created_at &lt;= #{cutoff24h} THEN 1 ELSE 0 END) AS over_24h_count,
+           SUM(CASE WHEN created_at &lt;= #{cutoff72h} THEN 1 ELSE 0 END) AS over_72h_count,
+           MIN(created_at) AS oldest_created_at
+    FROM joker_agent_settlement
+    WHERE state = 'pending'
+  </select>
+
+  <!-- 6. 窗口内已审结算时效 SLA（命中 ix_agent_settlement_state_time） -->
+  <select id="summarizeSettlementWindow" resultType="java.util.LinkedHashMap">
+    SELECT state,
+           COUNT(*) AS cnt,
+           COALESCE(SUM(amount_cents), 0) AS total_cents,
+           AVG(CASE WHEN reviewed_at IS NOT NULL
+                    THEN GREATEST(0, TIMESTAMPDIFF(MINUTE, created_at, reviewed_at)) / 60.0
+                    ELSE NULL END) AS avg_review_hours,
+           SUM(CASE WHEN reviewed_at IS NOT NULL AND TIMESTAMPDIFF(MINUTE, created_at, reviewed_at) &lt;= 1440
+                    THEN 1 ELSE 0 END) AS within_24h_cnt,
+           SUM(CASE WHEN reviewed_at IS NOT NULL THEN 1 ELSE 0 END) AS reviewed_with_time
+    FROM joker_agent_settlement
+    WHERE state IN ('approved', 'rejected')
+      AND created_at &gt;= #{sinceLocal}
+      AND created_at &lt; #{untilLocal}
+    GROUP BY state
+  </select>
+
+  <!-- 7. 待审核代理结算工单明细（按提交时间升序暴露最旧积压） -->
+  <select id="listPendingSettlements" resultType="java.util.LinkedHashMap">
+    SELECT s.id,
+           s.agent_id,
+           COALESCE(a.username, '') AS agent_username,
+           COALESCE(a.userid, 0) AS agent_uid,
+           s.request_id,
+           s.amount_cents,
+           s.settle_kind,
+           s.cards_granted,
+           s.payee_info,
+           s.created_at
+    FROM joker_agent_settlement s
+    LEFT JOIN ims_tpuser a ON a.id = s.agent_id
+    WHERE s.state = 'pending'
+    ORDER BY s.created_at ASC, s.id ASC
+    LIMIT #{limit}
+  </select>
+
+  <!-- 8. 大额手工派卡待复核队列汇总（命中 ix_card_review_queue，TIMESTAMP 严格走 FROM_UNIXTIME） -->
+  <select id="summarizePendingCardReviews" resultType="java.util.LinkedHashMap">
+    SELECT COUNT(*) AS pending_count,
+           COALESCE(SUM(cards), 0) AS pending_cards,
+           SUM(CASE WHEN created_at &lt;= FROM_UNIXTIME(#{cutoff24hSec}) THEN 1 ELSE 0 END) AS over_24h_count
+    FROM joker_ops_card_issue
+    WHERE review_state = 'pending'
+  </select>
+
+  <!-- 9. 在业代理房卡库存清单（命中 idx_tpuser_status_id） -->
+  <select id="listActiveAgents" resultType="java.util.LinkedHashMap">
+    SELECT id,
+           COALESCE(username, '') AS username,
+           COALESCE(userid, 0) AS userid,
+           COALESCE(parentid, 0) AS parentid,
+           COALESCE(cardcount, 0) AS cardcount,
+           COALESCE(settled_commission_cents, 0) AS settled_commission_cents
+    FROM ims_tpuser
+    WHERE typeid = 0
+      AND id &gt; 1
+      AND status = 1
+    ORDER BY id DESC
+    LIMIT #{limit}
+  </select>
+
+  <!-- 10. 窗口内代理房卡出库/补库速度（双分支 UNION ALL：kind='agent' 按 agent_id，kind='stock' 按 uid 归属目标代理） -->
+  <select id="aggregateAgentCardBurns" resultType="java.util.LinkedHashMap">
+    SELECT agent_id,
+           SUM(dispatch_count) AS dispatch_count,
+           SUM(issued_from_stock) AS issued_from_stock,
+           SUM(restocked_cards) AS restocked_cards
+    FROM (
+      SELECT agent_id,
+             COUNT(*) AS dispatch_count,
+             COALESCE(SUM(cards), 0) AS issued_from_stock,
+             0 AS restocked_cards
+      FROM joker_ops_card_issue
+      WHERE kind = 'agent'
+        AND agent_id IN
+        <foreach collection="agentIds" item="aid" open="(" separator="," close=")">#{aid}</foreach>
+        AND review_state IN ('issued', 'approved')
+        AND created_at &gt;= FROM_UNIXTIME(#{fromSec})
+        AND created_at &lt; FROM_UNIXTIME(#{untilSec})
+      GROUP BY agent_id
+      UNION ALL
+      SELECT uid AS agent_id,
+             COUNT(*) AS dispatch_count,
+             0 AS issued_from_stock,
+             COALESCE(SUM(cards), 0) AS restocked_cards
+      FROM joker_ops_card_issue
+      WHERE kind = 'stock'
+        AND uid IN
+        <foreach collection="agentIds" item="aid" open="(" separator="," close=")">#{aid}</foreach>
+        AND review_state IN ('issued', 'approved')
+        AND created_at &gt;= FROM_UNIXTIME(#{fromSec})
+        AND created_at &lt; FROM_UNIXTIME(#{untilSec})
+      GROUP BY uid
+    ) burn
+    GROUP BY agent_id
+  </select>
+
+  <!-- 11. 窗口内代理业绩日报汇总（命中 PRIMARY KEY (business_day, agent_id)） -->
+  <select id="aggregateAgentReportTotals" resultType="java.util.LinkedHashMap">
+    SELECT agent_id,
+           COALESCE(SUM(order_count), 0) AS order_count,
+           COALESCE(SUM(paid_amount), 0) AS paid_amount,
+           COALESCE(SUM(commission_cents), 0) AS commission_cents
+    FROM joker_agent_report_total
+    WHERE business_day &gt;= #{fromDay}
+      AND business_day &lt; #{untilDay}
+      AND agent_id IN
+      <foreach collection="agentIds" item="aid" open="(" separator="," close=")">#{aid}</foreach>
+    GROUP BY agent_id
+  </select>
+</mapper>

@@ -210,12 +210,12 @@ function RoundEnding:showroundending(data)
 end
 
 function RoundEnding:drawCards(handCards, container, uid)
-    for _, cardValue in pairs(handCards) do
+    if type(handCards) ~= "table" then return container end
+    for k1, cardValue in ipairs(handCards) do
         local card = Card.new()
         card:setCard(cardValue)
         card:setPosition(60 * (k1 - 1) + 50, 0)
         card:setScale(0.5)
-        card:retain()
         table.insert(GROUP_RECORD[GAME_ROUND][uid].cards, card)
     end
 

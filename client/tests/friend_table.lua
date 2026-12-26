@@ -446,3 +446,58 @@ local services=openServicesPanel()
 tap(services,"保险柜")
 assert(opened==1 and not g_hallMainLayer:getChildByName("hallServices"))
 print("Verified award registration, pagination, retry and hall services entry.")
+
+-- 验证百人桌后台 2 秒轮询进行中不阻塞玩家实时下注，且迟到轮询回包不会覆盖下注状态
+list.children[2]:getChildByName("btnGame1").click()
+local hState={phase="OPEN",round="r-poll-1",chips=50000,minimum=10000,queue={},bankers={},totals={0,0,0},own={0,0,0}}
+respond(hState)
+local hRoot=assert(g_hallMainLayer:getChildByName("hundredTable"))
+timer()
+local bgPoll=request
+assert(bgPoll.url=="test/hundredTable/state")
+tap(hRoot,"龙  0.00")
+local liveBet=request
+assert(liveBet~=bgPoll and liveBet.url=="test/hundredTable/bet" and liveBet.date.area==1 and liveBet.date.chips==100)
+-- 后台旧轮询先报错或迟到回包，不得覆盖正在确认的下注单
+bgPoll.onFailure()
+bgPoll.callBack({netData={returnCode="0",data={phase="OPEN",round="r-poll-1",chips=50000,minimum=10000,queue={},bankers={},totals={0,0,0},own={0,0,0}}}})
+request=liveBet
+respond({phase="OPEN",round="r-poll-1",chips=49900,minimum=10000,queue={},bankers={},totals={100,0,0},own={100,0,0}})
+assert(USER_INFO.chips==49900)
+tap(hRoot,"返回大厅")
+
+-- 验证筹码部分/全额幂等兑回：断网保留同一 requestId 重试并同步金币与筹码余额
+USER_INFO.chips=2500; USER_INFO.gold=1000
+local wRoot=openWallet()
+tap(wRoot,"筹码兑回金币")
+find(wRoot,function(n) return n.hint=="兑回筹码数" end).text="800"
+tap(wRoot,"确认兑回")
+local redeemReqId=assert(request.date.requestId)
+assert(request.url=="test/wallet/redeemChips" and request.date.chips==800)
+request.onFailure()
+tap(wRoot,"返回大厅")
+wRoot=openWallet()
+tap(wRoot,"确认原兑回单")
+assert(request.url=="test/wallet/redeemChips" and request.date.requestId==redeemReqId and request.date.chips==800)
+respond({redeemedChips=800,chipsAfter=1700,goldAfter=1800})
+assert(USER_INFO.chips==1700 and USER_INFO.gold==1800 and defaults:getStringForKey("chipRedeem.8","")=="")
+tap(wRoot,"返回大厅")
+
+-- 验证好友桌牌局结束自动清理本地挂起房号（不残留失效「查看上桌」）以及独立规则延迟到达后自动继续开桌
+list.children[4]:getChildByName("btnGame1").click()
+assert(request.url=="test/friendTable/current" and request.date.level==317)
+respond({}) -- 首次规则暂空
+local fRoot=assert(g_hallMainLayer:getChildByName("friendTable"))
+tap(fRoot,"创建牌桌")
+assert(request.url=="test/friendTable/current" and request.date.level==317)
+respond({terms="独立规则 v1 · 金花延迟到达"})
+assert(request.url=="test/friendTable/create" and request.date.level==317)
+respond({code=87654321,level=317,version=1,seat=0,players={8,9,10},capacity=3,phase="WAITING"})
+assert(defaults:getIntegerForKey("friendTable.8.317",0)==87654321)
+timer()
+respond({code=87654321,level=317,version=2,seat=0,players={8,9,10},capacity=3,phase="FINISHED",points={6,-3,-3},board={}})
+assert(defaults:getIntegerForKey("friendTable.8.317",0)==0)
+tap(fRoot,"返回开桌")
+assert(not hasText(fRoot,"查看上桌"))
+tap(fRoot,"返回大厅")
+print("Verified hundred-table bet during background poll, idempotent partial chip redemption, finished room cleanup and deferred rule creation.")

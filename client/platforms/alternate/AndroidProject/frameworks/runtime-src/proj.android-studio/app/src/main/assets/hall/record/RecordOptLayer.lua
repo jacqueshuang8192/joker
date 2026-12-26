@@ -10,6 +10,7 @@ local ViewBaseLayer = require("hall.ViewBaseLayer")
 local RecordOptLayer = class("RecordOptLayer", ViewBaseLayer)
 
 local SPEED_ARR = {"1/3", "1/2", "1", "2", "3"}
+local SPEED_VALS = {1/3, 1/2, 1, 2, 3}
 
 function RecordOptLayer:ctor(RecordBaseLayer)
     self.RecordBaseLayer = RecordBaseLayer
@@ -42,7 +43,7 @@ function RecordOptLayer:onClickBtnPlayer(sender, event)
     self:showPlayingState("播放")
     self.btnPlayer:setVisible(false)
     self.btnStop:setVisible(true)
-    self.RecordBaseLayer:playUserOptVideo(tonumber(SPEED_ARR[self._curSpeed]))
+    self.RecordBaseLayer:playUserOptVideo(SPEED_VALS[self._curSpeed] or 1)
 end
 
 function RecordOptLayer:onClickBtnFastForward(sender, event)
@@ -52,7 +53,7 @@ function RecordOptLayer:onClickBtnFastForward(sender, event)
     self._curSpeed = (self._curSpeed + 1)
     local times = SPEED_ARR[self._curSpeed]
     self:showPlayingState(string.format("%s倍", times))
-    self.RecordBaseLayer:playUserOptVideo(tonumber(times))
+    self.RecordBaseLayer:playUserOptVideo(SPEED_VALS[self._curSpeed] or 1)
 end
 
 function RecordOptLayer:onClickBtnSlow(sender, event)
@@ -62,7 +63,7 @@ function RecordOptLayer:onClickBtnSlow(sender, event)
     self._curSpeed = (self._curSpeed - 1)
     local times = SPEED_ARR[self._curSpeed]
     self:showPlayingState(string.format("%s倍", times))
-    self.RecordBaseLayer:playUserOptVideo(tonumber(times))
+    self.RecordBaseLayer:playUserOptVideo(SPEED_VALS[self._curSpeed] or 1)
 end
 
 function RecordOptLayer:resetOptPositionY(posY)

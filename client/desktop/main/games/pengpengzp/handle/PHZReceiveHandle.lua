@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 require("framework.init")
 local hallHandle = require("hall.HallHandle")
 local   PHZReceiveHandle = class("PHZReceiveHandle", hallHandle)
@@ -190,7 +201,7 @@ function PHZReceiveHandle:SVR_LOGIN_ROOM_OK(pack)
 	dump(pack,"SVR_LOGIN_ROOM_OK")
     dump(pack.RoomInfo)
 
-    pack.RoomInfo = json.decode(pack.RoomInfo)
+    pack.RoomInfo = _w40SafeJsonDecode(pack.RoomInfo)
     dump(pack.RoomInfo)
 
     NUMBER_USER = pack.max_mount
@@ -1575,7 +1586,7 @@ function PHZReceiveHandle:SERVER_CMD_MESSAGE(pack)
         return
     end
     
-    local msg = json.decode(pack.msg)
+    local msg = _w40SafeJsonDecode(pack.msg)
     --dump(msg, "-----NiuniuroomHandle 接收服务器返回的组局信息-----")
     if msg ~= nil then
         local msgType = msg.msgType

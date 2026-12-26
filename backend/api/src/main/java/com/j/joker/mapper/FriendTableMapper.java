@@ -77,4 +77,8 @@ public interface FriendTableMapper {
             @Param("code") int code,
             @Param("round") int round,
             @Param("deal") int deal);
+
+    List<Integer> staleEmptyClosedRooms(@Param("days") int days);
+
+    int deleteEmptyClosedRoom(@Param("code") int code);
 }

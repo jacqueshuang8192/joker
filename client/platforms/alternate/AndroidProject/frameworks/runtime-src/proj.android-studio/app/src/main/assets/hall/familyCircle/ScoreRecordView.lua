@@ -35,7 +35,8 @@ function ScoreRecordView:initUI()
 end
 
 function ScoreRecordView:initEvent()
-    ReqMgr:addHandle("ScoreRecordView", EVENTNAME)
+    self._reqKey = "ScoreRecordView_" .. tostring(self)
+    ReqMgr:addHandle(self._reqKey, EVENTNAME)
     self.r_page:onClick(handler(self, self.btn_r_page))
 	self.l_page:onClick(handler(self, self.btn_l_page))
 	self.btn_1:onClick(handler(self, self.onClickBtn1))
@@ -43,7 +44,9 @@ function ScoreRecordView:initEvent()
 end
 
 function ScoreRecordView:onClickBtn1( )
-    self.RecordLayer:hide()
+    if self.RecordLayer then
+        self.RecordLayer:hide()
+    end
     self.vw_1:show()
     self.btn_1:setEnabled(false)
     self.btn_2:setEnabled(true)
@@ -67,6 +70,7 @@ end
 
 function ScoreRecordView:InitGame(page, searchUid)
 	page = page or self.curPage
+    searchUid = searchUid or self.searchId
     local data = { 
         groupId = self.family_id, 
         pageSize = self.page_num, 
@@ -79,27 +83,22 @@ function ScoreRecordView:InitGame(page, searchUid)
 end
 
 function ScoreRecordView:SELECT_GROUP_PLAYER(event)
-    local netData = event.netData
-    local param = event.param
-    local returnCode = netData.returnCode
-    local data = netData.data
-    local error = netData.error
-
-    if returnCode ~= 0 then
-        viewMgr:showTip({text = error})
+    if tolua and tolua.isnull and tolua.isnull(self) then
         return
     end
-    if not data then
-        return 
+    local netData = event and event.netData or {}
+    local param = event and event.param or {}
+    local data = netData.data
+    if tonumber(netData.returnCode) ~= 0 or type(data) ~= "table" then
+        viewMgr:showTip({text = netData.error})
+        return
     end
-    local players = data.list
+    local players = type(data.list) == "table" and data.list or {}
     self:reloadData(players)
-    self.tatolPage = math.ceil(data.listCount / self.page_num)
-	if self.tatolPage == 0 then
-        self.tatolPage = 1
-    end
-	self.curPage = param.page
-	self.r_text:setString(self.curPage.."/"..self.tatolPage)
+    local totalCount = tonumber(data.listCount) or tonumber(data.count) or #players
+    self.tatolPage = math.max(1, math.ceil(totalCount / self.page_num))
+    self.curPage = tonumber(param.page) or 1
+    self.r_text:setString(self.curPage .. "/" .. self.tatolPage)
 end
 
 function ScoreRecordView:reloadData(players)
@@ -117,10 +116,10 @@ function ScoreRecordView:reloadData(players)
         local activityId = datav.activityId or "" 
         local str = GetGameName:getName(datav.gameLevel).."\n"..activityId
         item.txt_gameName:setString(str)
-        item.txt_remain:setString(datav.profit/100)
-        item.txt_time:setString(os.date("%Y-%m-%d\n%H:%M:%S", math.ceil(tonumber(datav.profitTime or "0")/1000)))
+        item.txt_remain:setString((tonumber(datav.profit) or 0)/100)
+        item.txt_time:setString(os.date("%Y-%m-%d\n%H:%M:%S", math.ceil((tonumber(datav.profitTime) or 0) / 1000)))
         local headSize = item.headImg:getContentSize().width
-        require("hall.GameCommon"):getUserHead(datav.smallPhoto, "", "", item.headImg, headSize, false, "", true)
+        require("hall.GameCommon"):getUserHead(datav.smallPhoto or "", "", "", item.headImg, headSize, false, "", true)
 
         self.ListView:pushBackCustomItem(item)
     end
@@ -147,7 +146,7 @@ function ScoreRecordView:onClickBtnReturn()
 end 
 
 function ScoreRecordView:onExit()
-    ReqMgr:delHandle("ScoreRecordView", EVENTNAME)
+    ReqMgr:delHandle(self._reqKey or "ScoreRecordView", EVENTNAME)
 end
 
 return ScoreRecordView

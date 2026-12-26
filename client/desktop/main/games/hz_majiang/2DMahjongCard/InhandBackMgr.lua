@@ -147,7 +147,8 @@ function InhandBackMgr:showCardsForAll(playerType, plane, showCards, newCard)
 	end
 	if newCard and newCardNode then
 		newCardNode:setCardForAll(playerType, newCard)
-		for idx,node in ipairs(chids) do
+		for idx = #chids, 1, -1 do
+		    local node = chids[idx]
 			if newCardNode == node then
 				table.remove(chids, idx)
 			end

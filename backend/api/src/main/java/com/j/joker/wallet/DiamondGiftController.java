@@ -45,8 +45,7 @@ public class DiamondGiftController {
     public Response history(@RequestParam("XYUid") int uid, @RequestParam("playerId1") int sender,
                             @RequestParam int type, @RequestParam(defaultValue="1") int currentPage,
                             @RequestParam(defaultValue="30") int pageSize) {
-        if (uid!=sender || type<1 || type>2 || currentPage<1 || pageSize<1 || pageSize>100
-                || (long)currentPage*pageSize>Integer.MAX_VALUE) return error("赠送记录查询参数无效");
+        if (uid!=sender || type<1 || type>2 || currentPage<1 || currentPage>100_000 || pageSize<1 || pageSize>100) return error("赠送记录查询参数无效");
         return players.queryPlayerXXX(uid,type,Integer.toString(currentPage),Integer.toString(pageSize));
     }
 

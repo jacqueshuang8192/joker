@@ -375,7 +375,7 @@ function UserInfoPlaneOperator:showPlayerInfo(playerType,plane,userInfo,seat)
 
     --    self:getUserHeadLight(icon_url, userInfo["uid"], userInfo["sex"], head, headSize, 185,false,nickname,userInfo)
     --	require("hall.GameCommon"):getUserHead(userInfo["icon_url"], userInfo["uid"], userInfo["sex"], head, headWidth,headHeight, false,nickname)
-    local otherInfo = json.decode(userInfo.otherInfo) or {}
+    local otherInfo = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(userInfo.otherInfo) or {}
     local addres = otherInfo.addres
     head:removeAllChildren()
     require("hall.GameCommon"):getUserHead(userInfo.icon_url, userInfo["uid"], userInfo["sex"], head, head:getContentSize().width, false, nickname, false, userInfo.ip, addres)
@@ -472,9 +472,10 @@ function UserInfoPlaneOperator:setDefaultFangHead(head, strIco, size, uid, sex, 
     stencil:addChild(spStnecil)
 
     local content
-    local file,fileErr = io.open(strIco)
+    local file, fileErr = io.open(strIco, "rb")
     if fileErr == nil then
-        local x = file:seek("end")
+        local x = file and file:seek("end") or 0
+        if file then file:close() end
         if x > 0 then
             content = display.newSprite(strIco)
         else
@@ -526,16 +527,20 @@ function UserInfoPlaneOperator:getUserHead(url,uid,sex,sp,width,height,isCircle,
         self:setDefaultHead(sp,uid,sex,width,height,isCircle,nick)
         return
     end
-    sp:retain();
 
     --先在本地获取
     local imgFullPath = device.writablePath..strHead
-    file,fileErr = io.open(imgFullPath)
+    if not sp or (tolua and tolua.isnull and tolua.isnull(sp)) then return end
+    local file, fileErr = io.open(imgFullPath, "rb")
+    local x = 0
+    if file then
+        x = file:seek("end") or 0
+        file:close()
+        file = nil
+    end
     if fileErr == nil then
 
         if not isCircle then
-
-            local x = file:seek("end")
             if x > 0 then
 
             else
@@ -565,6 +570,7 @@ function UserInfoPlaneOperator:getUserHead(url,uid,sex,sp,width,height,isCircle,
     else
 
         local function onRequestFinished(event,filename)
+            if not head or (tolua and tolua.isnull and tolua.isnull(head)) then return end
             -- body
             local ok = (event.name == "completed")
             print("onRequestFinished")
@@ -596,6 +602,7 @@ function UserInfoPlaneOperator:getUserHead(url,uid,sex,sp,width,height,isCircle,
 
             cc.Director:getInstance():getTextureCache():reloadTexture(imgFullPath)
 
+            if not sp or (tolua and tolua.isnull and tolua.isnull(sp)) then return end
             if not isCircle then
                 sp:loadTexture(imgFullPath)
                 sp:setContentSize(cc.size(width,height))

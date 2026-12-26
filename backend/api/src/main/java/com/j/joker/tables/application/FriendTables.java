@@ -79,7 +79,7 @@ public class FriendTables {
         if (limit != 1 && limit != 10 && limit != 20) throw new IllegalArgumentException("请选择 1、10 或 20 局");
         if (!key.matches("[a-zA-Z0-9_-]{8,64}")) throw new IllegalArgumentException("开桌请求编号无效");
         // 唯一约束仲裁来自多台 API 的并发开桌。重复请求在新事务中读取已提交回执。
-        for (int retry=0; retry<4; retry++) {
+        for (int retry=0; retry<16; retry++) {
             try {
                 return tx.execute(status -> {
                     var prior = db.rows(select(ROOM, "code")
@@ -91,7 +91,7 @@ public class FriendTables {
                     }
                     var active = active(uid,rules);
                     if (!active.isEmpty()) {
-                        var table = expireWaiting(load(active.getFirst()));
+                        var table = advanceTimeout(load(active.getFirst()));
                         if (table.hasActiveSeat(uid))
                             return view(table,uid);
                     }
@@ -103,7 +103,7 @@ public class FriendTables {
                     return view(load(code),uid);
                 });
             } catch (DuplicateKeyException collision) {
-                if (retry == 3) throw new IllegalArgumentException("开桌繁忙，请重试");
+                if (retry == 15) throw new IllegalArgumentException("开桌繁忙，请重试");
             }
         }
         throw new IllegalStateException();
@@ -141,9 +141,9 @@ public class FriendTables {
                 .set("position", position).set("active_uid", uid));
     }
     public Map<String,Object> join(int uid, int level, int code) {
-        // 允许玩家直接加入新房。先释放其过期旧座位，避免同时持有两张房间的锁。
+        // 允许玩家直接加入新房。先释放其过期旧座位（含等待超期与局间超期），避免同时持有两张房间的锁。
         var expired = queries.expiredWaitingSeats(uid, level, code, WAITING_MINUTES);
-        for (int oldCode : expired) tx.executeWithoutResult(status -> expireWaiting(load(oldCode)));
+        for (int oldCode : expired) tx.executeWithoutResult(status -> advanceTimeout(load(oldCode)));
 
         var result = tx.execute(status -> {
             var table = expireWaiting(load(code));
@@ -210,15 +210,54 @@ public class FriendTables {
         return table;
     }
 
+    private final java.util.Map<Integer, Long> idleFailureBackoffUntil = new java.util.concurrent.ConcurrentHashMap<>();
+
     @org.springframework.scheduling.annotation.Scheduled(fixedDelay=2000)
     public void advanceIdleTables() {
+        long nowMs = System.currentTimeMillis();
+        if (idleFailureBackoffUntil.size() > 512) {
+            idleFailureBackoffUntil.entrySet().removeIf(e -> e.getValue() <= nowMs);
+        }
         var due = queries.idleRooms(WAITING_MINUTES);
         for (int code : due) {
+            Long retryAfter = idleFailureBackoffUntil.get(code);
+            if (retryAfter != null && retryAfter > nowMs) continue;
             try {
                 // 锁内重查时限。玩家请求、多台 API 以及重启后的扫描可以安全交错。
                 tx.executeWithoutResult(status -> advanceTimeout(load(code)));
+                idleFailureBackoffUntil.remove(code);
             } catch (RuntimeException failure) {
-                org.slf4j.LoggerFactory.getLogger(FriendTables.class).error("好友桌 {} 超时处理失败",code,failure);
+                idleFailureBackoffUntil.put(code, nowMs + 60_000L);
+                org.slf4j.LoggerFactory.getLogger(FriendTables.class).error("好友桌 {} 超时处理失败（退避 60s）", code, failure);
+            }
+        }
+    }
+
+    /** 定期清理超过 30 天、无任何对局与牌谱归档的未开局废弃空桌，释放 8 位房号空间。 */
+    @org.springframework.scheduling.annotation.Scheduled(fixedDelay = 3_600_000L, initialDelay = 120_000L)
+    public void purgeAbandonedClosedTables() {
+        List<Integer> staleCodes;
+        try {
+            staleCodes = queries.staleEmptyClosedRooms(30);
+        } catch (RuntimeException failure) {
+            org.slf4j.LoggerFactory.getLogger(FriendTables.class).warn("查询超期空好友桌失败", failure);
+            return;
+        }
+        for (int code : staleCodes) {
+            try {
+                tx.executeWithoutResult(status -> {
+                    // 先锁主表并重验 CLOSED 空桌状态，防止多节点并发复用同房号时误删新活桌座位
+                    var locked = queries.lockRoom(code, WAITING_MINUTES);
+                    if (locked == null || !"CLOSED".equals(locked.phase()) || locked.round() > 1) return;
+                    if (db.count(select("joker_friend_replay", "code").where(field("code").eq(code))) > 0) return;
+                    if (db.count(select("joker_friend_round_score", "code").where(field("code").eq(code))) > 0) return;
+                    db.delete(SEAT, field("code").eq(code));
+                    if (queries.deleteEmptyClosedRoom(code) == 0) {
+                        status.setRollbackOnly();
+                    }
+                });
+            } catch (RuntimeException failure) {
+                org.slf4j.LoggerFactory.getLogger(FriendTables.class).warn("清理超期空好友桌 {} 失败，已跳过继续", code, failure);
             }
         }
     }
@@ -332,6 +371,19 @@ public class FriendTables {
         save(room,journal,phase);
     }
 
+    private List<String> resolveNicknames(List<Integer> uids) {
+        if (uids.isEmpty()) return List.of();
+        Map<Integer, String> names = new HashMap<>();
+        for (var row : db.rows(select("t_user", "userid", "nick_name").where(field("userid").in(uids)))) {
+            Long id = row.getLong("userid");
+            String nick = row.getString("nick_name");
+            if (id != null && nick != null && !nick.isBlank()) {
+                names.put(id.intValue(), nick.trim());
+            }
+        }
+        return uids.stream().map(id -> names.getOrDefault(id, "玩家" + id)).toList();
+    }
+
     private Map<String,Object> view(Table table,int uid) {
         int seat = member(table,uid);
         var room = table.room;
@@ -343,7 +395,9 @@ public class FriendTables {
         if (room.rules==FriendRules.HONGZHONG) result.put("mahjong",room.journal.mahjong);
         result.put("roundNo",room.number); result.put("roundLimit",room.limit);
         if(!room.rules.terms.isEmpty()) result.put("terms",room.rules.terms);
-        result.put("players",table.seats.stream().map(Seat::uid).toList());
+        var playerUids = table.seats.stream().map(Seat::uid).toList();
+        result.put("players", playerUids);
+        result.put("playerNames", resolveNicknames(playerUids));
         if (room.phase.equals("WAITING")) result.put("waitingMinutes",WAITING_MINUTES);
         if (room.voting) {
             result.put("voteCount",table.seats.stream().filter(Seat::voted).count());

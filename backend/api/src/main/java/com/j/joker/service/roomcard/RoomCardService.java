@@ -64,8 +64,10 @@ public class RoomCardService {
 				cache = CacheManager.getCache();
 //				TGameLevelCard card = roomCardCacheController.queryConfigByLevelAndRound(level, round, cache);
 				String curGroupMasterRoomCard = baseCacheController.queryConfig(Constants.curGroupMasterRoomCard, cache);
-				//更改是否扣卡的状态
-				activityMapper.updateIsdeduct(activityId);
+				//更改是否扣卡的状态（幂等守卫：仅首次将 is_deduct 由 0 置 1 时记录扣卡流水与统计）
+				if (activityMapper.updateIsdeduct(activityId) == 0) {
+					return;
+				}
 
 
 				// 获取房卡信息
@@ -85,15 +87,26 @@ public class RoomCardService {
 				activityHistory.setCardCount(cardCount);
 				activityHistory.setStartDate(new Date());
 
-				if (!StringUtil.isEmpty(groupIdStr) ) {
-					RedisUtil3 ru = RedisUtil3.getRu();
-					ru.hincrby(ScheduleConstants.STT_CLUB_CARD_COUNT_TODAY, groupIdStr, (long) cardCount);
+				if (!StringUtil.isEmpty(groupIdStr) && cardCount > 0) {
+					final String gid = groupIdStr;
+					final long delta = cardCount;
+					com.j.joker.utils.TxSync.afterCommit(() -> {
+						RedisUtil3 ru = RedisUtil3.getRu();
+						ru.hincrby(ScheduleConstants.STT_CLUB_CARD_COUNT_TODAY, gid, delta);
+					});
 				}
 
-				//扣群主的卡
-				if ("1".equals(curGroupMasterRoomCard) && StringUtil.isNotEmpty(groupOwerId)) {
-					String nickName = cache.hget(Constants.PLAYER_+groupOwerId,"nickName");
-					activityHistory.setUserId(Long.parseLong(groupOwerId));
+				//扣群主的卡（必须为有效正数群主 UID，过滤历史 0 哨兵值）
+				long parsedGroupOwnerId = 0L;
+				if (StringUtil.isNotEmpty(groupOwerId)) {
+					try {
+						parsedGroupOwnerId = Long.parseLong(groupOwerId.trim());
+					} catch (NumberFormatException ignored) {
+					}
+				}
+				if ("1".equals(curGroupMasterRoomCard) && parsedGroupOwnerId > 0L) {
+					String nickName = cache.hget(Constants.PLAYER_+parsedGroupOwnerId,"nickName");
+					activityHistory.setUserId(parsedGroupOwnerId);
 					activityHistory.setUserNames(nickName);
 					activityHistory.setStartDate(new Date());
 					activityHistoryMapper.insert(activityHistory);
@@ -399,33 +412,33 @@ public class RoomCardService {
 
 	public Map cutRoomCardByUsersAndNum(String json) {
 		JSONObject jsonObject = JSON.parseObject(json);
-		String users = jsonObject.getString("users");
-		users = users.replace("[","(").replace("]",")");
+		if (jsonObject == null) return null;
+		com.alibaba.fastjson.JSONArray rawUsers = jsonObject.getJSONArray("users");
 		Integer cardNum = jsonObject.getInteger("CardNum");
-		List<MapVo> list = userMapper.isCardCountEnough(users,cardNum);
-		Map<String ,String> map = new HashMap<String, String>();
-		StringBuffer str = new StringBuffer();
-		str.append("(");
-		for (int i = 0; i < list.size(); i ++) {
-			MapVo mapVo = list.get(i);
-			if (Integer.parseInt(mapVo.getMapValue()) > 0 ) {
-				map.put(mapVo.getMapKey().toString(),"1");
-				str.append(mapVo.getMapKey()+",");
-			}
-			//if (Integer.parseInt(mapVo.getMapValue()) <= 0 ) {
-			//	map.put(mapVo.getMapKey().toString(),"0");
-			//}
-		}
-
-		if (map == null || map.size()==0) {
+		if (rawUsers == null || rawUsers.isEmpty() || cardNum == null || cardNum <= 0) {
 			return null;
 		}
-
-		String s = str.toString();
-		String s1 = s.substring(0, s.length() - 1) + ")";
-
-		System.out.println(str.toString());
-		userMapper.cutRoomCardByUsersAndNum(s1,cardNum);
+		List<Long> userIds = new java.util.ArrayList<>(rawUsers.size());
+		for (int i = 0; i < rawUsers.size(); i++) {
+			Long uid = rawUsers.getLong(i);
+			if (uid != null && uid > 0) userIds.add(uid);
+		}
+		if (userIds.isEmpty()) return null;
+		List<MapVo> list = userMapper.isCardCountEnough(userIds, cardNum);
+		Map<String, String> map = new HashMap<>();
+		List<Long> eligible = new java.util.ArrayList<>();
+		for (MapVo mapVo : list) {
+			if (mapVo != null && mapVo.getMapKey() != null && mapVo.getMapValue() != null
+					&& Integer.parseInt(mapVo.getMapValue()) > 0) {
+				long uid = Long.parseLong(mapVo.getMapKey().toString());
+				map.put(Long.toString(uid), "1");
+				eligible.add(uid);
+			}
+		}
+		if (eligible.isEmpty()) {
+			return null;
+		}
+		userMapper.cutRoomCardByUsersAndNum(eligible, cardNum);
 		return map;
 	}
 }

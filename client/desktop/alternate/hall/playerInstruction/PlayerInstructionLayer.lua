@@ -7,7 +7,8 @@
             如果没这两个节点这不会适配。
 --]]
 local disclaimer_content = cc.FileUtils:getInstance():getStringFromFile("hall/playerInstruction/PlayerInstructionLayer.json")
-local disclaimer_config = json.decode(disclaimer_content)
+local okDisc, parsedDisc = pcall(json.decode, disclaimer_content)
+local disclaimer_config = (okDisc and type(parsedDisc) == "table") and parsedDisc or {}
 -- 游戏ID和游戏名字的对应表 
 local GAME_ID_TO_NAME = 
 {

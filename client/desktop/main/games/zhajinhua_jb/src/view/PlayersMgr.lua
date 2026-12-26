@@ -14,11 +14,16 @@ end
 
 function PlayersMgr:setPlayerNum(TOTAL_PLAYERNUM)
     self.players:show()
+    if self._initialized or not self.players.player_right or not self.players.player_top or not self.players.player_left then
+        return
+    end
+    self._initialized = true
     if TOTAL_PLAYERNUM == 6 then
         local player_right = self.players.player_right:setName("player_2")
         local player_top = self.players.player_top:setName("player_3")
         local player_left = self.players.player_left:setName("player_6")
-        local player_2 = self.players:addChild(player_right:clone():setName("player_2"))
+        local player_2 = player_right:clone():setName("player_2")
+        self.players:addChild(player_2)
         self.players:addChild(player_top:clone():setName("player_3"))
         self.players:addChild(player_left:clone():setName("player_6"))
 
@@ -31,11 +36,13 @@ function PlayersMgr:setPlayerNum(TOTAL_PLAYERNUM)
         local player_top = self.players.player_top:setName("player_4")
         local player_left = self.players.player_left:setName("player_7")
 
-        local player_2 = self.players:addChild(player_right:clone():setName("player_2"))
+        local player_2 = player_right:clone():setName("player_2")
+        self.players:addChild(player_2)
         self.players:addChild(player_top:clone():setName("player_4"))
         self.players:addChild(player_left:clone():setName("player_7"))
 
-        local player_3 = self.players:addChild(player_right:clone():setName("player_3"))
+        local player_3 = player_right:clone():setName("player_3")
+        self.players:addChild(player_3)
         self.players:addChild(player_top:clone():setName("player_5"))
         self.players:addChild(player_top:clone():setName("player_6"))
         self.players:addChild(player_left:clone():setName("player_8"))
@@ -46,11 +53,13 @@ function PlayersMgr:setPlayerNum(TOTAL_PLAYERNUM)
         local player_top = self.players.player_top:setName("player_4")
         local player_left = self.players.player_left:setName("player_8")
 
-        local player_2 = self.players:addChild(player_right:clone():setName("player_2"))
+        local player_2 = player_right:clone():setName("player_2")
+        self.players:addChild(player_2)
         self.players:addChild(player_top:clone():setName("player_4"))
         self.players:addChild(player_left:clone():setName("player_8"))
 
-        local player_3 = self.players:addChild(player_right:clone():setName("player_3"))
+        local player_3 = player_right:clone():setName("player_3")
+        self.players:addChild(player_3)
         self.players:addChild(player_top:clone():setName("player_5"))
         self.players:addChild(player_top:clone():setName("player_6"))
         self.players:addChild(player_top:clone():setName("player_7"))
@@ -62,11 +71,13 @@ function PlayersMgr:setPlayerNum(TOTAL_PLAYERNUM)
         local player_top = self.players.player_top:setName("player_4")
         local player_left = self.players.player_left:setName("player_10")
 
-        local player_2 = self.players:addChild(player_right:clone():setName("player_2"))
+        local player_2 = player_right:clone():setName("player_2")
+        self.players:addChild(player_2)
         self.players:addChild(player_top:clone():setName("player_4"))
         self.players:addChild(player_left:clone():setName("player_10"))
 
-        local player_3 = self.players:addChild(player_right:clone():setName("player_3"))
+        local player_3 = player_right:clone():setName("player_3")
+        self.players:addChild(player_3)
         self.players:addChild(player_top:clone():setName("player_5"))
         self.players:addChild(player_top:clone():setName("player_6"))
         self.players:addChild(player_top:clone():setName("player_7"))

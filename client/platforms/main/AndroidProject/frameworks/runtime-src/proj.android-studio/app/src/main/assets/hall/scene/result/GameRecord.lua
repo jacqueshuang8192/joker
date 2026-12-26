@@ -112,7 +112,7 @@ function GameRecord:addView(view,GroupData,gameType,current_round)
     local function showRecord(interfaceGroupRecord)
         --滚动容器要用setInner,getInner方法
         
-		roundrecord_plane:setInnerContainerSize(cc.size(roundrecord_plane:getSize().width,(roundrecord_cell:getSize().height + 15) * table.getn(interfaceGroupRecord)))
+		roundrecord_plane:setInnerContainerSize(cc.size(roundrecord_plane:getSize().width,(roundrecord_cell:getSize().height + 15) * #interfaceGroupRecord))
         -- roundrecord_plane:removeAllChildren()
         local 	has_draw_round = 0
         for _,child in ipairs(roundrecord_plane:getChildren()) do
@@ -135,7 +135,8 @@ function GameRecord:addView(view,GroupData,gameType,current_round)
 
 	    	    local   round_index = i
       
-	            local  	content = json.decode(round_data["content"])
+	            local okContent, content = pcall(json.decode, round_data["content"])
+	            if not okContent or type(content) ~= "table" or type(content.userinfos) ~= "table" then break end
 
 		    	local 	roundrecord_cell = roundrecord_cell:clone()
 
@@ -166,35 +167,30 @@ function GameRecord:addView(view,GroupData,gameType,current_round)
 	                 
 	            local playerCount = #content.userinfos or 5
 
+	            local shownCount = math.max(1, math.min(playerCount, #player_widget_array))
 	            for _i,_v in ipairs(content.userinfos) do
-  
 		            local player = player_widget_array[_i]
-
 					if _v then
-                        		
-						player:setVisible(true)
-	                    
-	                    local   FullNickName = _v["nickName"] or "昵称未知"
 	                    local   uid = _v["uid"] or 10000
-						local   sex = _v["sex"] or 1
-						local   photo_url = _v["photo_url"] or ""
+	                    local   scoreVal = tonumber(_v["score"]) or 0
+	                    total_round_count[uid] = (total_round_count[uid] or 0) + 1
+	                    if scoreVal > 0 then
+	                        win_round_count[uid] = (win_round_count[uid] or 0) + 1
+	                    end
+	                    if player then
+						    player:setVisible(true)
+	                        local   FullNickName = _v["nickName"] or "昵称未知"
+						    local   sex = _v["sex"] or 1
+						    local   photo_url = _v["photo_url"] or ""
+						    local 	nickName = require("hall.GameCommon"):formatNick(FullNickName, 2)
+						    local 	nick = player:getChildByName("nick")
+						    if nick then nick:setString(nickName) end
+						    local   score = player:getChildByName("score")
+						    if score then score:setString(tostring(_v["score"] or 0)) end
+						    player:setPositionX((750 / shownCount) * (_i - 1) + 85)
 
-						local 	nickName =  require("hall.GameCommon"):formatNick(FullNickName, 2) 
-						local 	nick = player:getChildByName("nick")
-								nick:setString(nickName)
-						local   score = player:getChildByName("score")
-						        score:setString(_v["score"])
-
-						        total_round_count[uid] = (total_round_count[uid] or 0) + 1
-
-						        if _v["score"] > 0 then
-						        	win_round_count[uid] = (win_round_count[uid] or 0)+ 1
-						        end
-
-						player:setPositionX((750/(playerCount))*(_i-1) + 85)
-
-						require("hall.GameCommon"):getUserHead(photo_url, uid, sex, player, 58, false, FullNickName)
-
+						    require("hall.GameCommon"):getUserHead(photo_url, uid, sex, player, 58, false, FullNickName)
+	                    end
 					end
 				end
              
@@ -236,23 +232,17 @@ function GameRecord:addView(view,GroupData,gameType,current_round)
 				type_ = "POST",
 				callBack = function(data)
                 
-                data_netData = json.decode(data["netData"])
-                
-				if data_netData.returnCode == "0" then
-
-                    interfaceGroupRecord =  data_netData.data
-
-				    local function SortbyRoundIndex(a,b)
-				      	return a.roundIndex < b.roundIndex
-				    end
-
-				    table.sort(interfaceGroupRecord,SortbyRoundIndex)
-                    
-                    local s = view:getChildByName("GameRecord")
-                    if 	s then
-                		showRecord(interfaceGroupRecord)
-                	end
-				end
+                local okNet, data_netData = pcall(json.decode, data and data["netData"])
+                if okNet and type(data_netData) == "table" and tostring(data_netData.returnCode) == "0" and type(data_netData.data) == "table" then
+                    interfaceGroupRecord = data_netData.data
+                    table.sort(interfaceGroupRecord, function(a, b)
+                        return (tonumber(a.roundIndex) or 0) < (tonumber(b.roundIndex) or 0)
+                    end)
+                    if view and not tolua.isnull(view) then
+                        local s = view:getChildByName("GameRecord")
+                        if s then showRecord(interfaceGroupRecord) end
+                    end
+                end
           
 			end})
 
@@ -263,8 +253,9 @@ function GameRecord:addView(view,GroupData,gameType,current_round)
 end
 
 function GameRecord:showRoundResult(round_index,round_data,gameType,win_round_count,total_round_count,GroupData)
-    	
-		local  	content = json.decode(round_data["content"])
+    	if not roundrecord_detail or tolua.isnull(roundrecord_detail) or not record_plane or tolua.isnull(record_plane) then return end
+		local okRound, content = pcall(json.decode, round_data and round_data["content"])
+		if not okRound or type(content) ~= "table" or type(content.userinfos) ~= "table" then return end
 		dump(content,"单回合数据")
 
 		roundrecord_detail:removeAllChildren()
@@ -359,17 +350,19 @@ function GameRecord:showRoundResult(round_index,round_data,gameType,win_round_co
                     index:setString(_i)
 					nick:setString(FullNickName)
                     
-                    if _v["score"]>=0 then
-                       _v["score"] = "+".._v["score"]
+                    local scoreNum = tonumber(_v["score"]) or 0
+                    local scoreText
+                    if scoreNum >= 0 then
+                       scoreText = "+" .. tostring(scoreNum)
                        score:setColor(cc.c3b(0xff,0,0))
                    	else
-                   	   _v["score"] = "-"..math.abs(_v["score"])
+                   	   scoreText = "-" .. tostring(math.abs(scoreNum))
                        score:setColor(cc.c3b(0x15,0xf5,0x15))
-                    end  
+                    end
 
-			        score:setString(_v["score"])
-			        win_round:setString(win_round_count[uid] or "0")
-			        total_round:setString(total_round_count[uid])
+			        score:setString(scoreText)
+			        win_round:setString(tostring(win_round_count[uid] or 0))
+			        total_round:setString(tostring(total_round_count[uid] or 0))
 
 			        dump(GroupData[round_index][uid],"用户数据")
 			        dump(uid,"用户UID")
@@ -379,6 +372,7 @@ function GameRecord:showRoundResult(round_index,round_data,gameType,win_round_co
 				        if GroupData[round_index][uid].cards then
 				        	for i,v in ipairs(GroupData[round_index][uid].cards) do
 				        		if not tolua.isnull(v) then
+				        			if v:getParent() then v:removeFromParent(false) end
 				        			card_plane:addChild(v)
 				        		end
 				        	end

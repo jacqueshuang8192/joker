@@ -24,7 +24,9 @@
     </select>
     <select id="expiredWaitingSeats" resultType="int">
         SELECT t.code FROM joker_friend_seat s JOIN joker_friend_table t ON t.code=s.code
-        WHERE s.active_uid=#{uid} AND s.level=#{level} AND s.code&lt;&gt;#{code} AND <include refid="waitingDue"/>
+        WHERE s.active_uid=#{uid} AND s.level=#{level} AND s.code&lt;&gt;#{code}
+          AND (<include refid="waitingDue"/>
+               OR (t.phase='INTERMISSION' AND t.changed_at &lt;= UTC_TIMESTAMP(3)-INTERVAL 15 MINUTE))
     </select>
     <select id="nextPosition" resultType="int">
         SELECT COALESCE(MAX(position),-1)+1 FROM joker_friend_seat WHERE code=#{code}
@@ -60,6 +62,8 @@
         SELECT t.code,t.round_no,t.phase,TIMESTAMPDIFF(SECOND,'1970-01-01',t.changed_at),COALESCE(s.points,0)
         FROM joker_friend_seat s JOIN joker_friend_table t ON t.code=s.code
         WHERE s.uid=#{uid} AND s.level=#{level} AND t.phase IN ('FINISHED','CLOSED')
+          AND (t.phase='FINISHED' OR EXISTS (
+              SELECT 1 FROM joker_friend_replay r WHERE r.code=t.code AND r.outcome IN ('SETTLED','DISSOLVED')))
         <if test="before != 0">
             AND (t.changed_at,t.code)&lt;(SELECT changed_at,code FROM joker_friend_table WHERE code=#{before})
         </if>
@@ -104,4 +108,20 @@
         WHERE p.code=#{code} AND p.round_no=#{round} AND p.deal_no=#{deal}
           AND <include refid="sealedRound"/>
     </select>
+    <select id="staleEmptyClosedRooms" resultType="int">
+        SELECT t.code FROM joker_friend_table t
+        WHERE t.phase = 'CLOSED'
+          AND t.round_no &lt;= 1
+          AND t.changed_at &lt;= UTC_TIMESTAMP(3) - INTERVAL #{days} DAY
+          AND NOT EXISTS (SELECT 1 FROM joker_friend_replay r WHERE r.code = t.code)
+          AND NOT EXISTS (SELECT 1 FROM joker_friend_round_score s WHERE s.code = t.code)
+        ORDER BY t.changed_at ASC LIMIT 200
+    </select>
+    <delete id="deleteEmptyClosedRoom">
+        DELETE FROM joker_friend_table
+        WHERE code = #{code}
+          AND phase = 'CLOSED'
+          AND NOT EXISTS (SELECT 1 FROM joker_friend_replay r WHERE r.code = #{code})
+          AND NOT EXISTS (SELECT 1 FROM joker_friend_round_score s WHERE s.code = #{code})
+    </delete>
 </mapper>

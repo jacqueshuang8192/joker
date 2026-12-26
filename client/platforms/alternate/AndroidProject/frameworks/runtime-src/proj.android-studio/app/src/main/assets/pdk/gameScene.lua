@@ -31,9 +31,12 @@ function PDKgameScene:ctor()
     faceUI_node:setName("faceUI")
 
     --显示表情符号
-    local idx = ViewBase:getZOrderByChilds(self)
-    local EmojiArmatureView = require("hall.EmojiArmatureView.EmojiArmatureView"):newEmojiArmatureView(self:getToSendFaceAndTxtFuncs(), self)
-    EmojiArmatureView:setLocalZOrder(idx)
+    local emojiMod = require("hall.EmojiArmatureView.EmojiArmatureView")
+    local okEmoji, EmojiArmatureView = pcall(emojiMod.newEmojiArmatureView, emojiMod, self:getToSendFaceAndTxtFuncs(), self)
+    if okEmoji and EmojiArmatureView then
+        local idx = ViewBase:getZOrderByChilds(self)
+        EmojiArmatureView:setLocalZOrder(idx)
+    end
 
     g_mainScene.userInfoByViewId = {}
 end
@@ -177,7 +180,7 @@ end
 
 function PDKgameScene:initGameConfigData(configStr)
     self._gameConfingStr = configStr
-    local data = json.decode(configStr)
+    local data = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(configStr)
     self:initRoomConfigure(data or {})
     --self.tableLayer:setWanfaDes(data)--data.wanfa
     self:buildGameModeString(data)

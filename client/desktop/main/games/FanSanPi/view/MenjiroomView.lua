@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 --                            _ooOoo_
 --                           o8888888o
 --                           88" . "88
@@ -382,7 +393,6 @@ function MenjiroomView:ctor()
 	if ready_plane then
 		ready_plane:setVisible(false)
 		btn_ready = ready_plane:getChildByName("btn_ready")
-		btn_ready:retain()
 		btn_stand_up = ready_plane:getChildByName("btn_stand_up")
 		if GROUP_MODE == 1 then
 			btn_stand_up:setVisible(false)
@@ -424,9 +434,9 @@ function MenjiroomView:ctor()
 					type_= "POST",
 					callBack = function(data)
 						local responseData = data.netData
-						responseData = json.decode(responseData)
+						responseData = _w40SafeJsonDecode(responseData)
 						local returnCode = responseData.returnCode
-						if returnCode == "0" then
+						if tostring(returnCode or "") == "0" then
 							local data = tonumber(responseData.data)
 							-- dump(data, "检查当前组局状态")
 							if data == 1 then
@@ -919,9 +929,9 @@ function MenjiroomView:disbandGroup()
 		type_= "POST",
 		callBack = function(data)
 			local responseData = data.netData
-			responseData = json.decode(responseData)
+			responseData = _w40SafeJsonDecode(responseData)
 			local returnCode = responseData.returnCode
-			if returnCode == "0" then
+			if tostring(returnCode or "") == "0" then
 				local data = tonumber(responseData.data)
 				if data == 1 then
 					--创建组局
@@ -1310,7 +1320,7 @@ function MenjiroomView:showUserInfo(data)
 	local updateUserInfoData = {}
 	if  data.otherInfo and data.otherInfo ~= "" then
 
-		updateUserInfoData["city"] = json.decode(data.otherInfo)["city"]
+		updateUserInfoData["city"] = _w40SafeJsonDecodeTable(data.otherInfo)["city"]
 	end
 	updateUserInfoData["latitude"] = data["latitude"] or ""
 	updateUserInfoData["longitude"] = data["longitude"] or ""
@@ -1319,7 +1329,7 @@ function MenjiroomView:showUserInfo(data)
 	updateUserInfoData["nickName"] = data.nickName or ""
 	dump(updateUserInfoData,"updateUserInfoData")
 	require("hall.view.userInfoView.userInfoView"):upDateUserInfo(data.uid,updateUserInfoData)
-	self:drawUser(true,index, data["photoUrl"], data.uid, data["sex"],data["nickName"], data.ip, json.decode(data.otherInfo)["addres"])
+	self:drawUser(true,index, data["photoUrl"], data.uid, data["sex"],data["nickName"], data.ip, _w40SafeJsonDecodeTable(data.otherInfo)["addres"])
 
 end
 
@@ -1565,18 +1575,16 @@ function MenjiroomView:showProgressTimer(uid,time)
 		return
 	end
 	local tmp = self:getEffect_frame(user_node)
-	tmp:show()
 	if not tmp then
-		dump(tmp)
-		dump(user_node:getName())
-		dump(tmp)
+		return
 	end
+	tmp:show()
 	local pt = cc.ProgressTo:create(time,100)
 	local pt = cc.ProgressFromTo:create(time,starTime,100)
 	local pt = cc.ProgressFromTo:create(0,100,100)
 	local sq2
 	sq2 = cc.Sequence:create(pt, cc.CallFunc:create(function()
-		if bm.Room.seatProgressTimer then
+		if bm.Room and bm.Room.seatProgressTimer and not (tolua and tolua.isnull and tolua.isnull(bm.Room.seatProgressTimer)) then
 			bm.Room.seatProgressTimer:stopAllActions()
 
 			local action_time = 0.3
@@ -1593,7 +1601,6 @@ function MenjiroomView:showProgressTimer(uid,time)
 	end))
 	tmp:runAction(sq2)
 	bm.Room.seatProgressTimer = tmp
-	bm.Room.seatProgressTimer:retain()
 end
 
 
@@ -1959,7 +1966,7 @@ end
 
 function MenjiroomView:getCardPoint(card)
 	local gameConfig = self.gameConfigStr
-	local configT = json.decode(gameConfig)
+	local configT = _w40SafeJsonDecode(gameConfig)
 	local point = bit.band(card, 0x0F)
 	local color = bit.band(card, 0xF0)
 	if (point == 1 or point == 2) then
@@ -2586,7 +2593,7 @@ function MenjiroomView:reSetOptBtnByState(state)
 		gen_greenTxt:setString("跟注"..(bm.Room.now_zhu/100).."分")
 		scenes:getChildByName("jia_green")._betState = 2
 		scenes:getChildByName("quan_green")._betState = 2
-		local data = json.decode(self.gameConfigStr)
+		local data = _w40SafeJsonDecode(self.gameConfigStr)
 		jia_greenTxt:setString(string.format("加注%d分", data.dizhu * data.baseChip))
 		btn_allinTxt:setString(string.format("加注%d分", data.dizhu * data.baseChip * 2))
 		scenes:getChildByName("gen_green")._betValue = (bm.Room.now_zhu/100)
@@ -3883,7 +3890,7 @@ function MenjiroomView:showTaiFeiTips(chips)
 end
 function MenjiroomView:setGameConfigNew(jsonConfig)
 	dump(jsonConfig,"123456789987654321")
-	local json = json.decode(jsonConfig) or {}
+	local json = _w40SafeJsonDecode(jsonConfig) or {}
     local str = ""
     USER_INFO["gameConfig"] ={}
     if json["dizhu"] then
@@ -3966,10 +3973,11 @@ function MenjiroomView:sortOrder(cards)
 	local test = {{},{},{}}
 	local valueTable = {14, 2 ,3}
 	for k, v in pairs(cards) do
-		for i, m in pairs(valueTable) do
-			local n  = MenjiroomView:getValue(v)
-			if m == n then
-				table.remove(valueTable,i)
+		local n = MenjiroomView:getValue(v)
+		for i = #valueTable, 1, -1 do
+			if valueTable[i] == n then
+				table.remove(valueTable, i)
+				break
 			end
 		end
 	end

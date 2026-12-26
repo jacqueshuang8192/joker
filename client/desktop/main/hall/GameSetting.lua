@@ -1,3 +1,11 @@
+local function gsSafeDecode(raw)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw)
+    if ok and type(parsed) == "table" then return parsed end
+    return nil
+end
+
 
 local GameSetting  = class("GameSetting")
 
@@ -105,7 +113,7 @@ function GameSetting.jniUpdate()
                
                 scheduler.performWithDelayGlobal(function()
                     local data = {type = 1, title = "提示", content = "分享成功!"}
-                    equire("hall.tips.CommonTips"):showTips(data)
+                    require("hall.tips.CommonTips"):showTips(data)
                 end, 1)
             elseif "shareCancel" == param then
 
@@ -115,7 +123,7 @@ function GameSetting.jniUpdate()
 
             elseif "YaYaLoginRoomSuccess" == param then
 
-                if not mediaSendMode == 1 then
+                if mediaSendMode ~= 1 then
                     return
                 end
 
@@ -123,7 +131,7 @@ function GameSetting.jniUpdate()
 
             elseif "YaYaLogoutRoomSuccess" == param then
 
-                if not mediaSendMode == 1 then
+                if mediaSendMode ~= 1 then
                     return
                 end
                 scheduler.performWithDelayGlobal(function()
@@ -131,7 +139,7 @@ function GameSetting.jniUpdate()
                 end, 2)
             elseif "micUpSuccess" == param then
 
-                if not mediaSendMode == 1 then
+                if mediaSendMode ~= 1 then
                     return
                 end
 
@@ -139,7 +147,7 @@ function GameSetting.jniUpdate()
 
             elseif "micDownSuccess" == param then
 
-                if not mediaSendMode == 1 then
+                if mediaSendMode ~= 1 then
                     return
                 end
 
@@ -197,20 +205,21 @@ function GameSetting.jniUpdate()
                 
             else
 
-                local content = json.decode(param)
+                local content = gsSafeDecode(param)
                 if content == nil then
                     return
                 end
 
-                local type = content.type
-                if type == nil then
+                local msgType = content.type
+                if msgType == nil then
                     return
                 end
 
-                if type == "game" then
+                if msgType == "game" then
                     --加入组局
 
-                    local gameInfo = content.gameInfo
+                    local gameInfo = type(content.gameInfo) == "table" and content.gameInfo or nil
+                    if not gameInfo then return end
                     local invitationCode = gameInfo.invitationCode
                     dump(invitationCode, "-----invitationCode-----")
                     local activityId = gameInfo.activityId
@@ -218,12 +227,12 @@ function GameSetting.jniUpdate()
 
                     if invitationCode == "agent" then
 
-                        local table = {}
-                        table["userId"] = USER_INFO["uid"]
-                        table["agentId"] = activityId
+                        local reqData = {}
+                        reqData["userId"] = USER_INFO["uid"]
+                        reqData["agentId"] = activityId
                         cct.createHttRq({
                             url = HttpAddr .. "/userBindingAgentByGold",
-                            date = table,
+                            date = reqData,
                             type_= "POST",
                             requestMsg = "正在绑定代理",
                             callBack = function(data)
@@ -231,30 +240,29 @@ function GameSetting.jniUpdate()
                                 local responseData = data.netData
                                 if responseData ~= nil then
 
-                                    responseData = json.decode(responseData)
+                                    local ok, decoded = pcall(json.decode, responseData)
+                                    responseData = ok and decoded or nil
                                     dump(responseData, "-----绑定代理-----")
                                     
-                                    local returnCode = responseData.returnCode
+                                    local returnCode = type(responseData) == "table" and tostring(responseData.returnCode or "") or ""
                                     if returnCode == "0" then
-                                        local data = {tpye = 1, title = "提示", content = "绑定代理成功！"} 
+                                        local data = {type = 1, title = "提示", content = "绑定代理成功！"}
                                         require(CommonTips_filePath):showTips(data)
 
-                                        if SCENENOW["name"] == GameScene_filePath then
-
-                                            local btn_bindagent = SCENENOW["scene"]._scene:getChildByName("top_base"):getChildByName("btn_bindagent")
-                                            btn_bindagent:setVisible(false)
-
+                                        if SCENENOW and SCENENOW["name"] == GameScene_filePath and SCENENOW["scene"] and SCENENOW["scene"]._scene then
+                                            local topBase = SCENENOW["scene"]._scene:getChildByName("top_base")
+                                            local btn_bindagent = topBase and topBase:getChildByName("btn_bindagent")
+                                            if btn_bindagent then btn_bindagent:setVisible(false) end
                                         end
 
                                     else
-                                        local data = {tpye = 1, title = "提示", content = responseData.error} 
+                                        local errText = type(responseData) == "table" and responseData.error or "未知错误，绑定失败"
+                                        local data = {type = 1, title = "提示", content = errText}
                                         require(CommonTips_filePath):showTips(data)
-                                        
-
                                     end
 
                                 else
-                                    local data = {tpye = 1, title = "提示", content = "未知错误，绑定失败"} 
+                                    local data = {type = 1, title = "提示", content = "未知错误，绑定失败"}
                                     require(CommonTips_filePath):showTips(data)
 
                                 end
@@ -267,7 +275,7 @@ function GameSetting.jniUpdate()
                         require("hall.groudgamemanager"):join_freegame(USER_INFO["uid"], invitationCode, "", false, level, false)
                     end
 
-                elseif type == "msg" then
+                elseif msgType == "msg" then
 
                     --转发消息
                     local data = content.data
@@ -286,11 +294,11 @@ function GameSetting.jniUpdate()
                     end
 
                     
-				elseif type == "recvChatRoomMsg" then
+				elseif msgType == "recvChatRoomMsg" then
 					--require("hall.view.chatRoomView.chatroom_layer"):recvChatRoomMsg(content)	--content is table
 					chatroom_layer:getInstance():recvChatRoomMsg(content)
 
-                elseif type == "share" then
+                elseif msgType == "share" then
 
                     local data = content.data
                     local shareType = data.shareType
@@ -356,15 +364,15 @@ function GameSetting:regBridgeHandler()
                     
             elseif type(param) == "string" then
                 
-                local content = json.decode(param)
+                local content = gsSafeDecode(param)
                 if content == nil then
                     table.insert(jni_paramList, param)
                 else
 
-                    local type = content.type
-                    if type == "app" then
+                    local msgType = content.type
+                    if msgType == "app" then
 
-                        local data = content.data
+                        local data = type(content.data) == "table" and content.data or {}
                         local state = data.state
                         if state == "foreground" then
                             print("安卓foreground")
@@ -405,7 +413,7 @@ function GameSetting:regBridgeHandler()
 
                         end
 
-                    elseif type == "overtime" then
+                    elseif msgType == "overtime" then
                         local data = content.data.data
                         print("datannnnn",data)
                         if  tonumber(data) == 0 then
@@ -426,14 +434,14 @@ function GameSetting:regBridgeHandler()
                         table.insert(jni_paramList, param)
 
                     end
-                    if type == "formatted_address" then
+                    if msgType == "formatted_address" then
                         local data = content.data
                         print("uid+=",data.uid)
                         print("address+=",data.address)
                         local uid = tonumber(data.uid)
                         g_hall_addresss[uid] = data.address
                     end
-                    if type == "imgUpLoad" then
+                    if msgType == "imgUpLoad" then
                         local data = content.data
                         GameEvent:dispatch("HeadImgUpLoadOK", data)
                     end
@@ -511,7 +519,7 @@ function GameSetting:regBridgeHandler()
 
             elseif "YaYaLoginRoomSuccess" == param then
 
-                if not mediaSendMode == 1 then
+                if mediaSendMode ~= 1 then
                     return
                 end
 
@@ -519,7 +527,7 @@ function GameSetting:regBridgeHandler()
 
             elseif "YaYaLogoutRoomSuccess" == param then
 
-                if not mediaSendMode == 1 then
+                if mediaSendMode ~= 1 then
                     return
                 end
 
@@ -531,7 +539,7 @@ function GameSetting:regBridgeHandler()
 
             elseif "micUpSuccess" == param then
 
-                if not mediaSendMode == 1 then
+                if mediaSendMode ~= 1 then
                     return
                 end
 
@@ -539,7 +547,7 @@ function GameSetting:regBridgeHandler()
 
             elseif "micDownSuccess" == param then
 
-                if not mediaSendMode == 1 then
+                if mediaSendMode ~= 1 then
                     return
                 end
 
@@ -596,7 +604,8 @@ function GameSetting:regBridgeHandler()
 
 			else
 				--特殊处理,传过来也许是一段数据
-				local content = json.decode(param)
+				local content = gsSafeDecode(param)
+				if not content then return end
 				local key = content["type"]
 				if key == "recvChatRoomMsg" then
 					chatroom_layer:getInstance():recvChatRoomMsg(content)
@@ -622,10 +631,12 @@ function GameSetting:regBridgeHandlerForDict()
 
             if param == "recordDidClose" then
                 require("hall.recordUtils.RecordUtils"):didClose()
+                return
             end
 
-            local data = json.decode(param)
-            local tbData = data[1][1]
+            local data = gsSafeDecode(param)
+            local tbData = (type(data) == "table" and type(data[1]) == "table") and data[1][1] or nil
+            if type(tbData) ~= "table" then return end
 
             local callbackType = tbData["type"]
 
@@ -651,8 +662,9 @@ function GameSetting:regBridgeHandlerForDict()
         local luaoc = require "cocos.cocos2d.luaoc"
         local function callbackLuaForDictOC(param)
 
-            local data = json.decode(param)
-            local tbData = data[1][1]
+            local data = gsSafeDecode(param)
+            local tbData = (type(data) == "table" and type(data[1]) == "table") and data[1][1] or nil
+            if type(tbData) ~= "table" then return end
 
             local callbackType = tbData["type"]
 
@@ -675,24 +687,22 @@ function GameSetting:regBridgeHandlerForDict()
                 if invitationCode ~= nil and activityId ~= nil and level ~= nil then
                     if invitationCode == "agent" then
 
-                        local table = {}
-                        table["userId"] = USER_INFO["uid"]
-                        table["agentId"] = activityId
+                        local reqData = {}
+                        reqData["userId"] = USER_INFO["uid"]
+                        reqData["agentId"] = activityId
                         cct.createHttRq({
                             url = HttpAddr .. "/userBindingAgentByGold",
-                            date = table,
+                            date = reqData,
                             type_= "POST",
                             requestMsg = "正在绑定代理",
                             callBack = function(data)
 
-                                local responseData = data.netData
+                                local responseData = gsSafeDecode(data and data.netData)
                                 if responseData ~= nil then
-
-                                    responseData = json.decode(responseData)
                                     dump(responseData, "-----绑定代理-----")
 
                                     local returnCode = responseData.returnCode
-                                    if returnCode == "0" then
+                                    if tonumber(returnCode) == 0 then
                                         local data = {type = 1, title = "提示", content = "绑定代理成功！"}
                                         require(CommonTips_filePath):showTips(data)
 
@@ -1026,9 +1036,12 @@ function GameSetting:PicHttpRequest(url,sp)
     --先在本地获取
     local strHead = self:UrlGetPic(url)
     local imgFullPath = device.writablePath..strHead
-    file,fileErr = io.open(imgFullPath)
+    local file, fileErr = io.open(imgFullPath, "rb")
+    if file then file:close() end
     if fileErr == nil then
-        sp:setTexture(imgFullPath)
+        if sp and not (tolua and tolua.isnull and tolua.isnull(sp)) then
+            sp:setTexture(imgFullPath)
+        end
     else
         local function onRequestFinished(event,filename)
             -- body    
@@ -1086,7 +1099,8 @@ function GameSetting:urlPicture(url,button)
     --先在本地获取
     local strHead = self:UrlGetPic(url)
     local imgFullPath = device.writablePath..strHead
-    file,fileErr = io.open(imgFullPath)
+    local file, fileErr = io.open(imgFullPath, "rb")
+    if file then file:close() end
     if fileErr == nil then
         if tolua.isnull(button) == false then
             button:loadTextures(imgFullPath,nil,nil)
@@ -1151,7 +1165,8 @@ function GameSetting:urlPictureSprite(url,sp)
     --先在本地获取
     local strHead = self:UrlGetPic(url)
     local imgFullPath = device.writablePath..strHead
-    file,fileErr = io.open(imgFullPath)
+    local file, fileErr = io.open(imgFullPath, "rb")
+    if file then file:close() end
     if fileErr == nil then
         if tolua.isnull(sp) == false then
             sp:setTexture(imgFullPath)

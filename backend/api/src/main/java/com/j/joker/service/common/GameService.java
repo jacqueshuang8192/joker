@@ -457,6 +457,9 @@ public class GameService extends BaseService<TGame> {
 		try {
 			cache = CacheManager.getCache();
 			List<TGameServer> serverList = gameCacheController.queryGameServerList(cache);
+			if (serverList == null || serverList.isEmpty()) {
+				throw new InfServerException(Constants.RETURN_CODE_FAIL, "暂无可用游戏大厅服务");
+			}
 			int index = gameCacheController.queryCurGameServerRound(cache);
 			return serverList.get(Math.floorMod(index, serverList.size()));
 		} catch (Exception e) {
@@ -473,10 +476,11 @@ public class GameService extends BaseService<TGame> {
 		try {
 			cache = CacheManager.getCache();
 			List<TGameServer> serverList = gameCacheController.queryGameServerList(cache);
-			//int index = gameCacheController.queryCurGameServerRound(cache);
-			//每个userId取固定的大厅
-			int i = Integer.parseInt(userId);
-			int i1 = i % (serverList.size());
+			if (serverList == null || serverList.isEmpty()) {
+				throw new InfServerException(Constants.RETURN_CODE_FAIL, "暂无可用游戏大厅服务");
+			}
+			long uidVal = Long.parseLong(userId.trim());
+			int i1 = Math.floorMod(uidVal, serverList.size());
 			return serverList.get(i1);
 		} catch (Exception e) {
 			throw e;
@@ -561,17 +565,19 @@ public class GameService extends BaseService<TGame> {
 			
 			Map<Integer, List<GameTypeGameVo>> map = new HashMap<Integer, List<GameTypeGameVo>>();
 			Map<Integer, String> maps = new HashMap<Integer, String>();
-			for (GameTypeGameVo gameTypeGameVo : gameTypeGames) {
-				Integer gameTypeId = gameTypeGameVo.getGameTypeId();
-				
-				List<GameTypeGameVo> list = map.get(gameTypeId);
-				if (list == null) {
-					list = new ArrayList<GameTypeGameVo>();
-					map.put(gameTypeId, list);
-					maps.put(gameTypeId, gameTypeGameVo.getGameType());
-					maps.put(gameTypeId, gameTypeGameVo.getName());
+			if (gameTypeGames != null) {
+				for (GameTypeGameVo gameTypeGameVo : gameTypeGames) {
+					Integer gameTypeId = gameTypeGameVo.getGameTypeId();
+					
+					List<GameTypeGameVo> list = map.get(gameTypeId);
+					if (list == null) {
+						list = new ArrayList<GameTypeGameVo>();
+						map.put(gameTypeId, list);
+						maps.put(gameTypeId, gameTypeGameVo.getGameType());
+						maps.put(gameTypeId, gameTypeGameVo.getName());
+					}
+					list.add(gameTypeGameVo);
 				}
-				list.add(gameTypeGameVo);
 			}
 			
 			

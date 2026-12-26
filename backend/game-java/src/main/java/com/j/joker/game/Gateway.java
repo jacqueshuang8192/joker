@@ -55,11 +55,17 @@ final class Gateway extends SimpleChannelInboundHandler<FullHttpRequest> {
         }
         var handshake = new WebSocketServerHandshakerFactory("ws://localhost" + request.uri(), null, false,
                 65536).newHandshaker(request);
+        if (handshake == null) {
+            WebSocketServerHandshakerFactory.sendUnsupportedVersionResponse(ctx.channel())
+                    .addListener(ChannelFutureListener.CLOSE);
+            return;
+        }
         Channel front = ctx.channel();
         front.config().setAutoRead(false);
         String peerHeader = null;
         if (forwardPeer && "/ws/hall".equals(request.uri())) {
             String ip = ProxyPeer.observed(front);
+            if (ip == null) { respond(ctx, HttpResponseStatus.BAD_REQUEST); return; }
             if (trustedProxies.contains(ip)) {
                 var values = request.headers().getAll("X-Real-IP");
                 if (values.size() != 1) { respond(ctx, HttpResponseStatus.BAD_REQUEST); return; }
@@ -70,35 +76,57 @@ final class Gateway extends SimpleChannelInboundHandler<FullHttpRequest> {
             var local = (InetSocketAddress) front.localAddress();
             boolean ipv6 = ip.contains(":");
             String destination = local.getAddress().getHostAddress();
+            int zone = destination.indexOf('%');
+            if (zone >= 0) destination = destination.substring(0, zone);
             if (destination.contains(":") != ipv6) destination = ipv6 ? "::" : "0.0.0.0";
             peerHeader = "PROXY " + (ipv6 ? "TCP6 " : "TCP4 ") + ip + " " + destination
                     + " " + remote.getPort() + " " + local.getPort() + "\r\n";
         }
         final String proxyLine = peerHeader;
         ChannelFuture dial = new Bootstrap().group(front.eventLoop()).channel(NioSocketChannel.class)
+                .option(ChannelOption.TCP_NODELAY, true)
+                .option(ChannelOption.SO_KEEPALIVE, true)
+                .option(ChannelOption.WRITE_BUFFER_WATER_MARK, new WriteBufferWaterMark(32 * 1024, 64 * 1024))
                 .option(ChannelOption.RCVBUF_ALLOCATOR, new FixedRecvByteBufAllocator(16384))
                 .option(ChannelOption.AUTO_READ, false).option(ChannelOption.CONNECT_TIMEOUT_MILLIS, 5000)
-                .handler(new ReturnTraffic(front)).connect(target);
+                .handler(new ChannelInitializer<io.netty.channel.socket.SocketChannel>() {
+                    @Override protected void initChannel(io.netty.channel.socket.SocketChannel ch) {
+                        ch.pipeline().addLast(new io.netty.handler.timeout.ReadTimeoutHandler(180), new ReturnTraffic(front));
+                    }
+                }).connect(target);
         upstream = dial.channel();
         front.closeFuture().addListener(f -> upstream.close());
         request.retain();
         dial.addListener((ChannelFutureListener) connected -> {
             try {
-                if (!front.isActive()) return;
+                if (!front.isActive()) {
+                    upstream.close();
+                    return;
+                }
                 if (!connected.isSuccess()) {
                     respond(ctx, HttpResponseStatus.BAD_GATEWAY);
                     return;
                 }
                 if (proxyLine != null) upstream.writeAndFlush(Unpooled.copiedBuffer(proxyLine, java.nio.charset.StandardCharsets.US_ASCII))
                         .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
-                var upgrade = handshake.handshake(front, request);
-                ctx.pipeline().addLast(new WebSocketFrameAggregator(65536), new GameTraffic(upstream, handshake));
-                ctx.pipeline().remove(this);
+                final ChannelFuture upgrade;
+                try {
+                    upgrade = handshake.handshake(front, request);
+                    ctx.pipeline().addLast(new WebSocketFrameAggregator(65536), new GameTraffic(upstream, handshake));
+                    ctx.pipeline().remove(this);
+                } catch (RuntimeException handshakeFailure) {
+                    upstream.close();
+                    front.close();
+                    return;
+                }
                 upgrade.addListener((ChannelFutureListener) result -> {
                     if (result.isSuccess()) {
                         front.config().setAutoRead(true);
                         upstream.config().setAutoRead(true);
-                    } else front.close();
+                    } else {
+                        upstream.close();
+                        front.close();
+                    }
                 });
             } finally {
                 request.release();
@@ -106,7 +134,10 @@ final class Gateway extends SimpleChannelInboundHandler<FullHttpRequest> {
         });
     }
 
-    @Override public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) { ctx.close(); }
+    @Override public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
+        org.slf4j.LoggerFactory.getLogger(Gateway.class).debug("Gateway frontend error", cause);
+        ctx.close();
+    }
 
     // The Lua WebSocket binding sends text. Base64 preserves every game byte, including NUL.
     private static final class GameTraffic extends SimpleChannelInboundHandler<WebSocketFrame> {
@@ -125,7 +156,13 @@ final class Gateway extends SimpleChannelInboundHandler<FullHttpRequest> {
                     handshake.close(ctx.channel(), new CloseWebSocketFrame(1007, "Invalid Base64"));
                 }
             } else if (frame instanceof PingWebSocketFrame) {
-                ctx.writeAndFlush(new PongWebSocketFrame(frame.content().retain()));
+                // 客户端停读并持续发 Ping 时禁止无限堆积 Pong 队列，直接受写水位背压保护或断开。
+                if (!ctx.channel().isWritable()) {
+                    ctx.close();
+                    return;
+                }
+                ctx.writeAndFlush(new PongWebSocketFrame(frame.content().retain()))
+                        .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
             } else if (frame instanceof CloseWebSocketFrame close) {
                 handshake.close(ctx.channel(), close.retain());
             } else if (!(frame instanceof PongWebSocketFrame)) {
@@ -133,9 +170,17 @@ final class Gateway extends SimpleChannelInboundHandler<FullHttpRequest> {
             }
         }
         @Override public void channelWritabilityChanged(ChannelHandlerContext ctx) {
-            backend.config().setAutoRead(ctx.channel().isWritable());
+            boolean frontWritable = ctx.channel().isWritable();
+            backend.config().setAutoRead(frontWritable);
+            ctx.channel().config().setAutoRead(frontWritable && backend.isWritable());
         }
-        @Override public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) { ctx.close(); }
+        @Override public void channelInactive(ChannelHandlerContext ctx) {
+            backend.close();
+        }
+        @Override public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
+            org.slf4j.LoggerFactory.getLogger(Gateway.class).debug("Gateway GameTraffic error", cause);
+            ctx.close();
+        }
     }
 
     private static final class ReturnTraffic extends SimpleChannelInboundHandler<ByteBuf> {
@@ -148,7 +193,9 @@ final class Gateway extends SimpleChannelInboundHandler<FullHttpRequest> {
                     .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
         }
         @Override public void channelWritabilityChanged(ChannelHandlerContext ctx) {
-            front.config().setAutoRead(ctx.channel().isWritable());
+            if (front.pipeline().get(GameTraffic.class) != null) {
+                front.config().setAutoRead(front.isWritable() && ctx.channel().isWritable());
+            }
         }
         @Override public void channelInactive(ChannelHandlerContext ctx) {
             if (front.pipeline().get(GameTraffic.class) != null) {
@@ -158,6 +205,9 @@ final class Gateway extends SimpleChannelInboundHandler<FullHttpRequest> {
                 front.close();
             }
         }
-        @Override public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) { ctx.close(); }
+        @Override public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
+            org.slf4j.LoggerFactory.getLogger(Gateway.class).debug("Gateway ReturnTraffic error", cause);
+            ctx.close();
+        }
     }
 }

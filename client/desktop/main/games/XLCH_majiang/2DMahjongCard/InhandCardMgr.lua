@@ -264,10 +264,11 @@ end
 
 function InhandCardMgr:sortCardsNode( chids,isNewCard )
 	if isNewCard == nil then isNewCard = true end
-	for idx,node in ipairs(chids) do
+	for idx = #chids, 1, -1 do
+		local node = chids[idx]
 		local tag = node:getTag()
 		if tag == NEW_CARD_TAG and isNewCard then
-			table.remove( chids, idx )
+		    table.remove(chids, idx)
 		end
 	end
 	local sfun = function(a, b)

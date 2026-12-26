@@ -15,6 +15,7 @@ function GameTouchLayer:ctor()
     self.touchCounts = 0
     local size = cc.Director:getInstance():getWinSize()
     self:setContentSize(size.width,size.height)
+    self:setNodeEventEnabled(true)
     self:init()
 
     g_PHZMainScene:setRootSize(self)
@@ -63,10 +64,12 @@ function GameTouchLayer:onTouchEnded( x, y )
     end
 
     if self.touchCounts == 1 then
-        scheduler.performWithDelayGlobal(handler(self, self.updateDoubleDelay), 0.25)
+        if self._doubleTimer then scheduler.unscheduleGlobal(self._doubleTimer); self._doubleTimer = nil end
+        self._doubleTimer = scheduler.performWithDelayGlobal(handler(self, self.updateDoubleDelay), 0.25)
         self.touchCounts = self.touchCounts + 1
     elseif self.touchCounts == 0 then
-        scheduler.performWithDelayGlobal(handler(self, self.updateSingleDelay), 0.25)
+        if self._singleTimer then scheduler.unscheduleGlobal(self._singleTimer); self._singleTimer = nil end
+        self._singleTimer = scheduler.performWithDelayGlobal(handler(self, self.updateSingleDelay), 0.25)
         self.touchCounts = self.touchCounts + 1
     end
 end
@@ -75,6 +78,8 @@ function GameTouchLayer:onTouchCancelled( x, y )
 end
 
 function GameTouchLayer:updateSingleDelay( ft )
+    self._singleTimer = nil
+    if tolua and tolua.isnull and tolua.isnull(self) then return end
     if self.touchCounts == 1 then
         self:onSingleCLick()
         self.touchCounts = 0 
@@ -82,6 +87,8 @@ function GameTouchLayer:updateSingleDelay( ft )
 end
   
 function GameTouchLayer:updateDoubleDelay( ft )
+    self._doubleTimer = nil
+    if tolua and tolua.isnull and tolua.isnull(self) then return end
     if self.touchCounts == 2 then
         self:onDoubleClick()
         self.touchCounts = 0
@@ -104,5 +111,9 @@ function GameTouchLayer:onDoubleClick()
     -- end
 end
 
-return GameTouchLayer
+function GameTouchLayer:onExit()
+    if self._singleTimer then scheduler.unscheduleGlobal(self._singleTimer); self._singleTimer = nil end
+    if self._doubleTimer then scheduler.unscheduleGlobal(self._doubleTimer); self._doubleTimer = nil end
+end
 
+return GameTouchLayer

@@ -50,7 +50,7 @@ function Encrypt:EncryptBuffer(packet)
     end
 
     
-    local buffer = cc.utils.ByteArray.new(cc.utils.ByteArray.ENDIAN_LITTLE)
+    local buffer = cc.utils.ByteArray.new(cc.utils.ByteArray.ENDIAN_BIG)
     buffer:setPos(1)
     --放入包头
     packet:setPos(1)
@@ -68,11 +68,8 @@ function Encrypt:EncryptBuffer(packet)
             local strByte = packet:readByte()
             local index = tonumber(strByte)
             checkcode = checkcode + index
-            if checkcode > 255 then--截取byte
-            local changebuffer = cc.utils.ByteArray.new(cc.utils.ByteArray.ENDIAN_LITTLE)
-            changebuffer:writeInt(checkcode)
-            changebuffer:setPos(4)
-            checkcode = changebuffer:readByte(checkcode)
+            if checkcode > 255 then
+                checkcode = checkcode % 256
             end
 
             index = index + 1
@@ -94,7 +91,7 @@ function Encrypt:EncryptBuffer(packet)
 end
 
 function Encrypt:DecryptBuffer(packet)
-    local buffer = cc.utils.ByteArray.new(cc.utils.ByteArray.ENDIAN_LITTLE)
+    local buffer = cc.utils.ByteArray.new(cc.utils.ByteArray.ENDIAN_BIG)
     buffer:setPos(1)
     --放入包头
     packet:setPos(1)
@@ -114,10 +111,7 @@ function Encrypt:DecryptBuffer(packet)
             buffer:writeByte(decode)
             checkcode = checkcode + decode
             if checkcode > 255 then
-                local changebuffer = cc.utils.ByteArray.new(cc.utils.ByteArray.ENDIAN_LITTLE)
-                changebuffer:writeInt(checkcode)
-                changebuffer:setPos(4)
-                checkcode = changebuffer:readByte(checkcode)
+                checkcode = checkcode % 256
             end
         end
     end

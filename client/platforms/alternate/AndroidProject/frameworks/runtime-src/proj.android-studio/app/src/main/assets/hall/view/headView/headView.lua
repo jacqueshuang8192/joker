@@ -86,82 +86,50 @@ function headView:addView(view, x, y, width, height, url, userInfo)
 
                     dump(imgFullPath, "-----imgFullPath-----")
                     
-        			local file,fileErr = io.open(imgFullPath)
-        			if fileErr == nil then
-
-                        local content
-                        local x = file:seek("end")
-                        if x > 0 then
-                            content = display.newSprite(imgFullPath)
-                        else
-                            content = display.newSprite(DefaultHead_filePath)
+        			local function mountHeadSprite(sp)
+                        if not sp or not clipnode or (tolua and tolua.isnull and tolua.isnull(clipnode)) then return end
+                        local sz = sp:getContentSize()
+                        if sz and sz.width > 0 and sz.height > 0 then
+                            sp:setScale((width / sz.width) * 0.9, (height / sz.height) * 0.9)
                         end
-                        content:setScale((width / content:getContentSize().width) * 0.9, (height / content:getContentSize().height) * 0.9)
-                        if clipnode then
-                            if clipnode.addChild ~= nil then
-                                clipnode:addChild(content)
-                            end
+                        if clipnode.addChild ~= nil then
+                            clipnode:addChild(sp)
                         end
-
+                    end
+        			local file, fileErr = io.open(imgFullPath, "rb")
+        			if fileErr == nil and file then
+                        local x = file:seek("end") or 0
+                        file:close()
+                        local content = (x > 0) and display.newSprite(imgFullPath) or display.newSprite(DefaultHead_filePath)
+                        mountHeadSprite(content)
         			else
-
+                        if file then file:close() end
                         dump(6, "-----headView-----")
-
         				local request = network.createHTTPRequest(function (event)
-    			            	
+                            if not clipnode or (tolua and tolua.isnull and tolua.isnull(clipnode)) then return end
         					local request_back = event.request
         					local result = event.name
         					if result == "completed" then
-
         						local code = request_back:getResponseStatusCode()
         						if code == 200 then
-        							--请求成功，显示服务端返回的内容
-                					local response = request_back:getResponseString()
-                					--保存下载数据到本地文件，如果不成功，重试5次。
     					            local times = 1
     					            while (not request_back:saveResponseData(imgFullPath)) and times < 2 do
     					                times = times + 1
     					            end
     					            cc.Director:getInstance():getTextureCache():reloadTexture(imgFullPath)
-    					            -- head_iv:loadTexture(imgFullPath)
-
-                                    dump(7, "-----headView-----")
-
-                                    local content
-
-                                    if file == nil then
-                                        return
+                                    local savedFile = io.open(imgFullPath, "rb")
+                                    local savedSize = 0
+                                    if savedFile then
+                                        savedSize = savedFile:seek("end") or 0
+                                        savedFile:close()
                                     end
-                                    
-                                    local x = file:seek("end")
-                                    if x > 0 then
-                                        content = display.newSprite(imgFullPath)
-                                    else
-                                        content = display.newSprite(DefaultHead_filePath)
-                                    end
-                                    content:setScale((width / content:getContentSize().width) * 0.9, (height / content:getContentSize().height) * 0.9)
-                                    if clipnode then
-                                        if clipnode.addChild ~= nil then
-                                            clipnode:addChild(content)
-                                        end
-                                    end
-
+                                    local content = (savedSize > 0) and display.newSprite(imgFullPath) or display.newSprite(DefaultHead_filePath)
+                                    mountHeadSprite(content)
         						else
-
-                                    dump(8, "-----headView-----")
-
-                                    content = display.newSprite(DefaultHead_filePath)
-                                    content:setScale((width / content:getContentSize().width) * 0.9, (height / content:getContentSize().height) * 0.9)
-                                    if clipnode then
-                                        if clipnode.addChild ~= nil then
-                                            clipnode:addChild(content)
-                                        end
-                                    end
-
+                                    local content = display.newSprite(DefaultHead_filePath)
+                                    mountHeadSprite(content)
         						end
-
         					end
-
     			        end, url, "GET")
     			        request:start()
 

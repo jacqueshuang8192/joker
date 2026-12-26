@@ -48,7 +48,7 @@ function TotalCell:initItem(obj, info, isBigWin)
 end
 
 function TotalCell:getUnformatPic(url)
-    if url == nil then return end
+    if type(url) ~= "string" or url == "" then return nil end
     local strUrl = string.reverse(url)
     local nPos = string.find(strUrl,"/")
     if nPos == nil then
@@ -65,11 +65,12 @@ function TotalCell:getUnformatPic(url)
 end
 
 function TotalCell:setUserInfo(obj, info)
-    obj:getChildByName("name"):setString(require("hall.GameCommon"):formatNick(info.nickName, 4))
+    if info == nil then return end
+    obj:getChildByName("name"):setString(require("hall.GameCommon"):formatNick(info.nickName or "", 4))
 
     local strHead = self:getUnformatPic(info.portrait)
-    local imgFullPath = device.writablePath..strHead
-    local fileexists = require("hall.tool.utils.fs").exists(imgFullPath)
+    local imgFullPath = (type(strHead) == "string" and strHead ~= "") and (device.writablePath .. strHead) or nil
+    local fileexists = imgFullPath and require("hall.tool.utils.fs").exists(imgFullPath) or false
     if fileexists then
         local headImg = obj:getChildByName("headImg")
         headImg:loadTexture(imgFullPath)
@@ -80,7 +81,7 @@ end
 
 function TotalCell:initSubItem(obj, v, idx)
     obj:getChildByName("subIdx"):setString(string.format("第%d局", idx))
-    obj:getChildByName("subScore"):setString(tonumber(v/100 or "0"))--/100
+    obj:getChildByName("subScore"):setString((tonumber(v) or 0) / 100)--/100
     local btnRecord = obj:getChildByName("subScore")
     btnRecord._clickIdx = idx
     btnRecord:addTouchEventListener(handler(self, self.playingVideo))

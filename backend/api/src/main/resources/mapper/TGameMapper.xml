@@ -10,7 +10,7 @@
     <result column="code" jdbcType="VARCHAR" property="code" />
     <result column="is_free_game" jdbcType="INTEGER" property="isFreeGame" />
     <result column="photo" jdbcType="VARCHAR" property="photo" />
-    <result column="free_game_photo" jdbcType="VARCHAR" property="photo" />
+    <result column="free_game_photo" jdbcType="VARCHAR" property="freeGamePhoto" />
     <result column="name" jdbcType="VARCHAR" property="name" />
     <result column="remark" jdbcType="VARCHAR" property="remark" />
     <result column="dan_win_point" jdbcType="INTEGER" property="danWinPoint" />

@@ -9,7 +9,7 @@ local EVENTNAME = {
 }
 
 function BusinessCard_2:onExit()
-    ReqMgr:delHandle("BusinessCard_2", EVENTNAME)
+    ReqMgr:delHandle(self._reqKey or "BusinessCard_2", EVENTNAME)
 end
 
 function BusinessCard_2:initGame( )
@@ -21,7 +21,9 @@ function BusinessCard_2:initGame( )
 end
 
 function BusinessCard_2:ctor(data)
-    ReqMgr:addHandle("BusinessCard_2", EVENTNAME)
+    data = type(data) == "table" and data or {}
+    self._reqKey = "BusinessCard_2_" .. tostring(self)
+    ReqMgr:addHandle(self._reqKey, EVENTNAME)
     self.family_id = data.key
     self.groupName = data.groupName
     self.owerUrl = data.owerUrl
@@ -64,34 +66,37 @@ function BusinessCard_2:initEvent()
 end
 
 function BusinessCard_2:GET_MY_ID_CARD(event)
-    local netData = event.netData
-    local param = event.param
-    local returnCode = netData.returnCode
-    local data = netData.data or {}
-    local error = netData.error
-    if not (returnCode == 0) then
-        viewMgr:showTip({text = error})
+    if tolua and tolua.isnull and tolua.isnull(self) then
         return
     end
-    data.upIdCard = data.upIdCard or {}
+    local netData = event and event.netData or {}
+    if tonumber(netData.returnCode) ~= 0 then
+        viewMgr:showTip({text = netData.error})
+        return
+    end
+    local data = type(netData.data) == "table" and netData.data or {}
+    local upIdCard = type(data.upIdCard) == "table" and data.upIdCard or {}
     local size = self.haed:getSize()
-    local inviteCode = data.upIdCard.inviteCode or ""
-    local wxchat = data.upIdCard.wxchat or ""
-    local qq = data.upIdCard.qq or ""
-    local xianliao = data.upIdCard.xianliao or ""
-    if wxchat then
+    local inviteCode = upIdCard.inviteCode or ""
+    local wxchat = upIdCard.wxchat or ""
+    local qq = upIdCard.qq or ""
+    local xianliao = upIdCard.xianliao or ""
+    if wxchat ~= "" then
         self.weixinBtn:show()
     else
+        self.weixinBtn:hide()
         wxchat = "未填写"
     end
-    if qq then
+    if qq ~= "" then
         self.qqBtn:show()
     else
+        self.qqBtn:hide()
         qq = "未填写"
     end
-    if xianliao then
+    if xianliao ~= "" then
         self.xianliaoBtn:show()
     else
+        self.xianliaoBtn:hide()
         xianliao = "未填写"
     end
     self.urlTxt:setString(data.domain or "")
@@ -100,9 +105,7 @@ function BusinessCard_2:GET_MY_ID_CARD(event)
     self.qq:setString(qq)
     self.xianliao:setString(xianliao)
     self.lianmeng_txt:setString(self.groupName or "")
-    --upIdCard  还有一个同级的  myidcard
-
-    require("hall.GameCommon"):getUserHead(self.owerUrl, "", "", self.haed, size.width , false, "", true)
+    require("hall.GameCommon"):getUserHead(self.owerUrl or "", "", "", self.haed, size.width , false, "", true)
 end
 
 function BusinessCard_2:onClickCopy(event)

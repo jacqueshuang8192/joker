@@ -293,8 +293,8 @@ function CardUtils:_findDaXiaoChi( ClientCards, cardChi )
     local colorTab = {
         1,2
     }
-    for i,v in ipairs(colorTab) do
-        if v == color then
+    for i = #colorTab, 1, -1 do
+        if colorTab[i] == color then
             table.remove(colorTab, i)
         end
     end
@@ -324,8 +324,8 @@ function CardUtils:_find2710(clientCards, cardChi)
         7,
         10,
     }
-    for i,v in ipairs(tabl) do
-        if v == cardChi.card then
+    for i = #tabl, 1, -1 do
+        if tabl[i] == cardChi.card then
             table.remove(tabl, i)
         end
     end

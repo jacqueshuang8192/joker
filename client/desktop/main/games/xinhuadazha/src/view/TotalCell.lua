@@ -80,7 +80,7 @@ end
 
 function TotalCell:initSubItem(obj, v, idx)
     obj:getChildByName("subIdx"):setString(string.format("第%d局", idx))
-    obj:getChildByName("subScore"):setString(tonumber(v/100 or "0"))--/100
+    obj:getChildByName("subScore"):setString((tonumber(v) or 0) / 100)--/100
     local btnRecord = obj:getChildByName("subScore")
     btnRecord._clickIdx = idx
     btnRecord:addTouchEventListener(handler(self, self.playingVideo))

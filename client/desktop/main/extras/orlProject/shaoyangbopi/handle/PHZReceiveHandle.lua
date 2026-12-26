@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 require("framework.init")
 local hallHandle = require("hall.HallHandle")
 local   PHZReceiveHandle = class("PHZReceiveHandle", hallHandle)
@@ -151,7 +162,7 @@ function PHZReceiveHandle:SVR_LOGIN_ROOM_BROADCAST(pack)
 	print("=====服务器广播用户登陆房间======")
 	dump(pack,"SVR_LOGIN_ROOM_BROADCAST")
     require("hall.view.userInfoView.userInfoView"):upDateUserInfo(pack.uid,{nickName = pack.nickName,ip = pack.ip,latitude = pack.latitude,longitude = pack.longitude})
-    local otherInfo = json.decode(pack.otherInfo)
+    local otherInfo = _w40SafeJsonDecode(pack.otherInfo)
     if pack.uid == USER_INFO["uid"] then
         g_PHZMainScene.m_seatID = pack.seat_id
         g_PHZMainLayer.PHZDownNode:setVisible(true)
@@ -227,7 +238,7 @@ function PHZReceiveHandle:SVR_LOGIN_ROOM_OK(pack)
 	dump(pack,"SVR_LOGIN_ROOM_OK")
     dump(pack.RoomInfo)
 
-    pack.RoomInfo = json.decode(pack.RoomInfo)
+    pack.RoomInfo = _w40SafeJsonDecode(pack.RoomInfo)
     dump(pack.RoomInfo)
     g_PHZMainLayer:showGameConfig(pack.RoomInfo)
 
@@ -884,7 +895,7 @@ end
 function PHZReceiveHandle:SVR_RELOAD_ROOM(pack)
     require(NetworkLoadingView_filePath):removeView(888)
     dump(pack,"==我断线重连了===pack")
-    pack.RoomInfo = json.decode(pack.RoomInfo)
+    pack.RoomInfo = _w40SafeJsonDecode(pack.RoomInfo)
     g_PHZMainLayer:showGameConfig(pack.RoomInfo)
 	GAME_SYBP_MODETYPE = pack.RoomInfo.modetype or 1
    
@@ -1453,7 +1464,7 @@ function PHZReceiveHandle:SERVER_CMD_MESSAGE(pack)
         return
     end
     
-    local msg = json.decode(pack.msg)
+    local msg = _w40SafeJsonDecode(pack.msg)
     --dump(msg, "-----NiuniuroomHandle 接收服务器返回的组局信息-----")
     if msg ~= nil then
         local msgType = msg.msgType

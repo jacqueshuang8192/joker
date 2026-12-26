@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 local targetPlatform = cc.Application:getInstance():getTargetPlatform()
 local zjhSettings  = class("zjhSettings")
 
@@ -421,7 +432,7 @@ function zjhSettings:showGroupResult(groupRanking)
             local uid = v.uid
 
             --获取用户信息以及结算情况
-            local user_info = json.decode(v.user_info)
+            local user_info = _w40SafeJsonDecode(v.user_info)
 
             --获取用户分数
             local chips = user_info.chips
@@ -446,7 +457,7 @@ function zjhSettings:showGroupResult(groupRanking)
             local uid = v.uid
 
             --获取用户信息以及结算情况
-            local user_info = json.decode(v.user_info)
+            local user_info = _w40SafeJsonDecode(v.user_info)
 
             --定义结果分项
             local result_Item ;
@@ -872,7 +883,8 @@ function zjhSettings:GetShortName(sName,nMaxCount,nShowCount)
     if nShowCount == nil then
         nShowCount = nMaxCount - 3
     end
-    for i=1,nLenInByte do
+    local i = 1
+    while i <= nLenInByte do
         local curByte = string.byte(sStr, i)
         local byteCount = 0;
         if curByte>0 and curByte<=127 then
@@ -887,7 +899,9 @@ function zjhSettings:GetShortName(sName,nMaxCount,nShowCount)
         local char = nil
         if byteCount > 0 then
             char = string.sub(sStr, i, i+byteCount-1)
-            i = i + byteCount -1
+            i = i + byteCount
+        else
+            i = i + 1
         end
         if byteCount == 1 then
             nWidth = nWidth + 1

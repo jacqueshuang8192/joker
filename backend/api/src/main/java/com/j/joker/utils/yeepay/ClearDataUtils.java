@@ -28,93 +28,77 @@ public class ClearDataUtils {
 	
 	public static final String CHARSET = "UTF-8";
 	
-	//超时时间设置为1小时
-	public static final int TIMEOUT = 60*60*1000;
+	public static final int TIMEOUT = 60 * 1000;
+	private static final int MAX_BYTES = 16 * 1024 * 1024;
 
 	//get请求
 	public static InputStream httpGet(String url, String merchantaccount, String data, String encryptkey) {
-		
-		if(url == null || url.equals("")) {
+		if (url == null || url.isBlank()) {
 			return null;
 		}
-		
-		InputStream result = null;
-		
-		CloseableHttpClient httpClient 	= HttpClients.createDefault();
-		HttpGet httpGet 				= null;
-		CloseableHttpResponse response	= null;
+		RequestConfig requestConfig = RequestConfig.custom()
+				.setConnectTimeout(10_000)
+				.setConnectionRequestTimeout(10_000)
+				.setSocketTimeout(TIMEOUT)
+				.build();
 
-		//超时设置
-		RequestConfig requestConfig = RequestConfig.custom().setConnectTimeout(TIMEOUT).setSocketTimeout(TIMEOUT).build();
-
-		try {
-			
-			List<NameValuePair> pairs	= new ArrayList<NameValuePair>();
+		try (CloseableHttpClient httpClient = HttpClients.custom().setDefaultRequestConfig(requestConfig).build()) {
+			List<NameValuePair> pairs = new ArrayList<>();
 			pairs.add(new BasicNameValuePair("merchantaccount", merchantaccount));
 			pairs.add(new BasicNameValuePair("data", data));
 			pairs.add(new BasicNameValuePair("encryptkey", encryptkey));
-			url = url + "?" + EntityUtils.toString(new UrlEncodedFormEntity(pairs, CHARSET));
-			
-			httpGet		= new HttpGet(url);
+			String fullUrl = url + (url.contains("?") ? "&" : "?") + EntityUtils.toString(new UrlEncodedFormEntity(pairs, CHARSET));
+
+			HttpGet httpGet = new HttpGet(fullUrl);
 			httpGet.setConfig(requestConfig);
-			response	= httpClient.execute(httpGet);
-			
-			int statusCode = response.getStatusLine().getStatusCode();
-			if (statusCode != 200) {
-				httpGet.abort();
-				throw new RuntimeException("HttpClient,error status code :" + statusCode);
+			try (CloseableHttpResponse response = httpClient.execute(httpGet)) {
+				int statusCode = response.getStatusLine().getStatusCode();
+				HttpEntity entity = response.getEntity();
+				if (statusCode != 200 || entity == null) {
+					EntityUtils.consumeQuietly(entity);
+					httpGet.abort();
+					throw new RuntimeException("HttpClient,error status code :" + statusCode);
+				}
+				try (InputStream in = entity.getContent();
+					 java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream()) {
+					byte[] buf = new byte[4096];
+					int n, total = 0;
+					while ((n = in.read(buf)) != -1) {
+						total += n;
+						if (total > MAX_BYTES) throw new IOException("ClearData 响应超过 16MB 上限");
+						baos.write(buf, 0, n);
+					}
+					return new java.io.ByteArrayInputStream(baos.toByteArray());
+				}
 			}
-
-			HttpEntity entity 	= response.getEntity();
-			result				= entity.getContent(); 
 		} catch (Exception e) {
-			e.printStackTrace();
-		} finally {
-			try {
-				// 关闭连接,释放资源  
-				if (response != null) {
-					response.close();
-				}
-				if (httpClient != null) {
-					httpClient.close();
-				}
-			} catch (IOException e) {
-				e.printStackTrace();
-			}
-		}
-		
-		return result;
-	}
-	
-	public static String getPathOfClearData(String url, String merchantaccount, String data, String encryptkey, String path) {
-		
-		String time					= String.valueOf(System.currentTimeMillis());
-		String fileName				= "clearData" + "_" + time + ".txt";
-		String filePath				= path + File.separator + fileName;
-
-		InputStream	responseStream	= httpGet(url, merchantaccount, data, encryptkey);
-
-		try {
-			File file	= new File(filePath);
-			file.getParentFile().mkdirs();
-			file.createNewFile();
-	
-			FileOutputStream orderFile 	= new FileOutputStream(filePath);
-			BufferedInputStream bis 	= new BufferedInputStream(responseStream);
-			
-			byte[] by = new byte[1024];
-			while (true) {
-				int i = bis.read(by);
-				if (i == -1) {
-					break;
-				}
-				orderFile.write(by, 0, i);
-			}
-			orderFile.close();
-		} catch(Exception e) {
-			e.printStackTrace();
+			org.slf4j.LoggerFactory.getLogger(ClearDataUtils.class).warn("ClearData httpGet failed: {}", e.getMessage());
 			return null;
 		}
-		return filePath;
+	}
+
+	public static String getPathOfClearData(String url, String merchantaccount, String data, String encryptkey, String path) {
+		if (path == null || path.isBlank()) return null;
+		String time = String.valueOf(System.currentTimeMillis());
+		String fileName = "clearData_" + time + ".txt";
+		File dir = new File(path);
+		File file = new File(dir, fileName);
+
+		try (InputStream responseStream = httpGet(url, merchantaccount, data, encryptkey)) {
+			if (responseStream == null) return null;
+			if (!dir.exists()) dir.mkdirs();
+			try (BufferedInputStream bis = new BufferedInputStream(responseStream);
+				 FileOutputStream orderFile = new FileOutputStream(file)) {
+				byte[] by = new byte[4096];
+				int i;
+				while ((i = bis.read(by)) != -1) {
+					orderFile.write(by, 0, i);
+				}
+			}
+			return file.getPath();
+		} catch (Exception e) {
+			org.slf4j.LoggerFactory.getLogger(ClearDataUtils.class).warn("getPathOfClearData failed: {}", e.getMessage());
+			return null;
+		}
 	}
 }

@@ -5,9 +5,11 @@ local reuslt1 = 0
 local GiftSceneCsb
 
 function Gift:showGiftScene(typ)	 
+	self:removeScene()
 	isShow = true
    
 	GiftSceneCsb = cc.CSLoader:createNode(GiftCsb_filePath):setScale(1280/1920)
+    GiftSceneCsb:setName("GiftScene")
     GiftSceneCsb:setPosition(cc.p(0,0))   --SCREEN_HEIGHT - 650)
     SCENENOW["scene"]:addChild(GiftSceneCsb,999)
 
@@ -16,29 +18,165 @@ function Gift:showGiftScene(typ)
     local btn_sure = GiftSceneCsb:getChildByName("btn_sure") 
 
     local box_content = GiftSceneCsb:getChildByName("box_content")
-    --赠送人id
-    local amountInput = box_content:getChildByName("gift_p")
-    amountInput:setTextHorizontalAlignment(cc.TEXT_ALIGNMENT_CENTER)
-    --赠送房卡数
-    local recipientInput = box_content:getChildByName("gift_k")
+    -- 修复旧 CSB 中 gift_p 与 gift_k 垂直坐标互换：gift_p 为受赠人 ID (y=256)，gift_k 为赠送数量 (y=109)
+    local recipientInput = box_content:getChildByName("gift_p")
+    recipientInput:setPosition(660, 256)
     recipientInput:setTextHorizontalAlignment(cc.TEXT_ALIGNMENT_CENTER)
+    --赠送房卡或金币数
+    local amountInput = box_content:getChildByName("gift_k")
+    amountInput:setPosition(660, 109)
+    amountInput:setTextHorizontalAlignment(cc.TEXT_ALIGNMENT_CENTER)
 
     local txt_title = GiftSceneCsb:getChildByName("txt_title")
 
     local txt_title_k = box_content:getChildByName("txt_title_k")
 
+    local currentType = (tonumber(typ) == 2) and 2 or 1
     dump(typ, "showGiftScene")
-    if typ == 1 then
-        txt_title:setString("赠送房卡")
-        txt_title_k:setString("房卡数")
+    if currentType == 1 then
+        if txt_title then txt_title:setString("赠送房卡") end
+        if txt_title_k then txt_title_k:setString("房卡数") end
+    else
+        if txt_title then txt_title:setString("赠送钻石") end
+        if txt_title_k then txt_title_k:setString("钻石数") end
     end
 
-    local giftName = typ == 1 and "房卡"  or "钻石" 
+    local balanceLabel = nil
+    if ccui and ccui.Text and ccui.Text.create then
+        balanceLabel = ccui.Text:create("", "", 24)
+        balanceLabel:setName("txtGiftPreview")
+        balanceLabel:setColor(cc.c3b(255, 224, 150))
+        balanceLabel:setPosition(960, 360)
+        GiftSceneCsb:addChild(balanceLabel, 25)
+    end
+    local function giftRecentKey()
+        return "gift_last_recipient_" .. tostring(USER_INFO and USER_INFO.uid or 0)
+    end
+    local function readRecentRecipient()
+        local okUd, val = pcall(function()
+            if cc and cc.UserDefault and cc.UserDefault.getInstance then
+                return cc.UserDefault:getInstance():getStringForKey(giftRecentKey(), "")
+            end
+            return ""
+        end)
+        val = okUd and type(val) == "string" and val:match("^%s*(%d+)%s*$") or nil
+        if val and tonumber(val) and tonumber(val) > 0 and tonumber(val) ~= tonumber(USER_INFO and USER_INFO.uid) then
+            return val
+        end
+        return nil
+    end
+    local function saveRecentRecipient(uidVal)
+        pcall(function()
+            if cc and cc.UserDefault and cc.UserDefault.getInstance then
+                local ud = cc.UserDefault:getInstance()
+                ud:setStringForKey(giftRecentKey(), tostring(uidVal))
+                if ud.flush then ud:flush() end
+            end
+        end)
+    end
+    local function updateGiftPreview()
+        if not balanceLabel then return end
+        local unit = currentType == 1 and "张" or "金币"
+        local avail = currentType == 1
+            and math.max(0, math.floor(tonumber(USER_INFO and USER_INFO.cardCount) or 0))
+            or math.max(0, math.floor(tonumber(USER_INFO and USER_INFO.gold) or 0))
+        local okRec, recStr = pcall(function() return recipientInput:getString() end)
+        local rawRec = ((okRec and type(recStr) == "string") and recStr or ""):match("^%s*(.-)%s*$")
+        local recNum = tonumber(rawRec)
+        local okAmt, amtStr = pcall(function() return amountInput:getString() end)
+        local rawAmt = ((okAmt and type(amtStr) == "string") and amtStr or ""):match("^%s*(.-)%s*$")
+        local amtNum = tonumber(rawAmt)
+        if recNum and USER_INFO and recNum == tonumber(USER_INFO.uid) then
+            balanceLabel:setString("提示：受赠人 ID 不能是自己")
+            balanceLabel:setColor(cc.c3b(235, 92, 92))
+            return
+        end
+        if amtNum and amtNum > 0 and amtNum == math.floor(amtNum) then
+            if amtNum > avail then
+                balanceLabel:setString("余额不足：当前可用 " .. tostring(avail) .. " " .. unit .. "，还差 " .. tostring(amtNum - avail) .. " " .. unit)
+                balanceLabel:setColor(cc.c3b(235, 92, 92))
+            else
+                balanceLabel:setString("当前可用 " .. tostring(avail) .. " " .. unit .. "  ·  赠送 " .. tostring(amtNum) .. " " .. unit .. "后预计剩余：" .. tostring(avail - amtNum) .. " " .. unit)
+                balanceLabel:setColor(cc.c3b(255, 224, 150))
+            end
+            return
+        end
+        if currentType == 1 then
+            balanceLabel:setString("当前可用房卡：" .. tostring(avail) .. " 张  ·  输入好友数字 ID 即时到账")
+        else
+            balanceLabel:setString("当前钱包可用金币：" .. tostring(avail) .. "  ·  即时到账")
+        end
+        balanceLabel:setColor(cc.c3b(255, 224, 150))
+    end
+    if ccui and ccui.Button and ccui.Button.create and box_content then
+        local defs = currentType == 1
+            and { { "+10", 10, 465 }, { "+50", 50, 595 }, { "+100", 100, 725 } }
+            or { { "+1000", 1000, 465 }, { "+1万", 10000, 595 }, { "+10万", 100000, 725 } }
+        for idx, item in ipairs(defs) do
+            local pBtn = ccui.Button:create()
+            pBtn:setName("btnGiftPreset" .. idx)
+            pcall(function() pBtn:ignoreContentAdaptWithSize(false) end)
+            pBtn:setContentSize(cc.size(114, 42))
+            pBtn:setTitleText(item[1])
+            pcall(function() pBtn:setTitleFontSize(22) end)
+            pcall(function() pBtn:setTitleColor(cc.c3b(255, 224, 150)) end)
+            pBtn:setPosition(item[3], 32)
+            pBtn:addTouchEventListener(function(_, ev)
+                if ev == TOUCH_EVENT_ENDED then
+                    local okCur, curStr = pcall(function() return amountInput:getString() end)
+                    local cur = math.max(0, math.floor(tonumber(((okCur and type(curStr) == "string") and curStr or ""):match("^%s*(.-)%s*$")) or 0))
+                    amountInput:setString(tostring(math.min(2147483647, cur + item[2])))
+                    updateGiftPreview()
+                end
+            end)
+            box_content:addChild(pBtn, 25)
+        end
+        local clearBtn = ccui.Button:create()
+        clearBtn:setName("btnGiftClear")
+        pcall(function() clearBtn:ignoreContentAdaptWithSize(false) end)
+        clearBtn:setContentSize(cc.size(104, 42))
+        clearBtn:setTitleText("清空")
+        pcall(function() clearBtn:setTitleFontSize(22) end)
+        pcall(function() clearBtn:setTitleColor(cc.c3b(255, 224, 150)) end)
+        clearBtn:setPosition(850, 32)
+        clearBtn:addTouchEventListener(function(_, ev)
+            if ev == TOUCH_EVENT_ENDED then
+                amountInput:setString("")
+                updateGiftPreview()
+            end
+        end)
+        box_content:addChild(clearBtn, 25)
 
+        local lastRec = readRecentRecipient()
+        if lastRec then
+            local recBtn = ccui.Button:create()
+            recBtn:setName("btnGiftRecent")
+            pcall(function() recBtn:ignoreContentAdaptWithSize(false) end)
+            recBtn:setContentSize(cc.size(176, 42))
+            recBtn:setTitleText("最近:" .. lastRec)
+            pcall(function() recBtn:setTitleFontSize(20) end)
+            pcall(function() recBtn:setTitleColor(cc.c3b(255, 224, 150)) end)
+            recBtn:setPosition(930, 256)
+            recBtn:addTouchEventListener(function(_, ev)
+                if ev == TOUCH_EVENT_ENDED then
+                    recipientInput:setString(lastRec)
+                    updateGiftPreview()
+                end
+            end)
+            box_content:addChild(recBtn, 25)
+        end
+    end
+    pcall(function() amountInput:addEventListener(function() updateGiftPreview() end) end)
+    pcall(function() recipientInput:addEventListener(function() updateGiftPreview() end) end)
+    self._updateGiftPreview = updateGiftPreview
+    updateGiftPreview()
+
+    local sending = false
     local function explain()
+        if sending then return end
 
-        local amount = tonumber(amountInput:getString())
-        local recipient = tonumber(recipientInput:getString())
+        local amount = tonumber((amountInput:getString() or ""):match("^%s*(.-)%s*$"))
+        local recipient = tonumber((recipientInput:getString() or ""):match("^%s*(.-)%s*$"))
         if not recipient or recipient <= 0 or recipient ~= math.floor(recipient) or recipient > 2147483647 then
             require(CommonTips_filePath):showTips({type=3,content="请输入有效的受赠人 ID"})
             return
@@ -52,11 +190,11 @@ function Gift:showGiftScene(typ)
             return
         end
 
-        --赠送房卡接口
+        --赠送房卡或钱包金币接口
         local params = {}
         local _url
 
-        if typ == 1 then 
+        if tonumber(typ) == 1 or typ == nil then 
             params["userId"] = USER_INFO["uid"]
             params["toUserId"] = recipient
             params["roomCard"] = amount
@@ -66,29 +204,56 @@ function Gift:showGiftScene(typ)
             params["playerId1"] = USER_INFO["uid"]
             params["playerId2"] = recipient
             params["count"] = amount
-            params["sign"] = crypto.md5(USER_INFO["uid"] .. "&"..recipient.."*"..amount.."-yigelajidemima", false)
-            dump(params["sign"],"xadadwdcaw") 
+            params["remark"] = ""
+            if not PURE_JAVA_HALL then
+                params["sign"] = crypto.md5(USER_INFO["uid"] .. "&"..recipient.."*"..amount.."-yigelajidemima", false)
+            end
             _url = HttpAddr .. "/playerXXX"
 
         end  
 
+        sending = true
+        self._sending = true
         cct.createHttRq({
             url= _url,
             date= params,
             type_="POST",
+            isshowfailTip = false,
+            onUncertain = function()
+                sending = false
+                self._sending = false
+            end,
+            onFailure = not PURE_JAVA_HALL and function()
+                sending = false
+                self._sending = false
+                if isShow then
+                    require(CommonTips_filePath):showTips({type=3,content="网络异常，请稍后重试"})
+                end
+            end or nil,
             callBack = function(data)
-               
-                local data_netData = json.decode(data["netData"])
+                sending = false
+                self._sending = false
+                local ok, data_netData = pcall(json.decode, data and data["netData"])
+                data_netData = ok and type(data_netData) == "table" and data_netData or nil
 
                 if  not isShow then
                     return
                 end
 
                 if data_netData and tonumber(data_netData.returnCode) == 0 then
+                    if USER_INFO then
+                        if currentType == 1 then
+                            USER_INFO.cardCount = math.max(0, math.floor((tonumber(USER_INFO.cardCount) or 0) - amount))
+                        else
+                            USER_INFO.gold = math.max(0, math.floor((tonumber(USER_INFO.gold) or 0) - amount))
+                        end
+                    end
+                    saveRecentRecipient(recipient)
                     local msg = {type="roomCard",handle="refresh"}
-                    require(HallServer_filePath):SendHallMsg(recipient, json.encode(msg))
-                    require("hall.gameScene"):queryRoomCardCount()
+                    pcall(function() require(HallServer_filePath):SendHallMsg(recipient, json.encode(msg)) end)
+                    pcall(function() require(GameScene_filePath or "hall.gameScene"):queryRoomCardCount() end)
                     require(CommonTips_filePath):showTips({type=3,content="赠送成功"})
+                    isShow = false
                     self:removeScene()
                 else
                     require(CommonTips_filePath):showTips({type=3,content=data_netData and data_netData.error or "赠送失败"})
@@ -103,7 +268,6 @@ function Gift:showGiftScene(typ)
 
             if  sender == btn_sure then
                 explain()
-                self:removeScene()
             end
 
             if  sender == btn_close then
@@ -120,7 +284,8 @@ function Gift:showGiftScene(typ)
 
 end
 
-function Gift:removeScene()    
+function Gift:removeScene()
+    self._sending = false
     if  tolua.isnull(GiftSceneCsb) == false then
         GiftSceneCsb:removeSelf() 
     end

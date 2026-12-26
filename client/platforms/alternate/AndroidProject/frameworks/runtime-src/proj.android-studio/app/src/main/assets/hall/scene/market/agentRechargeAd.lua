@@ -57,16 +57,18 @@ function agentRechargeAd:showScene()
 	        type_= "GET",
 	        callBack = function(data)
 
-	            local responseData = data.netData
+	            local responseData = data and data.netData
 	            if responseData then
-	                responseData = json.decode(responseData)
+	                local ok, decoded = pcall(json.decode, responseData)
+	                responseData = (ok and type(decoded) == "table") and decoded or {}
 	                local data = responseData.data
-	                if 	data then
+	                if 	data and type(data.list) == "table" then
 	                	dump(data,"showGoods")
+	                	if tolua and tolua.isnull and tolua.isnull(s) then return end
 
 	                	local list = data.list
 
-						table.sort(list,function(a,b) return a.price < b.price  end)
+						table.sort(list,function(a,b) return (tonumber(a.price) or 0) < (tonumber(b.price) or 0)  end)
 
 						agentGoodsList  = {}
 	        			for k,v in pairs(list) do
@@ -87,21 +89,22 @@ function agentRechargeAd:showScene()
 end
 
 function agentRechargeAd:showAgentGoods(agentGoodsList)
-
+    if tolua and tolua.isnull and tolua.isnull(s) then return end
     local buycard_plane = s:getChildByName("buycard_plane")
 	local buycard_list = buycard_plane:getChildByName("buycard_list")
 
-	for i,good in ipairs(agentGoodsList) do
+	for i,good in ipairs(agentGoodsList or {}) do
 
 		local buycard_item = buycard_list:getChildByName("buycard_item_"..i)
+		if not buycard_item then break end
 		local money = buycard_item:getChildByName("money")
 		local goods_info = buycard_item:getChildByName("goods_info")
 		local buy_bt = buycard_item:getChildByName("buy_bt")
 
-		local price = good["price"] * 0.01
+		local price = (tonumber(good["price"]) or 0) * 0.01
 		money:setString("￥"..price)
 
-		local goodName = require(NumberUtil_filePath):toWan(tonumber(good["name"]), 99999)
+		local goodName = require(NumberUtil_filePath):toWan(tonumber(good["name"]) or 0, 99999)
 		goods_info:setString("获得"..goodName.."张房卡")
 
 		buy_bt:addTouchEventListener(function(sender,event)
@@ -193,12 +196,18 @@ function agentRechargeAd:openRegisterPage()
                     type_= "POST",
                     callBack = function(data)
 
-                        local data_netData = json.decode(data["netData"])
+                        local okReg, data_netData = pcall(json.decode, data and data["netData"])
+                        if not okReg or type(data_netData) ~= "table" then
+                            require(CommonTips_filePath):showTips("提示", "", 3, "网络异常，请稍后重试！")
+                            return
+                        end
 
                     	dump(data_netData,"playerRegister2Agent_data_netData")
-                        if  data_netData.returnCode == "0" then
+                        if  tostring(data_netData.returnCode) == "0" then
                             require(CommonTips_filePath):showTips("提示", "", 3, "注册代理成功！")
-                            register_plane:setVisible(false)	
+                            if register_plane and not tolua.isnull(register_plane) then
+                                register_plane:setVisible(false)
+                            end
                             cc.UserDefault:getInstance():setBoolForKey("hasAgentRegisterChance",false)
                         else
                         	if 	type(data_netData["error"]) == "string" then

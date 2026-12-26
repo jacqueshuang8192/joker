@@ -427,30 +427,26 @@ end
 
 function GameResult:onClick_vw(event)
     if event.name == "began" then
-        dump("定时器------------------------------")
-		self.handle = scheduler.performWithDelayGlobal(function()
-			if self and self.root then
-				self.root:hide()
-				self.maskLayout:hide()
-				self.btn_jixu:hide()
-			end
+        if self.handle then
+            scheduler.unscheduleGlobal(self.handle)
+            self.handle = nil
+        end
+        self.handle = scheduler.performWithDelayGlobal(function()
+            self.handle = nil
+            if self and self.root and not tolua.isnull(self.root) then
+                self.root:hide()
+                if self.maskLayout and not tolua.isnull(self.maskLayout) then self.maskLayout:hide() end
+                if self.btn_jixu and not tolua.isnull(self.btn_jixu) then self.btn_jixu:hide() end
+            end
         end, 0.1)
-    elseif event.name == "ended" then
+    elseif event.name == "ended" or event.name == "cancelled" then
         if self.handle then
-            dump("清除定时器------------------------------")
-            self.root:show()
-            self.maskLayout:show()
-			self.btn_jixu:show()
             scheduler.unscheduleGlobal(self.handle)
+            self.handle = nil
         end
-    elseif event.name == "cancelled" then
-        if self.handle then
-            dump("cancelled清除定时器------------------------------")
-            self.root:show()
-            self.maskLayout:show()
-			self.btn_jixu:show()
-            scheduler.unscheduleGlobal(self.handle)
-        end
+        if self.root and not tolua.isnull(self.root) then self.root:show() end
+        if self.maskLayout and not tolua.isnull(self.maskLayout) then self.maskLayout:show() end
+        if self.btn_jixu and not tolua.isnull(self.btn_jixu) then self.btn_jixu:show() end
     end
 end
 
@@ -463,6 +459,7 @@ function GameResult:onExit()
 	ReqMgr:delHandle("GameResult", EVENTNAME)
 	if self.handle then
 		scheduler.unscheduleGlobal(self.handle)
+		self.handle = nil
 	end
 	CXZMJ_ENDING_DATA = nil
 	if CXZMJ_GROUP_ENDING_DATA then

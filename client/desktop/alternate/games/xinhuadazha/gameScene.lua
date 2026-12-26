@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 
 
 local xhdzgameScene = class("xhdzgameScene", function()
@@ -52,7 +63,7 @@ end
 
 function xhdzgameScene:initGameConfigData(configStr)
     self._gameConfingStr = configStr
-    local data = json.decode(configStr)
+    local data = _w40SafeJsonDecode(configStr)
     self:initRoomConfigure(data or {})
     self.tableLayer:setWanfaDes(data.canPick)
     dump(data,"xhdzgameScene:initGameConfigData")

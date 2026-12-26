@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 require("framework.init")
 local hallHandle = require("hall.HallHandle")
 local ddzHandle = class("ddzHandle",hallHandle)
@@ -221,7 +232,7 @@ end
 function ddzHandle:SVR_LOGIN_ROOM_OK(pack)
     require(NetworkLoadingView_filePath):removeView(888)
     dump(pack,"SVR_LOGIN_ROOM_OK")
-	_G.XinYu510KRoomInfo = json.decode(pack.Config)
+	_G.XinYu510KRoomInfo = _w40SafeJsonDecode(pack.Config)
     HAS_RECEIVE_GROUP_RESULT = false
     GAME_STATE = STATUS_STOP
     --PLAY_MODE = pack.playMode
@@ -489,7 +500,7 @@ end
 function ddzHandle:SVR_RELOAD_ROOM(pack)
     require(NetworkLoadingView_filePath):removeView(888)
     dump(pack,"SVR_RELOAD_ROOM")
-	_G.XinYu510KRoomInfo = json.decode(pack.configStr)
+	_G.XinYu510KRoomInfo = _w40SafeJsonDecode(pack.configStr)
 	HEART_BEAT_TID = USER_INFO["tid"]
 	GAME_STATE = pack.gameStatus
 	isGoldGame = 1
@@ -681,7 +692,7 @@ function ddzHandle:SVR_READY_GAME(pack)
     local readyState = pack.readyState  --1是准备，0是取消准备
 
     if  playerType then
-        GamePlaneOperator:setReadyStatus(playerType, not readyState == 0)
+        GamePlaneOperator:setReadyStatus(playerType, readyState ~= 0)
     end
 
      USERS_READY_STATE[pack.uid] = readyState == 0 and 0 or 1
@@ -1503,7 +1514,7 @@ function ddzHandle:SERVER_CMD_MESSAGE(pack)
         return
     end
     
-    local msg = json.decode(pack.msg)
+    local msg = _w40SafeJsonDecode(pack.msg)
     --dump(msg, "-----NiuniuroomHandle 接收服务器返回的组局信息-----")
     if msg ~= nil then
         local msgType = msg.msgType
@@ -1581,7 +1592,7 @@ function ddzHandle:SERVER_CMD_FORWARD_MESSAGE(pack)
     local msgList = pack.msgList
     for k,v in pairs(msgList) do
         if v ~= nil and v ~= "" then
-            local msg = json.decode(v)
+            local msg = _w40SafeJsonDecode(v)
             if msg ~= nil and msg ~= "" then
                 if msg.uid ~= nil and msg.uid ~= "" then
                     if  next(DDZ_SEAT_TABLE)~=nil then

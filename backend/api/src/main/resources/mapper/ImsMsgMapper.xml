@@ -17,4 +17,7 @@
     <select id="selectByPhone" resultType="com.j.joker.model.ImsMsg">
       select * from ims_msg where phone = #{phone} order by id desc limit 1
     </select>
+    <update id="markUsedIfUnused">
+      update ims_msg set status = 1 where id = #{id} and coalesce(status, 0) = 0
+    </update>
 </mapper>

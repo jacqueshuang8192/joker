@@ -51,8 +51,10 @@ function M.open(parent,level,kind,ui)
     local store=cc.UserDefault:getInstance()
     local cacheKey="hundredOrder."..USER_INFO.uid.."."..tid
     local saved=store:getStringForKey(cacheKey,"")
-    local order=saved~="" and json.decode(saved) or nil
-    local alive,busy,state,stake=true,false,nil,100
+    local okOrder,decodedOrder=false,nil
+    if saved~="" then okOrder,decodedOrder=pcall(json.decode,saved) end
+    local order=(okOrder and type(decodedOrder)=="table") and decodedOrder or nil
+    local alive,busy,pollInFlight,latestSeq,pollFailures,state,stake=true,false,false,0,0,nil,100
     local render,send,history,historyIndex
     historyIndex=1
     local function remember(nextOrder)
@@ -60,26 +62,43 @@ function M.open(parent,level,kind,ui)
         store:setStringForKey(cacheKey,order and json.encode(order) or "")
         store:flush()
     end
-    send=function(action,params)
-        if busy or not alive then return end
-        busy=true
+    send=function(action,params,isPoll)
+        if not alive or busy or (isPoll and pollInFlight) then return end
+        if isPoll then pollInFlight=true else busy=true end
+        latestSeq=latestSeq+1
+        local seq=latestSeq
+        local function finish()
+            if isPoll then pollInFlight=false else busy=false end
+            return alive and seq==latestSeq
+        end
         local form={tid=tid}
         for k,v in pairs(params or {}) do form[k]=v end
         cct.createHttRq({url=HttpAddr.."/hundredTable/"..action,date=form,type_="POST",encodeForm=true,isshowfailTip=false,
             onFailure=function()
-                busy=false
-                if alive then msg:setString("网络中断，请重新确认订单或稍后刷新"); render() end
+                if finish() then if not isPoll then msg:setString("网络中断，请重新确认订单或稍后刷新"); render() else pollFailures = (pollFailures or 0) + 1; if pollFailures >= 2 then msg:setString("网络波动，正在自动重连…") end end end
             end,
             callBack=function(reply)
-                busy=false
-                if not alive then return end
-                local res=json.decode(reply.netData) or {}
+                if not finish() then return end
+                local ok,res=pcall(json.decode,reply and reply.netData)
+                res=(ok and type(res)=="table") and res or {}
                 if tostring(res.returnCode)=="0" then
+                    pollFailures=0
+                    if isPoll then msg:setString("") end
                     if action=="bet" then remember(nil); msg:setString("订单已确认") end
-                    if action=="history" then history=res.data.rounds; historyIndex=1 else state=res.data end
+                    if action=="history" then
+                        history=(type(res.data)=="table" and type(res.data.rounds)=="table") and res.data.rounds or {}; historyIndex=1
+                    elseif type(res.data)=="table" then
+                        state=res.data
+                        if order and type(state)=="table" and state.round~=nil and order.round~=nil and tostring(order.round)~=tostring(state.round) then
+                            remember(nil)
+                        end
+                        if USER_INFO and type(state)=="table" and tonumber(state.chips) then
+                            USER_INFO.chips=tonumber(state.chips)
+                        end
+                    end
                 else
                     if action=="bet" and tostring(res.returnCode)=="1" and res.error then remember(nil) end
-                    msg:setString(res.error or "请重新登录后查询")
+                    if not isPoll then msg:setString(res.error or "请重新登录后查询") end
                 end
                 render()
             end})
@@ -94,7 +113,7 @@ function M.open(parent,level,kind,ui)
                 local detail=level==9103 and r.bankerPoints~=nil and r.playerPoints~=nil
                     and ("庄"..tostring(r.bankerPoints).."点 / 闲"..tostring(r.playerPoints).."点 · "..ui.faces(r.cards,level))
                     or ui.faces(r.cards,level)
-                ui.label(panel,os.date("%H:%M:%S",math.floor(r.closedAt/1000)).."     "..detail.."     "..note,468,310-(i-historyIndex)*40,19)
+                ui.label(panel,os.date("%H:%M:%S",math.floor((tonumber(r.closedAt) or 0)/1000)).."     "..detail.."     "..note,468,310-(i-historyIndex)*40,19)
             end
             if historyIndex>1 then ui.button(panel,"上一页",115,40,300,33,function() historyIndex=historyIndex-6; render() end) end
             if historyIndex+5<#history then ui.button(panel,"下一页",115,40,630,33,function() historyIndex=historyIndex+6; render() end) end
@@ -105,7 +124,11 @@ function M.open(parent,level,kind,ui)
         if order then
             ui.button(panel,"确认上笔订单",180,40,790,27,function() send("bet",order) end,true)
         end
-        if not state then return end
+        if not state then
+            ui.label(panel, busy and "正在连接牌桌…" or "牌桌连接失败，请点击重试", 468, 220, 22, ui.gold)
+            if not busy then ui.button(panel, "重新加载", 152, 42, 468, 162, function() send("state") end, true) end
+            return
+        end
         if state.rules then
             local text=level==9103 and state.rules or ("本桌赔率与拼庄取整约定 · "..state.rules)
             local terms=ui.label(panel,text,468,397,16,ui.gold)
@@ -124,13 +147,17 @@ function M.open(parent,level,kind,ui)
             send(queued and "withdraw" or "apply")
         end)
         local bankerNames={}
-        for _,b in ipairs(state.bankers or {}) do bankerNames[#bankerNames+1]=(tonumber(b.uid)==999999999 and "系统坐庄" or tostring(b.uid)) end
-        ui.label(panel,"本局庄家  "..(#bankerNames>0 and table.concat(bankerNames,"、") or "待定").."    上庄队列  "..#(state.queue or {}),468,276,16)
+        for _,b in ipairs(state.bankers or {}) do
+            local bNick=(type(b.nickName)=="string" and b.nickName~="") and b.nickName or nil
+            bankerNames[#bankerNames+1]=(tonumber(b.uid)==999999999 and "系统坐庄" or (bNick or tostring(b.uid)))
+        end
+        ui.label(panel,"本局庄家  "..(#bankerNames>0 and table.concat(bankerNames,"、") or "待定")..(state.retiring and "（本局后下庄）" or "").."    上庄队列  "..#(state.queue or {}),468,276,16)
         if state.phase=="OPEN" then
             for i,name in ipairs(names) do
                 local x=468+(i-(#names+1)/2)*183
                 ui.button(panel,name.."  "..points((state.totals or {})[i]),169,64,x,197,function()
-                    if order or busy then return end
+                    if busy then return end
+                    if order then msg:setString("上笔下注待确认，请先点击右下角「确认上笔订单」"); return end
                     local key=cacheKey..".seq"
                     local n=store:getIntegerForKey(key,0)+1
                     store:setIntegerForKey(key,n)
@@ -146,24 +173,31 @@ function M.open(parent,level,kind,ui)
         elseif state.bankerCards then
             ui.label(panel,"庄  "..ui.faces(state.bankerCards,level).."  "..state.bankerPoints.."点    闲  "..ui.faces(state.playerCards,level).."  "..state.playerPoints.."点",468,209,23)
             local tags=(state.bankerPair and "   庄对" or "")..(state.playerPair and "   闲对" or "")
-            local verdict=state.bankerPoints==state.playerPoints and "和" or (state.bankerPoints>state.playerPoints and "庄赢" or "闲赢")
+            local verdict=state.bankerPoints==state.playerPoints and "和" or ((tonumber(state.bankerPoints) or 0)>(tonumber(state.playerPoints) or 0) and "庄赢" or "闲赢")
             local net=0
-            for _,r in ipairs(state.receipt or {}) do if tostring(r.uid)==tostring(USER_INFO.uid) then net=r.turnBlc end end
+            for _,r in ipairs(state.receipt or {}) do if tostring(r.uid)==tostring(USER_INFO.uid) then net=tonumber(r.turnBlc) or 0 end end
             ui.label(panel,verdict..tags.."     本局净分  "..points(net),468,146,25,ui.gold)
         elseif state.cards then
             ui.label(panel,(level==101 and "龙  虎" or "庄  青龙  白虎  朱雀  玄武").."     "..ui.faces(state.cards,level),468,204,22)
             local net=0
             for _,receipt in ipairs(state.receipt or {}) do
-                if tostring(receipt.uid)==tostring(USER_INFO.uid) then net=receipt.turnBlc end
+                if tostring(receipt.uid)==tostring(USER_INFO.uid) then net=tonumber(receipt.turnBlc) or 0 end
             end
             ui.label(panel,"本局净分  "..points(net),468,142,25,ui.gold)
         end
     end
     render(); send("state")
     local scheduler=cc.Director:getInstance():getScheduler()
-    local timer=scheduler:scheduleScriptFunc(function() if not history then send("state") end end,2,false)
+    local timer
+    timer=scheduler:scheduleScriptFunc(function()
+        if not alive or (tolua and tolua.isnull and tolua.isnull(root)) then
+            if timer then scheduler:unscheduleScriptEntry(timer); timer=nil end
+            return
+        end
+        if not history then send("state",nil,true) end
+    end,2,false)
     root:registerScriptHandler(function(event)
-        if event=="exit" then alive=false; scheduler:unscheduleScriptEntry(timer) end
+        if event=="exit" and alive then alive=false; if timer then scheduler:unscheduleScriptEntry(timer); timer=nil end end
     end)
 end
 return M

@@ -4,7 +4,7 @@
     <insert id="complaint2Admin">
         INSERT INTO
         ims_tpcomplaint(user_id, type, advice, addtime)
-        VALUES (#{playerId},${game},${context},${date});
+        VALUES (#{playerId}, #{game}, #{context}, #{date});
 
     </insert>
     <insert id="insertIntoReposity">
@@ -21,26 +21,25 @@
         update
         t_user
         SET
-        phone=COALESCE(NULLIF(phone,''),#{phone}),
         name = #{name},
         identity = #{idCardNo}
         where
         userid=#{playerId}
+        and (identity is null or identity = '')
     </update>
     <update id="updateMoneyRepository">
         update
         bullfight_gameinfo${l}
         set
-        money_repository = money_repository + ${count}
+        money_repository = COALESCE(money_repository, 0) + #{count}
         where mid = #{playerId}
+        and (#{count} &gt;= 0 or COALESCE(money_repository, 0) &gt;= -#{count})
     </update>
     <select id="getPlayerCountByPlayerBind" resultType="java.lang.Integer">
-        SELECT
-        count(1)
-        FROM
-        t_user
-        WHERE
-        agent_id=#{playerId}
+        SELECT GREATEST(
+            (SELECT COUNT(1) FROM t_user WHERE agent_id = #{playerId}),
+            (SELECT COUNT(1) FROM t_yaoqing_bangding WHERE promoter_id = #{playerId})
+        )
     </select>
     <select id="isAgent" resultType="java.lang.Integer">
         select
@@ -48,7 +47,7 @@
         FROM
         ims_tpuser
         WHERE
-        id=#{playerId}
+        typeid = 0 AND id &gt; 1 AND (userid = #{playerId} OR (id = #{playerId} AND COALESCE(userid, 0) = 0))
     </select>
     <select id="selectByRoomType" resultType="java.lang.Integer">
         SELECT

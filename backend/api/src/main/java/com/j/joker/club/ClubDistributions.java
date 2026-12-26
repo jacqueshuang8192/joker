@@ -67,9 +67,17 @@ final class ClubDistributions {
     Map<Integer, Option> options(ClubRoster roster, int target) {
         roster.partner(target);
         var limits = new LinkedHashMap<Integer, Amount>();
-        for (var row : db.rows(select("t_group_gameconfig", "id", "config")
+        for (var row : db.rows(select("t_group_gameconfig", "id", "level", "config")
                 .where(field("group_id").eq(roster.club())).and(field("status").eq(1)).orderBy(field("id").asc()))) {
-            limits.put(row.getInt("id"), limits(row.getString("config")));
+            int configId = row.getInt("id");
+            int level = row.getInt("level", 302);
+            try {
+                limits.put(configId, limits(row.getString("config")));
+            } catch (com.j.joker.utils.InfServerException invalid) {
+                if (level == 302) throw invalid;
+                org.slf4j.LoggerFactory.getLogger(ClubDistributions.class)
+                        .warn("跳过非牛牛历史玩法收费模板 id={} level={}", configId, level);
+            }
         }
         var shares = new HashMap<Integer, Map<Integer, Amount>>();
         for (var row : db.rows(select("joker_club_distribution", "config_id", "uid", "fixed_share", "extra_share")
@@ -143,6 +151,16 @@ final class ClubDistributions {
                     db.delete("joker_club_distribution", field("club_id").eq(roster.club())
                             .and(field("config_id").eq(id)).and(field("uid").eq(target)));
                 } else {
+                    // 校验下级合伙人已有固定分成不超过本次下调后的新上限，避免库中残留超额子配置
+                    for (var row : db.rows(select("joker_club_distribution", "uid", "fixed_share", "extra_share")
+                            .where(field("club_id").eq(roster.club())).and(field("config_id").eq(id)))) {
+                        int childUid = row.getInt("uid");
+                        if (childUid == target || !roster.members().containsKey(childUid)) continue;
+                        if (isDescendant(roster, childUid, target)) {
+                            require(row.getInt("fixed_share") <= base && row.getInt("extra_share") <= extra,
+                                    "存在下级合伙人固定分成高于新上限，请先调低下级分成");
+                        }
+                    }
                     queries.setShare(roster.club(), id, target, base, extra);
                 }
             }
@@ -150,5 +168,64 @@ final class ClubDistributions {
             throw new com.j.joker.utils.InfServerException("1", "固定分成须为整数");
         }
         require(!seen.isEmpty(), "请选择玩法");
+    }
+
+    /** 调配成员至新上级合伙人前，校验被迁移子树中所有合伙人的固定分成不超过新上级在各启用玩法下的有效上限。 */
+    void verifySubtreeCapsUnderParent(ClubRoster roster, int newParentUid, Set<Integer> movedPartnerUids) {
+        if (movedPartnerUids == null || movedPartnerUids.isEmpty() || newParentUid == roster.owner()) return;
+        var limits = new LinkedHashMap<Integer, Amount>();
+        for (var row : db.rows(select("t_group_gameconfig", "id", "level", "config")
+                .where(field("group_id").eq(roster.club())).and(field("status").eq(1)).orderBy(field("id").asc()))) {
+            int configId = row.getInt("id");
+            int level = row.getInt("level", 302);
+            try {
+                limits.put(configId, limits(row.getString("config")));
+            } catch (com.j.joker.utils.InfServerException invalid) {
+                if (level == 302) throw invalid;
+            }
+        }
+        if (limits.isEmpty()) return;
+        var shares = new HashMap<Integer, Map<Integer, Amount>>();
+        for (var row : db.rows(select("joker_club_distribution", "config_id", "uid", "fixed_share", "extra_share")
+                .where(field("club_id").eq(roster.club())))) {
+            shares.computeIfAbsent(row.getInt("config_id"), k -> new HashMap<>())
+                    .put(row.getInt("uid"), new Amount(row.getInt("fixed_share"), row.getInt("extra_share")));
+        }
+        for (var e : limits.entrySet()) {
+            var configShares = shares.getOrDefault(e.getKey(), Map.of());
+            int capBase = e.getValue().base();
+            int capExtra = e.getValue().extra();
+            int cur = newParentUid;
+            var seen = new HashSet<Integer>();
+            while (cur != roster.owner() && cur > 0 && seen.add(cur) && roster.members().containsKey(cur)) {
+                var cap = configShares.get(cur);
+                if (cap != null) {
+                    capBase = Math.min(capBase, cap.base());
+                    capExtra = Math.min(capExtra, cap.extra());
+                } else {
+                    int inherited = (int) ((long) e.getValue().base() * roster.member(cur).percent() / 100);
+                    capBase = Math.min(capBase, inherited);
+                    capExtra = 0;
+                }
+                cur = roster.member(cur).parent();
+            }
+            for (int movedUid : movedPartnerUids) {
+                var movedShare = configShares.get(movedUid);
+                if (movedShare != null) {
+                    require(movedShare.base() <= capBase && movedShare.extra() <= capExtra,
+                            "待调配合伙人固定分成高于新上级上限，请先下调其固定分成");
+                }
+            }
+        }
+    }
+
+    private static boolean isDescendant(ClubRoster roster, int uid, int ancestor) {
+        int cur = roster.member(uid).parent();
+        var visited = new HashSet<Integer>();
+        while (cur > 0 && cur != roster.owner() && visited.add(cur) && roster.members().containsKey(cur)) {
+            if (cur == ancestor) return true;
+            cur = roster.member(cur).parent();
+        }
+        return false;
     }
 }

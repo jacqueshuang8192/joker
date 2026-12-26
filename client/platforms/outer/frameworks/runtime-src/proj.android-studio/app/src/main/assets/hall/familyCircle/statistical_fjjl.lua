@@ -40,7 +40,8 @@ function statistical_fjjl:ctor(family_id, roleType)
     if recordVideoStr == nil or recordVideoStr == "" then
         self.recordVideo = {}
     else
-        self.recordVideo = json.decode(recordVideoStr)
+        local okRec, parsedRec = pcall(json.decode, recordVideoStr)
+        self.recordVideo = (okRec and type(parsedRec) == "table") and parsedRec or {}
     end
 
     self:initUI()
@@ -99,7 +100,8 @@ function statistical_fjjl:initUI()
 end
 
 function statistical_fjjl:initEvent()
-    ReqMgr:addHandle("statistical_fjjl", EVENTNAME)
+    self._reqKey = "statistical_fjjl_" .. tostring(self)
+    ReqMgr:addHandle(self._reqKey, EVENTNAME)
 
     self.btnDate1:onClick(handler(self, self.onClickDateSelect), true)
     self.btnClose:onClick(handler(self, self.onClickBtnClose), true)
@@ -177,11 +179,12 @@ function statistical_fjjl:reqInfo(page,searchid)
     data["currentPage"] = page
     data["pageSize"] = self.page_num
     data["type"] = self.type
-    data["searchId"] = psearchid
+    data["searchId"] = searchid
     data["interfaceType"] = "J"
     data["resultDate"] = self.btnDateTxt1:getString()
     
-    if self.family_id and tonumber(self.family_id) > 0 then
+    local fid = tonumber(self.family_id)
+    if fid and fid > 0 then
         data["groupId"] = self.family_id
     end
     dump(data)
@@ -189,7 +192,8 @@ function statistical_fjjl:reqInfo(page,searchid)
 end
 
 function statistical_fjjl:resultZJ( event )
-    local netData = event.netData
+    if tolua and tolua.isnull and tolua.isnull(self) then return end
+    local netData = event and event.netData or {}
     local param = event.param
     local returnCode = netData.returnCode
     local data = netData.data
@@ -197,19 +201,23 @@ function statistical_fjjl:resultZJ( event )
 
     dump(data)
 
-    if netData.returnCode == 0 then
-        self.allGameNum:setString("总场次:"..data.playInfo.playCount)
-        self.allScore:setString("总分数:"..string.format("%.2f", data.playInfo.changePoint/100) )
-        self.allWinNum:setString("大赢家:"..data.playInfo.dyjCount)
-        
+    if tonumber(netData.returnCode) == 0 and type(data) == "table" then
+        local playInfo = type(data.playInfo) == "table" and data.playInfo or {}
+        local list = type(data.list) == "table" and data.list or {}
+        local playCount = tonumber(playInfo.playCount) or tonumber(data.listCount) or #list
+        local changePoint = tonumber(playInfo.changePoint) or 0
+        local dyjCount = tonumber(playInfo.dyjCount) or 0
+        self.allGameNum:setString("总场次:" .. tostring(playCount))
+        self.allScore:setString("总分数:" .. string.format("%.2f", changePoint / 100))
+        self.allWinNum:setString("大赢家:" .. tostring(dyjCount))
 
-        self.txt_message:setVisible(#data.list <= 0)
-        
-        self.tatolPage = math.max(math.ceil(data.playInfo.playCount / self.page_num),1)
+        self.txt_message:setVisible(#list <= 0)
 
-        self.curPage = param.page
-        self.labelPage:setString(self.curPage.."/"..self.tatolPage)
-        self.infoList = data.list
+        self.tatolPage = math.max(math.ceil(playCount / self.page_num), 1)
+
+        self.curPage = (param and param.page) or 1
+        self.labelPage:setString(self.curPage .. "/" .. self.tatolPage)
+        self.infoList = list
         self:refreshList()
     else
         -- 返回错误
@@ -247,11 +255,13 @@ function statistical_fjjl:refreshList()
 end
 
 function statistical_fjjl:setRecordInfo(recordNode,recordInfo)
-    local contInfo = json.decode(recordInfo.content)
-    recordNode:getChildByName("nameText"):setString(contInfo.gameName)
-    recordNode:getChildByName("circleIdText"):setString("亲友圈:"..self.family_id)
-    recordNode:getChildByName("videoText"):setString("回放码:".. contInfo.roomNum)
-    recordNode:getChildByName("timeText"):setString(os.date("%Y/%m/%d %H:%M:%S", contInfo.gameTime))
+    local okCont, parsedCont = pcall(json.decode, recordInfo and recordInfo.content)
+    local contInfo = (okCont and type(parsedCont) == "table") and parsedCont or {}
+    local ts = tonumber(contInfo.gameTime) or math.floor((tonumber(recordInfo and recordInfo.endDate) or 0) / 1000)
+    recordNode:getChildByName("nameText"):setString(tostring(contInfo.gameName or "牌局"))
+    recordNode:getChildByName("circleIdText"):setString("亲友圈:" .. tostring(self.family_id or ""))
+    recordNode:getChildByName("videoText"):setString("回放码:" .. tostring(contInfo.roomNum or recordInfo.activityId or ""))
+    recordNode:getChildByName("timeText"):setString(ts > 0 and os.date("%Y/%m/%d %H:%M:%S", ts) or "")
     recordNode:getChildByName("checkBox"):setSelected(false)
     for index, value in ipairs(self.recordVideo) do
         if value == recordInfo.id then
@@ -309,10 +319,6 @@ function statistical_fjjl:onClickBtnmem()
 end
 
 function statistical_fjjl:openDetails(recordInfo)
-
-end
-
-function statistical_fjjl:openDetails(recordInfo)
     -- videoid  activityId
     -- videoid  activityId
     -- require("hall.record.RecordLayerInfo").new(recordInfo.activityId, recordInfo.level, nil, self.roleType):addTo(SCENENOW.scene)
@@ -338,7 +344,7 @@ function statistical_fjjl:resultVideo( event )
     local netData = event.netData
     dump(netData, '===成功返回战绩详情===')
 
-    if netData.returnCode == 0 then
+    if not tolua.isnull(self) and tonumber(netData and netData.returnCode) == 0 then
         -- dump(netData.data, '===成功返回战绩详情===')
         local sData = netData.data
         if sData == nil or #sData <= 0 then
@@ -363,21 +369,22 @@ function statistical_fjjl:setRoleInfo(roleNode,roleInfo)
 
 
     roleNode:getChildByName("Text_3"):setString(roleInfo.uid)
-    if roleInfo.score > 0 then
+    local roleScore = tonumber(roleInfo.score) or 0
+    if roleScore > 0 then
         roleNode:getChildByName("Text_1"):setTextColor(cc.c3b(60,191,146))
-        roleNode:getChildByName("Text_1"):setString("+" .. string.format("%.2f", roleInfo.score/100) )
-    elseif roleInfo.score < 0 then
+        roleNode:getChildByName("Text_1"):setString("+" .. string.format("%.2f", roleScore / 100))
+    elseif roleScore < 0 then
         roleNode:getChildByName("Text_1"):setTextColor(cc.c3b(226,60,60))
-        roleNode:getChildByName("Text_1"):setString(string.format("%.2f", roleInfo.score/100))
-    elseif roleInfo.score == 0 then
+        roleNode:getChildByName("Text_1"):setString(string.format("%.2f", roleScore / 100))
+    else
         roleNode:getChildByName("Text_1"):setTextColor(cc.c3b(60,191,146))
-        roleNode:getChildByName("Text_1"):setString(string.format("%.2f", roleInfo.score/100))
+        roleNode:getChildByName("Text_1"):setString(string.format("%.2f", 0))
     end
-    require("hall.GameCommon"):getUserHead(roleInfo.photoUrl, "", "", roleNode:getChildByName("headImg"), 69, false, "", true)
+    require("hall.GameCommon"):getUserHead(roleInfo.photoUrl or "", "", "", roleNode:getChildByName("headImg"), 69, false, "", true)
 end
 
 function statistical_fjjl:onExit()
-    ReqMgr:delHandle("statistical_fjjl", EVENTNAME)
+    ReqMgr:delHandle(self._reqKey or "statistical_fjjl", EVENTNAME)
 end
 
 return statistical_fjjl

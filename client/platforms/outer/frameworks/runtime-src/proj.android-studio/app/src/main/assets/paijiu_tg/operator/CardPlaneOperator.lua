@@ -1080,7 +1080,6 @@ function CardPlaneOperator:showTestCards(cards)
     testCsb:setName("testCards")
     --s:setLocalZOrder(9999)
     local action = cc.CSLoader:createTimeline(TpackageName .. "/csb/TestScene.csb")
-    action:retain()
     testCsb:runAction(action)
     action:gotoFrameAndPlay(0,25,false)
 
@@ -1089,7 +1088,8 @@ function CardPlaneOperator:showTestCards(cards)
     local TEST_CARD_TOUCH_FUNC = function (sender, event)
         if event == TOUCH_EVENT_ENDED then
             if sender.m_isSelected then
-                for k, v in pairs(SELECT_CARDS) do
+                for k = #SELECT_CARDS, 1, -1 do
+                    local v = SELECT_CARDS[k]
                     if v == sender.m_value then
                         table.remove(SELECT_CARDS, k)
                     end

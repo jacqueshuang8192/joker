@@ -3,12 +3,14 @@ package com.j.joker.core.excel;
 import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.text.DecimalFormat;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -28,7 +30,9 @@ public class MetadataExcelIo {
     private static final Logger LOG = LoggerFactory.getLogger(MetadataExcelIo.class);
 
     public static <T> String[][] parseLand(List<T> objects, Class<T> clazz) {
-        Field[] fields = clazz.getDeclaredFields();
+        Field[] fields = Arrays.stream(clazz.getDeclaredFields())
+                .filter(f -> !Modifier.isStatic(f.getModifiers()) && !f.isSynthetic() && f.isAnnotationPresent(FieldMeta.class))
+                .toArray(Field[]::new);
         String[][] content = new String[objects.size() + 1][fields.length];
         for (int column = 0; column < fields.length; column++) {
             Field field = fields[column];
@@ -57,6 +61,7 @@ public class MetadataExcelIo {
             var bounds = SpreadsheetVersion.EXCEL97;
             for (int index = 0; index < Math.min(content.length, bounds.getMaxRows()); index++) {
                 String[] values = content[index];
+                if (values == null) continue;
                 Row row = sheet.createRow(index);
                 for (int column = 0; column < Math.min(values.length, bounds.getMaxColumns()); column++) {
                     row.createCell(column).setCellValue(Objects.toString(values[column], ""));
@@ -64,6 +69,9 @@ public class MetadataExcelIo {
             }
             // 与目标文件同目录写临时文件，写完并关闭输出流后再替换，避免失败时覆盖已有报表。
             Path target = Path.of(filePath).toAbsolutePath();
+            if (target.getParent() != null) {
+                Files.createDirectories(target.getParent());
+            }
             temporary = Files.createTempFile(target.getParent(), ".joker-excel-", ".tmp");
             try (var output = Files.newOutputStream(temporary)) {
                 workbook.write(output);

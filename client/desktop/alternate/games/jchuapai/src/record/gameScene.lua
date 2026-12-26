@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 local RecordBaseScene = require("hall.record.RecordBaseScene")
 local GameSceneView = require("jchuapai.src.record.GameSceneView")
 local gameScene = class("gameScene", RecordBaseScene)
@@ -8,7 +19,7 @@ local Config = require("jchuapai.src.Config")
 function gameScene:ctor(data, level, roleType)
     self.roleType = roleType
     self.level = level
-	self.data = json.decode(data) or {}
+	self.data = _w40SafeJsonDecode(data) or {}
 	if not self.data.frame then
 		return
 	end

@@ -16,6 +16,8 @@ export function CaseDialogs({
   RoomLookup,
   PlayerProfile,
   Tickets,
+  ClubOverview,
+  navigate,
   onClose,
   onCreated,
   onConverted,
@@ -108,6 +110,8 @@ export function CaseDialogs({
           identity={identity}
           RoomLookup={RoomLookup}
           Tickets={Tickets}
+          ClubOverview={ClubOverview}
+          navigate={navigate}
         />
       </Dialog>
     );
@@ -121,6 +125,7 @@ export function CaseDialogs({
         onClose={onClose}
       >
         <RoomLookup
+          identity={identity}
           initial={
             selected.room_code
               ? { code: String(selected.room_code), kind: selected.room_kind }

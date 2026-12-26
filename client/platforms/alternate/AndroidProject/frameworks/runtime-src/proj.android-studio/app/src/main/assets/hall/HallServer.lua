@@ -113,8 +113,8 @@ function HallServer:onAfterConnected()
     if SCENENOW["name"] == "hall.hallScene" then
         -- SCENENOW["scene"]:onConnected()
     else
-        require("hall.HallUpdate"):landLoading(true)
-        require("hall.HallUpdate"):queryVersion(2)
+        require("app.HallUpdate"):landLoading(true)
+        require("app.HallUpdate"):queryVersion(2)
     end
 end
 

@@ -191,6 +191,7 @@ end
 
 --麻将游戏加载请求方法
 function CSMJReceiveHandle:callFunc(pack)
+    if not SCENENOW or not SCENENOW["scene"] or tolua.isnull(SCENENOW["scene"]) then return end
     if self.func_[pack.cmd] and self.func_[pack.cmd][1] then
         self.func_[pack.cmd][1](pack)
     end
@@ -294,7 +295,7 @@ function CSMJReceiveHandle:G2H_BROADCAST_SPECIAL_FACE(pack)
         return
     end
     
-    local msg = json.decode(pack.msg)
+    local msg = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(pack.msg)
     -- dump(msg, "-----TDKReceiveHandle 表情-----")
     if msg ~= nil then
         local msgType = msg.msgType
@@ -865,7 +866,7 @@ function CSMJReceiveHandle:showPlayer(user_info)
   local icon_url = user_info.icon_url
   local latitude = user_info.latitude
   local longitude = user_info.longitude
-  local user_game_info = json.decode(user_info["user_game_info"])
+  local user_game_info = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(user_info["user_game_info"])
   local ip = user_info.ip
   local gold = user_info.gold
   if GROUP_MODE == ROOMCARD_MODE then
@@ -934,7 +935,7 @@ function CSMJReceiveHandle:SVR_REGET_ROOM(pack)
   scenes:showInviteCode()
   SCENENOW["scene"]:set_game_config(pack.game_config,pack.fenchang)
 
-  local gameConfigtbl = json.decode(pack["game_config"])
+  local gameConfigtbl = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(pack["game_config"])
 
   if pack.club_id >0 then
         CLUB_ID = pack.club_id
@@ -1891,7 +1892,7 @@ function CSMJReceiveHandle:SERVER_CMD_FORWARD_MESSAGE(pack)
 
     for k,v in pairs(msgList) do
     	if v ~= nil and v ~= "" then
-    		local msg = json.decode(v)
+    		local msg = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(v)
             if msg ~= nil then
                 if msg.uid ~= nil then
                     if CSMJ_SEAT_TABLE and next(CSMJ_SEAT_TABLE)~=nil then
@@ -3885,7 +3886,7 @@ function CSMJReceiveHandle:showRoundResult(pack)
 	-- dump(CSMJ_ROOM, "-----显示房间信息-----")
 
 	--登录用户信息（自己）
-	local now_user_info = json.decode(USER_INFO["user_info"])
+	local now_user_info = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(USER_INFO["user_info"])
 
 	--获取单轮结算界面
     local s = cc.CSLoader:createNode("majiang/common/GameRoundResult.csb")
@@ -3953,7 +3954,7 @@ function CSMJReceiveHandle:showRoundResult(pack)
     	else
     		--其他用户信息
     		local user_info = CSMJ_ROOM.UserInfo[v.uid]
-    		local other_user_info = json.decode(user_info.user_info)
+    		local other_user_info = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(user_info.user_info)
     		name_tt:setString(other_user_info.nickName)
 
     		-- dump(bm.zuan_seat, "----庄家座位-----")

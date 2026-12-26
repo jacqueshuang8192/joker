@@ -1,6 +1,6 @@
 import { readCardReceipt } from "./cardReceipt";
 import React, { useEffect, useRef, useState } from "react";
-import { Action, Load, Message, Pager, Panel, Table, useLoad } from "./ui";
+import { Action, CopyButton, Field, Load, Message, Pager, Panel, Primary, Table, useLoad } from "./ui";
 import { Dialog, Form, Tabs, noteField, numberField } from "./controls";
 import { query, request } from "./api";
 import { notify } from "./feedback";
@@ -53,13 +53,15 @@ export function CardPolicy() {
       <Load state={config}>
         {(data) => (
           <Form
+            key={JSON.stringify(data)}
             initial={data}
             fields={[numberField("threshold", "单笔复核门槛（张）", 0)]}
             onSave={async (values) => {
               await request("workbench/card-policy", {
                 threshold: Number(values.threshold),
               });
-              return "房卡复核门槛已保存。";
+              config.reload();
+              notify("房卡复核门槛已保存。");
             }}
           />
         )}
@@ -70,6 +72,7 @@ export function CardPolicy() {
 
 export function CardReviews({ mine = false, refresh = 0 }) {
   const [state, setState] = useState(mine ? "all" : "pending");
+  const [draftKey, setDraftKey] = useState("");
   const [key, setKey] = useState("");
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState(null);
@@ -98,27 +101,50 @@ export function CardReviews({ mine = false, refresh = 0 }) {
       return receipt;
     } catch (err) {
       if (err.status === 409) {
-        const rows = await request(
-          query("workbench/card-reviews", { key: requestId, state: "all" }),
-        );
-        if (rows.length && rows[0].review_state !== "pending") {
-          setSelected(null);
-          result.reload();
-          setNotice(
-            "该申请已由 " +
-              rows[0].reviewer_name +
-              " 处理，" +
-              states[rows[0].review_state] +
-              "。请求号 " +
-              requestId,
+        try {
+          const rows = await request(
+            query("workbench/card-reviews", { key: requestId, state: "all" }),
           );
+          const exact = Array.isArray(rows)
+            ? rows.find((r) => r.request_id === requestId)
+            : null;
+          if (exact && exact.review_state !== "pending") {
+            setSelected(null);
+            result.reload();
+            setNotice(
+              "该申请已由 " +
+                (exact.reviewer_name || "其他复核员") +
+                " 处理，" +
+                (states[exact.review_state] || exact.review_state) +
+                "。请求号 " +
+                requestId,
+            );
+            return null;
+          }
+        } catch {
+          // 忽略二次查询异常，保留原始 409 冲突错误展示
         }
       }
       throw err;
     }
   }
   return (
-    <Panel title={mine ? "我的复核申请" : "大额派卡复核"}>
+    <Panel
+      title={mine ? "我的复核申请" : "大额派卡复核"}
+      action={
+        <a
+          className="op-link"
+          href={query("workbench/card-reviews.csv", {
+            mine,
+            state,
+            key: key || undefined,
+          })}
+          download
+        >
+          导出复核记录（CSV）
+        </a>
+      }
+    >
       <Tabs
         items={{
           pending: "待复核",
@@ -130,27 +156,62 @@ export function CardReviews({ mine = false, refresh = 0 }) {
         onChange={(value) => {
           setState(value);
           setPage(0);
+          setNotice("");
         }}
       />
-      <Form
-        inline
-        submit="查询"
-        fields={[
-          {
-            name: "key",
-            label: "请求号或接收方编号",
-            optional: true,
-            maxLength: 64,
-          },
-        ]}
-        onSave={(values) => {
-          setKey(values.key.trim());
-          setPage(0);
-          result.reload();
+      <form
+        role="search"
+        className="report-filter"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const nextKey = draftKey.trim();
+          setNotice("");
+          if (nextKey === key && page === 0) {
+            result.reload();
+          } else {
+            setKey(nextKey);
+            setPage(0);
+          }
         }}
-      />
+      >
+        <Field label="请求号或接收方编号">
+          <input
+            type="search"
+            maxLength={64}
+            value={draftKey}
+            placeholder="输入请求号、玩家 UID 或代理 ID"
+            onChange={(e) => {
+              const v = e.target.value;
+              setDraftKey(v);
+              if (!v && key) {
+                setKey("");
+                setPage(0);
+              }
+            }}
+          />
+        </Field>
+        <div className="op-actions">
+          <Primary htmlType="submit">查询</Primary>
+          <Action onClick={() => result.reload()}>刷新</Action>
+          {(key || draftKey) && (
+            <Action
+              onClick={() => {
+                setDraftKey("");
+                setKey("");
+                setPage(0);
+                setNotice("");
+              }}
+            >
+              重置
+            </Action>
+          )}
+        </div>
+      </form>
       <Load state={result}>
-        {(rows) => (
+        {(rows) => {
+          const visibleRows = rows.slice(0, 50).map(cardRow);
+          const hasReviewAction = !mine && visibleRows.some((row) => Boolean(row.canReview));
+          return (
           <>
             <Table
               title="房卡复核申请"
@@ -170,28 +231,48 @@ export function CardReviews({ mine = false, refresh = 0 }) {
                 "created_at",
                 "reviewed_at",
               ]}
-              rows={rows.slice(0, 50).map(cardRow)}
+              rows={visibleRows}
               labels={reviewLabels}
+              renderers={{
+                request_id: (val) => (
+                  <span className="op-inline">
+                    <span className="record-value">{val || "—"}</span>
+                    {val && <CopyButton text={String(val)} compact label="复制请求号" />}
+                  </span>
+                ),
+              }}
               action={
-                mine
-                  ? undefined
-                  : (row) =>
+                hasReviewAction
+                  ? (row) =>
                       row.canReview ? (
                         <Action onClick={() => setSelected(row)}>复核</Action>
                       ) : null
+                  : undefined
               }
             />
-            <Pager page={page} change={setPage} more={rows.length > 50} />
+            <Pager
+              page={page}
+              count={visibleRows.length}
+              change={(nextPage) => {
+                setPage(nextPage);
+                setNotice("");
+              }}
+              more={rows.length > 50}
+            />
           </>
-        )}
+          );
+        }}
       </Load>
-      <Message value={notice && { text: notice }} />
+      <Message value={notice && { text: notice }} onClose={() => setNotice("")} />
       {selected && (
         <Dialog
           title="复核房卡派发申请"
           note={
             selected.kind +
-            " · 接收方 " +
+            " · " +
+            (selected.kind === "stock" || selected.kind === "充值代理库存"
+              ? "接收代理 #"
+              : "接收玩家 UID ") +
             selected.uid +
             " · " +
             selected.cards +
@@ -220,9 +301,11 @@ export function CardReviews({ mine = false, refresh = 0 }) {
             close={() => setSelected(null)}
             onSave={decide}
             onDone={(receipt) => {
+              if (!receipt) return;
               setSelected(null);
               notify(receiptText(receipt));
               result.reload();
+              window.dispatchEvent(new Event("joker:support-updated"));
             }}
           />
         </Dialog>

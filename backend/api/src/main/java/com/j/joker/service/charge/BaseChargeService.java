@@ -153,7 +153,8 @@ public class BaseChargeService {
             boolean verifiedAttribution = channel != null && unassigned;
             if (recordedChannel != null && !recordedChannel.equals(channel) && !verifiedAttribution)
                 throw new InfServerException(Constants.RETURN_CODE_FAIL,"订单渠道不匹配");
-            if (channel!=null && (paid==null || java.math.BigDecimal.valueOf(imsTpOrders.getPrice()).compareTo(new java.math.BigDecimal(paid))!=0))
+            if (channel!=null && (paid==null || imsTpOrders.getPrice()==null
+                    || java.math.BigDecimal.valueOf(imsTpOrders.getPrice()).compareTo(new java.math.BigDecimal(paid))!=0))
                 throw new InfServerException(Constants.RETURN_CODE_FAIL,"订单金额不符");
             if (Integer.valueOf(Constants.PAY_TO_BE_CONFIRMED).equals(imsTpOrders.getOrderstatus())) {
                 // 可信回调迟到时只补记旧单渠道，保留首次到账时间、分佣和钱包余额。
@@ -175,9 +176,10 @@ public class BaseChargeService {
 
             //渠道费
             String commissiom = baseCacheController.queryConfig("commissiom", cache);
-            if (StringUtil.isNotEmpty(commissiom)) {
-                imsTpOrders1.setCommission(Integer.parseInt(commissiom));
-                imsTpOrders1.setCommissionMoney((int) (imsTpOrders.getPrice()*Integer.parseInt(commissiom)));
+            if (StringUtil.isNotEmpty(commissiom) && imsTpOrders.getPrice() != null) {
+                int commissionRate = Integer.parseInt(commissiom.trim());
+                imsTpOrders1.setCommission(commissionRate);
+                imsTpOrders1.setCommissionMoney((int) Math.round(imsTpOrders.getPrice() * commissionRate));
             }
             QueryWrapper query = QueryWrapper.create();
             query.and(column(ImsTpOrders::getOrderNo).eq(orderId));
@@ -188,7 +190,7 @@ public class BaseChargeService {
             if(count==null) count=Math.multiplyExact(goodsService.findImsGoodsById(imsTpOrders.getGoodsId().longValue()).getAmount(),imsTpOrders.getCount());
             // 代理礼包沿用下单时的房卡数量；付款状态和房卡余额在同一事务中提交。
             boolean agentPackage = pureJava && Integer.valueOf(3).equals(imsTpOrders.getGoodType());
-            if(count<=0 || (!agentPackage && !Set.of(0,1).contains(imsTpOrders.getGoodType()))) throw new IllegalStateException("订单商品无效");
+            if(count<=0 || (!agentPackage && (imsTpOrders.getGoodType() == null || !Set.of(0,1).contains(imsTpOrders.getGoodType())))) throw new IllegalStateException("订单商品无效");
             Long userId             = Long.parseLong(imsTpOrders.getPlayerId().toString());
 
             Integer goodType = imsTpOrders.getGoodType();
@@ -199,14 +201,19 @@ public class BaseChargeService {
                     cardCommissions.record(imsTpOrders);
                     userMapper.updatePingTaiCard(count);
                 } else if ("1".equals(ConfigUtil.get("commission.type"))) {
-                    lpupRedis(userId,imsTpOrders.getPrice()*100,count,orderId);
                     userMapper.updatePingTaiCard(count);
-                    baseCacheController.updateRoomCard(userId,count);
+                    final double priceCents = imsTpOrders.getPrice() == null ? 0d : imsTpOrders.getPrice() * 100d;
+                    final int finalCount = count;
+                    com.j.joker.utils.TxSync.afterCommit(() -> {
+                        lpupRedis(userId, priceCents, finalCount, orderId);
+                        baseCacheController.updateRoomCard(userId, finalCount);
+                    });
                 } else {
                     String agents = getSanJiAgent(userId);
-                    baseCacheController.updateRoomCard(userId,count);
-                    insertIntoImsTpCard(agents,imsTpOrders.getPrice()*100,userId);
+                    insertIntoImsTpCard(agents, imsTpOrders.getPrice() == null ? 0d : imsTpOrders.getPrice(), userId);
                     userMapper.updatePingTaiCard(count);
+                    final int finalCount = count;
+                    com.j.joker.utils.TxSync.afterCommit(() -> baseCacheController.updateRoomCard(userId, finalCount));
                 }
             }
             //如果是金币就去增加金币
@@ -269,75 +276,85 @@ public class BaseChargeService {
 
     }
 
-    public void insertIntoImsTpCard(String agent, double v,Long userId) {
+    public void insertIntoImsTpCard(String agent, double priceYuan, Long userId) {
         ICache cache = null;
-        int money = (int)v;
+        long money = java.math.BigDecimal.valueOf(priceYuan).movePointRight(2)
+                .setScale(0, java.math.RoundingMode.HALF_UP).longValueExact();
         try {
             cache = CacheManager.getCache();
-                Map<String, String> map = cache.hgetAll(Constants.COMMISSIONS);
-                if (map.isEmpty()) {
-                    CommissionVo vo =  userMapper.selectImsCommission();
-                    cache.hset(Constants.COMMISSIONS,Constants.COMMISSIONS1,vo.getCommission1().toString());
-                    cache.hset(Constants.COMMISSIONS,Constants.COMMISSIONS2,vo.getCommission2().toString());
-                    cache.hset(Constants.COMMISSIONS,Constants.COMMISSIONS3,vo.getCommission3().toString());
-                    map = cache.hgetAll(Constants.COMMISSIONS);
-                }
-                ImsTpCard imsTpCard = new ImsTpCard();
-                imsTpCard.setUserId(userId);
-            String[] agents = agent.split(",");
-            imsTpCard.setMoney(Long.parseLong(money+""));
-                if ( agents.length < 0 || "1".equals(agents[0].trim())) {
-                    imsTpCard.setAgentId(1);
-                    imsTpCard.setAgentInCome(0);
-                    imsTpCard.setParentId(1);
-                    imsTpCard.setParentInCome(0);
-                    imsTpCard.setGrandParentId(1);
-                    imsTpCard.setGrandParentInCome(0);
-                    imsTpCard.setSurplus(money);
-                }else if ("1".equals(agents[1].trim()) ) {
-                    imsTpCard.setAgentId(Integer.parseInt(agents[0].trim()));
-                    int i = money * Integer.parseInt(map.get(Constants.COMMISSIONS1)) / 100;
-                    userMapper.updateCommissionsCardA(Integer.parseInt(agents[0].trim()),i);
-                    imsTpCard.setAgentInCome(i);
-                    imsTpCard.setParentId(1);
-                    imsTpCard.setParentInCome(0);
-                    imsTpCard.setGrandParentId(1);
-                    imsTpCard.setGrandParentInCome(0);
-                    imsTpCard.setSurplus(money-i);
-                }else if ("1".equals(agents[2].trim()) ) {
-                    imsTpCard.setAgentId(Integer.parseInt(agents[0].trim()));
-                    int a = money * Integer.parseInt(map.get(Constants.COMMISSIONS1)) / 100;
-                    userMapper.updateCommissionsCardA(Integer.parseInt(agents[0].trim()),a);
-                    imsTpCard.setAgentInCome(a);
-                    imsTpCard.setParentId(Integer.parseInt(agents[1].trim()));
-                    int b = money * Integer.parseInt(map.get(Constants.COMMISSIONS2)) / 100;
-                    userMapper.updateCommissionsCardB(Integer.parseInt(agents[1].trim()),b);
-                    imsTpCard.setParentInCome(b);
-                    imsTpCard.setGrandParentId(1);
-                    imsTpCard.setGrandParentInCome(0);
-                    imsTpCard.setSurplus(money-a-b);
-                }else {
-                    imsTpCard.setAgentId(Integer.parseInt(agents[0].trim()));
-                    int a = money * Integer.parseInt(map.get(Constants.COMMISSIONS1)) / 100;
-                    userMapper.updateCommissionsCardA(Integer.parseInt(agents[0].trim()),a);
-                    imsTpCard.setAgentInCome(a);
-                    imsTpCard.setParentId(Integer.parseInt(agents[1].trim()));
-                    int b = money * Integer.parseInt(map.get(Constants.COMMISSIONS2)) / 100;
-                    userMapper.updateCommissionsCardB(Integer.parseInt(agents[1].trim()),b);
-                    imsTpCard.setParentInCome(b);
-                    imsTpCard.setGrandParentId(Integer.parseInt(agents[2].trim()));
-                    int c = money * Integer.parseInt(map.get(Constants.COMMISSIONS3)) / 100;
-                    userMapper.updateCommissionsCardC(Integer.parseInt(agents[2].trim()),c);
-                    imsTpCard.setGrandParentInCome(c);
-                    imsTpCard.setSurplus(money-a-b-c);
-                }
-                userMapper.insertIntoImsTpGold(imsTpCard);
-        }catch (Exception e ) {
-
-        }finally {
-            CacheManager.releaseCache(cache);
+            Map<String, String> map = cache.hgetAll(Constants.COMMISSIONS);
+            if (map == null || map.isEmpty()) {
+                CommissionVo vo = userMapper.selectImsCommission();
+                cache.hset(Constants.COMMISSIONS, Constants.COMMISSIONS1, vo.getCommission1().toString());
+                cache.hset(Constants.COMMISSIONS, Constants.COMMISSIONS2, vo.getCommission2().toString());
+                cache.hset(Constants.COMMISSIONS, Constants.COMMISSIONS3, vo.getCommission3().toString());
+                map = cache.hgetAll(Constants.COMMISSIONS);
+            }
+            ImsTpCard imsTpCard = new ImsTpCard();
+            imsTpCard.setUserId(userId);
+            String[] agents = agent == null || agent.isBlank() ? new String[0] : agent.split(",");
+            imsTpCard.setMoney(money);
+            long rate1 = Long.parseLong(map.getOrDefault(Constants.COMMISSIONS1, "0"));
+            long rate2 = Long.parseLong(map.getOrDefault(Constants.COMMISSIONS2, "0"));
+            long rate3 = Long.parseLong(map.getOrDefault(Constants.COMMISSIONS3, "0"));
+            if (agents.length == 0 || "1".equals(agents[0].trim())) {
+                imsTpCard.setAgentId(1);
+                imsTpCard.setAgentInCome(0);
+                imsTpCard.setParentId(1);
+                imsTpCard.setParentInCome(0);
+                imsTpCard.setGrandParentId(1);
+                imsTpCard.setGrandParentInCome(0);
+                imsTpCard.setSurplus(Math.toIntExact(money));
+            } else if (agents.length < 2 || "1".equals(agents[1].trim())) {
+                int aId = Integer.parseInt(agents[0].trim());
+                int a = Math.toIntExact(money * rate1 / 100L);
+                imsTpCard.setAgentId(aId);
+                userMapper.updateCommissionsCardA(aId, a);
+                imsTpCard.setAgentInCome(a);
+                imsTpCard.setParentId(1);
+                imsTpCard.setParentInCome(0);
+                imsTpCard.setGrandParentId(1);
+                imsTpCard.setGrandParentInCome(0);
+                imsTpCard.setSurplus(Math.toIntExact(money - a));
+            } else if (agents.length < 3 || "1".equals(agents[2].trim())) {
+                int aId = Integer.parseInt(agents[0].trim());
+                int pId = Integer.parseInt(agents[1].trim());
+                int a = Math.toIntExact(money * rate1 / 100L);
+                int b = Math.toIntExact(money * rate2 / 100L);
+                imsTpCard.setAgentId(aId);
+                userMapper.updateCommissionsCardA(aId, a);
+                imsTpCard.setAgentInCome(a);
+                imsTpCard.setParentId(pId);
+                userMapper.updateCommissionsCardB(pId, b);
+                imsTpCard.setParentInCome(b);
+                imsTpCard.setGrandParentId(1);
+                imsTpCard.setGrandParentInCome(0);
+                imsTpCard.setSurplus(Math.toIntExact(money - a - b));
+            } else {
+                int aId = Integer.parseInt(agents[0].trim());
+                int pId = Integer.parseInt(agents[1].trim());
+                int gId = Integer.parseInt(agents[2].trim());
+                int a = Math.toIntExact(money * rate1 / 100L);
+                int b = Math.toIntExact(money * rate2 / 100L);
+                int c = Math.toIntExact(money * rate3 / 100L);
+                imsTpCard.setAgentId(aId);
+                userMapper.updateCommissionsCardA(aId, a);
+                imsTpCard.setAgentInCome(a);
+                imsTpCard.setParentId(pId);
+                userMapper.updateCommissionsCardB(pId, b);
+                imsTpCard.setParentInCome(b);
+                imsTpCard.setGrandParentId(gId);
+                userMapper.updateCommissionsCardC(gId, c);
+                imsTpCard.setGrandParentInCome(c);
+                imsTpCard.setSurplus(Math.toIntExact(money - a - b - c));
+            }
+            userMapper.insertIntoImsTpGold(imsTpCard);
+        } catch (Exception e) {
+            LOG.error("记录传统房卡三级分佣失败 userId={}", userId, e);
+            throw new IllegalStateException("记录房卡分佣失败", e);
+        } finally {
+            if (cache != null) CacheManager.releaseCache(cache);
         }
-
     }
 
     public String getSanJiAgent(Long userId) {
@@ -350,10 +367,15 @@ public class BaseChargeService {
                 if (null == tUser || StringUtil.isEmpty(tUser.getAgentId())) {
                     return "1,1,1";
                 }else {
-                    int x = Integer.parseInt(tUser.getAgentId()+"");
-                    int y = userMapper.selectImsTpUserById(tUser.getAgentId());
-                    int z = userMapper.selectImsTpUserById(Long.parseLong(y + ""));
-                    String s =  x+","+y+","+z;
+                    int x = Integer.parseInt(tUser.getAgentId() + "");
+                    if (x <= 1) {
+                        return "1,1,1";
+                    }
+                    int rawY = userMapper.selectImsTpUserById(tUser.getAgentId());
+                    int y = rawY <= 1 ? 1 : rawY;
+                    int rawZ = y <= 1 ? 1 : userMapper.selectImsTpUserById((long) y);
+                    int z = rawZ <= 1 ? 1 : rawZ;
+                    String s = x + "," + y + "," + z;
                     cache.hset(Constants.SANJIFENXIAO,userId.toString(),s);
                     return s;
                 }
@@ -362,38 +384,38 @@ public class BaseChargeService {
             }
 
         }catch (Exception e ) {
-            LOG.warn("读取代理关系失败 [{}]",e.getClass().getSimpleName());
+            LOG.error("读取代理关系失败 userId={}", userId, e);
+            throw new IllegalStateException("读取代理关系失败", e);
         }finally {
-            CacheManager.releaseCache(cache);
+            if (cache != null) CacheManager.releaseCache(cache);
         }
-        return null;
     }
 
     public boolean playerGoldRecharge(int i, Long userId, Integer count) throws IOException {
-        //		Socket socket = SocketPool.getSocket();
-        Socket socket = new Socket(GAME_SERVER_IP, Integer.parseInt(GAME_SERVER_port));
-        OutputStream out = socket.getOutputStream();
-        InputStream in = socket.getInputStream();
-        try {
-            byte[] packet = updateCoin(i,Integer.parseInt(userId.toString()), count);
+        if (userId == null || count == null) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "金币充值参数无效");
+        }
+        int port = Integer.parseInt(GAME_SERVER_port.trim());
+        try (Socket socket = new Socket()) {
+            socket.connect(new java.net.InetSocketAddress(GAME_SERVER_IP, port), 5000);
+            socket.setSoTimeout(10000);
+            OutputStream out = socket.getOutputStream();
+            java.io.DataInputStream in = new java.io.DataInputStream(socket.getInputStream());
+            byte[] packet = updateCoin(i, Math.toIntExact(userId), count);
             out.write(packet);
             out.flush();
 
-            byte[] b = new byte[1024];
-            in.read(b);
-            //boolean result = false;
-            //result = isValidResponse(b);
-            Boolean result = b[21] <= 0 ? true : false;
-
-            return result;
+            // 严格读取完整 22 字节头+状态响应，防止 EOF/短读留下零字节误判为充值成功
+            byte[] b = new byte[22];
+            in.readFully(b);
+            if (b[4] != (byte) 'B' || b[5] != (byte) 'Y') {
+                throw new IOException("游戏数据服响应帧头无效");
+            }
+            return b[21] == 0;
+        } catch (InfServerException e) {
+            throw e;
         } catch (Exception e) {
-//			throw e;
             throw new InfServerException(Constants.RETURN_CODE_FAIL, e.getMessage());
-        } finally {
-//			SocketPool.returnSocket(socket);
-            out.close();
-            in.close();
-            socket.close();
         }
 
     }
@@ -428,16 +450,9 @@ public class BaseChargeService {
             packet.add(c);
         }
     }
-    private static void writeShort(List<Byte> packet, int value) {
-        byte[] b = intToBytes(value);
-        int i = 0;
-        for (byte c : b) {
-            if (i > 1) {
-                break;
-            }
-            packet.add(c);
-            i++;
-        }
+    static void writeShort(List<Byte> packet, int value) {
+        packet.add((byte) ((value >> 8) & 0xFF));
+        packet.add((byte) (value & 0xFF));
     }
 
     private static byte[] intToBytes(int value) {
@@ -523,21 +538,35 @@ public class BaseChargeService {
      * @throws Exception
      */
     private void calcExtract(Long agentId, Long userId, int isBindAgent, Integer chargeRmbAmount, Integer curRound) throws Exception {
-        if (agentId == null) {
+        calcExtract(agentId, userId, isBindAgent, chargeRmbAmount, curRound, new java.util.HashSet<>());
+    }
+
+    private void calcExtract(Long agentId, Long userId, int isBindAgent, Integer chargeRmbAmount,
+                             Integer curRound, java.util.Set<Long> visited) throws Exception {
+        if (agentId == null || !visited.add(agentId)) {
             return;
         }
         Long parentAgentId = secUserMapper.queryParentIdByUserId(agentId);
         Integer agentLevel = secUserMapper.queryAgentLevelByAgentId(agentId);
+        if (agentLevel == null) {
+            return;
+        }
         int totalLayer = 100;
         int curLayer   = 0;
-        while (agentLevel > 1 && curRound >= 4) {
-            if (curLayer < totalLayer) {
-                agentId        = parentAgentId;
-                agentLevel     = secUserMapper.queryAgentLevelByAgentId(agentId);
-                parentAgentId  = secUserMapper.queryParentIdByUserId(agentId);
-            } else {
+        while (agentLevel != null && agentLevel > 1 && curRound >= 4) {
+            if (curLayer >= totalLayer) {
                 throw new InfServerException(Constants.RETURN_CODE_FAIL, "代理层级关系过长！");
             }
+            curLayer++;
+            if (parentAgentId == null || !visited.add(parentAgentId)) {
+                return;
+            }
+            agentId        = parentAgentId;
+            agentLevel     = secUserMapper.queryAgentLevelByAgentId(agentId);
+            parentAgentId  = secUserMapper.queryParentIdByUserId(agentId);
+        }
+        if (agentLevel == null) {
+            return;
         }
         Double rate        = queryRateByRound(curRound, agentLevel);
         Double ticheng    = chargeRmbAmount * rate;
@@ -549,8 +578,8 @@ public class BaseChargeService {
         rechargeTichengFlow.setTicheng(ticheng);
         rechargeTichengFlow.setDate(new Date());
         tichengFlowMapper.insert(rechargeTichengFlow);
-        if (agentLevel > 1) {
-            calcExtract(parentAgentId, userId, 0, chargeRmbAmount, curRound + 1);
+        if (agentLevel > 1 && parentAgentId != null) {
+            calcExtract(parentAgentId, userId, 0, chargeRmbAmount, curRound + 1, visited);
         }
     }
 
@@ -604,14 +633,16 @@ public class BaseChargeService {
     }
 
     public boolean setPlayerGameStatus(Integer playerId1) throws IOException {
-        String port = ConfigUtil.get("userServer.port" + playerId1%10);
-        Socket socket = new Socket(GAME_SERVER_IP, Integer.parseInt(port));
-        socket.setSoTimeout(10*1000);
-        OutputStream out = socket.getOutputStream();
-        InputStream in = socket.getInputStream();
-        try {
+        if (playerId1 == null) return false;
+        String port = ConfigUtil.get("userServer.port" + Math.floorMod(playerId1, 10));
+        try (Socket socket = new Socket()) {
+            socket.connect(new java.net.InetSocketAddress(GAME_SERVER_IP, Integer.parseInt(port)), 3000);
+            socket.setSoTimeout(10 * 1000);
+            socket.setTcpNoDelay(true);
+            OutputStream out = socket.getOutputStream();
+            InputStream in = socket.getInputStream();
             List<Byte> bytes = initHeader(0x01, 0x13);
-            byte[] packet = initPlayerStatusBoby(bytes,playerId1);
+            byte[] packet = initPlayerStatusBoby(bytes, playerId1);
 
             out.write(packet);
             out.flush();
@@ -624,42 +655,25 @@ public class BaseChargeService {
             var frame = java.nio.ByteBuffer.wrap(body);
             return frame.getShort(0) == 0x4259 && frame.getInt(14) <= 0;
         } catch (Exception e) {
-//			throw e;
             throw new InfServerException(Constants.RETURN_CODE_FAIL, e.getMessage());
-        } finally {
-//			SocketPool.returnSocket(socket);
-            out.close();
-            in.close();
-            socket.close();
         }
     }
 
     public void changePlayerGameStatus(Integer playerId1) throws IOException {
-        String port = ConfigUtil.get("userServer.port" + playerId1%10);
-        Socket socket = new Socket(GAME_SERVER_IP, Integer.parseInt(port));
-        socket.setSoTimeout(10*1000);
-        OutputStream out = socket.getOutputStream();
-        InputStream in = socket.getInputStream();
-        try {
+        if (playerId1 == null) return;
+        String port = ConfigUtil.get("userServer.port" + Math.floorMod(playerId1, 10));
+        try (Socket socket = new Socket()) {
+            socket.connect(new java.net.InetSocketAddress(GAME_SERVER_IP, Integer.parseInt(port)), 3000);
+            socket.setSoTimeout(10 * 1000);
+            socket.setTcpNoDelay(true);
+            OutputStream out = socket.getOutputStream();
             List<Byte> bytes = initHeader(0x01, 0x99);
-            byte[] packet = initChangePlayerStatusBoby(bytes,playerId1);
+            byte[] packet = initChangePlayerStatusBoby(bytes, playerId1);
 
             out.write(packet);
             out.flush();
-
-            byte[] b = new byte[1024];
-//            in.read(b);
-//            Boolean result = b[21] <= 0 ? true : false;
-
-//            return result;
         } catch (Exception e) {
-//			throw e;
             throw new InfServerException(Constants.RETURN_CODE_FAIL, e.getMessage());
-        } finally {
-//			SocketPool.returnSocket(socket);
-            out.close();
-            in.close();
-            socket.close();
         }
     }
 

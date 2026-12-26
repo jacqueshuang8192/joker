@@ -168,6 +168,9 @@ function table_list:updateTableData(pack, typ)
 	end
 
 	--房间内行为
+	local tableData = nil
+	local tableData = nil
+	local tableData = nil
 	if typ == "join" then
 
 		local function updateTableData(tablesData)
@@ -531,7 +534,7 @@ function table_list:chooseBasechip(level)
 
 	-----------------------------------------------------------------------------
 	local Score_list = gameTypeList[self._curLevel]["gameList"][1]["fenchang"] 
-	table.sort(Score_list,function(a,b) return tonumber(a.fenchang) < tonumber(b.fenchang) end)
+	table.sort(Score_list,function(a,b) return (tonumber(a and a.fenchang) or 0) < (tonumber(b and b.fenchang) or 0) end)
 
 	-- dump(Score_list,"Score_list")
 

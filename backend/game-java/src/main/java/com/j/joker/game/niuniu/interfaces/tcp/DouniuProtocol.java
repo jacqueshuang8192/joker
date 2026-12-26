@@ -27,9 +27,13 @@ public class DouniuProtocol extends SimpleChannelInboundHandler<ByteBuf> {
     private final DouniuService service;
     protected DouniuService.Session session;
 
+    protected boolean keepOpenOnRoomEnd() {
+        return false;
+    }
+
     @Override
     public void channelActive(ChannelHandlerContext ctx) {
-        session = new Session(ctx.channel());
+        session = new Session(ctx.channel(), keepOpenOnRoomEnd());
     }
 
     @Override
@@ -114,8 +118,11 @@ public class DouniuProtocol extends SimpleChannelInboundHandler<ByteBuf> {
         if (isWatch > 1) throw new IllegalArgumentException("无效入房身份");
         if (in.remaining() == 4) in.i32();
         if (in.remaining() != 0) throw new IllegalArgumentException("无效入房包");
+        if (nick.length() > 64) nick = nick.substring(0, 64);
+        if (portrait.length() > 512) portrait = portrait.substring(0, 512);
+        String roomKey = info.get("roomKey") instanceof String k ? k : "";
         return Map.of("tid", tid, "uid", uid, "seat_id", seat, "nick", nick, "sex", sex,
-                "portrait", portrait, "isWatch", isWatch, "key", info.getOrDefault("roomKey", ""));
+                "portrait", portrait, "isWatch", isWatch, "key", roomKey);
     }
 
     @Override
@@ -132,12 +139,19 @@ public class DouniuProtocol extends SimpleChannelInboundHandler<ByteBuf> {
 
     private static final class Session implements DouniuService.Session {
         private final Channel channel;
-        private long uid;
-        private int tableId;
-        private int seat = -1;
+        private final boolean keepOpen;
+        private volatile long uid;
+        private volatile int tableId;
+        private volatile int seat = -1;
 
-        Session(Channel channel) {
+        Session(Channel channel, boolean keepOpen) {
             this.channel = channel;
+            this.keepOpen = keepOpen;
+        }
+
+        @Override
+        public boolean keepOpenOnRoomEnd() {
+            return keepOpen;
         }
 
         @Override
@@ -175,9 +189,14 @@ public class DouniuProtocol extends SimpleChannelInboundHandler<ByteBuf> {
             if (channel == null || !channel.isActive()) {
                 return;
             }
+            if (!channel.isWritable()) {
+                channel.close();
+                return;
+            }
             Schema schema = ProtoRegistry.server(cmd);
             byte[] body = schema == null ? new byte[0] : SchemaCodec.encode(schema, values);
-            channel.writeAndFlush(Unpooled.wrappedBuffer(PacketCodec.encode(cmd, body)));
+            channel.writeAndFlush(Unpooled.wrappedBuffer(PacketCodec.encode(cmd, body)))
+                    .addListener(io.netty.channel.ChannelFutureListener.CLOSE_ON_FAILURE);
         }
 
         @Override

@@ -28,54 +28,71 @@ function GiveScoreView:initUI( )
 end
 
 function GiveScoreView:initEvent()
-    ReqMgr:addHandle("GiveScoreView", EVENTNAME)
+    self._reqKey = "GiveScoreView_" .. tostring(self)
+    ReqMgr:addHandle(self._reqKey, EVENTNAME)
     self.btn_sure:onClick(handler(self, self.onCLickSure))
 end
 
 function GiveScoreView:onCLickSure( )
-    local txtID = self.txtID:getString()
-    local txtScore = self.txtScore:getString()
-    txtScore = tonumber(txtScore)
-    txtID = tonumber(txtID)
-    if not (txtScore and txtID) then
-        viewMgr:showTip({text = "操作失败"})
+    if self.submitting then return end
+    local txtID = tonumber(self.txtID:getString())
+    local txtScore = tonumber(self.txtScore:getString())
+    if not (txtScore and txtID and txtID > 0 and txtScore > 0) then
+        viewMgr:showTip({text = "请输入有效的接收人ID与大于0的赠送积分"})
         return
     end
-    txtScore = txtScore*100
-    local playerId = txtID
-	local parma = {}
+    if tonumber(txtID) == tonumber(USER_INFO and USER_INFO.uid) then
+        viewMgr:showTip({text = "不可以给自己赠送积分"})
+        return
+    end
+    local coins = math.floor(txtScore * 100 + 0.5)
+    if coins <= 0 or coins > 2147483647 then
+        viewMgr:showTip({text = "请输入有效的赠送积分数量"})
+        return
+    end
+    local playerId = math.floor(txtID)
     local intType = 1
-    local owerId = USER_INFO.uid
-    local family_id = self.family_id
-	local signStr = crypto.md5(string.format("addCoins%d_%d&%dtype%d%d", family_id, owerId, playerId, intType, txtScore), false)
+    local owerId = tonumber(USER_INFO and USER_INFO.uid) or 0
+    local family_id = tonumber(self.family_id) or 0
+	local signStr = crypto.md5(string.format("addCoins%d_%d&%dtype%d%d", family_id, owerId, playerId, intType, coins), false)
     local data = {
         groupId = family_id, 
         ownerId = owerId, 
         playerId = playerId, 
         type = intType, 
-        coins = txtScore, 
+        coins = coins, 
         sign = signStr,
         userType = 0,
     }
 	dump(data)
+    self.submitting = true
     ReqMgr:request(EVENTNAME.CLUCOINSHANDLE, data, handler(self, self.CLUCOINSHANDLE))
 
 end
 
 function GiveScoreView:CLUCOINSHANDLE(event)
-    local netData = event.netData
-	local param = event.param
-	local returnCode = netData.returnCode
+    self.submitting = false
+    if tolua and tolua.isnull and tolua.isnull(self) then
+        return
+    end
+    local netData = event and event.netData or {}
+    if netData.uncertain then
+        return
+    end
+	local returnCode = tonumber(netData.returnCode)
 	local data = netData.data
     local error = netData.error
     dump(netData,"赠送------------")
-    if not (returnCode == 0) then
-        viewMgr:showTip({text = error})
+    if returnCode ~= 0 then
+        viewMgr:showTip({text = error or "赠送积分失败"})
         return
     end
-    viewMgr:showTip({text = data.msg})
-    self.parent:RequestCludScore()
-    dump(data,"赠送成功------------")
+    viewMgr:showTip({text = (type(data) == "table" and data.msg) or "赠送成功"})
+    if self.parent and not (tolua and tolua.isnull and tolua.isnull(self.parent)) and self.parent.RequestCludScore then
+        self.parent:RequestCludScore()
+    end
+    if self.txtScore then self.txtScore:setString("") end
+    self:removeSelf()
 end
 
 function GiveScoreView:InitGame(page, playerId)
@@ -91,7 +108,11 @@ function GiveScoreView:onClickBtnReturn(...)
 end
 
 function GiveScoreView:onExit()
-    ReqMgr:delHandle("GiveScoreView", EVENTNAME)
+    self.submitting = false
+    ReqMgr:delHandle(self._reqKey or "GiveScoreView", EVENTNAME)
+    if GiveScoreView.super and GiveScoreView.super.onExit then
+        GiveScoreView.super.onExit(self)
+    end
 end
 
 return GiveScoreView

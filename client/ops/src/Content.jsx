@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Action,
   Brand,
@@ -18,7 +18,8 @@ import { confirmAction, notify } from "./feedback";
 import { Dialog, Form, Tabs } from "./controls";
 
 import { articleUrl } from "./ArticleChannels";
-import AnnouncementEditor, { AnnouncementPreview } from "./AnnouncementEditor";
+import AnnouncementEditor, { AnnouncementPreview, hasAnnouncementText } from "./AnnouncementEditor";
+import MallIntelligence from "./MallIntelligence";
 
 const kinds = {
   news: "大厅公告",
@@ -108,7 +109,7 @@ function fieldsFor(kind) {
     if (kind === "news" && name === "content")
       field.render = (initial) => <AnnouncementEditor initial={initial} />;
     if (kind === "news" && name === "type") {
-      field.options = newsTypes;
+      field.options = { ...newsTypes };
       field.defaultValue = "3";
     }
     if (name in fieldOptions) field.options = fieldOptions[name];
@@ -135,12 +136,19 @@ function fieldsFor(kind) {
     }
     if (["starts_at", "ends_at", "start_date", "end_date"].includes(name))
       Object.assign(field, { type: "datetime-local", step: 1 });
-    if (["photo", "update_url", "mani_url"].includes(name))
+    if (["update_url", "mani_url"].includes(name))
       Object.assign(field, {
         type: "url",
         optional: true,
         pattern: "https:.*",
         placeholder: "https://",
+      });
+    if (name === "photo")
+      Object.assign(field, {
+        type: "text",
+        optional: true,
+        pattern: "(https://.+|/[^/].*)",
+        placeholder: "https:// 或 /uploads/...",
       });
     if (
       [
@@ -194,7 +202,18 @@ export function ContentEditor({ kind, row, title = kinds[kind], onClose, onSaved
         fields={fields}
         initial={defaults(row, fields)}
         close={onClose}
-        onSave={(values) => request("content/" + kind, { id: row.record_id ?? null, values })}
+        onSave={(values) => {
+          if (kind === "news") {
+            const text = String(values.content || "").trim();
+            if (!text || !hasAnnouncementText(values.rich_content, text)) {
+              throw new Error("请填写非空的公告正文内容（不能仅包含空项目符号）。");
+            }
+            if (String(values.content || "").length > 2000) {
+              throw new Error("公告正文不能超过 2000 字。");
+            }
+          }
+          return request("content/" + kind, { id: row.record_id ?? null, values });
+        }}
         onDone={onSaved}
       />
     </Dialog>
@@ -248,12 +267,42 @@ function presentRow(kind, r) {
 export function ContentList({ kind, readOnly = false }) {
   const [cursors, setCursors] = useState([0]),
     [edit, setEdit] = useState(null),
-    [preview, setPreview] = useState(null),
-    [notice, setNotice] = useState("");
+    [preview, setPreview] = useState(null);
   const [roster, setRoster] = useState(null);
   const [phase, setPhase] = useState("all");
+  const [searchDraft, setSearchDraft] = useState("");
+  const [searchKey, setSearchKey] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [categoryFilter, setCategoryFilter] = useState("all");
   const task = useTask(),
-    resource = useLoad(query("content/" + kind, { before: cursors.at(-1), phase: kind === "news" ? phase : null }));
+    resource = useLoad(
+      query("content/" + kind, {
+        before: cursors.at(-1),
+        phase: kind === "news" ? phase : null,
+        key: searchKey || null,
+        status: kind !== "news" && statusFilter !== "all" ? statusFilter : null,
+        category:
+          (kind === "products" || kind === "news") && categoryFilter !== "all"
+            ? categoryFilter
+            : null,
+      }),
+    );
+  const statusFilterOptions =
+    kind === "articles"
+      ? { all: "全部状态", 1: "已发布", 0: "草稿" }
+      : kind === "products" || kind === "exchanges"
+        ? { all: "全部状态", 1: "上架", 0: "下架" }
+        : kind === "versions"
+          ? { all: "全部状态", 2: "2 · 发布", 1: "1 · 未发布", 0: "0 · 未发布" }
+          : kind === "tasks" || kind === "pools"
+            ? { all: "全部状态", 1: "开启", 0: "关闭" }
+            : null;
+  const categoryFilterOptions =
+    kind === "products"
+      ? { all: "全部类别", ...productTypes }
+      : kind === "news"
+        ? { all: "全部类型", ...newsTypes }
+        : null;
   const captions = {
     ...schema[kind],
     record_id: "编号",
@@ -275,7 +324,7 @@ export function ContentList({ kind, readOnly = false }) {
     products: ["goodsname", "display_category", "cardnum", "goodsprice", "display_status"],
     versions: ["version", "change_content", "display_status"],
     exchanges: ["name", "price", "remark", "photo", "display_status"],
-    tasks: ["task_id", "task_name", "task_term", "display_status"],
+    tasks: ["task_id", "parent_id", "squence", "task_name", "task_term", "gift", "display_status"],
     pools: ["title", "game_id", "starts_at", "ends_at", "display_status"],
   };
   async function remove(row) {
@@ -286,40 +335,52 @@ export function ContentList({ kind, readOnly = false }) {
       danger: true,
     });
     if (!ok) return;
-    setNotice("");
     task.run(async () => {
       await request("content/" + kind + "/delete", { id: row.record_id });
       resource.reload();
       notify("记录 #" + row.record_id + " 已删除。");
     });
   }
-  async function toggleShelf(row) {
-    const isUp = String(row.status) === "1";
-    const next = isUp ? "0" : "1";
-    const actionLabel = isUp ? "下架" : "上架";
+  async function toggleStatusOnly(row, next, titlePrefix, subjectName, actionLabel, danger) {
     const ok = await confirmAction({
-      title: actionLabel + "积分商品",
-      message: `确认${actionLabel}积分商品「${row.name}」？`,
+      title: actionLabel + titlePrefix,
+      message: `确认${actionLabel}${titlePrefix}「${subjectName}」？`,
       confirmLabel: "确认" + actionLabel,
-      danger: isUp,
+      danger,
     });
     if (!ok) return;
-    setNotice("");
     task.run(async () => {
-      await request("content/exchanges", {
-        id: row.record_id,
-        values: {
-          name: String(row.name ?? ""),
-          price: String(row.price ?? ""),
-          photo: String(row.photo ?? ""),
-          remark: String(row.remark ?? ""),
-          category_type: String(row.category_type ?? "1"),
-          status: next,
-        },
-      });
+      await request("content/" + kind + "/toggle", { id: row.record_id, value: next });
       resource.reload();
-      notify(`已${actionLabel}「${row.name}」。`);
+      notify(`已${actionLabel}「${subjectName}」。`);
     });
+  }
+  async function toggleShelf(row) {
+    const isUp = String(row.status) === "1";
+    await toggleStatusOnly(row, isUp ? "0" : "1", "积分商品", row.name || ("#" + row.record_id), isUp ? "下架" : "上架", isUp);
+  }
+  async function toggleProductSale(row) {
+    const isUp = String(row.goodsstatus) === "1";
+    await toggleStatusOnly(row, isUp ? "0" : "1", "充值商品", row.goodsname || ("#" + row.record_id), isUp ? "下架" : "上架", isUp);
+  }
+  async function toggleArticlePublish(row) {
+    const isPub = Number(row.published) === 1;
+    await toggleStatusOnly(row, isPub ? "0" : "1", "运营文章", row.title || ("#" + row.record_id), isPub ? "撤为草稿" : "发布", isPub);
+  }
+  async function toggleTaskEnabled(row) {
+    const isOn = String(row.status) === "1";
+    await toggleStatusOnly(
+      row,
+      isOn ? "0" : "1",
+      "玩家任务",
+      `${row.task_name || ("#" + row.record_id)}（编号 ${row.task_id}，阶段 ${row.squence ?? 0}）`,
+      isOn ? "关闭" : "开启",
+      isOn,
+    );
+  }
+  async function togglePoolEnabled(row) {
+    const isOn = Number(row.enabled) === 1;
+    await toggleStatusOnly(row, isOn ? "0" : "1", "奖池活动", row.title || ("#" + row.record_id), isOn ? "关闭" : "开启", isOn);
   }
   if (roster) return <Roster pool={roster} onBack={() => setRoster(null)} />;
   const hint =
@@ -342,57 +403,173 @@ export function ContentList({ kind, readOnly = false }) {
         )
       }
     >
-      {kind === "news" && (
-        <div className="op-toolbar">
+      <form
+        className="op-toolbar"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const nextKey = searchDraft.trim();
+          if (nextKey === searchKey && cursors.length === 1) {
+            resource.reload();
+          } else {
+            setSearchKey(nextKey);
+            setCursors([0]);
+          }
+        }}
+      >
+        <Field label="关键词检索">
+          <input
+            type="search"
+            value={searchDraft}
+            onChange={(e) => {
+              const v = e.target.value;
+              setSearchDraft(v);
+              if (!v && searchKey) {
+                setSearchKey("");
+                setCursors([0]);
+              }
+            }}
+            maxLength={64}
+            placeholder="名称、标题、版本号或编号"
+          />
+        </Field>
+        {kind === "news" && (
           <Field label="排期状态">
-            <select value={phase} onChange={e => {setPhase(e.target.value); setCursors([0]);}}>
-              {Object.entries(phases).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            <select
+              value={phase}
+              onChange={(e) => {
+                setPhase(e.target.value);
+                setCursors([0]);
+              }}
+            >
+              {Object.entries(phases).map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
             </select>
           </Field>
-        </div>
-      )}
-      <Load state={resource}>
-        {(rows) => (
-          <>
-            <Table
-              rows={rows.map((r) => presentRow(kind, r))}
-              labels={captions}
-              columns={["record_id", ...summary[kind]]}
-              action={!readOnly ? (row) => (
-                <div className="op-inline">
-                  {kind === "pools" && <Action onClick={() => setRoster(row)}>报名名单</Action>}
-                  {["articles", "news"].includes(kind) && (
-                    <Action onClick={() => setPreview(row)}>预览</Action>
-                  )}
-                  {kind === "exchanges" && (
-                    <Action disabled={task.busy} onClick={() => toggleShelf(row)}>
-                      {String(row.status) === "1" ? "下架" : "上架"}
-                    </Action>
-                  )}
-                  <Action onClick={() => setEdit(row)}>编辑</Action>
-                  {["news", "articles", "products", "exchanges"].includes(kind) && (
-                    <Action disabled={task.busy} onClick={() => remove(row)}>
-                      删除
-                    </Action>
-                  )}
-                </div>
-              ) : undefined}
-            />
-            <Pager
-              page={cursors.length - 1}
-              more={rows.length === 100}
-              change={(p) =>
-                setCursors(
-                  p < cursors.length - 1
-                    ? cursors.slice(0, -1)
-                    : [...cursors, rows.at(-1).record_id],
-                )
-              }
-            />
-          </>
         )}
+        {statusFilterOptions && (
+          <Field label="当前状态">
+            <select
+              value={statusFilter}
+              onChange={(e) => {
+                setStatusFilter(e.target.value);
+                setCursors([0]);
+              }}
+            >
+              {Object.entries(statusFilterOptions).map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+        {categoryFilterOptions && (
+          <Field label={kind === "products" ? "商品类别" : "公告类型"}>
+            <select
+              value={categoryFilter}
+              onChange={(e) => {
+                setCategoryFilter(e.target.value);
+                setCursors([0]);
+              }}
+            >
+              {Object.entries(categoryFilterOptions).map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+        <div className="op-inline" style={{ alignSelf: "flex-end" }}>
+          <Button htmlType="submit" size="small">
+            筛选
+          </Button>
+          {(searchKey || phase !== "all" || statusFilter !== "all" || categoryFilter !== "all") && (
+            <Action
+              size="small"
+              onClick={() => {
+                setSearchDraft("");
+                setSearchKey("");
+                setPhase("all");
+                setStatusFilter("all");
+                setCategoryFilter("all");
+                setCursors([0]);
+              }}
+            >
+              重置
+            </Action>
+          )}
+        </div>
+      </form>
+      <Load state={resource}>
+        {(rows) => {
+          const visibleRows = rows.slice(0, 100);
+          return (
+            <>
+              <Table
+                rows={visibleRows.map((r) => presentRow(kind, r))}
+                labels={captions}
+                columns={["record_id", ...summary[kind]]}
+                action={!readOnly ? (row) => (
+                  <div className="op-inline">
+                    {kind === "pools" && <Action onClick={() => setRoster(row)}>报名名单</Action>}
+                    {["articles", "news"].includes(kind) && (
+                      <Action onClick={() => setPreview(row)}>预览</Action>
+                    )}
+                    {kind === "articles" && (
+                      <Action disabled={task.busy} onClick={() => toggleArticlePublish(row)}>
+                        {Number(row.published) === 1 ? "撤为草稿" : "发布"}
+                      </Action>
+                    )}
+                    {kind === "products" && (
+                      <Action disabled={task.busy} onClick={() => toggleProductSale(row)}>
+                        {String(row.goodsstatus) === "1" ? "下架" : "上架"}
+                      </Action>
+                    )}
+                    {kind === "exchanges" && (
+                      <Action disabled={task.busy} onClick={() => toggleShelf(row)}>
+                        {String(row.status) === "1" ? "下架" : "上架"}
+                      </Action>
+                    )}
+                    {kind === "tasks" && (
+                      <Action disabled={task.busy} onClick={() => toggleTaskEnabled(row)}>
+                        {String(row.status) === "1" ? "关闭" : "开启"}
+                      </Action>
+                    )}
+                    {kind === "pools" && (
+                      <Action disabled={task.busy} onClick={() => togglePoolEnabled(row)}>
+                        {Number(row.enabled) === 1 ? "关闭" : "开启"}
+                      </Action>
+                    )}
+                    <Action onClick={() => setEdit(row)}>编辑</Action>
+                    {["news", "articles", "products", "exchanges", "pools"].includes(kind) && (
+                      <Action danger disabled={task.busy} onClick={() => remove(row)}>
+                        删除
+                      </Action>
+                    )}
+                  </div>
+                ) : undefined}
+              />
+              <Pager
+                page={cursors.length - 1}
+                count={visibleRows.length}
+                more={rows.length > 100}
+                change={(p) =>
+                  setCursors(
+                    p < cursors.length - 1
+                      ? cursors.slice(0, -1)
+                      : [...cursors, visibleRows.at(-1).record_id],
+                  )
+                }
+              />
+            </>
+          );
+        }}
       </Load>
-      <Message value={task.message || (notice && { text: notice })} />
+      <Message value={task.message} onClose={task.clearMessage} />
       {!readOnly && edit && (
         <ContentEditor
           kind={kind}
@@ -423,17 +600,50 @@ export function ContentList({ kind, readOnly = false }) {
     </Panel>
   );
 }
-export default function Content({ identity }) {
-  const [kind, setKind] = useState("news");
+const validContentTabs = new Set([...Object.keys(kinds), "fulfillment", "intelligence"]);
+
+export default function Content({
+  identity,
+  initialTab,
+  initialCode = "",
+  navSeq,
+  navigate,
+  RoomLookup,
+  Tickets,
+  ClubOverview,
+}) {
+  const [kind, setKind] = useState(() =>
+    initialTab && validContentTabs.has(initialTab) ? initialTab : "news",
+  );
+  useEffect(() => {
+    if (initialTab && validContentTabs.has(initialTab)) {
+      setKind(initialTab);
+    }
+  }, [initialTab, navSeq]);
   return (
     <div className="op-stack">
       <Tabs
         label="内容类型"
-        items={{ ...kinds, fulfillment: "积分兑换履约" }}
+        items={{ ...kinds, fulfillment: "积分兑换履约", intelligence: "商城与活动洞察" }}
         value={kind}
         onChange={setKind}
       />
-      {kind === "fulfillment" ? <Fulfillment identity={identity} hideTabs /> : <ContentList key={kind} kind={kind} />}
+      {kind === "intelligence" ? (
+        <MallIntelligence identity={identity} />
+      ) : kind === "fulfillment" ? (
+        <Fulfillment
+          identity={identity}
+          hideTabs
+          initialCode={initialCode}
+          navSeq={navSeq}
+          navigate={navigate}
+          RoomLookup={RoomLookup}
+          Tickets={Tickets}
+          ClubOverview={ClubOverview}
+        />
+      ) : (
+        <ContentList key={kind} kind={kind} />
+      )}
     </div>
   );
 }

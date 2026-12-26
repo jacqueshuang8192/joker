@@ -236,6 +236,7 @@ function clubData:settableData(data)
 end
 
 function clubData:inserttableData(data)
+	if type(data) ~= "table" then return self.tableData end
 	
 	print("inserttableData")
 	-- dump(self.tableData, "inserttableData___tableData")
@@ -294,8 +295,7 @@ function clubData:getTableData()
 	-- dump(self.tableData, "self.tableData")
 	-- dump(debug.traceback(), "self.tableData")
 
-	if self.curFloor then
-		-- dump(self.FloorData[self.curFloor].tableData, "self.FloorData")
+	if self.curFloor and self.FloorData[self.curFloor] then
 		return self.FloorData[self.curFloor].tableData
 	else
 		return self.tableData
@@ -317,16 +317,17 @@ function clubData:updateTable(data, typ)
 			if typ == 1 or typ == 2 then   --游戏开始
 				array[i].is_start = data.is_start
 			elseif typ == 5 or typ == 6 then   --用户退出
-				local data2 = json.decode(data.userinfo)
-
-				if data2 == nil then
+				local rawInfo = (type(data.userinfo) == "table" and data.userinfo.userinfo) or data.userinfo
+				local ok2, data2 = pcall(json.decode, rawInfo)
+				if not ok2 or type(data2) ~= "table" then
 					dump(data, "出问题的用户数据")
 					break
 				end
 
-				for m, n in pairs(v.user_list) do
-					local data = json.decode(n)
-					if data and data.uid == data2.uid then
+				for m, n in pairs(v.user_list or {}) do
+					local rawN = (type(n) == "table" and n.userinfo) or n
+					local okN, parsedN = pcall(json.decode, rawN)
+					if okN and type(parsedN) == "table" and parsedN.uid == data2.uid then
 						table.remove(array[i].user_list, m)
 						break
 					end

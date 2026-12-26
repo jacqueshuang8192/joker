@@ -38,22 +38,38 @@ public class UsernameController {
     }
 
     @PostMapping(value = "/changePassword", consumes = "application/json")
-    public Response change(@RequestBody Change input) {
+    public Response change(@RequestBody Change input, jakarta.servlet.http.HttpServletRequest request) {
+        if (input == null) throw new InfServerException(Constants.RETURN_CODE_FAIL, "参数不能为空");
+        if (!com.j.joker.utils.RateLimiter.allow("uname:change", request, input.username(), 20, 8, 60_000L)) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "操作过于频繁，请稍后再试");
+        }
         return recovery(usernames.change(input.username(),input.oldPassword(),input.newPassword()));
     }
 
     @PostMapping(value = "/resetPassword", consumes = "application/json")
-    public Response reset(@RequestBody Reset input) {
+    public Response reset(@RequestBody Reset input, jakarta.servlet.http.HttpServletRequest request) {
+        if (input == null) throw new InfServerException(Constants.RETURN_CODE_FAIL, "参数不能为空");
+        if (!com.j.joker.utils.RateLimiter.allow("uname:reset", request, input.username(), 20, 8, 60_000L)) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "操作过于频繁，请稍后再试");
+        }
         return recovery(usernames.reset(input.username(),input.recoveryCode(),input.newPassword()));
     }
 
     @PostMapping(value = "/register", consumes = "application/json")
-    public Response register(@RequestBody Credentials input) {
+    public Response register(@RequestBody Credentials input, jakarta.servlet.http.HttpServletRequest request) {
+        if (input == null) throw new InfServerException(Constants.RETURN_CODE_FAIL, "参数不能为空");
+        if (!com.j.joker.utils.RateLimiter.allow("uname:reg", request, input.username(), 15, 5, 60_000L)) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "注册过于频繁，请稍后再试");
+        }
         return recovery(usernames.register(input.username(),input.password(),input.requestRecoveryCode()));
     }
 
     @PostMapping(value = "/login", consumes = "application/json")
-    public Response login(@RequestBody Credentials input) throws Exception {
+    public Response login(@RequestBody Credentials input, jakarta.servlet.http.HttpServletRequest request) throws Exception {
+        if (input == null) throw new InfServerException(Constants.RETURN_CODE_FAIL, "参数不能为空");
+        if (!com.j.joker.utils.RateLimiter.allow("uname:login", request, input.username(), 30, 12, 60_000L)) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "登录过于频繁，请稍后再试");
+        }
         var login = usernames.login(input.username(),input.password(),input.device()==null ? 3 : input.device(),input.requestRecoveryCode());
         Response response = new Response();
         var data = new LinkedHashMap<String,Object>();

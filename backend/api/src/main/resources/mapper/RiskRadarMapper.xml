@@ -1,0 +1,285 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.mapper.RiskRadarMapper">
+
+  <!-- 1a. 筹码高频/大额兑回异常（锚定 joker_chip_redemption.created_at，返回 TOP-20） -->
+  <select id="findChipRedemptionSpikes" resultType="java.util.LinkedHashMap">
+    SELECT r.uid,
+           COUNT(*) AS redeem_count,
+           COALESCE(SUM(r.redeemed_chips), 0) AS total_redeemed_chips,
+           COALESCE(SUM(r.gold_credited), 0) AS total_gold_credited,
+           MAX(r.created_at) AS last_redeem_at
+    FROM joker_chip_redemption r
+    WHERE r.created_at &gt;= #{sinceLocal}
+      AND r.accepted = 1
+    GROUP BY r.uid
+    HAVING COUNT(*) &gt;= #{minCount}
+        OR SUM(r.redeemed_chips) &gt;= #{minChips}
+    ORDER BY total_redeemed_chips DESC, redeem_count DESC
+    LIMIT 20
+  </select>
+
+  <!-- 针对上述 TOP-20 UID 关联查询买码总量与窗口返利贡献（走 ix_chip_purchase_uid_activity） -->
+  <select id="summarizeChipPurchasesByUids" resultType="java.util.LinkedHashMap">
+    SELECT p.uid,
+           COUNT(*) AS total_buy_orders,
+           COALESCE(SUM(p.wanted), 0) AS total_bought_chips,
+           COALESCE(SUM(CASE WHEN p.rebate_time &gt;= #{sinceLocal} THEN p.rebate_gold ELSE 0 END), 0) AS window_rebate_gold,
+           COUNT(DISTINCT CASE WHEN p.rebate_owner &gt; 0 AND p.rebate_time &gt;= #{sinceLocal} THEN p.rebate_owner ELSE NULL END) AS rebate_owner_count
+    FROM joker_chip_purchase p
+    WHERE p.accepted = 1
+      AND p.uid IN
+      <foreach collection="uids" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+    GROUP BY p.uid
+  </select>
+
+  <!-- 1b. 房主返利集中对倒异常（走 ix_purchase_owner_income(rebate_owner, rebate_time)） -->
+  <select id="findRebatePairs" resultType="java.util.LinkedHashMap">
+    SELECT p.rebate_owner AS owner_uid,
+           p.uid AS buyer_uid,
+           COUNT(*) AS rebate_orders,
+           COALESCE(SUM(p.wanted), 0) AS total_chips,
+           COALESCE(SUM(p.fee_gold), 0) AS total_fee_gold,
+           COALESCE(SUM(p.rebate_gold), 0) AS total_rebate_gold,
+           MAX(p.rebate_time) AS last_rebate_at
+    FROM joker_chip_purchase p
+    WHERE p.rebate_owner &gt; 0
+      AND p.rebate_time &gt;= #{sinceLocal}
+      AND p.accepted = 1
+      AND p.rebate_gold &gt; 0
+    GROUP BY p.rebate_owner, p.uid
+    HAVING COUNT(*) &gt;= #{minOrders}
+        OR SUM(p.rebate_gold) &gt;= #{minRebateGold}
+    ORDER BY total_rebate_gold DESC, rebate_orders DESC
+    LIMIT 20
+  </select>
+
+  <!-- 2. 同 IP 多账号聚集登录/注册异常（扫描最近 5000 条登录与 2000 条新注册，O(7000) 有界） -->
+  <select id="findSharedIpClusters" resultType="java.util.LinkedHashMap">
+    SELECT resolved.ip_addr,
+           COUNT(*) AS account_count,
+           SUM(CASE WHEN resolved.state = '0' THEN 1 ELSE 0 END) AS banned_count,
+           SUBSTRING_INDEX(GROUP_CONCAT(resolved.uid ORDER BY resolved.uid DESC SEPARATOR ','), ',', 10) AS sample_uids,
+           MAX(resolved.active_at) AS latest_active_at
+    FROM (
+      SELECT u.userid AS uid,
+             u.state,
+             COALESCE(NULLIF(TRIM(p.LastLogonIP), ''), NULLIF(TRIM(u.RegisterIP), '')) AS ip_addr,
+             merged.active_at
+      FROM (
+        SELECT uid, MAX(active_at) AS active_at
+        FROM (
+          SELECT lh.user_id AS uid, MAX(lh.timestamp) AS active_at
+          FROM (SELECT user_id, timestamp FROM t_login_history ORDER BY id DESC LIMIT 5000) lh
+          WHERE lh.timestamp &gt;= #{sinceLocal} AND lh.user_id &gt; 0
+          GROUP BY lh.user_id
+          UNION ALL
+          SELECT nu.userid AS uid, COALESCE(nu.last_login, nu.create_date) AS active_at
+          FROM (SELECT userid, last_login, create_date FROM t_user WHERE create_date &gt;= #{sinceLocal} ORDER BY create_date DESC LIMIT 2000) nu
+        ) src
+        GROUP BY uid
+      ) merged
+      INNER JOIN t_user u ON u.userid = merged.uid
+      LEFT JOIN t_player p ON p.player_id = merged.uid
+    ) resolved
+    WHERE resolved.ip_addr IS NOT NULL
+      AND resolved.ip_addr &lt;&gt; ''
+      AND resolved.ip_addr NOT IN ('127.0.0.1', '::1', '0:0:0:0:0:0:0:1', 'localhost')
+    GROUP BY resolved.ip_addr
+    HAVING COUNT(*) &gt;= #{minAccounts}
+    ORDER BY account_count DESC, latest_active_at DESC
+    LIMIT 20
+  </select>
+
+  <!-- 3. 高频未支付订单刷单洪峰（走 idx_tporders_status_create_at） -->
+  <select id="findUnpaidOrderFloods" resultType="java.util.LinkedHashMap">
+    SELECT o.player_id AS uid,
+           COUNT(*) AS unpaid_count,
+           COALESCE(SUM(COALESCE(o.price, 0)), 0) AS unpaid_amount,
+           MIN(o.create_at) AS first_order_at,
+           MAX(o.create_at) AS last_order_at
+    FROM ims_tporders o
+    LEFT JOIN joker_ops_order_edit e ON e.order_id = o.orderid
+    WHERE o.ordersstatus = 0
+      AND o.create_at &gt;= #{fromSec}
+      AND o.create_at &lt; #{untilSec}
+      AND o.player_id &gt; 0
+      AND (e.hidden IS NULL OR e.hidden = 0)
+    GROUP BY o.player_id
+    HAVING COUNT(*) &gt;= #{minUnpaid}
+    ORDER BY unpaid_count DESC, unpaid_amount DESC
+    LIMIT 20
+  </select>
+
+  <select id="countPaidOrdersByUids" resultType="java.util.LinkedHashMap">
+    SELECT paid.player_id AS uid,
+           COUNT(*) AS paid_count,
+           COALESCE(SUM(paid.price), 0) AS paid_amount
+    FROM (
+      SELECT o.player_id, COALESCE(o.price, 0) AS price
+      FROM ims_tporders o
+      WHERE o.ordersstatus = 1
+        AND o.callback_time &gt;= #{fromSec} AND o.callback_time &lt; #{untilSec}
+        AND o.player_id IN
+        <foreach collection="uids" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+      UNION ALL
+      SELECT o.player_id, COALESCE(o.price, 0) AS price
+      FROM ims_tporders o
+      WHERE o.ordersstatus = 1
+        AND (o.callback_time IS NULL OR o.callback_time &lt;= 0)
+        AND o.create_at &gt;= #{fromSec} AND o.create_at &lt; #{untilSec}
+        AND o.player_id IN
+        <foreach collection="uids" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+    ) paid
+    GROUP BY paid.player_id
+  </select>
+
+  <!-- 4a. 异常人工派卡脉冲与拆单规避双人复核检测（走 ix_card_review_queue） -->
+  <select id="findCardOperatorBursts" resultType="java.util.LinkedHashMap">
+    SELECT i.operator_name,
+           COUNT(*) AS dispatch_count,
+           COALESCE(SUM(i.cards), 0) AS total_cards,
+           MAX(i.cards) AS max_single_cards,
+           COUNT(DISTINCT CASE WHEN i.kind &lt;&gt; 'stock' THEN i.uid ELSE NULL END) AS distinct_players,
+           SUM(CASE WHEN i.review_state = 'issued' AND COALESCE(i.threshold_cards, 0) &gt; 0
+                         AND i.cards &lt;= i.threshold_cards THEN 1 ELSE 0 END) AS below_threshold_count,
+           SUM(CASE WHEN i.review_state = 'issued' AND COALESCE(i.threshold_cards, 0) &gt; 0
+                         AND i.cards &lt;= i.threshold_cards THEN i.cards ELSE 0 END) AS below_threshold_cards,
+           MAX(COALESCE(i.threshold_cards, 0)) AS policy_threshold,
+           MAX(i.created_at) AS last_issue_at
+    FROM joker_ops_card_issue i
+    WHERE i.review_state IN ('issued', 'approved', 'pending')
+      AND i.created_at &gt;= FROM_UNIXTIME(#{fromSec})
+    GROUP BY i.operator_name
+    HAVING COUNT(*) &gt;= #{minDispatches}
+        OR SUM(i.cards) &gt;= #{minCards}
+        OR (MAX(COALESCE(i.threshold_cards, 0)) &gt; 0
+            AND SUM(CASE WHEN i.review_state = 'issued' AND COALESCE(i.threshold_cards, 0) &gt; 0
+                              AND i.cards &lt;= i.threshold_cards THEN 1 ELSE 0 END) &gt;= 2
+            AND SUM(CASE WHEN i.review_state = 'issued' AND COALESCE(i.threshold_cards, 0) &gt; 0
+                              AND i.cards &lt;= i.threshold_cards THEN i.cards ELSE 0 END) &gt; MAX(COALESCE(i.threshold_cards, 0)))
+    ORDER BY total_cards DESC, dispatch_count DESC
+    LIMIT 20
+  </select>
+
+  <!-- 4b. 单玩家短期集中获发房卡异常 -->
+  <select id="findCardRecipientBursts" resultType="java.util.LinkedHashMap">
+    SELECT i.uid,
+           COUNT(*) AS dispatch_count,
+           COALESCE(SUM(i.cards), 0) AS total_cards,
+           COUNT(DISTINCT i.operator_name) AS operator_count,
+           MAX(i.created_at) AS last_issue_at
+    FROM joker_ops_card_issue i
+    WHERE i.review_state IN ('issued', 'approved')
+      AND i.created_at &gt;= FROM_UNIXTIME(#{fromSec})
+      AND i.kind IN ('direct', 'agent')
+      AND i.uid &gt; 0
+    GROUP BY i.uid
+    HAVING COUNT(*) &gt;= #{minDispatches}
+        OR SUM(i.cards) &gt;= #{minCards}
+    ORDER BY total_cards DESC, dispatch_count DESC
+    LIMIT 20
+  </select>
+
+  <!-- 4c. 后台高危操作短期突发脉冲（走 idx_audit_created_id） -->
+  <select id="findSensitiveAuditBursts" resultType="java.util.LinkedHashMap">
+    SELECT a.operator_name,
+           COUNT(*) AS action_count,
+           COUNT(DISTINCT a.action) AS distinct_actions,
+           SUBSTRING_INDEX(GROUP_CONCAT(DISTINCT a.action ORDER BY a.action SEPARATOR '、'), '、', 6) AS sample_actions,
+           MAX(a.created_at) AS last_action_at
+    FROM joker_ops_audit a
+    WHERE a.created_at &gt;= FROM_UNIXTIME(#{fromSec})
+      AND a.action IN
+      <foreach collection="actions" item="act" open="(" separator="," close=")">#{act}</foreach>
+    GROUP BY a.operator_name
+    HAVING COUNT(*) &gt;= #{minActions}
+    ORDER BY action_count DESC, last_action_at DESC
+    LIMIT 20
+  </select>
+
+  <!-- 2b. 同 IP 聚集窗口内关联账号全量明细（与 findSharedIpClusters 1:1 口径一致，上限 100） -->
+  <select id="findPlayersByIpInWindow" resultType="java.util.LinkedHashMap">
+    SELECT u.userid AS uid,
+           u.nick_name,
+           c.username,
+           u.state,
+           u.agent_id,
+           TRIM(p.LastLogonIP) AS last_logon_ip,
+           COALESCE(NULLIF(TRIM(p.RegisterIP), ''), NULLIF(TRIM(u.RegisterIP), '')) AS register_ip,
+           u.create_date,
+           u.last_login,
+           merged.active_at,
+           u.phone,
+           u.wechat
+    FROM (
+      SELECT uid, MAX(active_at) AS active_at
+      FROM (
+        SELECT lh.user_id AS uid, MAX(lh.timestamp) AS active_at
+        FROM (SELECT user_id, timestamp FROM t_login_history ORDER BY id DESC LIMIT 5000) lh
+        WHERE lh.timestamp &gt;= #{sinceLocal} AND lh.user_id &gt; 0
+        GROUP BY lh.user_id
+        UNION ALL
+        SELECT nu.userid AS uid, COALESCE(nu.last_login, nu.create_date) AS active_at
+        FROM (SELECT userid, last_login, create_date FROM t_user WHERE create_date &gt;= #{sinceLocal} ORDER BY create_date DESC LIMIT 2000) nu
+      ) src
+      GROUP BY uid
+    ) merged
+    INNER JOIN t_user u ON u.userid = merged.uid
+    LEFT JOIN t_player p ON p.player_id = merged.uid
+    LEFT JOIN t_username_credential c ON c.user_id = u.userid
+    WHERE COALESCE(NULLIF(TRIM(p.LastLogonIP), ''), NULLIF(TRIM(u.RegisterIP), '')) = #{ip}
+    ORDER BY merged.active_at DESC, u.userid DESC
+    LIMIT 100
+  </select>
+
+  <!-- 2c. 玩家中心按客户端 IP 有界检索（O(20000) 近期登录 + 新注册样本池，严禁无界全表扫） -->
+  <select id="findMembersByIp" resultType="java.util.LinkedHashMap">
+    SELECT u.userid,
+           u.nick_name,
+           c.username,
+           u.state,
+           u.agent_id,
+           u.phone,
+           u.wechat,
+           TRIM(p.LastLogonIP) AS last_logon_ip,
+           COALESCE(NULLIF(TRIM(p.RegisterIP), ''), NULLIF(TRIM(u.RegisterIP), '')) AS register_ip,
+           u.create_date,
+           u.last_login
+    FROM (
+      SELECT user_id AS uid FROM (SELECT user_id FROM t_login_history WHERE user_id &gt; 0 ORDER BY id DESC LIMIT 10000) l
+      UNION
+      SELECT userid AS uid FROM (SELECT userid FROM t_user ORDER BY userid DESC LIMIT 10000) nu
+    ) pool
+    INNER JOIN t_user u ON u.userid = pool.uid
+    LEFT JOIN t_player p ON p.player_id = u.userid
+    LEFT JOIN t_username_credential c ON c.user_id = u.userid
+    WHERE (TRIM(p.LastLogonIP) = #{ip}
+           OR TRIM(p.RegisterIP) = #{ip}
+           OR TRIM(u.RegisterIP) = #{ip})
+      <if test="status == 'banned'">
+        AND u.state = '0'
+      </if>
+      <if test="status == 'normal'">
+        AND u.state = '1'
+      </if>
+      <if test="status == 'agent'">
+        AND EXISTS (SELECT 1 FROM ims_tpuser ag WHERE ag.typeid = 0 AND ag.id &gt; 1 AND ag.userid = u.userid)
+      </if>
+      <if test="agentId != null">
+        AND u.agent_id = #{agentId}
+      </if>
+      <if test="key != null and key != ''">
+        AND (
+          u.nick_name LIKE CONCAT('%', #{likeKey}, '%') ESCAPE '\\'
+          OR c.username LIKE CONCAT('%', #{likeKey}, '%') ESCAPE '\\'
+          <if test="numericKey != null">
+            OR u.userid = #{numericKey}
+            OR u.agent_id = #{numericKey}
+          </if>
+        )
+      </if>
+    ORDER BY u.userid DESC
+    LIMIT #{offset}, #{limit}
+  </select>
+</mapper>

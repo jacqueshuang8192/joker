@@ -91,52 +91,31 @@ public class WFTService extends BaseChargeService{
             
             
        
-        System.out.println("reqUrl：" + reqUrl);
-        
-        System.out.println("reqParams:" + XmlUtils.toXml(params));
-        CloseableHttpResponse response = null;
-        CloseableHttpClient client = null;
+        org.apache.http.client.config.RequestConfig reqCfg = org.apache.http.client.config.RequestConfig.custom()
+                .setConnectTimeout(5000)
+                .setConnectionRequestTimeout(5000)
+                .setSocketTimeout(15000)
+                .build();
         String res = null;
-        try {
+        try (CloseableHttpClient client = HttpClients.custom().setDefaultRequestConfig(reqCfg).build()) {
             HttpPost httpPost = new HttpPost(reqUrl);
-            StringEntity entityParams = new StringEntity(XmlUtils.toXml(params),"utf-8");
+            httpPost.setConfig(reqCfg);
+            StringEntity entityParams = new StringEntity(XmlUtils.toXml(params), "utf-8");
             httpPost.setEntity(entityParams);
-            //httpPost.setHeader("Content-Type", "text/xml;charset=ISO-8859-1");
-            client = HttpClients.createDefault();
-            response = client.execute(httpPost);
-            if(response != null && response.getEntity() != null){
-                Map<String,String> resultMap = XmlUtils.toMap(EntityUtils.toByteArray(response.getEntity()), "utf-8");
-                res = XmlUtils.toXml(resultMap);
-                System.out.println("请求结果：" + res);
-                
-                if(resultMap.containsKey("sign")){
-                    if(!SignUtils.checkParam(resultMap, apiKey)){
+            try (CloseableHttpResponse response = client.execute(httpPost)) {
+                if (response != null && response.getEntity() != null) {
+                    Map<String, String> resultMap = XmlUtils.toMap(EntityUtils.toByteArray(response.getEntity()), "utf-8");
+                    res = XmlUtils.toXml(resultMap);
+                    if (resultMap.containsKey("sign") && !SignUtils.checkParam(resultMap, apiKey)) {
                         res = "验证签名不通过";
-                    }else{
-                        if("0".equals(resultMap.get("status")) && "0".equals(resultMap.get("result_code"))){
-                            
-                            
-                            String token_id = resultMap.get("token_id");
-                            String services = resultMap.get("services");
-                            
-                        }else{
-                            
-                        }
                     }
-                } 
-            }else{
-                res = "操作失败";
+                } else {
+                    res = "操作失败";
+                }
             }
         } catch (Exception e) {
-            e.printStackTrace();
+            org.slf4j.LoggerFactory.getLogger(WFTService.class).warn("WFT payOrder request failed: {}", e.getMessage());
             res = "系统异常";
-        } finally {
-            if(response != null){
-                response.close();
-            }
-            if(client != null){
-                client.close();
-            }
         }
         
         

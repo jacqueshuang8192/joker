@@ -300,7 +300,7 @@ function SanGongReceiveHandle:SVR_LOGIN_ROOM(pack)
     -- SanGongScene:showButtonAfterSitDown(false)
     -- TOTAL_PLAYERNUM = 10
     GamePlaneOperator:initPlayerPlane(TOTAL_PLAYERNUM)  --TOTAL_PLAYERNUM
-    local gameConfigTable = json.decode(gameConfig)
+    local gameConfigTable = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(gameConfig)
 	g_sangongMainScene.gameConfigTable = gameConfigTable
 	--print("xxxx:   ",g_isWatch,pack.isWatch)
 	if g_isWatch == 0 then
@@ -1403,7 +1403,7 @@ function SanGongReceiveHandle:SERVER_CMD_MESSAGE(pack)
         return
     end
 
-    local msg = json.decode(pack.msg)
+    local msg = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(pack.msg)
     dump(msg, "-----SERVER_CMD_MESSAGE 表情-----")
     if msg ~= nil then
         local msgType = msg.msgType
@@ -1689,10 +1689,13 @@ function SanGongReceiveHandle:SERVER_BROADCAST_CARD(pack,flag,isShow,timeStr,isS
     if dichiNum > 0 then
         GamePlaneOperator:showDiChi(dichiNum/100)
     end
-    --if self.chupai_cuopai then
-    --    SCHEDULER.unscheduleGlobal(self.chupai_cuopai)
-    --end
+    if self.chupai_cuopai then
+        SCHEDULER.unscheduleGlobal(self.chupai_cuopai)
+        self.chupai_cuopai = nil
+    end
     self.chupai_cuopai = SCHEDULER.performWithDelayGlobal(function ()
+        self.chupai_cuopai = nil
+        if not SCENENOW or not SCENENOW["scene"] or (tolua and tolua.isnull and tolua.isnull(SCENENOW["scene"])) then return end
         if isChuPai == false then
             -- GamePlaneOperator:showControlButtons(4)
         end
@@ -1755,6 +1758,7 @@ function SanGongReceiveHandle:SERVER_BROADCAST_OUT_CARD(pack)
         GAME_OUT_CARD_COUNT = GAME_OUT_CARD_COUNT+1
         if CHECK_SCHEDULER_GLOBAL then
             SCHEDULER.unscheduleGlobal(CHECK_SCHEDULER_GLOBAL)
+            CHECK_SCHEDULER_GLOBAL = nil
         end
     end
 
@@ -2480,6 +2484,17 @@ function SanGongReceiveHandle:SERVER_COMMAND_GAMERESULT_RECORD(pack)
         CardsRoundRecord:setHandler(handler(SanGongSendHandle, SanGongSendHandle.CLI_COMMAND_GAMERESULT_RECORD))
         local zidx = ViewBase:getZOrderByChilds(SanGongPanel)
         CardsRoundRecord:addTo(SanGongPanel, zidx)
+    end
+end
+
+function SanGongReceiveHandle:clearTimers()
+    if self.chupai_cuopai then
+        SCHEDULER.unscheduleGlobal(self.chupai_cuopai)
+        self.chupai_cuopai = nil
+    end
+    if CHECK_SCHEDULER_GLOBAL then
+        SCHEDULER.unscheduleGlobal(CHECK_SCHEDULER_GLOBAL)
+        CHECK_SCHEDULER_GLOBAL = nil
     end
 end
 

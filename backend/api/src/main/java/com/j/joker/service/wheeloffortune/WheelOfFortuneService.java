@@ -55,23 +55,39 @@ public class WheelOfFortuneService {
 
     }
 
+    private static final Object[] ROLL_LOCKS = new Object[1024];
+    static {
+        for (int i = 0; i < ROLL_LOCKS.length; i++) {
+            ROLL_LOCKS[i] = new Object();
+        }
+    }
+
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public TFortuneRecord roll(Long userId) throws Exception {
+        if (userId == null || userId <= 0) {
+            throw new InfServerException(Constants.RETURN_CODE_PARAM_ERROR, "用户参数异常");
+        }
+        Object guard = ROLL_LOCKS[Math.floorMod(userId, ROLL_LOCKS.length)];
         ICache cache = null;
         try {
             cache = CacheManager.getCache();
-            boolean canRoll = fortuneCacheController.checkAndSetRollTime(userId, cache);
-            if (!canRoll) {
-                throw new InfServerException(Constants.RETURN_CODE_FAIL, "剩余次数不足，无法抽奖");
-            }
-            String jsonStr  = queryAwardList();
-            JSONArray array = JSONArray.parseArray(jsonStr);
-            int[] result    = getAwardPoint(array);
-            if (result.length > 0) {
-                int id = rollByArray(result);
-                TFortuneRecord record = receiveAwardById(userId, id, array, cache);
-                return record;
-            } else {
-                return null;
+            synchronized (guard) {
+                boolean canRoll = fortuneCacheController.checkAndSetRollTime(userId, cache);
+                if (!canRoll) {
+                    throw new InfServerException(Constants.RETURN_CODE_FAIL, "剩余次数不足，无法抽奖");
+                }
+                String jsonStr  = queryAwardList();
+                JSONArray array = JSONArray.parseArray(jsonStr);
+                if (array == null || array.isEmpty()) {
+                    return null;
+                }
+                int[] result    = getAwardPoint(array);
+                if (result.length > 0) {
+                    int id = rollByArray(result);
+                    return receiveAwardById(userId, id, array, cache);
+                } else {
+                    return null;
+                }
             }
         } catch (Exception e) {
             throw e;
@@ -173,8 +189,10 @@ public class WheelOfFortuneService {
             record.setCount(count);
             record.setFortuneName(name);
             record.setDate(new Date());
-            if (type.equalsIgnoreCase("card")) { //抽中房卡
-                userMapper.increaseRoomCard(userId, count);
+            if (type.equalsIgnoreCase("card")) { //抽中房卡：统一走 BaseCacheController 保证纯 Java 与 Redis 缓存一致入账
+                if (count != null && count > 0) {
+                    baseCacheController.updateRoomCard(userId, count);
+                }
                 record.setStatus(Constants.CONFIRMED);
             } else if (type.equalsIgnoreCase("object")) { //实物
                 record.setStatus(Constants.NOT_SEND);

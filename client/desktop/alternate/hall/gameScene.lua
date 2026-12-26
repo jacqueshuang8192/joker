@@ -82,7 +82,7 @@ function gameScene:ctor(state)
     end
     --require(Request_filePath):getIpFormRealmNameLst()
     require(GameData_filePath):getLocation()
-    -- require(HallServer_filePath):CLIENT_COMMAND_USER_INFO()  -- 临时注释，服务器未实现此协议
+    require(HallServer_filePath):CLIENT_COMMAND_USER_INFO()
 	  -- require(Request_filePath):getInternetIP()
     -- 等待1秒
     --local scheduler = cc.Director:getInstance():getScheduler()
@@ -129,11 +129,11 @@ end
 function gameScene:queryRoomCardCount(afterRefresh)
     if PURE_JAVA_HALL then
         local scene, uid = SCENENOW["scene"], USER_INFO.uid
-        cct.createHttRq({url=HttpAddr .. "/wallet/summary", type_="POST", callBack=function(reply)
+        cct.createHttRq({url=HttpAddr .. "/wallet/summary", type_="POST", isshowfailTip = false, onFailure = function() end, callBack=function(reply)
             if USER_INFO.uid ~= uid or SCENENOW["scene"] ~= scene or tolua.isnull(scene) then return end
-            local body = json.decode(reply.netData)
-            if not body or tonumber(body.returnCode) ~= 0 or type(body.data) ~= "table" then return end
-            for _,key in ipairs({"cardCount","gold","repositoryMony","owerIncome","goldCount","points"}) do
+            local ok, body = pcall(json.decode, reply and reply.netData)
+            if not ok or type(body) ~= "table" or tonumber(body.returnCode) ~= 0 or type(body.data) ~= "table" then return end
+            for _,key in ipairs({"cardCount","gold","repositoryMony","chips","owerIncome","goldCount","points","yaoqingRoomcards"}) do
                 USER_INFO[key] = tonumber(body.data[key]) or 0
             end
             USER_INFO.hasReceiveRegisterBonus = tonumber(body.data.firstLogin)
@@ -156,10 +156,11 @@ function gameScene:queryRoomCardCount(afterRefresh)
         isshowfailTip = false,
         callBack = function(data)
             dump(data, "-----查询房卡数量-----")
-            data_netData = json.decode(data["netData"])
-            if data_netData.returnCode == "0" then
+            if not this or tolua.isnull(this) then return end
+            local ok, data_netData = pcall(json.decode, data and data["netData"])
+            if ok and type(data_netData) == "table" and tostring(data_netData.returnCode) == "0" then
                 local sData = data_netData.data
-                if sData  then
+                if type(sData) == "table" then
 
                     if sData.cardCount ~= nil then
                         USER_INFO["cardCount"] = sData.cardCount
@@ -177,8 +178,7 @@ function gameScene:queryRoomCardCount(afterRefresh)
                         USER_INFO["owerIncome"] = sData.owerIncome
                     end
                     dump(this.hallMainLayer,"===ggggg65757gg")
-                    if this.hallMainLayer then
-
+                    if this.hallMainLayer and not tolua.isnull(this.hallMainLayer) then
                         this.hallMainLayer:updateGold()
                     end
 
@@ -204,10 +204,8 @@ function gameScene:onEnter()
     HEART_BEAT_TID = 0
     dump( string.format("%0.1f", math.floor(100000/1000)/100),"string.format")
 
-    --检查重连（仅在断线重连时调用）
-    if bm.netdisConnect then
-        require(HallServer_filePath):cliUserGameStatus()
-    end
+    --检查重连
+    require(HallServer_filePath):cliUserGameStatus()
     -- require("hall.groudgamemanager"):requestGroupStatus()
 
     self:ChoseBgMusic()

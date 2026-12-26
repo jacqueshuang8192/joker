@@ -30,22 +30,31 @@ function FamilySearchPartner:InitGame()
 end
 
 function FamilySearchPartner:onClickBtnSure()
-	local uid = self.input_word:getString()
+	if not self.parents or not self.parents.family_id then
+		CommonTips:showTips(FamilyUntils:SetCommTipLabel("联盟信息已失效，请重新打开"))
+		return
+	end
+	local uid = tostring(self.input_word:getString() or ""):match("^%s*(.-)%s*$")
+	local bonus = tostring(self.bonus_txt:getString() or ""):match("^%s*(.-)%s*$")
+	if not tonumber(uid) or tonumber(uid) <= 0 then
+		CommonTips:showTips(FamilyUntils:SetCommTipLabel("请输入有效的玩家ID"))
+		return
+	end
+	local bonusNum = tonumber(bonus)
+	if not bonusNum or bonusNum < 0 or bonusNum > 100 then
+		CommonTips:showTips(FamilyUntils:SetCommTipLabel("请输入 0 至 100 之间的分成比例"))
+		return
+	end
 	local my_uid = USER_INFO["uid"]
-	local bonus = self.bonus_txt:getString()
-	print("========666666======")
-	print("========666666======")
-	print("========666666======")
-	print("========666666======")
-	print (self.parents.family_id , uid , bonus , my_uid ,  "---打印一个家庭id---" , "---一个uid---")
 	FamilyData:AddHhr(my_uid , uid , self.parents.family_id , bonus , handler(self , self.SetPartner))
 end
 
 function FamilySearchPartner:SetPartner(data)
-	-- dump (data , "----SetPartner---")
-	
+	if tolua.isnull(self) then return end
 	CommonTips:showTips(FamilyUntils:SetCommTipLabel("添加合伙人成功"))
-	self.secondParents:refreshHhrList()
+	if self.secondParents and not tolua.isnull(self.secondParents) and self.secondParents.refreshHhrList then
+		self.secondParents:refreshHhrList()
+	end
 	self:removeSelf()
 end
 

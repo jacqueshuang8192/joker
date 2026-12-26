@@ -136,13 +136,14 @@ function GameUserInfoLayer:showSelectZhuanAni(bankerId)
 			local tmp = {}
 			tmp.uid = k
 			tmp.if_qiang = 1
-			table.insert(self.grabBankerUid, data)
+			table.insert(self.grabBankerUid, tmp)
 		end
 	end
 	self.curBankerId = bankerId
 	if #self.grabBankerUid > 1 then
 		self._bankerAniLst = self:DisruptionTable()
 		self._bankerAniIdx = 0
+		if self.bankerAniSch then cc.Director:getInstance():getScheduler():unscheduleScriptEntry(self.bankerAniSch); self.bankerAniSch = nil end
 		self.bankerAniSch = cc.Director:getInstance():getScheduler():scheduleScriptFunc(handler(self, self.rankBankerChoose), 0.1, false)
 	else
 		local size = self:getContentSize()
@@ -153,6 +154,10 @@ function GameUserInfoLayer:showSelectZhuanAni(bankerId)
 end
 
 function GameUserInfoLayer:rankBankerChoose()
+	if tolua and tolua.isnull and tolua.isnull(self) then
+		if self.bankerAniSch then cc.Director:getInstance():getScheduler():unscheduleScriptEntry(self.bankerAniSch); self.bankerAniSch = nil end
+		return
+	end
 	self._bankerAniIdx = self._bankerAniIdx + 1
 	if self._bankerAniIdx <= #self._bankerAniLst then
 		for i,v in ipairs(self._bankerAniLst) do
@@ -421,7 +426,7 @@ function GameUserInfoLayer:collectPlayerData(data)
     end
 
     if data.otherInfo then
-        local otherInfo = json.decode(data.otherInfo)
+        local otherInfo = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(data.otherInfo)
         if otherInfo then
             updateUserInfoData['city'] = otherInfo['city']
         end

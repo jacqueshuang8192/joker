@@ -62,7 +62,7 @@ function RoundEndingLayer:showZhuaniao(data, isEnd)
 		table.insert(cards_tb1, data.birdCards[i])
 	end
      
-    if  data.zhongcard~={} then
+    if type(data.zhongcard) == "table" and #data.zhongcard > 0 then
 		zhongbirdCount = table.getn(data.zhongcard)
 		for i=1,zhongbirdCount do
 			table.insert(zhongcard, data.zhongcard[i])

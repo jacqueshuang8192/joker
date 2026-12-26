@@ -60,12 +60,11 @@ function hallScene:ctor()
     is_club_scene = false
     --重写错误信息输出方法
     __G__TRACKBACK__MAIN = function(msg)
+        local nowlevel = (USER_INFO and USER_INFO["GroupLevel"]) or 0
         --上传错误信息
         if device.platform ~= "windows" then
-            if msg~=nil then
-                msg = debug.traceback(msg, 1)
-            end
-            require(Request_filePath):upLoadAppMessage(1, "当前level：" .. nowlevel .. ",当前最后接收的协议数据：" .. buf_cache .. ",当前错误信息：" .. msg)
+            msg = debug.traceback(tostring(msg or ""), 1)
+            require(Request_filePath):upLoadAppMessage(1, "当前level：" .. tostring(nowlevel) .. ",当前最后接收的协议数据：" .. tostring(buf_cache or "") .. ",当前错误信息：" .. tostring(msg))
             display_scene("app.scenes.MainScene")
             return
         end
@@ -197,17 +196,17 @@ function hallScene:initFinished()
                 },
                 type_ = "POST",
                 callBack = function(data)
-                    local responseData = data.netData
-                    if responseData then
-                        responseData = json.decode(responseData)
+                    local rawData = data and data.netData
+                    local okDec, responseData = pcall(json.decode, rawData)
+                    if okDec and type(responseData) == "table" then
                         dump(responseData, "-----获取渠道配置返回-----")
 
                         local returnCode = responseData.returnCode
-                        local data = responseData.data
+                        local cfgVal = responseData.data
                         dump(returnCode, "-----获取渠道配置返回returnCode-----")
-                        dump(data, "-----获取渠道配置返回data-----")
+                        dump(cfgVal, "-----获取渠道配置返回data-----")
 
-                        if returnCode == "0" and data == "1" then
+                        if tonumber(returnCode) == 0 and tonumber(cfgVal) == 1 then
                             dump("-----有首登奖励-----")
                         else
                             firstLoginBonus = false
@@ -225,16 +224,11 @@ function hallScene:initFinished()
                 },
                 type_ = "POST",
                 callBack = function(data)
-                    local responseData = data.netData
-                    if responseData then
-                        responseData = json.decode(responseData)
-
-                        local returnCode = responseData.returnCode
-                        local data = responseData.data
-                        dump(data, "-----获取渠道配置返回firstLoginBonusGold-----")
-
-                        if returnCode == "0" then
-                            firstLoginBonusGold = tonumber(data)
+                    local rawData = data and data.netData
+                    local okDec, responseData = pcall(json.decode, rawData)
+                    if okDec and type(responseData) == "table" then
+                        if tonumber(responseData.returnCode) == 0 then
+                            firstLoginBonusGold = tonumber(responseData.data) or firstLoginBonusGold
                         end
                     end
                 end
@@ -249,16 +243,11 @@ function hallScene:initFinished()
                 },
                 type_ = "POST",
                 callBack = function(data)
-                    local responseData = data.netData
-                    if responseData then
-                        responseData = json.decode(responseData)
-
-                        local returnCode = responseData.returnCode
-                        local data = responseData.data
-                        dump(data, "-----获取渠道配置返回firstLoginBonusRoomCard-----")
-
-                        if returnCode == "0" then
-                            firstLoginBonusRoomCard = tonumber(data)
+                    local rawData = data and data.netData
+                    local okDec, responseData = pcall(json.decode, rawData)
+                    if okDec and type(responseData) == "table" then
+                        if tonumber(responseData.returnCode) == 0 then
+                            firstLoginBonusRoomCard = tonumber(responseData.data) or firstLoginBonusRoomCard
                         end
                     end
                 end
@@ -285,9 +274,11 @@ function hallScene:getIpByUrl()
                     if str then
                         str = string.sub(str, 1, -2)
                         if str then
-                            local jsonStr = json.decode(str)
-                            print("hallScene:getIpByUrl [ip]:" .. jsonStr.cip)
-                            USER_INFO["ip"] = jsonStr.cip
+                            local okDec, jsonStr = pcall(json.decode, str)
+                            if okDec and type(jsonStr) == "table" and jsonStr.cip then
+                                print("hallScene:getIpByUrl [ip]:" .. tostring(jsonStr.cip))
+                                USER_INFO["ip"] = jsonStr.cip
+                            end
                         end
                     end
                 end

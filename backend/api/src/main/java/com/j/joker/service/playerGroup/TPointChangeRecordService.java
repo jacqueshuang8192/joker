@@ -34,7 +34,7 @@ public class TPointChangeRecordService {
         if (clubId == null || clubId <= 0) {
             throw new InfServerException(Constants.RETURN_CODE_PARAM_ERROR, "联盟编号无效");
         }
-        int safePage = currentPage == null || currentPage < 1 ? 1 : currentPage;
+        int safePage = currentPage == null ? 1 : Math.clamp(currentPage, 1, 100_000);
         int safeSize = pageSize == null || pageSize < 1 ? 30 : Math.min(pageSize, 200);
         int tab = Math.floorMod(clubId, 10);
         int startInex = (safePage - 1) * safeSize;

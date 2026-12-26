@@ -271,10 +271,11 @@ function missionScene:authIdCard(uid, name, idCardNo, phone)
             local responseData = data.netData
             if responseData then
 
-                responseData = json.decode(responseData)
+                local okAuth, parsedAuth = pcall(json.decode, responseData)
+                responseData = (okAuth and type(parsedAuth) == "table") and parsedAuth or {}
                 dump(responseData, "-----实名认证返回-----")
 
-                local returnCode = responseData.returnCode
+                local returnCode = tostring(responseData.returnCode or "")
                 if returnCode == "0" then
                     require(CommonTips_filePath):showTips({type=3,title="提示",content="身份资料已登记"})
                 else
@@ -446,9 +447,10 @@ function missionScene:receiveRegisterBonus(prams)
                 },
                 type_= "POST",
                 callBack = function(data)
-                    local data_netData = json.decode(data["netData"])
+                    local okBonus, parsedBonus = pcall(json.decode, data and data["netData"])
+                    local data_netData = (okBonus and type(parsedBonus) == "table") and parsedBonus or {}
                     dump(data_netData,"data_netData")
-                    if  data_netData.returnCode == "0" then
+                    if tostring(data_netData.returnCode) == "0" then
                         if prams then
                             prams:queryRoomCardCount()
                         end
@@ -566,7 +568,11 @@ function missionScene:initTaskTable(data)
         local taskNow = v["taskNow"]
         local taskTerm = v["taskTerm"]
         local value = v["gift"]
-        local gift = type(value) == "string" and json.decode(value) or value
+        local gift = value
+        if type(value) == "string" then
+            local okGift, parsedGift = pcall(json.decode, value)
+            gift = okGift and parsedGift or nil
+        end
         if type(gift) == "number" then gift = {gold=gift} end
         if type(gift) ~= "table" then gift = {} end
 
@@ -625,8 +631,9 @@ function missionScene:initTaskTable(data)
         local progress_txt = itemLayout:getChildByName("progress_txt")
 
         if  taskNow then
-            progress_txt:setString(taskNow.."/"..taskTerm)
-            _itemW["probar_bg"]:setPercent(taskNow*100 / (taskTerm))
+            local termNum = tonumber(taskTerm) or 0
+            progress_txt:setString(tostring(taskNow).."/"..tostring(taskTerm or 0))
+            _itemW["probar_bg"]:setPercent(termNum > 0 and math.min(100, math.max(0, (tonumber(taskNow) or 0) * 100 / termNum)) or 100)
         else
             progress_txt:setString("1/1")
             _itemW["probar_bg"]:setPercent(100)
@@ -679,6 +686,19 @@ function missionScene:initTaskTable(data)
                 --触摸结束
                 if event == TOUCH_EVENT_ENDED then
                     sender:setScale(1.0)
+                    if tonumber(v["status"]) == 1 and v["taskName"] == "玩家绑定" then
+                        if PURE_JAVA_HALL then
+                            local okAg, ag = pcall(require, "hall.AgentEnrollment")
+                            if okAg and ag and ag.open then
+                                ag.open(SCENENOW["scene"], require("hall.HallUI"))
+                                return
+                            end
+                        end
+                        if Recommend_filePath then
+                            pcall(function() require(Recommend_filePath):showView() end)
+                        end
+                        return
+                    end
                     if claimBusy then return end
                     claimBusy = true
 

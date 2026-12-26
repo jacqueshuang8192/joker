@@ -59,17 +59,23 @@ public final class PanelSettings {
         return java.net.URLEncoder.encode(s, StandardCharsets.UTF_8).replace("+","%20");
     }
     private static String escape(String value, boolean xml) {
-        if (value.codePoints().anyMatch(c -> c < 32)) throw new IllegalArgumentException("配置含控制字符");
+        if (value.codePoints().anyMatch(c -> c < 32 || c == 0x7F)) throw new IllegalArgumentException("配置含控制字符");
         return xml ? value.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;").replace("'","&apos;")
                 : value.replace("\\","\\\\").replace(" ", "\\ ").replace("#","\\#").replace("!","\\!").replace("=","\\=").replace(":","\\:");
     }
+
+    private static final Set<String> RESERVED_DATABASES = Set.of(
+            "mysql", "sys", "information_schema", "performance_schema");
 
     public static void main(String[] args) throws Exception {
         var values = new TreeMap<>(keys());
         values.put("DB_HOST", host("MYSQL_HOST","mysql"));
         values.put("DB_PORT", String.valueOf(port("MYSQL_PORT",3306)));
         values.put("DB_NAME", env("MYSQL_DATABASE","shenshou_game"));
-        if (!values.get("DB_NAME").matches("[a-zA-Z0-9_]+")) throw new IllegalArgumentException("MYSQL_DATABASE");
+        if (!values.get("DB_NAME").matches("[a-zA-Z0-9_]+")
+                || RESERVED_DATABASES.contains(values.get("DB_NAME").toLowerCase(Locale.ROOT))) {
+            throw new IllegalArgumentException("MYSQL_DATABASE");
+        }
         values.put("DB_USER", env("MYSQL_USER","shenshou_game"));
         values.put("DB_PASSWORD", env("MYSQL_PASSWORD",""));
         if (values.get("DB_PASSWORD").isEmpty()) throw new IllegalArgumentException("MYSQL_PASSWORD");
@@ -90,7 +96,7 @@ public final class PanelSettings {
             String result = SLOT.matcher(template).replaceAll(m -> java.util.regex.Matcher.quoteReplacement(
                     escape(Objects.requireNonNull(values.get(m.group(1)), m.group(1)), file.endsWith(".xml"))));
             // hall.port 仅供 API 内部推送。玩家地址由 HALLSERVER 发布。
-            if (file.equals("api.properties")) result = result.replace("hall.port=4700", "hall.port=4701");
+            if (file.equals("api.properties")) result = result.replaceFirst("(?m)^hall\\.port=4700$", "hall.port=4701");
             generated.put(file, result.getBytes(StandardCharsets.UTF_8));
         }
         // 内容摘要含密钥派生数据，仅保存在私有卷。参数相同则保留管理员手工调整的运行配置。
@@ -99,8 +105,17 @@ public final class PanelSettings {
         String hash = HexFormat.of().formatHex(digest.digest());
         var stamp = SETTINGS.resolve("pure-java.sha256");
         if (Files.exists(stamp) && hash.equals(Files.readString(stamp))
-                && generated.keySet().stream().allMatch(n -> Files.isRegularFile(runtime.resolve(n)))) return;
+                && generated.keySet().stream().allMatch(n -> Files.isRegularFile(runtime.resolve(n)))) {
+            // 首次为已有 settings 卷补齐可自定义但不会被重复覆盖的 gold.xml
+            if (!Files.exists(runtime.resolve("gold.xml"))) {
+                write(runtime.resolve("gold.xml"), generated.get("gold-example.xml"), "r--r--r--");
+            }
+            return;
+        }
         for (var entry : generated.entrySet()) write(runtime.resolve(entry.getKey()), entry.getValue(), "r--r--r--");
+        if (!Files.exists(runtime.resolve("gold.xml"))) {
+            write(runtime.resolve("gold.xml"), generated.get("gold-example.xml"), "r--r--r--");
+        }
         write(stamp, hash.getBytes(StandardCharsets.US_ASCII), "rw-------");
     }
 }

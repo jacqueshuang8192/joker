@@ -4,11 +4,14 @@ services:
     image: ghcr.io/jacqueshuang8192/joker-game-java:${IMAGE_TAG:?填写含 Java 游戏服务的发布标签}
     platform: linux/amd64
     restart: unless-stopped
+    security_opt: [no-new-privileges:true]
     networks: [panel]
     ports:
       # OpenResty 使用宿主机网络时，把 /ws/ 反向代理到这一端口。
       - "127.0.0.1:${GATEWAY_PORT:-8090}:8090"
     environment:
+      TZ: Asia/Shanghai
+      JAVA_TOOL_OPTIONS: "-Xms64m -Xmx384m -Duser.timezone=Asia/Shanghai"
       GAME_ROLE: gateway
       # 大厅和牛牛与 api 共用网络。如果面板网络上有多套部署，请填写目标 API 的容器名。
       # 仅连接纯 Java 大厅时可启用，配合大厅的 TRUSTED_HALL_GATEWAY_IPS 传递玩家 IP。

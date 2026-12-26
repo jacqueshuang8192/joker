@@ -227,7 +227,7 @@ function GameUserCell:setUserHeadImg(data)
 	local headSize = 118
     -- self.head_img:loadTexture(defaultHead) --先加载默认头像，解决头像请求超时会显示错的问题
     headSize = self.head_img_bg:getContentSize().width - 20
-    local otherInfo = json.decode(data.otherInfo) or {}
+    local otherInfo = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(data.otherInfo) or {}
     local addres = otherInfo.addres
     local ip = otherInfo.ip
     require('hall.GameCommon'):getUserHead(

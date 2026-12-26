@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 
 
 local targetPlatform = cc.Application:getInstance():getTargetPlatform()
@@ -39,7 +50,7 @@ function HallUpdate:queryVersion(type)
 
                     hallUpdateRequireNum = 0
 
-                    self:showTips("提示", "", 3, "网络异常，请稍候再试", cct.httpReq2(parm))
+                    self:showTips("提示", "", 3, "网络异常，请稍候再试", function() cct.httpReq2(parm) end)
 
                     return
 
@@ -77,7 +88,7 @@ function HallUpdate:queryVersion(type)
             local response = request:getResponseString()
             arg.net = event
 
-            local data = json.decode(response)
+            local data = _w40SafeJsonDecode(response)
             if data ~= nil then
 
                 arg.data = data.data
@@ -89,7 +100,7 @@ function HallUpdate:queryVersion(type)
 
                     hallUpdateRequireNum = 0
 
-                    self:showTips("提示", "", 3, "网络异常，请稍候再试", cct.httpReq2(parm))
+                    self:showTips("提示", "", 3, "网络异常，请稍候再试", function() cct.httpReq2(parm) end)
 
                     return
 
@@ -255,6 +266,7 @@ function HallUpdate:updateGame(url,version,gid,code)
     end
 
     local function onSuccess()
+        if nil ~= assetsManager then assetsManager:release(); assetsManager = nil end
 
         dump("更新成功", "-----大厅更新-----")
 
@@ -284,35 +296,47 @@ function HallUpdate:updateGame(url,version,gid,code)
         return assetsManager
     end
 
+    local targetScene = SCENENOW["scene"]
     local function onNodeEvent(msgName)
-        if nil ~= assetsManager then
-            assetsManager:release()
-            assetsManager = nil
-            print("release assets manager")
+        if msgName == "exit" or msgName == "cleanup" then
+            if targetScene and not (tolua and tolua.isnull and tolua.isnull(targetScene)) and targetScene.unscheduleUpdate then
+                pcall(function() targetScene:unscheduleUpdate() end)
+            end
+            if nil ~= assetsManager then
+                assetsManager:release()
+                assetsManager = nil
+                print("release assets manager")
+            end
         end
     end
 
     print("scene name[%s]",SCENENOW["name"])
-    SCENENOW["scene"]:registerScriptHandler(onNodeEvent)
+    if targetScene then targetScene:registerScriptHandler(onNodeEvent) end
 
     local bUpdated = false
     local function update(dt)
         frameTimeCount = frameTimeCount + dt
 
         if frameTimeCount >= 1.5 and bUpdated == false then
+            bUpdated = true
+            if targetScene and not (tolua and tolua.isnull and tolua.isnull(targetScene)) and targetScene.unscheduleUpdate then
+                pcall(function() targetScene:unscheduleUpdate() end)
+            end
             getAssetsManager():update()
             print("update assets")
-            bUpdated = true
         end
     end
-    SCENENOW["scene"]:scheduleUpdateWithPriorityLua(update,0)
+    if targetScene then targetScene:scheduleUpdateWithPriorityLua(update,0) end
 
 end
 
 function HallUpdate:_getScaleParam()
     local frameHeight = CONFIG_WIN_HEIGHT
     local disHeight = CONFIG_DESIGN_HEIGHT
-    return (CONFIG_WIN_WIDTH/CONFIG_DESIGN_WIDTH)*(disHeight/(frameHeight or 0))
+    if not frameHeight or frameHeight <= 0 or not CONFIG_DESIGN_WIDTH or CONFIG_DESIGN_WIDTH <= 0 then
+        return 1
+    end
+    return ((CONFIG_WIN_WIDTH or CONFIG_DESIGN_WIDTH)/CONFIG_DESIGN_WIDTH)*((disHeight or frameHeight)/frameHeight)
 end
 
 function HallUpdate:_initUIView(csbNode)

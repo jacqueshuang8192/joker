@@ -31,7 +31,7 @@ function M.read(data,done)
         if data.showType == 1 then done(share); return end
         local user = USER_INFO or {}
         local context = data.context or {invitationCode=user.invote_code,activityId=user.activity_id,level=user.GroupLevel}
-        done({title=data.name or share.title,description=data.desc or share.description,url=roomLink(share.url,context)})
+        done({title=(data.name and data.name ~= "") and data.name or share.title,description=(data.desc and data.desc ~= "") and data.desc or share.description,url=roomLink(share.url,context)})
     end
     if data.imagePath == "screen" then build({}) else channels.readPublic("hall-share",build) end
 end

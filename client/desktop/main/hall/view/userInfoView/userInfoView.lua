@@ -6,7 +6,7 @@ local userInfo_arr = {}
 function userInfoView:showView(url, userInfo)
 
     -- dump(userInfo, "---------- old userInfo ---------")
-	if  userInfo == nil then
+	if type(userInfo) ~= "table" or userInfo["uid"] == nil then
 		return
 	end
 
@@ -20,7 +20,7 @@ function userInfoView:showView(url, userInfo)
     -- dump(userInfo_arr, "---------- userInfo_arr ---------")
     -- dump(userInfo, "-----showView-----")
 
-	if SCENENOW["scene"] then
+	if SCENENOW and SCENENOW["scene"] and not (tolua and tolua.isnull and tolua.isnull(SCENENOW["scene"])) then
 
 		-- local s = SCENENOW["scene"]:getChildByName("userInfoView")
 	 --    if s then
@@ -111,15 +111,7 @@ function userInfoView:showView(url, userInfo)
 	    end
 
 
-        if cc.Director:getInstance():getOpenGLView():getDesignResolutionSize().width == 960 then
-            s:setScale(0.75)
-        end
-        
-        if not bm.isInGame then 
-            return 
-        else
-            return 
-        end
+        do return end
 
         if  bm.isInGame then
         else
@@ -666,61 +658,42 @@ function userInfoView:showView(url, userInfo)
 end
 
 function userInfoView:upDateUserInfo(uid, info, updateType)
-
-    -- userInfo_arr[uid] = userInfo_arr[uid] or {}
-    -- info必须为table,可采取 {["gold"] = 1000} 的形式传参
-    
-    if  updateType == "resetAllUser" then  --重置所有玩家
-
-        for uid,v in pairs(userInfo_arr) do
-            if uid ~= USER_INFO["uid"] then
-                userInfo_arr[uid] = nil
+    if updateType == "resetAllUser" then
+        for kUid, _ in pairs(userInfo_arr) do
+            if kUid ~= (USER_INFO and USER_INFO["uid"]) then
+                userInfo_arr[kUid] = nil
             end
         end
-
         return
     end
-
-    if  userInfo_arr[uid] == nil then
+    if uid == nil then
+        return
+    end
+    if updateType == "reset" then
+        userInfo_arr[uid] = nil
+        return
+    end
+    if type(info) ~= "table" then
+        print("更新的用户信息数组类型错误，不为TABLE！")
+        return
+    end
+    if userInfo_arr[uid] == nil then
         userInfo_arr[uid] = {}
     end
-
-    if  type(info) ~= "table" then
-        print("更新的用户信息数组类型错误，不为TABLE！")  
-    end
-
-    if  updateType == nil then   --兼容老的调用形式
-        for k,v in pairs(info) do
---[[            if  k ~= "ip" then
-                userInfo_arr[uid][k] = v
-            end]]
-            -- end
+    if updateType == nil then
+        for k, v in pairs(info) do
             userInfo_arr[uid][k] = v
         end
-
-        dump(userInfo_arr[uid],"更新所有数")
-
-    elseif updateType == "reset" then  --重置
-
-        userInfo_arr[uid] = nil
-
-    else  --"gold"更新单项数据
-            
+    else
         userInfo_arr[uid][updateType] = info[updateType]
-        dump(userInfo_arr[uid],"更新单项数据")
-        
     end
-
-    --dump(info, "-----userInfoView 当前缓存的用户数据-----")
 end
 
 --更新用户签名
 function userInfoView:saveSigName(uid, context)
-
     if context == "" then
         context = "0"
     end
-
     local params = {}
     params["userId"] = uid
     params["context"] = context
@@ -731,59 +704,44 @@ function userInfoView:saveSigName(uid, context)
         type_= "POST",
         requestMsg = msg,
         callBack = function(data)
-
-            local responseData = data.netData
-            if responseData then
-
-                responseData = json.decode(responseData)
-                dump(responseData, "-----更新用户签名返回-----")
-
-                local returnCode = responseData.returnCode
-                if returnCode == "0" then
-                    -- require(CommonTips_filePath):showTips("提示", "", 3, "操作成功！")
-
-                    USER_INFO["sign"] = context
-
-                else
-                    if responseData.error ~= nil then
-                        require(CommonTips_filePath):showTips("提示", "", 3, responseData.error)
-
-                    else
-                        require(CommonTips_filePath):showTips("提示", "", 3, "未知错误，操作失败")
-
-                    end
-
-                end
-
+            local ok, responseData = pcall(json.decode, data and data.netData)
+            if not ok or type(responseData) ~= "table" then
+                return
             end
-
+            if tonumber(responseData.returnCode) == 0 then
+                USER_INFO["sign"] = context
+            else
+                require(CommonTips_filePath):showTips("提示", "", 3, responseData.error or "未知错误，操作失败")
+            end
         end
-
     })
-
 end
 
 --显示剩余收益
 function userInfoView:updataGold()
-
-    local s = SCENENOW["scene"]:getChildByName("userInfoView")
-    if s then
+    local scene = SCENENOW and SCENENOW["scene"]
+    if not scene or (tolua and tolua.isnull and tolua.isnull(scene)) then
+        return
+    end
+    local s = scene:getChildByName("userInfoView")
+    if s and not (tolua and tolua.isnull and tolua.isnull(s)) then
         local root_ly = s:getChildByName("root_ly")
-        local income_tt = root_ly:getChildByName("income_tt")
+        local income_tt = root_ly and root_ly:getChildByName("income_tt")
         if income_tt ~= nil then
             income_tt:setString("房主返利： " .. require(NumberUtil_filePath):toWan(USER_INFO["owerIncome"], 99999))
         end
     end
-
 end
 
 function userInfoView:removeView()
-
-	local s = SCENENOW["scene"]:getChildByName("userInfoView")
-    if s then
+    local scene = SCENENOW and SCENENOW["scene"]
+    if not scene or (tolua and tolua.isnull and tolua.isnull(scene)) then
+        return
+    end
+    local s = scene:getChildByName("userInfoView")
+    if s and not (tolua and tolua.isnull and tolua.isnull(s)) then
         s:removeSelf()
     end
-
 end
 
 return userInfoView

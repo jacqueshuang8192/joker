@@ -7,10 +7,11 @@
             如果没这两个节点这不会适配。
 --]]
 
--- local ViewBaseLayer = require("hall.ViewBaseLayer")
+local NewViewBaseLayer = require("hall.NewViewBaseLayer")
 local ShareLayer = class("ShareLayer", NewViewBaseLayer)
 
 function ShareLayer:ctor(data)
+    data = type(data) == "table" and data or {}
     local csbPath = "hall/res/share/shareLayer.csb"
     ShareLayer.super.ctor(self, csbPath)
     self:enableMask(true)
@@ -43,7 +44,9 @@ function ShareLayer:onClickBtnToQuan(sender, event)
         cct.getDateForApp("share", args, "V")
     end
 
-    self:removeSelf()
+    if tolua.isnull(self) == false then
+        self:removeSelf()
+    end
 end
 
 function ShareLayer:onClickBtnClose(sender, event)
@@ -61,24 +64,24 @@ end
 function ShareLayer:getDateToAndroid(type, data)
     local share_content = {}
     table.insert(share_content, type)
-    table.insert(share_content,data.name)
+    table.insert(share_content, tostring(data.name or ""))
     --if data.url ~= nil then
     --    if data.showType == 1 then
     --        table.insert(share_content, appDownLoadAddress)
     --    elseif data.showType == 2 then
-    --        table.insert(share_content, moChuanMLink .. "?invitationCode=" .. USER_INFO["invote_code"] .. "&activityId=" .. USER_INFO["activity_id"] .. "&level=" .. USER_INFO["GroupLevel"])
+    --        table.insert(share_content, tostring(moChuanMLink or "") .. "?invitationCode=" .. tostring(USER_INFO and USER_INFO["invote_code"] or "") .. "&activityId=" .. tostring(USER_INFO and USER_INFO["activity_id"] or "") .. "&level=" .. tostring(USER_INFO and USER_INFO["GroupLevel"] or ""))
     --    end
     --
     --else
     --    table.insert(share_content,"")
     --end
-    table.insert(share_content, moChuanMLink .. "?invitationCode=" .. USER_INFO["invote_code"] .. "&activityId=" .. USER_INFO["activity_id"] .. "&level=" .. USER_INFO["GroupLevel"])
+    table.insert(share_content, tostring(moChuanMLink or "") .. "?invitationCode=" .. tostring(USER_INFO and USER_INFO["invote_code"] or "") .. "&activityId=" .. tostring(USER_INFO and USER_INFO["activity_id"] or "") .. "&level=" .. tostring(USER_INFO and USER_INFO["GroupLevel"] or ""))
     if data.imagePath ~= nil then
         table.insert(share_content,data.imagePath)
     else
         table.insert(share_content,"")
     end
-    table.insert(share_content,data.desc)
+    table.insert(share_content, tostring(data.desc or ""))
 
     print("getDateToAndroid")
     return share_content
@@ -88,15 +91,15 @@ function ShareLayer:getDateToIOS(type, data)
     local args = {}
     args["channel"] = type
     args["title"] = data.name
-    if data.url ~= nil then
-        if data.showType == 1 then
-            args["url"] = appDownLoadAddress
-        elseif data.showType == 2 then
-            args["url"] = moChuanMLink .. "?invitationCode=" .. USER_INFO["invote_code"] .. "&activityId=" .. USER_INFO["activity_id"] .. "&level=" .. USER_INFO["GroupLevel"]
-        end
-
+    local mlink = tostring(moChuanMLink or "")
+    local inviteQuery = "?invitationCode=" .. tostring(USER_INFO and USER_INFO["invote_code"] or "")
+        .. "&activityId=" .. tostring(USER_INFO and USER_INFO["activity_id"] or "")
+        .. "&level=" .. tostring(USER_INFO and USER_INFO["GroupLevel"] or "")
+    if data.showType == 1 then
+        args["url"] = tostring(appDownLoadAddress or data.url or mlink)
+    else
+        args["url"] = mlink .. inviteQuery
     end
-    args["url"] = moChuanMLink .. "?invitationCode=" .. USER_INFO["invote_code"] .. "&activityId=" .. USER_INFO["activity_id"] .. "&level=" .. USER_INFO["GroupLevel"]
     args["imagePath"] = device.writablePath .. iOSShareIcon_filePath--data.imagePath
     args["desc"] = data.desc
 

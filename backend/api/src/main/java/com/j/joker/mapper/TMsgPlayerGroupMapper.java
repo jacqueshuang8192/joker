@@ -27,4 +27,10 @@ public interface TMsgPlayerGroupMapper extends EntityMapper<TMsgPlayerGroup> {
                       @Param("groupId") Integer groupId,
                       @Param("owerId") Integer owerId,
                       @Param("i") int i);
+
+    TMsgPlayerGroup findPendingInvite(@Param("playerId") Integer playerId,
+                                      @Param("groupId") Integer groupId,
+                                      @Param("status") Integer status);
+
+    TMsgPlayerGroup lockById(@Param("msgId") Integer msgId);
 }

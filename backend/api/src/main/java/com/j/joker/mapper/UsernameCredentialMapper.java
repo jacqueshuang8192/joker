@@ -8,6 +8,18 @@ import com.mybatisflex.core.update.UpdateWrapper;
 public interface UsernameCredentialMapper extends BaseMapper<UsernameCredential> {
     record Credential(long userId, String passwordHash, byte[] recoveryHash) {}
 
+    default Credential find(String username) {
+        if (username == null) return null;
+        var row =
+                selectOneByQuery(
+                        QueryWrapper.create()
+                                .where(UsernameCredential::getUsername)
+                                .eq(username));
+        return row == null
+                ? null
+                : new Credential(row.getUserId(), row.getPasswordHash(), row.getRecoveryHash());
+    }
+
     default Credential lock(String username) {
         if (username == null) return null;
         // 同一账号的登录、改密与恢复码轮换共用此行锁，直至调用方的事务结束。

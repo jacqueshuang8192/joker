@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.mapper.MallAnalyticsMapper">
+
+  <!-- 1. 充值商品目录（有界上限） -->
+  <select id="listRechargeCatalog" resultType="java.util.LinkedHashMap">
+    SELECT goodsid, goodsname, cardnum, goodsprice, goodsstatus, category_type, goodscreatetime
+    FROM ims_tpgoods
+    ORDER BY goodsid DESC
+    LIMIT #{limit}
+  </select>
+
+  <!-- 2. 充值商品窗口销售与复购聚合（仅 canViewRevenue=true 时调用，严格命中双索引 UNION ALL + 排除隐藏调整单） -->
+  <select id="aggregateRechargeSkus" resultType="java.util.LinkedHashMap">
+    SELECT per_buyer.goodsid,
+           SUM(per_buyer.buyer_orders) AS paid_orders,
+           COUNT(*) AS unique_buyers,
+           SUM(CASE WHEN per_buyer.buyer_orders &gt;= 2 THEN 1 ELSE 0 END) AS repeat_buyers,
+           COALESCE(SUM(per_buyer.buyer_gmv), 0) AS paid_gmv,
+           COALESCE(SUM(per_buyer.buyer_units), 0) AS units_sold
+    FROM (
+      SELECT o.goodsid,
+             o.player_id,
+             COUNT(*) AS buyer_orders,
+             COALESCE(SUM(COALESCE(e.display_price, o.price, 0)), 0) AS buyer_gmv,
+             COALESCE(SUM(CASE WHEN COALESCE(o.joker_units, 0) &gt; 0 THEN o.joker_units ELSE COALESCE(o.count, 0) * COALESCE(g.cardnum, 1) END), 0) AS buyer_units
+      FROM (
+        SELECT orderid, goodsid, player_id, price, count, joker_units
+        FROM ims_tporders
+        WHERE ordersstatus = 1
+          AND callback_time &gt;= #{fromSec}
+          AND callback_time &lt; #{untilSec}
+        UNION ALL
+        SELECT orderid, goodsid, player_id, price, count, joker_units
+        FROM ims_tporders
+        WHERE ordersstatus = 1
+          AND (callback_time IS NULL OR callback_time &lt;= 0)
+          AND create_at &gt;= #{fromSec}
+          AND create_at &lt; #{untilSec}
+      ) o
+      LEFT JOIN ims_tpgoods g ON g.goodsid = o.goodsid
+      LEFT JOIN joker_ops_order_edit e ON e.order_id = o.orderid
+      WHERE COALESCE(e.hidden, 0) = 0
+        AND o.goodsid IS NOT NULL
+      GROUP BY o.goodsid, o.player_id
+    ) per_buyer
+    GROUP BY per_buyer.goodsid
+  </select>
+
+  <!-- 3. 积分商城商品目录（仅 category_type='1' 积分兑换商品，过滤历史非积分商城行） -->
+  <select id="listPointsCatalog" resultType="java.util.LinkedHashMap">
+    SELECT goods_id, name, price, amount, category_type, category_name, status, create_date
+    FROM t_goods
+    WHERE category_type = '1'
+    ORDER BY goods_id DESC
+    LIMIT #{limit}
+  </select>
+
+  <!-- 4. 积分兑换主键倒序有界尾窗（20000 行封顶，杜绝无索引 time 全表扫） -->
+  <select id="listRecentExchanges" resultType="java.util.LinkedHashMap">
+    SELECT id, user_id, goods_id, goods_name, time, status
+    FROM (
+      SELECT id, user_id, goods_id, goods_name, time, status
+      FROM t_exchange_history
+      ORDER BY id DESC
+      LIMIT #{limit}
+    ) recent
+    WHERE recent.time &gt;= #{sinceLocal}
+      AND recent.time &lt; #{untilLocal}
+    ORDER BY recent.id DESC
+  </select>
+
+  <!-- 5. 当前待核销积分兑换积压（命中 idx_exchange_status_id(status, id)） -->
+  <select id="countPendingExchangesByGoods" resultType="java.util.LinkedHashMap">
+    SELECT goods_id, COUNT(*) AS pending_count
+    FROM t_exchange_history
+    WHERE status = 0
+    GROUP BY goods_id
+  </select>
+
+  <!-- 6. 奖池列表（PK 关联 t_game） -->
+  <select id="listAwardPools" resultType="java.util.LinkedHashMap">
+    SELECT p.id, p.game_id, COALESCE(g.name, '') AS game_name, p.title, p.starts_at, p.ends_at, p.enabled
+    FROM joker_award_pool p
+    LEFT JOIN t_game g ON g.game_Id = p.game_id
+    ORDER BY p.id DESC
+    LIMIT #{limit}
+  </select>
+
+  <!-- 7. 奖池报名聚合（命中 PRIMARY KEY (pool_id, uid)，TIMESTAMP 严格走 FROM_UNIXTIME） -->
+  <select id="aggregateAwardPoolEntries" resultType="java.util.LinkedHashMap">
+    SELECT pool_id,
+           COUNT(*) AS total_entrants,
+           SUM(CASE WHEN applied_at &gt;= FROM_UNIXTIME(#{fromSec})
+                     AND applied_at &lt; FROM_UNIXTIME(#{untilSec})
+                    THEN 1 ELSE 0 END) AS window_entrants,
+           MAX(UNIX_TIMESTAMP(applied_at)) AS last_applied_sec
+    FROM joker_award_pool_entry
+    WHERE pool_id IN
+    <foreach collection="poolIds" item="pid" open="(" separator="," close=")">#{pid}</foreach>
+    GROUP BY pool_id
+  </select>
+
+  <!-- 8. 奖池窗口每日报名速度（按北京时间营业日桶统计） -->
+  <select id="dailyAwardPoolSignups" resultType="java.util.LinkedHashMap">
+    SELECT FLOOR((UNIX_TIMESTAMP(applied_at) - #{fromSec}) / 86400) AS day_idx,
+           COUNT(*) AS signups,
+           COUNT(DISTINCT uid) AS unique_uids
+    FROM joker_award_pool_entry
+    WHERE pool_id IN
+    <foreach collection="poolIds" item="pid" open="(" separator="," close=")">#{pid}</foreach>
+      AND applied_at &gt;= FROM_UNIXTIME(#{fromSec})
+      AND applied_at &lt; FROM_UNIXTIME(#{untilSec})
+    GROUP BY day_idx
+    ORDER BY day_idx ASC
+  </select>
+
+  <!-- 9. 跨奖池重复参与人数统计 -->
+  <select id="summarizeCrossPoolParticipants" resultType="java.util.LinkedHashMap">
+    SELECT COUNT(*) AS distinct_participants,
+           COALESCE(SUM(CASE WHEN pool_cnt &gt;= 2 THEN 1 ELSE 0 END), 0) AS repeat_participants
+    FROM (
+      SELECT uid, COUNT(*) AS pool_cnt
+      FROM joker_award_pool_entry
+      WHERE pool_id IN
+      <foreach collection="poolIds" item="pid" open="(" separator="," close=")">#{pid}</foreach>
+      GROUP BY uid
+    ) u
+  </select>
+</mapper>

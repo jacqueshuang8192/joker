@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 local targetPlatform = cc.Application:getInstance():getTargetPlatform()
 local FanSanPiSettings  = class("FanSanPiSettings")
 
@@ -184,7 +195,7 @@ function FanSanPiSettings:showRanking(playerlist,game_amount)
         total_chips = total_chips + add
         pos = pos + 1
     end
-    if mvpId == {} then
+    if type(mvpId) ~= "table" or next(mvpId) == nil then
         mvpId = richId
     end
   --  printLog("xxxxxxxxxxxxxxxxxxxxxx")
@@ -424,7 +435,7 @@ function FanSanPiSettings:showGroupResult(groupRanking)
             local uid = v.uid
 
             --获取用户信息以及结算情况
-            local user_info = json.decode(v.user_info)
+            local user_info = _w40SafeJsonDecode(v.user_info)
 
             --获取用户分数
             local chips = user_info.chips
@@ -449,7 +460,7 @@ function FanSanPiSettings:showGroupResult(groupRanking)
             local uid = v.uid
 
             --获取用户信息以及结算情况
-            local user_info = json.decode(v.user_info)
+            local user_info = _w40SafeJsonDecode(v.user_info)
 
             --定义结果分项
             local result_Item ;
@@ -766,7 +777,7 @@ function FanSanPiSettings:setPlayerHead(user_info,sp,size)
     local fileErr = nil
     local spHead = nil
     --链接空，载入默认头像
-    sp:retain();
+    if not sp or (tolua and tolua.isnull and tolua.isnull(sp)) then return end
     local strHead = require("hall.GameCommon"):getUrlPicture(user_info["icon_url"])
     dump(strHead,'strHead看看这是什么')
     if strHead == nil or strHead == "" then
@@ -776,11 +787,14 @@ function FanSanPiSettings:setPlayerHead(user_info,sp,size)
     bm.header_url=user_info["icon_url"]
     --先在本地获取
     local imgFullPath = device.writablePath..strHead
-    file,fileErr = io.open(imgFullPath,"r")
-    print(imgFullPath,"imgFullPath")
-    dump(file,"fileErr")
+    local file,fileErr = io.open(imgFullPath,"rb")
+    local x = 0
+    if file then
+        x = file:seek("end") or 0
+        file:close()
+        file = nil
+    end
     if fileErr == nil and io.exists(imgFullPath) then
-        local x = file:seek("end")
         dump(x,"fileErr===")
         --cc.Director:getInstance():getTextureCache():reloadTexture(imgFullPath)
         if x > 0 then
@@ -797,7 +811,6 @@ function FanSanPiSettings:setPlayerHead(user_info,sp,size)
         user_info["icon_url"] = imgFullPath
 
         FanSanPiSettings:setHead(sp,user_info,size)
-        io.close(file)
         --end, 0.1)
         print("load local png",imgFullPath)
     else
@@ -832,10 +845,11 @@ function FanSanPiSettings:setPlayerHead(user_info,sp,size)
             end
             local isOvertime = (times == 30) --是否超时
 
-            file,fileErr = io.open(imgFullPath)
+            local file,fileErr = io.open(imgFullPath)
             if fileErr == nil then
 
-                local x = file:seek("end")
+                local x = file and file:seek("end") or 0
+                if file then file:close() end
                 if x > 0 then
                     
                 else
@@ -845,6 +859,7 @@ function FanSanPiSettings:setPlayerHead(user_info,sp,size)
             end
 
             cc.Director:getInstance():getTextureCache():reloadTexture(imgFullPath)
+            if not sp or (tolua and tolua.isnull and tolua.isnull(sp)) then return end
             --sp:performWithDelay(function()
                 user_info["icon_url"] = imgFullPath
                 FanSanPiSettings:setHead(sp,user_info,size)
@@ -876,7 +891,8 @@ function FanSanPiSettings:GetShortName(sName,nMaxCount,nShowCount)
     if nShowCount == nil then
         nShowCount = nMaxCount - 3
     end
-    for i=1,nLenInByte do
+    local i = 1
+    while i <= nLenInByte do
         local curByte = string.byte(sStr, i)
         local byteCount = 0;
         if curByte>0 and curByte<=127 then
@@ -891,7 +907,9 @@ function FanSanPiSettings:GetShortName(sName,nMaxCount,nShowCount)
         local char = nil
         if byteCount > 0 then
             char = string.sub(sStr, i, i+byteCount-1)
-            i = i + byteCount -1
+            i = i + byteCount
+        else
+            i = i + 1
         end
         if byteCount == 1 then
             nWidth = nWidth + 1

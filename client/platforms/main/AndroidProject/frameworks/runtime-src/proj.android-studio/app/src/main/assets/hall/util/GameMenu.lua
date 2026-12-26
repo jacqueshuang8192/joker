@@ -258,6 +258,7 @@ function GameMenu:getClubIdFromClipText()
     if clipText and string.find(clipText, clubFlagString) then
 
         local strBegin,strEnd = string.find(clipText, clubIdFlag)
+        if not strEnd then return nil end
 
         local clubId = string.sub(clipText,strEnd+1,strEnd + 6)
 
@@ -279,6 +280,7 @@ function GameMenu:getRoomIdFromClipText()
     if clipText and string.find(clipText,flagString) then
 
         local strBegin,strEnd = string.find(clipText,roomFlag)
+        if not strEnd then return nil end
 
         local roomId = string.sub(clipText,strEnd+1,strEnd + 6)
 

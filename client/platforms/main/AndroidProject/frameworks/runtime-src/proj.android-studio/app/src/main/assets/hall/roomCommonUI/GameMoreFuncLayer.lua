@@ -14,19 +14,20 @@ local EVENTNAME = {
 }
 
 function GameMoreFuncLayer:onExit()
-    ReqMgr:delHandle("GameMoreFuncLayer", EVENTNAME)
+    ReqMgr:delHandle(self._reqKey or "GameMoreFuncLayer", EVENTNAME)
 end
     
 function GameMoreFuncLayer:ctor(bgData)
     self.bgData = bgData
-    ReqMgr:addHandle("GameMoreFuncLayer", EVENTNAME)
+    self._reqKey = "GameMoreFuncLayer_" .. tostring(self)
+    ReqMgr:addHandle(self._reqKey, EVENTNAME)
     GameMoreFuncLayer.super.ctor(self, "hall/res/roomCommonUI/gameMoreFuncLayer.csb")
     require("hall.GameTableSkin").moreMenu(self)
     self:showAni()
     local IsShowbtnDisbandRoom=false   --所有游戏显示解散按钮开关
     
     --add by zzy 
-    if 0 == SCENENOW["scene"].GameRound then
+    if SCENENOW and SCENENOW["scene"] and 0 == SCENENOW["scene"].GameRound then
         self.btnDisbandRoom:setVisible(false)
     else
         self.btnDisbandRoom:setVisible(true)
@@ -93,12 +94,12 @@ function GameMoreFuncLayer:onClickBtnDisbandRoom(sender, event)
 end
 
 function GameMoreFuncLayer:QUERY_GROUP_GAME_STATUS( event )
-    local netData = event.netData
-    local param = event.param
-    local returnCode = netData.returnCode
-    local data = netData.data
-    local error = netData.error
-    if netData.returnCode == 0 and self then
+    if tolua and tolua.isnull and tolua.isnull(self) then
+        return
+    end
+    local netData = event and event.netData or {}
+    local data = tonumber(netData.data)
+    if tonumber(netData.returnCode) == 0 then
         dump(data, "检查当前组局状态")
         if data == 1 then
             local paras = {}

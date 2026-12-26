@@ -157,7 +157,7 @@ function ChoiceCard:init()
         --触摸结束
         if event == TOUCH_EVENT_ENDED then
             sender:setScale(1.0)
-            if cardValue~={} then
+            if type(cardValue) == "table" and next(cardValue) ~= nil then
                 dump(#cardValue,"------------------------------")
                 self:clearCard(1)
                 cardValue={}
@@ -186,9 +186,9 @@ end
 --绘制选牌
 function ChoiceCard:showPanel()
     for k,v in pairs(CardData) do
-        k=k-1
-        local i=k%13
-        local j=self:getIntPart(k/13)
+        local idx = k - 1
+        local i = idx % 13
+        local j = self:getIntPart(idx / 13)
         local layer = ccui.Layout:create()
         layer:addTo(self.card_panle)
         layer:setContentSize(cc.size(110 ,170))
@@ -197,7 +197,7 @@ function ChoiceCard:showPanel()
         -- layer:setBackGroundColorType(ccui.LayoutBackGroundColorType.solid) --设置颜色
         -- layer:setBackGroundColor(cc.c3b(51, 51, 51))
 
-        layer:setName(k+1)
+        layer:setName(k)
         local card = require(TpackageName..".PokerCard").new()
         card:addTo(layer)
         card:showFront()

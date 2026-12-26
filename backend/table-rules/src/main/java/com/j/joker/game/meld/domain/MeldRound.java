@@ -19,6 +19,15 @@ public final class MeldRound implements FriendRound {
     private List<Integer> birds=List.of();
 
     MeldRound(MeldRules rules,List<Integer> deck,int first) {
+        if (rules == null || deck == null) throw new IllegalArgumentException("麻将规则与牌堆不能为空");
+        if (first < 0 || first >= rules.seats()) throw new IllegalArgumentException("起庄座位越界: " + first);
+        var expected = rules.pack();
+        if (deck.size() != expected.size()) throw new IllegalArgumentException("牌堆张数与玩法配置不符");
+        var expectedCounts = new HashMap<Integer, Integer>();
+        for (int t : expected) expectedCounts.merge(t, 1, Integer::sum);
+        var actualCounts = new HashMap<Integer, Integer>();
+        for (int t : deck) actualCounts.merge(t, 1, Integer::sum);
+        if (!expectedCounts.equals(actualCounts)) throw new IllegalArgumentException("牌堆组成与玩法配置不符");
         this.rules=rules; this.deck=List.copyOf(deck); this.back=deck.size();
         dealer=turn=first; points=new int[rules.seats()];
         evaluator=rules.evaluator();
@@ -73,12 +82,20 @@ public final class MeldRound implements FriendRound {
     private int keep(List<Integer> hand,int tile) {
         if(tile==rules.wildcard()) return 100;
         int n=Collections.frequency(hand,tile)*4;
-        for(int offset:List.of(-2,-1,1,2)) if(hand.contains(tile+offset) && tile/16==(tile+offset)/16) n++;
+        if(!rules.mahjong() || tile<49) {
+            for(int offset:List.of(-2,-1,1,2)) {
+                int adj=tile+offset;
+                if((!rules.mahjong() || adj<49) && hand.contains(adj) && tile/16==adj/16) n++;
+            }
+        }
         return n;
     }
     public void apply(Move move) {
         int seat=move.seat();
         if(!actions(seat).contains(move.action())) throw new IllegalArgumentException("当前不能执行此操作");
+        if (List.of("auto", "win", "skip", "pong", "exposedKong").contains(move.action()) && !move.cards().isEmpty()) {
+            throw new IllegalArgumentException("此操作无需附带手牌");
+        }
         switch(move.action()) {
             case "auto" -> apply(automatic(seat));
             case "win" -> settle(offers.isEmpty());
@@ -103,11 +120,12 @@ public final class MeldRound implements FriendRound {
     private void discard(int tile) {
         source=turn; discarded=tile; mustDiscard=false;
         take(turn,List.of(tile)); rivers.get(turn).add(tile);
-        for(int d=1;d<rules.seats();d++) {
-            int other=(source+d)%rules.seats();
-            if(win(other,false)>=0) offers.add(new Offer(other,"win",List.of(),0));
-        }
+        // 鬼牌/别杠/万能牌弃出后仅作废牌入河，不可被他家当闭手万能牌点炮或吃碰。
         if(tile!=rules.wildcard()) {
+            for(int d=1;d<rules.seats();d++) {
+                int other=(source+d)%rules.seats();
+                if(win(other,false)>=0) offers.add(new Offer(other,"win",List.of(),0));
+            }
             for(int d=1;d<rules.seats();d++) {
                 int other=(source+d)%rules.seats();
                 var matches=matching(other,tile);
@@ -170,7 +188,8 @@ public final class MeldRound implements FriendRound {
         if(value<0) throw new IllegalArgumentException("尚未达到胡牌条件");
         if(rules==MeldRules.LIUZHOU || rules==MeldRules.CHUOXIA) {
             int count=rules==MeldRules.LIUZHOU?2:1;
-            birds=deck.subList(draw,Math.min(back,draw+count));
+            birds = draw < back ? deck.subList(draw,Math.min(back,draw+count))
+                    : (!deck.isEmpty() ? List.of(deck.get(Math.max(0, back - 1))) : List.of());
             for(int c:birds) {
                 if(rules==MeldRules.CHUOXIA) value+=c==65?9:c&15;
                 else if(c==49 || c==53 || c<49 && List.of(1,5,9).contains(c&15)) value++;

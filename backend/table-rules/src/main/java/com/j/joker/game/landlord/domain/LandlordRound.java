@@ -79,12 +79,12 @@ public final class LandlordRound {
 
     public void play(int seat, List<Integer> cards) {
         requireTurn(Phase.PLAY, seat);
-        var played = LandlordPlay.of(cards);
+        var played = LandlordPlay.of(cards, lead);
         var hand = hands.get(seat);
         if (!hand.containsAll(cards)) throw new IllegalArgumentException("玩家没有这些牌");
         if (lead != null && !played.beats(lead)) throw new IllegalArgumentException("不能压过上一手");
         hand.removeAll(cards);
-        if (played.kind() == LandlordPlay.Kind.BOMB) multiplier *= 2;
+        if (played.kind() == LandlordPlay.Kind.BOMB || played.kind() == LandlordPlay.Kind.ROCKET) multiplier *= 2;
         lead = played;
         passes = 0;
         if (hand.isEmpty()) {

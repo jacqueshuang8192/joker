@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 local hallHandle = require("hall.HallHandle")
 
 local PROTOCOL = import(TpackageName .. ".handle.PaiJiuProtocol")
@@ -387,7 +398,7 @@ function PaiJiuReceiveHandle:SVR_LOGIN_ROOM(pack)
     local roomRule=""
     --通过接口传来的字符串获取具体配置信息
     if type(gameConfig) =="string" then
-        local gameConfigTable = json.decode(gameConfig)
+        local gameConfigTable = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(gameConfig)
         dump(gameConfigTable, "------游戏配置信息------")
         --dump(type(gameConfigTable), "----- type_of_gameConfig")
         -- 0抢庄，2轮庄，1霸王庄
@@ -769,7 +780,7 @@ function PaiJiuReceiveHandle:collectPlayerData(data)
 
     userInfo["score"] = 0     --用户本局游戏的胜负
     -- 城市信息
-    local otherInfo = json.decode(data.otherInfoJson)
+    local otherInfo = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(data.otherInfoJson)
     userInfo["city"] = otherInfo.city
 
     userInfo["daoCount"] = data.daoCount or ""
@@ -2111,7 +2122,7 @@ function PaiJiuReceiveHandle:showResult(pack)
             local uid = user_info.uid
 
             --[[            --获取用户信息以及结算情况
-                        local user_info = json.decode(v.user_info)]]
+                        local user_info = _w40SafeJsonDecode(v.user_info)]]
 
             --定义结果分项
             local ResultItemCsb_filePath = ResultItemCsb_filePath
@@ -2699,7 +2710,7 @@ function PaiJiuReceiveHandle:SERVER_CMD_MESSAGE(pack)
         return
     end
 
-    local msg = json.decode(pack.msg)
+    local msg = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(pack.msg)
     --dump(msg, "-----PaiJiuReceiveHandle 接收服务器返回的组局信息-----")
     if msg ~= nil then
         local msgType = msg.msgType

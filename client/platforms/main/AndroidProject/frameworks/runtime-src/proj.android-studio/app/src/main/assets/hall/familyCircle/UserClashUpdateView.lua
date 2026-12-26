@@ -23,7 +23,10 @@ function UserClashUpdateView:ctor(data, clubId, key)
     local csbPath = "hall/res/FriendScircle/UserClashUpdateView.csb"
     UserClashUpdateView.super.ctor(self, csbPath)
 
-    self._data = data or {}--右邊的數據
+    self._data = {}--右邊的數據（复制副本，避免取消编辑时污染父列表）
+    for _, item in ipairs(data or {}) do
+        table.insert(self._data, item)
+    end
     self._clubId = clubId
     self:InitGame()
 
@@ -88,13 +91,18 @@ function UserClashUpdateView:infoItemForData(obj, data, type)
 end
 
 function UserClashUpdateView:seachUserCb(msgData)
+    if tolua and tolua.isnull and tolua.isnull(self) then return end
     dump(msgData, 'msgData----------------')
-    local netData = json.decode(msgData.netData)
+    local ok, netData = pcall(json.decode, msgData and msgData.netData)
+    if not ok or type(netData) ~= "table" then
+        viewMgr:showTip({text = "查询失败，请稍后重试"})
+        return
+    end
     local returnCode = tonumber(netData.returnCode)
     local data = netData.data
     local error = netData.error
-    if not (returnCode == 0) then
-        viewMgr:showTip({text = error})
+    if not (returnCode == 0 and type(data) == "table") then
+        viewMgr:showTip({text = error or "未找到该俱乐部成员"})
         return
     end
 
@@ -268,7 +276,10 @@ function UserClashUpdateView:onClickBtnSearch()
 end
 
 function UserClashUpdateView:onClickBtnSure()
-    
+    if #self._data < 2 then
+        viewMgr:showTip({text = "同桌限制组至少需要添加 2 名成员"})
+        return
+    end
     local uidAr = {}
     for i, v in ipairs(self._data) do
         table.insert(uidAr, v.uid)
@@ -324,15 +335,18 @@ function UserClashUpdateView:sendUpdateGroupInfo(groupStr)
         type_= httpType,
 
         callBack = function(data)
-            local returnCode = tonumber(json.decode(data.netData).returnCode)
+            if tolua and tolua.isnull and tolua.isnull(self) then return end
+            local ok, parsed = pcall(json.decode, data and data.netData)
+            parsed = (ok and type(parsed) == "table") and parsed or {}
+            local returnCode = tonumber(parsed.returnCode)
             if 0 == returnCode then 
-                viewMgr:showTip({text = "添加成功"})
-                self:getParent():InitGame()
+                viewMgr:showTip({text = "保存成功"})
+                if self:getParent() and self:getParent().InitGame then
+                    self:getParent():InitGame()
+                end
                 self:removeSelf()
-            elseif 1 == returnCode then 
-                local data = json.decode(data.netData)
-                local error = data.error
-                viewMgr:showTip({text = error})
+            else
+                viewMgr:showTip({text = parsed.error or "保存失败，请稍后重试"})
                 return
             end 
         end})

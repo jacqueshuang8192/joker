@@ -7,23 +7,22 @@ import com.j.joker.cache.controller.GameCacheController;
 import com.j.joker.model.TMemdataServer;
 import org.apache.log4j.Logger;
 
+import java.net.InetSocketAddress;
 import java.net.Socket;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Random;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 /**
- * Created by ceeuoo on 3/24/2016.
+ * 线程安全的 Memdata TCP 连接池，统一带连接超时、读写超时及异常连接丢弃机制。
  */
 public class SocketPool {
-    private static Logger LOG = Logger.getLogger(SocketPool.class);
-    private static String ip;
-    //private static String hallip;
-    private static List<Socket> socketList = null;
-    //private static List<Socket> hallSocketList = null;
-    private static final int SOCKET_POOL_SIZE = 30;                              //每个池总共10个连接
-    private static String port;                    //端口
-    //private static String hallport;                    //端口
+    private static final Logger LOG = Logger.getLogger(SocketPool.class);
+    private static volatile String ip;
+    private static final int SOCKET_POOL_SIZE = 30;
+    private static volatile String port;
+    private static final BlockingQueue<Socket> POOL = new ArrayBlockingQueue<>(SOCKET_POOL_SIZE);
+    private static volatile boolean initialized = false;
 
     static {
         ICache cache = null;
@@ -31,11 +30,10 @@ public class SocketPool {
             cache = CacheManager.getCache();
             GameCacheController gameCacheController = (GameCacheController) ApplicationContextHelper.getBean("gameCacheController");
             TMemdataServer server = gameCacheController.queryMemdataServer(cache);
-            ip = server.getMemdataServerIp();
-            port = server.getPort().toString();
-
-            //hallip = ConfigUtil.get("hall.ip");
-            //hallport = ConfigUtil.get("hall.port");
+            if (server != null) {
+                ip = server.getMemdataServerIp();
+                port = server.getPort() != null ? server.getPort().toString() : null;
+            }
         } catch (Exception e) {
             LOG.error(e);
         } finally {
@@ -45,81 +43,65 @@ public class SocketPool {
         }
     }
 
-    public static void initSockets() {
-        if(socketList != null) {
+    private static Socket createConnectedSocket() throws Exception {
+        if (ip == null || port == null) {
+            throw new IllegalStateException("Memdata server address is not configured");
+        }
+        Socket socket = new Socket();
+        socket.connect(new InetSocketAddress(ip, Integer.parseInt(port)), 3000);
+        socket.setSoTimeout(10 * 1000);
+        socket.setTcpNoDelay(true);
+        return socket;
+    }
+
+    public static synchronized void initSockets() {
+        if (initialized) {
             return;
         }
-        socketList = new ArrayList<Socket>();
-//        socketList = Collections.synchronizedList(new ArrayList());
         try {
-            for(int i=0; i < SOCKET_POOL_SIZE; i++){
-                Socket socket = new Socket(ip, Integer.parseInt(port));
-                socket.setSoTimeout(10 * 1000);
-                socketList.add(socket);
+            for (int i = 0; i < SOCKET_POOL_SIZE; i++) {
+                POOL.offer(createConnectedSocket());
             }
+            initialized = true;
         } catch (Exception e) {
-            throw new RuntimeException(e);  //抛出
+            Socket s;
+            while ((s = POOL.poll()) != null) {
+                closeQuietly(s);
+            }
+            throw new RuntimeException(e);
         }
     }
 
-
-//    public static void initHallSockets() {
-//        if(hallSocketList != null) {
-//            return;
-//        }
-//        hallSocketList = new ArrayList<Socket>();
-////        socketList = Collections.synchronizedList(new ArrayList());
-//        try {
-//            for(int i=0; i < SOCKET_POOL_SIZE; i++){
-//                Socket socket = new Socket(hallip, Integer.parseInt(hallport));
-//                socket.setSoTimeout(10 * 1000);
-//                hallSocketList.add(socket);
-//            }
-//        } catch (Exception e) {
-//            throw new RuntimeException(e);  //抛出
-//        }
-//    }
-
-    public static Socket getSocket() throws Exception{
-        if(socketList == null) {
+    public static Socket getSocket() throws Exception {
+        if (!initialized) {
             initSockets();
         }
-        synchronized (socketList) {
-            while(socketList.isEmpty()) {
-                Thread.sleep(3, new Random().nextInt(500));
-            }
-            Socket socket = socketList.get(0);
-            socketList.remove(0);
-            if (socket.isClosed()) {
-                socket = new Socket(ip, Integer.parseInt(port));
-                socket.setSoTimeout(10 * 1000);
-            }
-            return socket;
+        Socket socket = POOL.poll(5, TimeUnit.SECONDS);
+        if (socket == null || socket.isClosed() || !socket.isConnected() || socket.isInputShutdown() || socket.isOutputShutdown()) {
+            closeQuietly(socket);
+            return createConnectedSocket();
+        }
+        return socket;
+    }
+
+    public static void returnSocket(Socket socket) {
+        if (socket == null) return;
+        if (socket.isClosed() || !socket.isConnected() || socket.isInputShutdown() || socket.isOutputShutdown()) {
+            closeQuietly(socket);
+            return;
+        }
+        if (!POOL.offer(socket)) {
+            closeQuietly(socket);
         }
     }
 
-    //public static Socket getHallSocket() throws Exception{
-    //    if(hallSocketList == null) {
-    //        initHallSockets();
-    //    }
-    //    synchronized (hallSocketList) {
-    //        while(hallSocketList.isEmpty()) {
-    //            Thread.sleep(3, new Random().nextInt(500));
-    //        }
-    //        Socket socket = hallSocketList.get(0);
-    //        hallSocketList.remove(0);
-    //        if (socket.isClosed()) {
-    //            socket = new Socket(hallip, Integer.parseInt(hallport));
-    //            socket.setSoTimeout(10 * 1000);
-    //        }
-    //        return socket;
-    //    }
-    //}
-
-    public static void returnSocket(Socket socket) {
-        socketList.add(socket);
+    public static void discardSocket(Socket socket) {
+        closeQuietly(socket);
     }
-    //public static void returnHallSocket(Socket socket) {
-    //    hallSocketList.add(socket);
-    //}
+
+    private static void closeQuietly(Socket socket) {
+        if (socket != null) {
+            try { socket.close(); } catch (Exception ignored) {}
+        }
+    }
 }

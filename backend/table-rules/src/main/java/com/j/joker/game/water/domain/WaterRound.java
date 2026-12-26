@@ -9,6 +9,7 @@ public final class WaterRound implements FriendRound {
     private final List<List<Integer>> hands=new ArrayList<>(),front=new ArrayList<>(),middle=new ArrayList<>(),back=new ArrayList<>();
     private int turn,count;
     public WaterRound(List<Integer> deck,int first) {
+        if (first < 0 || first >= 4) throw new IllegalArgumentException("起手座位越界: " + first);
         if(deck.size()!=52 || new HashSet<>(deck).size()!=52 || deck.stream().anyMatch(c->c<1 || c>61 || (c&15)<1 || (c&15)>13))
             throw new IllegalArgumentException("十三水需要完整的一副牌");
         turn=first;
@@ -28,12 +29,10 @@ public final class WaterRound implements FriendRound {
         if(last-sorted[0]!=h.size()-1) return 0;
         return last==14?15:last;
     }
-    private record Rank(int kind,long tie,int suit) implements Comparable<Rank> {
+    private record Rank(int kind,long tie) implements Comparable<Rank> {
         public int compareTo(Rank r) {
             int k=Integer.compare(kind,r.kind);
-            if(k!=0) return k;
-            int t=Long.compare(tie,r.tie);
-            return t==0?Integer.compare(suit,r.suit):t;
+            return k!=0?k:Long.compare(tie,r.tie);
         }
     }
     private static Rank rank(List<Integer> h) {
@@ -49,8 +48,7 @@ public final class WaterRound implements FriendRound {
         long tie=0;
         if(straight!=0) tie=straight;
         else for(int i=0;i<5;i++) tie=16*tie+(i<ranks.size()?ranks.get(i):0);
-        int suit=h.stream().filter(c->pip(c)==first).mapToInt(c->c/16).max().orElseThrow();
-        return new Rank(kind,tie,suit);
+        return new Rank(kind,tie);
     }
     private static List<Integer> remaining(List<Integer> source,List<Integer> selected) {
         var rest=new ArrayList<>(source);
@@ -69,7 +67,9 @@ public final class WaterRound implements FriendRound {
     }
     public String phase() { return count==4?"FINISHED":"ARRANGE"; }
     public int currentSeat() { return turn; }
-    public List<Integer> hand(int seat) { return remaining(hands.get(seat),front.get(seat)); }
+    public List<Integer> hand(int seat) {
+        return !middle.get(seat).isEmpty() ? List.of() : remaining(hands.get(seat), front.get(seat));
+    }
     public List<String> actions(int seat) {
         return turn==seat && count<4?List.of(front.get(seat).isEmpty()?"front":"middle","auto"):List.of();
     }

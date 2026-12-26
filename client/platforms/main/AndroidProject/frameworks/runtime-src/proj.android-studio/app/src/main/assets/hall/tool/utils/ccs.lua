@@ -127,7 +127,7 @@ local function initLayout(self, params)
     local image         = params.image
     local scale9        = params.scale9
     local capInsets     = params.capInsets or ccs.DEFAULT_CAPINSETS
-    local type          = params.type
+    local layoutType    = params.type
     local clip          = params.clip
 
 
@@ -169,8 +169,8 @@ local function initLayout(self, params)
         end
 
         -- layout 的布局方式
-        if type then
-            self:setLayoutType(type)
+        if layoutType then
+            self:setLayoutType(layoutType)
         end
 
         if clip then

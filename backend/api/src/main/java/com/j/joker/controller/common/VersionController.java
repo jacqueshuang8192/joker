@@ -38,7 +38,7 @@ public class VersionController extends BaseController {
 	private VersionService versionService;
 	
 	@ResponseBody
-	@RequestMapping(value = "version/queryVersion", method = {RequestMethod.POST, RequestMethod.GET}, produces = "text/xml; charset=utf-8")
+	@RequestMapping(value = "version/queryVersion", method = {RequestMethod.POST, RequestMethod.GET}, produces = "application/json; charset=utf-8")
 	@Operation(summary = "查询最新版本号", responses = @ApiResponse(responseCode = "200", content = @Content(schema = @Schema(implementation = Response.class))), description = "查询最新版本号")
 	public String queryVersion (
 			@Parameter(required = true, name = "type", description = "1：应用；2：游戏大厅；3：游戏") @RequestParam(value = "type") String type,

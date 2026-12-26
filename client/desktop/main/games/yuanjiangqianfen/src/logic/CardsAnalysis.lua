@@ -291,10 +291,8 @@ function CardsAnalysis:getLineGroup(minLogicValue, lenght, size)
     minLogicValue = minLogicValue == 5 and 7 or minLogicValue
     for k, v in pairs( cardLst ) do
         if k > minLogicValue and #v >= size and #v < 4 then
-            if k == 5 then
-                k = 7 
-            end
-            table.insert(tmpLst, k)
+            local logicVal = (k == 5) and 7 or k
+            table.insert(tmpLst, logicVal)
         end
     end
     if #tmpLst >= lenght then
@@ -483,10 +481,8 @@ function CardsAnalysis:getGreaterPanelCards(prevCards, cardSize, takeSize)
     local minLogicValue = 0 -- 飞机里最小的3个的牌值
     for k, v in pairs( prevCardLst ) do
         if #v == cardSize then
-            if k == 5 then
-                k = 7
-            end
-            table.insert(tmpLst, k)
+            local logicVal = (k == 5) and 7 or k
+            table.insert(tmpLst, logicVal)
         end
     end
     table.sort(tmpLst, function ( p, n )

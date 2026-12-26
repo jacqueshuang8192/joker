@@ -341,7 +341,7 @@ function NiuNiuReceiveHandle:SVR_LOGIN_ROOM(pack)
     --通过接口传来的字符串获取具体配置信息
     local gameConfigTable
     if type(gameConfig) =="string" then
-        gameConfigTable = json.decode(gameConfig)
+        gameConfigTable = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(gameConfig)
     end
   
     USER_INFO["gameConfig"] = gameConfigTable
@@ -2811,7 +2811,7 @@ function NiuNiuReceiveHandle:SERVER_CMD_FORWARD_MESSAGE(pack)
 
     for k,v in pairs(msgList) do
         if v and v ~= "" then
-            local msg = json.decode(v)
+            local msg = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(v)
             if  msg and msg.uid then
                 dump(msg,"更新对应玩家的数据")
                 require("hall.view.userInfoView.userInfoView"):upDateUserInfo(msg.uid,msg)
@@ -2830,7 +2830,7 @@ function NiuNiuReceiveHandle:SERVER_CMD_MESSAGE(pack)
     --     return
     -- end
     
-    local msg = json.decode(pack.msg)
+    local msg = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(pack.msg)
     --dump(msg, "-----NiuNiuReceiveHandle 接收服务器返回的组局信息-----")
     if msg ~= nil then
         local msgType = msg.msgType

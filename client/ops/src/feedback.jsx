@@ -10,6 +10,7 @@ import { IconClose } from "@douyinfe/semi-icons";
 let toastSeq = 0;
 const toastListeners = new Set();
 let toastItems = [];
+const toastTimers = new Map();
 
 function emitToasts() {
   for (const fn of toastListeners) fn(toastItems);
@@ -20,14 +21,29 @@ export function notify(text, options = {}) {
   if (typeof text !== "string" || !text.trim()) return;
   const { tone = "good", duration = 3600 } = options;
   const id = ++toastSeq;
+  if (toastItems.length >= 4) {
+    for (const evicted of toastItems.slice(0, toastItems.length - 3)) {
+      const timer = toastTimers.get(evicted.id);
+      if (timer) {
+        window.clearTimeout(timer);
+        toastTimers.delete(evicted.id);
+      }
+    }
+  }
   toastItems = [...toastItems.slice(-3), { id, text: text.trim(), tone }];
   emitToasts();
   if (duration > 0) {
-    window.setTimeout(() => dismissToast(id), duration);
+    const timer = window.setTimeout(() => dismissToast(id), duration);
+    toastTimers.set(id, timer);
   }
 }
 
 export function dismissToast(id) {
+  const timer = toastTimers.get(id);
+  if (timer) {
+    window.clearTimeout(timer);
+    toastTimers.delete(id);
+  }
   const next = toastItems.filter((item) => item.id !== id);
   if (next.length !== toastItems.length) {
     toastItems = next;
@@ -110,6 +126,7 @@ export function confirmAction(config) {
 /** 挂载于应用根部的全局确认对话框宿主。 */
 export function ConfirmHost() {
   const [pending, setPending] = useState(null);
+  const pendingRef = useRef(null);
   const dialogRef = useRef(null);
   const headingId = useId();
   const triggerRef = useRef(null);
@@ -117,10 +134,17 @@ export function ConfirmHost() {
   useEffect(() => {
     confirmListener = (request) => {
       triggerRef.current = document.activeElement;
+      // 若连续触发两次确认框，先在 updater 外部将前一个未决 Promise 置为取消，避免副作用与悬挂泄漏
+      const previous = pendingRef.current;
+      pendingRef.current = request;
+      previous?.resolve(false);
       setPending(request);
     };
     return () => {
       confirmListener = null;
+      const dangling = pendingRef.current;
+      pendingRef.current = null;
+      dangling?.resolve(false);
     };
   }, []);
 
@@ -135,7 +159,8 @@ export function ConfirmHost() {
   }, [pending]);
 
   function finish(accepted) {
-    const current = pending;
+    const current = pendingRef.current;
+    pendingRef.current = null;
     setPending(null);
     current?.resolve(accepted);
   }
@@ -186,7 +211,7 @@ export function ConfirmHost() {
   );
 }
 
-/** 兼容 HTTPS 与局域网 HTTP 环境的统一复制工具。 */
+/** 兼容 HTTPS 与局域网 HTTP 环境（含模态 <dialog> 顶层焦点隔离场景）的统一复制工具。 */
 export async function copyText(text) {
   const value = String(text ?? "");
   if (!value) return false;
@@ -198,19 +223,31 @@ export async function copyText(text) {
       // 局域网非安全上下文降级走 textarea 复制
     }
   }
+  const prevFocus = document.activeElement;
+  const openDialogs = document.querySelectorAll("dialog[open]");
+  // showModal() 顶层弹窗会使 body 下普通节点进入 inert 态，须挂载到当前最顶层 dialog 内部才能选中复制
+  const host = openDialogs.length
+    ? openDialogs[openDialogs.length - 1]
+    : document.body;
   const area = document.createElement("textarea");
   area.value = value;
   area.setAttribute("readonly", "");
   area.style.position = "fixed";
+  area.style.top = "0";
+  area.style.left = "0";
   area.style.opacity = "0";
-  document.body.appendChild(area);
+  area.style.pointerEvents = "none";
+  host.appendChild(area);
+  area.focus();
   area.select();
+  area.setSelectionRange(0, value.length);
   let ok = false;
   try {
     ok = document.execCommand("copy");
   } catch {
     ok = false;
   }
-  document.body.removeChild(area);
+  host.removeChild(area);
+  prevFocus?.focus?.();
   return ok;
 }

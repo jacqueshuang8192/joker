@@ -12,6 +12,7 @@ local ViewBaseLayer = require("hall.NewViewBaseLayer")
 local SettingLayer = class("SettingLayer", ViewBaseLayer)
 
 function SettingLayer:showSetting(isShow, bgData)
+    if not (SCENENOW and SCENENOW["scene"]) then return end
     if SCENENOW["scene"]:getChildByTag(1000) ~= nil then
         SCENENOW["scene"]:removeChildByTag(1000)
     end
@@ -46,7 +47,7 @@ end
 
 function SettingLayer:initCuopaiNode( )
     local cuopaiDatas = self.bgData.cuopaiDatas
-    local cuopaiPath = cc.UserDefault:getInstance():getIntegerForKey("cuopaiType_"..USER_INFO.level, 1)
+    local cuopaiPath = cc.UserDefault:getInstance():getIntegerForKey("cuopaiType_"..tostring(USER_INFO and USER_INFO.level or 0), 1)
 
     for idx = 1, 3 do
         local cuopaiVw = self.cuopaiNode["cuopai"..idx]:hide()
@@ -68,7 +69,7 @@ end
 
 function SettingLayer:initCardNode( )
     local cardDatas = self.bgData.cardDatas
-    local cardPath = cc.UserDefault:getInstance():getIntegerForKey("cardType_"..USER_INFO.level, 1)
+    local cardPath = cc.UserDefault:getInstance():getIntegerForKey("cardType_"..tostring(USER_INFO and USER_INFO.level or 0), 1)
 
     for idx = 1, 3 do
         local cardVw = self.cardNode["card"..idx]:hide()
@@ -117,8 +118,9 @@ function SettingLayer:onClickTable(event)
     target:setEnabled(false)
     target.btn_table:setEnabled(false)
     cc.UserDefault:getInstance():setIntegerForKey("tablePath", target.index)
+    cc.UserDefault:getInstance():flush()
 
-    if SCENENOW["scene"].hallMainLayer and SCENENOW["scene"].hallMainLayer.familyMainlayer and SCENENOW["scene"].hallMainLayer.familyMainlayer.onChangeTableBg then
+    if SCENENOW and SCENENOW["scene"] and SCENENOW["scene"].hallMainLayer and SCENENOW["scene"].hallMainLayer.familyMainlayer and SCENENOW["scene"].hallMainLayer.familyMainlayer.onChangeTableBg then
         SCENENOW["scene"].hallMainLayer.familyMainlayer:onChangeTableBg()
     end 
         
@@ -127,7 +129,7 @@ end
 
 function SettingLayer:initBgMusicNode( )
 	if HasThreeBgm and  HasThreeBgm > 0  then
-		local musicPath = cc.UserDefault:getInstance():getIntegerForKey("bgMusicType_"..USER_INFO.level, 1)
+		local musicPath = cc.UserDefault:getInstance():getIntegerForKey("bgMusicType_"..tostring(USER_INFO and USER_INFO.level or 0), 1)
 
 		for idx = 1, 3 do
 	        local musicVw = self.bgMusicNode:getChildByName("music"..idx)
@@ -157,8 +159,9 @@ function SettingLayer:onClickMusic(event)
 
     target:setEnabled(false)
     target.btn_music:setEnabled(false)
-    cc.UserDefault:getInstance():setIntegerForKey("bgMusicType_"..USER_INFO.level, target.index)
-    if SCENENOW.scene.ChoseBgMusic then
+    cc.UserDefault:getInstance():setIntegerForKey("bgMusicType_"..tostring(USER_INFO and USER_INFO.level or 0), target.index)
+    cc.UserDefault:getInstance():flush()
+    if SCENENOW and SCENENOW.scene and SCENENOW.scene.ChoseBgMusic then
     	SCENENOW.scene:ChoseBgMusic()
     end
     
@@ -167,38 +170,36 @@ end
 function SettingLayer:onClickCard(event)
     local target = event.target
     for idx = 1, 3 do
-        local cardVw = self.cardNode["card"..idx]:show()
-        cardVw:setEnabled(true)
-        cardVw.btn_card:setEnabled(true)
+        local cardVw = self.cardNode and self.cardNode["card"..idx]
+        if cardVw then
+            cardVw:setEnabled(true)
+            if cardVw.btn_card then cardVw.btn_card:setEnabled(true) end
+        end
     end
     target:setEnabled(false)
-    target.btn_card:setEnabled(false)
-    dump(target.index,"target.index")
-    cc.UserDefault:getInstance():setIntegerForKey("cardType_"..USER_INFO.level, target.index)
-
-    local cardType = cc.UserDefault:getInstance():getIntegerForKey("cardType_"..USER_INFO.level)
-    dump(cardType,"cardType")
-    SCENENOW.scene:changeCard()
+    if target.btn_card then target.btn_card:setEnabled(false) end
+    local levelKey = tostring(USER_INFO and USER_INFO.level or 0)
+    cc.UserDefault:getInstance():setIntegerForKey("cardType_"..levelKey, target.index)
+    cc.UserDefault:getInstance():flush()
+    if SCENENOW and SCENENOW.scene and SCENENOW.scene.changeCard then
+        SCENENOW.scene:changeCard()
+    end
 end
 
 function SettingLayer:onClickCuopai(event)
     local target = event.target
     for idx = 1, 3 do
-        local cuopaiVw = self.cuopaiNode["cuopai"..idx]:show()
-        cuopaiVw:setEnabled(true)
-        cuopaiVw.btn_cuopai:setEnabled(true)
+        local cuopaiVw = self.cuopaiNode and self.cuopaiNode["cuopai"..idx]
+        if cuopaiVw then
+            cuopaiVw:setEnabled(true)
+            if cuopaiVw.btn_cuopai then cuopaiVw.btn_cuopai:setEnabled(true) end
+        end
     end
     target:setEnabled(false)
-    target.btn_cuopai:setEnabled(false)
-    dump(target.index,"target.index")
-    dump("cuopaiType_"..USER_INFO.level,"\"cuopaiType_\"..USER_INFO.level")
-    cc.UserDefault:getInstance():setIntegerForKey("cuopaiType_"..USER_INFO.level, target.index)
-    local cuopaiType = cc.UserDefault:getInstance():getIntegerForKey("cuopaiType_"..USER_INFO.level)
-
-    dump(cuopaiType,"cuopaiType")
-    if SCENENOW.scene.ChoseBgMusic then
-        SCENENOW.scene:ChoseBgMusic()
-    end
+    if target.btn_cuopai then target.btn_cuopai:setEnabled(false) end
+    local levelKey = tostring(USER_INFO and USER_INFO.level or 0)
+    cc.UserDefault:getInstance():setIntegerForKey("cuopaiType_"..levelKey, target.index)
+    cc.UserDefault:getInstance():flush()
 end
 
 function SettingLayer:initInfo(showBtn)
@@ -330,6 +331,23 @@ function SettingLayer:setUserInfo()
     actionBtn:addClickEventListener(openSecurity)
     inner:addChild(actionBtn)
 
+    local copyBtn = ccui.Button:create()
+    copyBtn:setName("btnCopyUid")
+    pcall(function() copyBtn:ignoreContentAdaptWithSize(false) end)
+    copyBtn:setContentSize(cc.size(96, 38))
+    copyBtn:setPosition(cardW - 216, 32)
+    if okSkin and popupSkin and popupSkin.button then
+        popupSkin.button(copyBtn, "button", "pressed", "disabled", "复制ID")
+        pcall(function() copyBtn:setTitleFontSize(16) end)
+    else
+        copyBtn:setTitleText("复制ID")
+    end
+    copyBtn:setTouchEnabled(true)
+    copyBtn:addTouchEventListener(function(_, ev)
+        if ev == TOUCH_EVENT_ENDED then self:copyPlayerUid() end
+    end)
+    inner:addChild(copyBtn)
+
     self.root:addChild(card, 2)
     if not self._accountStatusFetched and HttpAddr and USER_INFO.token then
         self._accountStatusFetched = true
@@ -376,6 +394,8 @@ function SettingLayer:initSliders()
         SOUND_ON = true
         soundButton(self.effectImg, SOUND_ON)
     end
+    self:mountMuteAllButton()
+    self:syncMuteAllButton()
 end
 
 function SettingLayer:callbackSlider(sender, eventType)
@@ -385,6 +405,7 @@ function SettingLayer:callbackSlider(sender, eventType)
         if sender == self.sliderMusic then
             audioEngine:setMusicVolume(amount / 100)
             cc.UserDefault:getInstance():setFloatForKey("MusicVolume", amount / 100)
+            pcall(function() cc.UserDefault:getInstance():flush() end)
             if amount == 0 then
                 MUSIC_ON = false
                 soundButton(self.musicImg, MUSIC_ON)
@@ -406,6 +427,7 @@ function SettingLayer:callbackSlider(sender, eventType)
                 soundButton(self.effectImg, SOUND_ON)
             end
         end
+        self:syncMuteAllButton()
     end
 end
 
@@ -510,7 +532,7 @@ end
 
 
 function SettingLayer:getVersion()
-    return "版本 1.2.13"
+    return "版本 1.2.14"
 end
 
 function SettingLayer:onClickBtnQuitGame(sender, event)
@@ -570,11 +592,108 @@ function SettingLayer:onClickBtnVoice(sender, event)
             local effectPrecent = cc.UserDefault:getInstance():getFloatForKey("EffectsVolume")*100
             self.sliderEffect:setPercent(effectPrecent)
         end
+        pcall(function() cc.UserDefault:getInstance():flush() end)
+        self:syncMuteAllButton()
     end
 end
 
 function SettingLayer:onClickBtnClose(sender, event)
     self:removeSelf()
+end
+
+
+function SettingLayer:copyPlayerUid()
+    local uidStr = tostring(USER_INFO and USER_INFO.uid or "")
+    if uidStr == "" then return false end
+    local okSup, supApi = pcall(require, "hall.support.SupportApi")
+    if okSup and supApi and supApi.copyToClipboard then
+        return supApi.copyToClipboard("玩家 ID", "已复制玩家 ID：" .. uidStr, uidStr)
+    end
+    pcall(function()
+        require(GameSetting_filePath or "hall.GameSetting"):copyToClipboard(uidStr)
+    end)
+    pcall(function()
+        require("hall.tool.viewManager"):showTip({text = "已复制玩家 ID：" .. uidStr})
+    end)
+    return true
+end
+
+function SettingLayer:mountMuteAllButton()
+    if not (self.root and ccui and ccui.Button and ccui.Button.create) then return end
+    local old = self.root.getChildByName and self.root:getChildByName("btnMuteAll") or nil
+    if old then
+        self.btnMuteAll = old
+        return
+    end
+    local btn = ccui.Button:create()
+    btn:setName("btnMuteAll")
+    pcall(function() btn:ignoreContentAdaptWithSize(false) end)
+    btn:setContentSize(cc.size(116, 36))
+    local okSkin, popupSkin = pcall(require, "hall.PopupSkin")
+    if okSkin and popupSkin and popupSkin.button then
+        popupSkin.button(btn, "button", "pressed", "disabled", "一键静音")
+        pcall(function() btn:setTitleFontSize(16) end)
+    else
+        btn:setTitleText("一键静音")
+    end
+    local rx = (self.btnExchange and self.btnExchange.getPositionX and self.btnExchange:getPositionX() or 420) + 276
+    btn:setPosition(rx, 476)
+    btn:setTouchEnabled(true)
+    btn:addTouchEventListener(function(_, ev)
+        if ev == TOUCH_EVENT_ENDED then self:toggleMuteAll() end
+    end)
+    self.root:addChild(btn, 3)
+    self.btnMuteAll = btn
+end
+
+function SettingLayer:syncMuteAllButton()
+    local btn = self.btnMuteAll
+    if not btn then return end
+    local allMuted = (not MUSIC_ON) and (not SOUND_ON)
+    local caption = allMuted and "恢复声音" or "一键静音"
+    local okSkin, popupSkin = pcall(require, "hall.PopupSkin")
+    if okSkin and popupSkin and popupSkin.button then
+        popupSkin.button(btn, allMuted and "accent" or "button", "pressed", "disabled", caption)
+        pcall(function() btn:setTitleFontSize(16) end)
+    elseif btn.setTitleText then
+        btn:setTitleText(caption)
+    end
+end
+
+function SettingLayer:toggleMuteAll()
+    local audioEngine = cc.SimpleAudioEngine:getInstance()
+    local ud = cc.UserDefault:getInstance()
+    if MUSIC_ON or SOUND_ON then
+        local curM = ud:getFloatForKey("MusicVolume") * 100
+        local curE = ud:getFloatForKey("EffectsVolume") * 100
+        if curM > 0 then self.lastMusicVolume = curM end
+        if curE > 0 then self.lastEffectVolume = curE end
+        MUSIC_ON = false
+        SOUND_ON = false
+        audioEngine:setMusicVolume(0)
+        audioEngine:setEffectsVolume(0)
+        ud:setFloatForKey("MusicVolume", 0)
+        ud:setFloatForKey("EffectsVolume", 0)
+        if self.sliderMusic then self.sliderMusic:setPercent(0) end
+        if self.sliderEffect then self.sliderEffect:setPercent(0) end
+        if self.musicImg then soundButton(self.musicImg, false) end
+        if self.effectImg then soundButton(self.effectImg, false) end
+    else
+        local mAmt = (self.lastMusicVolume and self.lastMusicVolume > 0) and self.lastMusicVolume or 50
+        local eAmt = (self.lastEffectVolume and self.lastEffectVolume > 0) and self.lastEffectVolume or 50
+        MUSIC_ON = true
+        SOUND_ON = true
+        audioEngine:setMusicVolume(mAmt / 100)
+        audioEngine:setEffectsVolume(eAmt / 100)
+        ud:setFloatForKey("MusicVolume", mAmt / 100)
+        ud:setFloatForKey("EffectsVolume", eAmt / 100)
+        if self.sliderMusic then self.sliderMusic:setPercent(mAmt) end
+        if self.sliderEffect then self.sliderEffect:setPercent(eAmt) end
+        if self.musicImg then soundButton(self.musicImg, true) end
+        if self.effectImg then soundButton(self.effectImg, true) end
+    end
+    pcall(function() ud:flush() end)
+    self:syncMuteAllButton()
 end
 
 return SettingLayer

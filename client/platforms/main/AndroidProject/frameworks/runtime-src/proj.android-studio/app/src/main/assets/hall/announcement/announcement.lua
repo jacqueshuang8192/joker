@@ -106,7 +106,8 @@ function AnnouncementView:select(index)
     local skin = require("hall.PopupSkin")
     for i, button in ipairs(self.tabButtons) do
         local active = (i == index)
-        button:setTouchEnabled(not active)
+        -- 保持「系统公告」激活态可再次点击，以便断网失败后轻触原页签即可重新拉取
+        button:setTouchEnabled((not active) or (self.pages[i] == self.news))
         skin.tab(button, active)
         self.pages[i]:setVisible(active)
     end

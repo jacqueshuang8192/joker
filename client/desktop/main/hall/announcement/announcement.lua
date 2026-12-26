@@ -3,7 +3,8 @@
 ]]
 local ViewBaseLayer = require("hall.NewViewBaseLayer")
 local disclaimer_content = cc.FileUtils:getInstance():getStringFromFile("hall/announcement/disclaimer_config.json")
-local disclaimer_config = json.decode(disclaimer_content)
+local okDisclaimer, parsedDisclaimer = pcall(json.decode, disclaimer_content or "")
+local disclaimer_config = (okDisclaimer and type(parsedDisclaimer) == "table") and parsedDisclaimer or {content = "", content_1 = ""}
 local AnnouncementView = class("AnnouncementView", ViewBaseLayer)
 
 function AnnouncementView:ctor()

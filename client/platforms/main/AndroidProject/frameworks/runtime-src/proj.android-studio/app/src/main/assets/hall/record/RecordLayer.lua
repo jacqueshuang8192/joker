@@ -45,11 +45,12 @@ function RecordLayer:ctor(family_id, searchId, roleType)
 end
 
 function RecordLayer:onExit()
-    ReqMgr:delHandle("RecordLayer", EVENTNAME)
+    ReqMgr:delHandle(self._reqKey or "RecordLayer", EVENTNAME)
 end
 
 function RecordLayer:initEvent()
-    ReqMgr:addHandle("RecordLayer", EVENTNAME)
+    self._reqKey = "RecordLayer_" .. tostring(self)
+    ReqMgr:addHandle(self._reqKey, EVENTNAME)
     self.r_page:onClick(handler(self, self.btn_r_page))
     self.l_page:onClick(handler(self, self.btn_l_page))
     self.img_by_invitecode:onClick(handler(self, self.selectGameResultByInviteCode))
@@ -288,7 +289,8 @@ function RecordLayer:getZJData(page)
         data["type"] = self.type
         data["searchId"] = self.searchId
         data["interfaceType"] = "J"
-        if self.family_id and tonumber(self.family_id) > 0 then
+        local fid = tonumber(self.family_id)
+        if fid and fid > 0 then
             data["groupId"] = self.family_id
         end
         ReqMgr:request(EVENTNAME.QUERY_ACTIVITIES_RESULT, data, handler(self, self.resultZJ), {page = page, type = self.type})
@@ -296,11 +298,13 @@ function RecordLayer:getZJData(page)
 end
 
 function RecordLayer:resultZJ( event )
-    local netData = event.netData
-    local param = event.param
+    if tolua and tolua.isnull and tolua.isnull(self) then return end
+    local netData = event.netData or {}
+    local param = event.param or {}
+    if param.type ~= nil and self.type ~= nil and param.type ~= self.type then return end
     local data = netData and netData.data
     local error = netData and netData.error
-    if netData and netData.returnCode == 0 and type(data) == "table" then
+    if netData and tonumber(netData.returnCode) == 0 and type(data) == "table" then
         local count = tonumber(data.listCount) or 0
         if count >= 1 then
             self.txt_message:hide()
@@ -440,15 +444,12 @@ function RecordLayer:initCellInfo(ly, data, index)
         item.roomIdStr:setString(roomCode)
         item.roomIdStr:show()
         item.state_0:show()
+        local targetUid = (self.searchId ~= nil and tonumber(self.searchId)) or tonumber(USER_INFO and USER_INFO.uid)
         for k, userInfo in ipairs(content.userinfos or {}) do
-            if userInfo.uid == USER_INFO.uid then
-                score = (tonumber(userInfo.score) or 0) / 100
-                break
-            elseif self.searchId ~= nil and userInfo.uid == self.searchId then
+            if targetUid ~= nil and tonumber(userInfo and userInfo.uid) == targetUid then
                 score = (tonumber(userInfo.score) or 0) / 100
                 break
             end
-
         end
     end
 
@@ -495,7 +496,9 @@ function RecordLayer:createUser(userItem, index)
 end
 
 function RecordLayer:tableCellTouched(view, cell)
-    local target = cell:getChildByName("ly").item
+    local ly = cell and cell:getChildByName("ly")
+    local target = ly and ly.item
+    if not target then return end
     local activityId = target.id
     local level = target.level
 	--娄底放炮罚不需要打开详细界面(统一结算的，没有单局详细信息)
@@ -511,7 +514,7 @@ function RecordLayer:cellSizeForTable()
 end
 
 function RecordLayer:numberOfCellsInTableView()
-    if not (self and self.AllHeHuoRenList) then return end
+    if not (self and self.AllHeHuoRenList) then return 0 end
     return #self.AllHeHuoRenList or 0
 end
 
@@ -553,13 +556,16 @@ function RecordLayer:selectGameResultByInviteCode(event)
 end
 
 function RecordLayer:addNumberCallback(data)
+    if tolua and tolua.isnull and tolua.isnull(self) then return end
     dump(data,'addNumberCallback----')
-    local inviteCode = data.strNumber
+    local inviteCode = type(data) == "table" and tostring(data.strNumber or "") or ""
     if string.len(inviteCode) < 6 then
         viewMgr:showTip({text = "请输入有效的战绩码..."})
         return
     end
-    require("hall.record.RecordLayerInfo").new(nil, nil, inviteCode, self.roleType):addTo(SCENENOW.scene)
+    if SCENENOW and SCENENOW.scene then
+        require("hall.record.RecordLayerInfo").new(nil, nil, inviteCode, self.roleType):addTo(SCENENOW.scene)
+    end
 end
 
 return RecordLayer

@@ -89,6 +89,8 @@ public class FreeGameService {
 	private GroupPlayerCacheController groupPlayerCacheController;
 	@Autowired
 	private TPlayerGroupService playerGroupService;
+	@Autowired
+	private com.j.joker.mapper.TPlayerGroupMapper playerGroupMapper;
 
 	@Autowired
 	private TFreeGameTotalMapper freeGameTotalMapper;
@@ -113,7 +115,7 @@ public class FreeGameService {
             template = JSONObject.parseObject(stored.getConfig());
         }
         if (template != null) {
-            for (String field : java.util.List.of("ipXz", "juLi")) {
+            for (String field : java.util.List.of("ipXz", "juLi", "joinGamePoint")) {
                 rules.remove(field);
                 Object value = template.get(field);
                 if (value instanceof JSONObject option) value = option.get("optionValue");
@@ -131,16 +133,19 @@ public class FreeGameService {
 
     }
 
-    /** 按服务端 t_game_config 查找对应场次、局数与付费方式的房卡配置，防止客户端篡改房卡数量。 */
-    private Integer resolveConfiguredCardCount(Integer level, Integer round, String payType) {
-        if (level == null || round == null || gameConfigMapper == null) return null;
+    private record CardConfigMatch(boolean hasRoundConfig, Integer cards) {}
+
+    /** 按服务端 t_game_config 查找对应场次、局数与付费方式的房卡配置，防止客户端伪造未配置局数绕过定价。 */
+    private CardConfigMatch resolveConfiguredCardCount(Integer level, Integer round, String payType) {
+        if (level == null || round == null || gameConfigMapper == null) return new CardConfigMatch(false, null);
+        boolean foundRoundGroup = false;
         try {
             String content = gameConfigMapper.qureyCountlByLevel(level.longValue());
-            if (StringUtil.isEmpty(content)) return null;
+            if (StringUtil.isEmpty(content)) return new CardConfigMatch(false, null);
             JSONObject root = JSONObject.parseObject(content);
-            if (root == null) return null;
+            if (root == null) return new CardConfigMatch(false, null);
             JSONArray groups = root.getJSONArray("gameConfig");
-            if (groups == null) return null;
+            if (groups == null) return new CardConfigMatch(false, null);
             boolean isAA = "AA".equalsIgnoreCase(payType);
             for (int i = 0; i < groups.size(); i++) {
                 JSONObject section = groups.getJSONObject(i);
@@ -150,13 +155,14 @@ public class FreeGameService {
                     JSONObject item = configGroups.getJSONObject(j);
                     if (item == null || !"round".equals(item.getString("config"))) continue;
                     JSONArray options = item.getJSONArray("configOption");
-                    if (options == null) continue;
+                    if (options == null || options.isEmpty()) continue;
+                    foundRoundGroup = true;
                     for (int k = 0; k < options.size(); k++) {
                         JSONObject opt = options.getJSONObject(k);
                         if (opt != null && round.equals(opt.getInteger("optionValue"))) {
                             Integer cards = isAA ? opt.getInteger("aa_cardCount") : opt.getInteger("cardCount");
                             if (cards == null) cards = opt.getInteger("cardCount");
-                            return cards;
+                            return new CardConfigMatch(true, cards);
                         }
                     }
                 }
@@ -164,7 +170,7 @@ public class FreeGameService {
         } catch (Exception e) {
             log.warn("读取服务端房卡配置失败: level=" + level + ", round=" + round, e);
         }
-        return null;
+        return new CardConfigMatch(foundRoundGroup, null);
     }
 
 	/**
@@ -404,6 +410,9 @@ public class FreeGameService {
 		try {
 			cache = CacheManager.getCache();
 			TFreeGameRound round = freeGameCacheController.queryFreeGameRound(activityId, roundIndex, cache);
+			if (round == null) {
+				return null;
+			}
 			// 前端需要传游戏名
 			TFreeGameActivity freeGameActivity = new TFreeGameActivity();
 			freeGameActivity.setActivityId(activityId);
@@ -412,8 +421,10 @@ public class FreeGameService {
 				throw new InfServerException(Constants.RETURN_CODE_FAIL, "组局记录不存在");
 			}
 			Long gameId = freeGameActivity.getGameId();
-			TGame game = baseCacheController.queryGameById(gameId, cache);
-			round.setGameName(game.getName());
+			TGame game = gameId == null ? null : baseCacheController.queryGameById(gameId, cache);
+			if (game != null) {
+				round.setGameName(game.getName());
+			}
 			return round;
 		} catch (Exception e) {
 			throw e;
@@ -590,19 +601,15 @@ public class FreeGameService {
 		try {
 			cache = CacheManager.getCache();
 
-			//默认分10页
-			if (StringUtil.isEmpty(pageSize)) {
-				pageSize = "10";
-			}
-
-			Integer beginRowIndex = (Integer.parseInt(currentPage)-1)*(Integer.parseInt(pageSize));
-			if (beginRowIndex < 0) {
+			int page = Integer.parseInt(currentPage == null ? "0" : currentPage.trim());
+			int size = StringUtil.isEmpty(pageSize) ? 10 : Integer.parseInt(pageSize.trim());
+			if (page < 1 || page > 100_000 || size < 1 || size > 100) {
 				throw new InfServerException(Constants.RETURN_CODE_FAIL,"请输入正确的页数");
 			}
+			int beginRowIndex = (page - 1) * size;
 			//从数据库查找出需要查询的activity记录
-			long l = userId%10;
-//			List<TFreeGameRound> result = new ArrayList<TFreeGameRound>();
-			List<TFreeGameRound> result = freeGameActivityMapper.selectFreeActivityResultAll(l,userId,beginRowIndex,Integer.parseInt(pageSize));
+			long l = Math.floorMod(userId, 10L);
+			List<TFreeGameRound> result = freeGameActivityMapper.selectFreeActivityResultAll(l,userId,beginRowIndex,size);
 //			List<MapVo> activityIds = freeGameActivityMapper.selectActivityIds2Gold(l,userId,beginRowIndex,Integer.parseInt(pageSize));
 //			System.out.println(activityIds.size() + "----------");
 
@@ -642,18 +649,15 @@ public class FreeGameService {
 		try {
 			cache = CacheManager.getCache();
 
-			//默认分10页
-			if (StringUtil.isEmpty(pageSize)) {
-				pageSize = "10";
-			}
-
-			Integer beginRowIndex = (Integer.parseInt(currentPage)-1)*(Integer.parseInt(pageSize));
-			if (beginRowIndex < 0) {
+			int page = Integer.parseInt(currentPage == null ? "0" : currentPage.trim());
+			int size = StringUtil.isEmpty(pageSize) ? 10 : Integer.parseInt(pageSize.trim());
+			if (page < 1 || page > 100_000 || size < 1 || size > 100) {
 				throw new InfServerException(Constants.RETURN_CODE_FAIL,"请输入正确的页数");
 			}
+			int beginRowIndex = (page - 1) * size;
 			//从数据库查找出需要查询的activity记录
-			long l = userId%10;
-			List<TFreeGameRound> result = freeGameActivityMapper.queryGoldActivitiesByUserIdAndLevel(l,userId,beginRowIndex,Integer.parseInt(pageSize),level);
+			long l = Math.floorMod(userId, 10L);
+			List<TFreeGameRound> result = freeGameActivityMapper.queryGoldActivitiesByUserIdAndLevel(l,userId,beginRowIndex,size,level);
 
 
 			return result;
@@ -672,20 +676,17 @@ public class FreeGameService {
 		try {
 			cache = CacheManager.getCache();
 
-			//默认分10页
-			if (StringUtil.isEmpty(pageSize)) {
-				pageSize = "10";
-			}
-
-			Integer beginRowIndex = (Integer.parseInt(currentPage)-1)*(Integer.parseInt(pageSize));
-			if (beginRowIndex < 0) {
+			int page = Integer.parseInt(currentPage == null ? "0" : currentPage.trim());
+			int size = StringUtil.isEmpty(pageSize) ? 10 : Integer.parseInt(pageSize.trim());
+			if (page < 1 || page > 100_000 || size < 1 || size > 100) {
 				throw new InfServerException(Constants.RETURN_CODE_FAIL,"请输入正确的页数");
 			}
+			int beginRowIndex = (page - 1) * size;
 			//从数据库查找出需要查询的activity记录
 
 			List<TFreeGameResult> result = new ArrayList<TFreeGameResult>();
-			long l = userId%10;
-			List<MapVo> activityIds = freeGameActivityMapper.selectActivityIds2Card(l,userId,beginRowIndex,Integer.parseInt(pageSize));
+			long l = Math.floorMod(userId, 10L);
+			List<MapVo> activityIds = freeGameActivityMapper.selectActivityIds2Card(l,userId,beginRowIndex,size);
 
 			//从redis中找出数据
 			for (MapVo mv : activityIds) {
@@ -719,16 +720,51 @@ public class FreeGameService {
 	}
 
 	public List<TFreeGameRound> queryCardActivities2RoundByUserI(Long userId, Long activityId, String inviteCode) throws Exception {
+		boolean authorizedByInviteCode = false;
 		if (!StringUtil.isEmpty(inviteCode)) {
 			Long ic2activityId = freeGameActivityMapper.queryActivityIdByInviteCode(inviteCode.trim());
 			if (StringUtil.isEmpty(ic2activityId)) {
 				throw new InfServerException(Constants.RETURN_CODE_FAIL, "未找到该战绩码对应的对局记录");
 			}
 			activityId = ic2activityId;
+			authorizedByInviteCode = true;
 		}
 
 		if (StringUtil.isEmpty(activityId)) {
 			throw new InfServerException(Constants.RETURN_CODE_FAIL, "该战绩不存在...");
+		}
+
+		if (!authorizedByInviteCode) {
+			// 未持有分享战绩码直接按 activityId 查询时，必须校验调用者是否为房主、参战者或所属联盟成员，阻断遍历战绩 IDOR
+			boolean canRead = userId != null && activityMapper.canReadRounds(userId, activityId);
+			if (!canRead && userId != null) {
+				TActivity act = activityMapper.findById(activityId);
+				if (act != null && act.getGroupId() != null && act.getGroupId() > 0) {
+					canRead = playerGroupMapper.selectByPlayerIdAndGroupId(userId.intValue(), act.getGroupId()) != null;
+				}
+			}
+			if (!canRead && userId != null) {
+				TFreeGameResult summary = freeGameActivityMapper.selectFreeActivityResult(activityId.toString());
+				if (summary != null && !StringUtil.isEmpty(summary.getContent())) {
+					try {
+						JSONObject root = JSONObject.parseObject(summary.getContent());
+						JSONArray users = root == null ? null : root.getJSONArray("userinfos");
+						if (users != null) {
+							for (int i = 0; i < users.size(); i++) {
+								JSONObject item = users.getJSONObject(i);
+								if (item != null && userId.equals(item.getLong("uid"))) {
+									canRead = true;
+									break;
+								}
+							}
+						}
+					} catch (Exception ignored) {
+					}
+				}
+			}
+			if (!canRead) {
+				throw new InfServerException(Constants.RETURN_CODE_FAIL, "没有可查看的牌局记录");
+			}
 		}
 
 		List<TFreeGameRound> list = freeGameActivityMapper.queryCardActivities2RoundByUserI(userId, activityId);
@@ -860,8 +896,8 @@ public class FreeGameService {
 				TGroupGame gg = baseCacheController.queryGroupGameByGameIdAndLevel(t.getGameId(), t.getLevel(), cache);
 				CacheGameActivity gameActivity = commonCacheController.queryGameActivity(inviteCode, cache);
 
-				if (gg == null) {
-					throw new InfServerException(Constants.RETURN_CODE_FAIL, "组局配置异常");
+				if (gg == null || gameActivity == null) {
+					throw new InfServerException(Constants.RETURN_CODE_FAIL, "组局配置异常或已结束");
 				}
 
 				byte[] protocolNo = new byte[2];
@@ -876,7 +912,7 @@ public class FreeGameService {
 
 				userService.closeFreeGame(inviteCode, activityId + "", "8");
 			} else {
-				throw new Exception();
+				throw new InfServerException(Constants.RETURN_CODE_FAIL, "组局状态异常，请刷新后重试");
 			}
 		} catch (Exception e) {
 			throw e;
@@ -1198,6 +1234,7 @@ public class FreeGameService {
 	 * @return
 	 * @throws Exception
 	 */
+	@org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
 	public Object createFreeGameByOthers(String userId, String gameId, Integer level, String name, Integer round, String json,
 										 String discription,String discription2Server,Integer others,Integer baseChip,Integer groupId,String password,Integer configId,Long extendActivityId) throws Exception {
 		ICache cache = CacheManager.getCache();
@@ -1207,6 +1244,9 @@ public class FreeGameService {
 		Integer chargedCards = null;
 
 		try {
+			if (others == null || (others != 0 && others != 1)) {
+				throw new InfServerException(Constants.RETURN_CODE_PARAM_ERROR, "开房模式参数无效");
+			}
 			Integer gameType = 0;
 			String groupName = "";
 
@@ -1221,6 +1261,9 @@ public class FreeGameService {
 			gameConfig.put("discription2Server",discription2Server);
 			gameConfig.put("others",others);
 			gameConfig.put("baseChip",baseChip);
+			if (groupId != null && groupId <= 0) {
+				groupId = null;
+			}
 			gameConfig.put("groupId",groupId);
 			String roomPasswordHash = douniuPasswords.forNewRoom(level, password, extendActivityId);
 			if (roomPasswordHash != null) password = "";
@@ -1241,14 +1284,15 @@ public class FreeGameService {
 			gameType = Integer.parseInt(g.getGameType());
 
 			if (StringUtil.isNotEmpty(groupId)) {
-				//初始化玩法配置
+				//初始化玩法配置并强制核验联盟存在性与成员归属，阻断非本盟成员在他人联盟大厅创建房间（含 302 等金币/积分桌）
 				TGroupPlayer tgp = groupPlayerMapper.findById(groupId);
-				if (!StringUtil.isEmpty(tgp) ) {
-					JSONObject clubConifg = JSONObject.parseObject(tgp.getConfig());
-					String clubStatus = clubConifg.getString(ClubConstant.club_status);
-					if ("0".equals(clubStatus)) {
-						throw new InfServerException(Constants.RETURN_CODE_FAIL,"打烊中...");
-					}
+				if (StringUtil.isEmpty(tgp)) {
+					throw new InfServerException(Constants.RETURN_CODE_OBJECT_NOT_FOUND_ERROR, "联盟不存在");
+				}
+				JSONObject clubConifg = StringUtil.isEmpty(tgp.getConfig()) ? new JSONObject() : JSONObject.parseObject(tgp.getConfig());
+				String clubStatus = clubConifg == null ? null : clubConifg.getString(ClubConstant.club_status);
+				if ("0".equals(clubStatus)) {
+					throw new InfServerException(Constants.RETURN_CODE_FAIL,"打烊中...");
 				}
 
 				if (StringUtil.isEmpty(userId)) {
@@ -1256,25 +1300,38 @@ public class FreeGameService {
 					gameConfig.put("userId",userId);
 				}
 
+				TPlayerGroup callerClubMember = groupPlayerCacheController.queryPlayerClubInfo(groupId, Long.parseLong(userId));
+				if (StringUtil.isEmpty(callerClubMember)) {
+					throw new InfServerException(Constants.RETURN_CODE_FAIL, "您不是该联盟成员，无法创建联盟房间");
+				}
+
 				if (!StringUtil.isEmpty(configId)) {
 					TGroupGameconfig gameconfig = gameconfigService.selectOne(configId);
-					if (!StringUtil.isEmpty(gameconfig) ) {
-						gameType = gameconfig.getGameType();
-						groupName = gameconfig.getName();
+					if (StringUtil.isEmpty(gameconfig) || !Objects.equals(gameconfig.getGroupId(), groupId)) {
+						throw new InfServerException(Constants.RETURN_CODE_PARAM_ERROR, "联盟玩法模板不存在");
+					}
+					gameType = gameconfig.getGameType();
+					groupName = gameconfig.getName();
+				} else if (Integer.valueOf(302).equals(level) && pureJava) {
+					// 俱乐部已配置有效 302 玩法模板或关闭自由开桌(is_config=0)时，强制通过模板建桌，防止绕过抽水与防伙牌限制
+					boolean customDisabled = clubConifg != null && "0".equals(clubConifg.getString("is_config"));
+					List<TGroupGameconfig> clubTemplates = gameconfigService.selectAll(groupId, level, null);
+					boolean hasActiveTemplate = clubTemplates != null && clubTemplates.stream()
+							.anyMatch(c -> Integer.valueOf(1).equals(c.getStatus()));
+					if (customDisabled || hasActiveTemplate) {
+						throw new InfServerException(Constants.RETURN_CODE_PARAM_ERROR, "请选择联盟已启用的玩法模板创建房间");
 					}
 				}
 				//玩家积分不足,不允许创建桌子
 				JSONObject gameJ = JSONObject.parseObject(json);
+				if (gameJ == null) gameJ = new JSONObject();
 				gameJ.put("master", tgp.getOwerId());
-				if (!StringUtil.isEmpty(gameJ) && g.getIsGold() == Constants.CLUD_ROOM) {
+				if (g.getIsGold() == Constants.CLUD_ROOM) {
 					Integer joinGamePoint = gameJ.getInteger("joinGamePoint");
 					if (!StringUtil.isEmpty(joinGamePoint)) {
-						TPlayerGroup tPlayerGroup = groupPlayerCacheController.queryPlayerClubInfo(groupId, Long.parseLong(userId));
 						Double userPoints = groupPlayerCacheController.queryClubPoint(groupId, Integer.parseInt(userId), null);
-						if (StringUtil.isEmpty(tPlayerGroup)) {
-							throw new InfServerException(Constants.RETURN_CODE_OBJECT_NOT_FOUND_ERROR, "未找到俱乐部信息");
-						}
-						if (joinGamePoint > userPoints && tPlayerGroup.getIsRobot() != 1) {
+						double currentPts = userPoints == null ? 0d : userPoints;
+						if (joinGamePoint > currentPts && !Integer.valueOf(1).equals(callerClubMember.getIsRobot())) {
 							throw new InfServerException(Constants.RETURN_CODE_OBJECT_NOT_FOUND_ERROR, "积分不足，无法创建房间");
 						}
 					}
@@ -1283,6 +1340,9 @@ public class FreeGameService {
 			}
 			if (Integer.valueOf(302).equals(level)) {
 				JSONObject rules = JSONObject.parseObject(json);
+				if (rules == null) {
+					throw new InfServerException(Constants.RETURN_CODE_PARAM_ERROR, "房间配置格式无效");
+				}
 				if (pureJava) applyClubFeeTemplate(rules, groupId, configId, level);
                 rules.remove("douniuPasswordRequired");
 				if (roomPasswordHash != null) rules.put("douniuPasswordRequired", 1);
@@ -1300,24 +1360,32 @@ public class FreeGameService {
 //				}
 //			}
 			//传入房间类型,如果是房卡场,则不用校验房卡,可以直接创建游戏
+			JSONObject parsedJson = JSONObject.parseObject(json);
+			if (parsedJson == null) {
+				throw new InfServerException(Constants.RETURN_CODE_PARAM_ERROR, "房间配置格式无效");
+			}
 			Integer maxPlayerCount = freeGameCacheController.queryMaxPlayerCount(json);
 			//解析json
-			String pay_type = JSONObject.parseObject(json).getString("pay_type");
+			String pay_type = parsedJson.getString("pay_type");
 			if (StringUtil.isEmpty(pay_type)) {
 				pay_type = "fangka";
 			}
+			// 仅允许合法的房卡结算模式（fangka / AA），防止传入未知 pay_type 在代开模式下绕过扣卡逻辑
+			if (!"fangka".equals(pay_type) && !"AA".equals(pay_type)) {
+				throw new InfServerException(Constants.RETURN_CODE_PARAM_ERROR, "扣卡方式参数无效");
+			}
 
-			Integer cardCount = JSONObject.parseObject(json).getInteger("cardCount");
+			Integer cardCount = parsedJson.getInteger("cardCount");
 			if (StringUtil.isEmpty(cardCount)) {
 				cardCount = 0;
 			}
 			if (cardCount < 0) {
 				throw new InfServerException(Constants.RETURN_CODE_PARAM_ERROR, "房卡参数无效");
 			}
-			// 服务端校验并按游戏配置表校准房卡消耗，防止客户端篡改 0 卡或负卡刷卡
-			Integer configuredCards = resolveConfiguredCardCount(level, round, pay_type);
-			if (configuredCards != null && configuredCards > 0) {
-				cardCount = configuredCards;
+			// 服务端校验并按游戏配置表校准房卡消耗，防止客户端篡改 0 卡或伪造未配置局数绕过定价
+			CardConfigMatch configMatch = resolveConfiguredCardCount(level, round, pay_type);
+			if (configMatch.cards() != null && configMatch.cards() > 0) {
+				cardCount = configMatch.cards();
 			}
 
 			String hget = cache.hget(Constants.GAME_CATEGORY_LIST, gameId);
@@ -1327,12 +1395,11 @@ public class FreeGameService {
 				baseCacheController.queryGame(cache);
 				hget = cache.hget(Constants.GAME_CATEGORY_LIST, gameId);
 			}
-			JSONObject jsonObject1= JSONObject.parseObject(hget);
+			JSONObject jsonObject1 = StringUtil.isEmpty(hget) ? null : JSONObject.parseObject(hget);
 			int roomType = 1;
-			if (jsonObject1.isEmpty()) {
-				roomType = 1;
-			}else {
-				roomType = jsonObject1.getInteger("isGold");
+			if (jsonObject1 != null && !jsonObject1.isEmpty()) {
+				Integer isGoldVal = jsonObject1.getInteger("isGold");
+				roomType = isGoldVal == null ? 1 : isGoldVal;
 			}
 
 
@@ -1342,6 +1409,9 @@ public class FreeGameService {
 			if(StringUtil.isEmpty(roomType) || roomType==1) {
 				//房卡场不走接口创建房间
 			}else {
+				if (configMatch.hasRoundConfig() && (configMatch.cards() == null || configMatch.cards() <= 0)) {
+					throw new InfServerException(Constants.RETURN_CODE_PARAM_ERROR, "局数配置无效");
+				}
 				if (cardCount <= 0) {
 					throw new InfServerException(Constants.RETURN_CODE_PARAM_ERROR, "您好,游戏配置异常,请联系我们处理!!");
 				}
@@ -1608,6 +1678,7 @@ public class FreeGameService {
 		}
 	}
 
+	@org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
 	public Object A2IcreateFreeGame(Integer clubId, String level) throws Exception {
 
 		ICache cache = null;
@@ -1645,7 +1716,11 @@ public class FreeGameService {
 							JSONObject json = gameConfigJson.getJSONObject("json");
 							String discription = gameConfigJson.getString("discription");
 							String discription2Server = gameConfigJson.getString("discription2Server");
-							CacheGameActivity activity = (CacheGameActivity)createFreeGameByOthers(null, level, Integer.parseInt(level), "组局", round, json.toJSONString(), discription, discription2Server, 0,
+							if (StringUtil.isEmpty(createUid)) {
+								log.warn("百人自动开房缺少可用机器人账号 club=" + clubId + " level=" + level);
+								return null;
+							}
+							CacheGameActivity activity = (CacheGameActivity)createFreeGameByOthers(createUid, level, Integer.parseInt(level), "组局", round, json.toJSONString(), discription, discription2Server, 0,
 									baseChip, clubId, null, -Integer.parseInt(level), null);
 							return null;
 						}
@@ -1657,6 +1732,9 @@ public class FreeGameService {
 			if (StringUtil.isEmpty(configs) || configs.size() <= 0 ) {
 				//如果没有获取到这个level的玩法的,从gameType里面随机获取一个
 				TGame g = baseCacheController.queryGameById(Long.parseLong(level+""), cache);
+				if (StringUtil.isEmpty(g)) {
+					g = gameMapper.selectGameByLevel(Integer.parseInt(level));
+				}
 				if (!StringUtil.isEmpty(g) && !StringUtil.isEmpty(g.getGameType()) ) {
 					configs = playerGroupService.selectGameConfig(clubId, null, null, null, Integer.parseInt(g.getGameType()));
 				}
@@ -1708,10 +1786,10 @@ public class FreeGameService {
 				}
 			}
 		}catch (Exception e ) {
-//			throw e;
-			System.out.println("----------");
-			System.out.println(e);
-			TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+			log.error("自动开房失败", e);
+			if (org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {
+				TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+			}
 		}finally {
 			CacheManager.releaseCache(cache);
 		}
@@ -1726,22 +1804,56 @@ public class FreeGameService {
 	 * @return {"activityId":xxx,"inviteCode":xxx}
 	 * @throws Exception
 	 */
+	@org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
 	public Map<String, String > extendFreeGameByOthers(String userId, Long activityId) throws Exception {
 
 
 		ICache cache = null;
 		Map<String, String > result = new HashMap<String, String>();
 		try {
+			if (StringUtil.isEmpty(userId) || activityId == null || activityId <= 0) {
+				throw new InfServerException(Constants.RETURN_CODE_PARAM_ERROR, "组局参数无效");
+			}
+			long callerUid = Long.parseLong(userId.trim());
 			cache = CacheManager.getCache();
 			synchronized (lock) {
+				// 使用数据库行锁跨多 API 实例串行化同一原房间的续房请求，防止并发双开与双扣房卡
+				TActivity tActivity = activityMapper.lockById(activityId);
+				if (StringUtil.isEmpty(tActivity) || StringUtil.isEmpty(tActivity.getGameJson())) {
+					throw new InfServerException(Constants.RETURN_CODE_FAIL,"组局数据异常,请返回大厅重新开始...");
+				}
+				// 校验调用者是否为原房间参战成员、原房主或该俱乐部群主，阻断普通同群非参战成员盗扣群主房卡
+				boolean canExtend = activityMapper.canReadRounds(callerUid, activityId);
+				if (!canExtend && tActivity.getGroupId() != null && tActivity.getGroupId() > 0) {
+					TPlayerGroup callerMember = groupPlayerCacheController.queryPlayerClubInfo(tActivity.getGroupId(), callerUid);
+					canExtend = callerMember != null && Integer.valueOf(com.j.joker.enums.PlayerTypeEnum.MASTER).equals(callerMember.getPlayerType());
+				}
+				if (!canExtend) {
+					throw new InfServerException(Constants.RETURN_CODE_FAIL, "只有本桌参战玩家、房主或俱乐部盟主可以续开房间");
+				}
+				// 优先查询数据库持久化续开记录，彻底消除锁提交到 afterCommit 期间的并发双开窗口及 Redis 重启重放
+				TActivity persistedExtend = activityMapper.findLatestExtended(activityId);
+				if (persistedExtend != null && persistedExtend.getActivityId() != null) {
+					String existingId = String.valueOf(persistedExtend.getActivityId());
+					String existingInvite = persistedExtend.getInviteCode();
+					if (StringUtil.isEmpty(existingInvite)) {
+						existingInvite = cache.hget("USERPLAY_ROUND_" + existingId, "inviteCode");
+					}
+					try {
+						cache.hset(GAME_EXTEND_ACTIVITY, activityId + "", existingId);
+					} catch (Exception ignored) {
+					}
+					result.put("activityId", existingId);
+					result.put("inviteCode", existingInvite);
+					return result;
+				}
 				String extendActivityId = cache.hget(GAME_EXTEND_ACTIVITY, activityId + "");
 				if (StringUtil.isEmpty(extendActivityId) ) {
-					TActivity tActivity = activityMapper.findById(activityId);
-					if (StringUtil.isEmpty(tActivity) ) {
-						throw new InfServerException(Constants.RETURN_CODE_FAIL,"组局数据异常,请返回大厅重新开始...");
-					}
 					String gameJson = tActivity.getGameJson();
 					JSONObject gameJ = JSONObject.parseObject(gameJson);
+					if (gameJ == null) {
+						throw new InfServerException(Constants.RETURN_CODE_FAIL,"组局数据异常,请返回大厅重新开始...");
+					}
 					String userId1 = gameJ.getString("userId");
 					String gameId = gameJ.getString("gameId");
 					String level = gameJ.getString("level");
@@ -1760,7 +1872,17 @@ public class FreeGameService {
 					CacheGameActivity activity = (CacheGameActivity)createFreeGameByOthers(userId,gameId,Integer.parseInt(level),name,Integer.parseInt(round),json,discription,discription2Server, Integer.parseInt(others),Integer.parseInt(baseChip),
 							groupId,password,configId,activityId);
 					extendActivityId = activity.getGameActivityId();
-					cache.hset(GAME_EXTEND_ACTIVITY,activityId+"", extendActivityId);
+					final String committedExtendId = extendActivityId;
+					com.j.joker.utils.TxSync.afterCommit(() -> {
+						ICache postCache = null;
+						try {
+							postCache = CacheManager.getCache();
+							postCache.hset(GAME_EXTEND_ACTIVITY, activityId + "", committedExtendId);
+						} catch (Exception ignored) {
+						} finally {
+							if (postCache != null) CacheManager.releaseCache(postCache);
+						}
+					});
 				}
 				result.put("activityId",extendActivityId);
 				String key = "USERPLAY_ROUND_" + extendActivityId;
@@ -1777,15 +1899,15 @@ public class FreeGameService {
 	private String generateSixCode() {
 		ICache cache = CacheManager.getCache();
 		try {
-			Random random = new Random();
-			String result = String.format("%06d", random.nextInt(100000));
+			java.util.concurrent.ThreadLocalRandom random = java.util.concurrent.ThreadLocalRandom.current();
+			String result = String.format("%06d", 100_000 + random.nextInt(900_000));
 
 			int count = 0;
 			while (!baseCacheController.insertFreeGameInviteCode(result, cache)) {
-				if (count > 9) {
+				if (count > 15) {
 					return "-1";
 				}
-				result = String.format("%06d", random.nextInt(100000));
+				result = String.format("%06d", 100_000 + random.nextInt(900_000));
 				count++;
 			}
 
@@ -1940,11 +2062,38 @@ public class FreeGameService {
 	}
 
 	public Map<String, Object> queryActivitiesResult(Integer userId, Integer groupId, Integer type, Integer currentPage, Integer pageSize, Integer level, Integer searchId) {
-		if (!StringUtil.isEmpty(searchId)) {
+		if (!StringUtil.isEmpty(searchId) && !Objects.equals(searchId, userId)) {
+			// 仅当指定俱乐部且查询人为盟主/管理员（可查全盟）或合伙人（仅限本人伞下成员）时允许按 searchId 查看战绩，阻断合伙人跨线窥探
+			boolean authorized = false;
+			if (groupId != null && userId != null) {
+				ICache cache = null;
+				try {
+					cache = CacheManager.getCache();
+					Integer role = playerGroupMapper.getPlayTypeByGroupIdAndPlayerId(groupId, userId);
+					boolean isClubManager = (role != null && (role == com.j.joker.enums.PlayerTypeEnum.MASTER
+							|| role == com.j.joker.enums.PlayerTypeEnum.MANAGER))
+							|| (cache != null && groupPlayerCacheController.isManager(cache, groupId, userId));
+					TPlayerGroup targetMember = playerGroupMapper.selectByPlayerIdAndGroupId(searchId, groupId);
+					if (targetMember != null) {
+						if (isClubManager) {
+							authorized = true;
+						} else if (role != null && role == com.j.joker.enums.PlayerTypeEnum.PARTNER && cache != null) {
+							List<Integer> uplines = groupPlayerCacheController.queryHehuorenList(cache, groupId, searchId);
+							authorized = Objects.equals(targetMember.getUpPlayerId(), userId)
+									|| (uplines != null && uplines.contains(userId));
+						}
+					}
+				} finally {
+					if (cache != null) CacheManager.releaseCache(cache);
+				}
+			}
+			if (!authorized) {
+				throw new InfServerException(Constants.RETURN_CODE_FAIL, "无权查看其他玩家的战绩记录");
+			}
 			userId = searchId;
 		}
 		int targetUserId = userId == null ? 0 : userId;
-		int safePage = currentPage == null || currentPage < 1 ? 1 : currentPage;
+		int safePage = currentPage == null || currentPage < 1 ? 1 : Math.min(currentPage, 100_000);
 		int safeSize = pageSize == null || pageSize < 1 ? 10 : Math.min(pageSize, 50);
 
 		int startPage = (safePage - 1) * safeSize;

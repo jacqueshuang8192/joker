@@ -281,13 +281,19 @@ end
 -- 重置计时器（移除舞台时自动调用）
 function SeatProgressTimer:onExit()
     self:unscheduleUpdate()
-    self.erase_:release()
+    if self.erase_ then
+        self.erase_:release()
+        self.erase_ = nil
+    end
 end
 
 -- 清理
 function SeatProgressTimer:dispose()
     -- 释放retain的对象
-    self.erase_:release()
+    if self.erase_ then
+        self.erase_:release()
+        self.erase_ = nil
+    end
 
     -- 移除node事件
     self:unscheduleUpdate()

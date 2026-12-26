@@ -13,6 +13,9 @@ local clubSendData = require("hall.view.clubView.clubSendData")
 local player_Friends = {}
 
 local indexTotalPointsTable = {}
+local TotalPoints = "0"
+local TotalPoints = "0"
+local TotalPoints = "0"
 function AddCludList:ctor()
    self:initGetValidNode()
 end
@@ -64,7 +67,7 @@ function AddCludList:requestClubRecord(myOwener, clubId)
 
 	local data= {groupId = clubId}
 	local function callback(returnCode, data)
-		if returnCode == 0 then
+		if tonumber(returnCode) == 0 then
 		--------------标签部------------------
                 for k,v in pairs(data) do
                 	table.insert(player_Friends, {nickName = v.nickName, userId = v.userId, dayingjiaCount = v.dayingjiaCount, pointCount = v.pointCount})
@@ -121,7 +124,7 @@ end
 
 function AddCludList:callback(returnCode, data)
       local clubListCache = nil
-    if returnCode == 0 then
+    if tonumber(returnCode) == 0 then
        clubListCache = data
     end
 end
@@ -137,13 +140,16 @@ end
 
  --增减总分
 function AddCludList:setTotalPoints(zongFen, places)
-   if -tonumber(indexTotalPointsTable[places]:getChildByName("zongfen"..tostring(places)):getString()) > tonumber(zongFen) and tonumber(zongFen) < 0  then
+   local lbl = indexTotalPointsTable and indexTotalPointsTable[places] and indexTotalPointsTable[places]:getChildByName("zongfen"..tostring(places))
+   if not lbl then return end
+   local curNum = tonumber(lbl:getString()) or 0
+   local delta = tonumber(zongFen) or 0
+   if -curNum > delta and delta < 0 then
        require("hall.GameTips"):showTips("提示", "disbandGroup_fail", 3, "您的积分修改失败")
        return
    else
-      local num = indexTotalPointsTable[places]:getChildByName("zongfen"..tostring(places)):getString()
-      local zongFenNum = tonumber(num) + tonumber(zongFen)
-      indexTotalPointsTable[places]:getChildByName("zongfen"..tostring(places)):setString(tostring(zongFenNum))
+      local zongFenNum = curNum + delta
+      lbl:setString(tostring(zongFenNum))
    end
 end
 
@@ -189,7 +195,7 @@ function AddCludList:requestDeleteMember(userId, clubId)
     }
 
     local function callback(returnCode, data)
-      if returnCode == 0 then
+      if tonumber(returnCode) == 0 then
         require("hall.GameTips"):showTips("提示", "", 3, "删除玩家成功！")
         --self:requestClubMembers(clubId, "refresh")
       end
@@ -221,7 +227,10 @@ function AddCludList:addSubOnTouchEvent(sender, event)
                local player_id = tonumber(indexTotalPointsTable[i]:getChildByName("id"..Num):getString())
                dump(player_id,"520123")
                self:requestDeleteMember(player_id, myClubId)
-               indexTotalPointsTable[i]:removeFromParent()
+               if indexTotalPointsTable[i] and not tolua.isnull(indexTotalPointsTable[i]) then
+                   indexTotalPointsTable[i]:removeFromParent()
+               end
+               indexTotalPointsTable[i] = nil
                --self.zList:removeChildByName(indexTotalPointsTable[i])
             end
         end
@@ -276,15 +285,21 @@ function AddCludList:onTouchEvent(sender, event)
         elseif touchName == "queding" then
            self:showNum()
            if PlaceNum > 0 then
-               self:setTotalPoints(TotalPoints, PlaceNum)
-               self:addFen(TotalPoints, PlaceNum)
-           else
-               PlaceNum = -PlaceNum
-               local TotalPointsHou = tonumber(indexTotalPointsTable[PlaceNum]:getChildByName("zongfen"..tostring(PlaceNum)):getString())
-               if TotalPointsHou >= tonumber(TotalPoints) then
-               self:subFen(TotalPoints, PlaceNum)
+               if indexTotalPointsTable[PlaceNum] and not tolua.isnull(indexTotalPointsTable[PlaceNum]) then
+                   self:setTotalPoints(TotalPoints, PlaceNum)
+                   self:addFen(TotalPoints, PlaceNum)
                end
-               self:setTotalPoints(-TotalPoints, PlaceNum)
+           elseif PlaceNum < 0 then
+               PlaceNum = -PlaceNum
+               local node = indexTotalPointsTable[PlaceNum]
+               if node and not tolua.isnull(node) then
+                   local lbl = node:getChildByName("zongfen"..tostring(PlaceNum))
+                   local TotalPointsHou = lbl and tonumber(lbl:getString()) or 0
+                   if TotalPointsHou >= (tonumber(TotalPoints) or 0) then
+                       self:subFen(TotalPoints, PlaceNum)
+                   end
+                   self:setTotalPoints(-(tonumber(TotalPoints) or 0), PlaceNum)
+               end
            end
            TotalPoints = "0"
            self:showNum()
@@ -293,8 +308,7 @@ function AddCludList:onTouchEvent(sender, event)
     end
 end
 
---增加减少的分数
-TotalPoints = "0"
+--增加减少的分数（已在文件顶部声明为 local TotalPoints）
 
 --增加积分数字
 function AddCludList:addNum(num)

@@ -12,7 +12,10 @@ public final class Sangong implements FriendRound {
     private int turn,banker=-1;
     private String phase="GRAB";
 
-    public Sangong(List<Integer> deck,int first) { this.first=turn=first; hands=ThreeCardHand.deal(deck,3); }
+    public Sangong(List<Integer> deck,int first) {
+        if (first < 0 || first >= 3) throw new IllegalArgumentException("起手座位越界: " + first);
+        this.first=turn=first; hands=ThreeCardHand.deal(deck,3);
+    }
     public String phase() { return phase; }
     public int currentSeat() { return turn; }
     public List<Integer> hand(int seat) {

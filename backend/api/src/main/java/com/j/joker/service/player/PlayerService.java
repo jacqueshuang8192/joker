@@ -47,6 +47,8 @@ public class PlayerService {
 
     @Autowired
     private TUserMapper userMapper;
+    @Autowired(required = false)
+    private redis.clients.jedis.JedisPool jedisPool;
     @Autowired
     private RegistrationAssets registrationAssets;
     @Autowired
@@ -90,111 +92,138 @@ public class PlayerService {
     @Autowired
     private TFreeGameResultMapper freeGameResultMapper;
     @Autowired
+    private com.j.joker.mapper.TFreeGameTotalMapper freeGameTotalMapper;
+    @Autowired
+    private com.j.joker.service.common.UserService userService;
+    @Autowired
+    private com.j.joker.wallet.HallWalletClient hallWalletClient;
+    @Autowired
     private BaseDataService baseDataService;
+    @Autowired(required = false)
+    private org.springframework.transaction.support.TransactionTemplate transactionTemplate;
+
+    private <T> T inTx(PhoneTask<T> task) throws Exception {
+        if (transactionTemplate == null) {
+            return task.run();
+        }
+        try {
+            return transactionTemplate.execute(status -> {
+                try {
+                    return task.run();
+                } catch (RuntimeException e) {
+                    throw e;
+                } catch (Exception e) {
+                    throw new WrappedCheckedException(e);
+                }
+            });
+        } catch (WrappedCheckedException wrapped) {
+            throw wrapped.checked;
+        }
+    }
+
+    private static final class WrappedCheckedException extends RuntimeException {
+        final Exception checked;
+        WrappedCheckedException(Exception checked) {
+            super(checked);
+            this.checked = checked;
+        }
+    }
     
-  //填写邀请人领取房卡
+    //填写邀请人领取房卡
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public void getRoomcard(Long userId) throws Exception {
         ICache cache = null;
         try {
+            if (userId == null || userMapper.lockUser(userId) == null) {
+                throw new InfServerException(Constants.RETURN_CODE_FAIL, "领取失败");
+            }
             cache = CacheManager.getCache();
-            TYaoQingBangDing tYaoQingBangDing = new TYaoQingBangDing();
-            tYaoQingBangDing.setUserId(userId);
-            tYaoQingBangDing=tYaoQingBangDingMapper.selectOne(tYaoQingBangDing);
+            TYaoQingBangDing query = new TYaoQingBangDing();
+            query.setUserId(userId);
+            TYaoQingBangDing tYaoQingBangDing = tYaoQingBangDingMapper.selectOne(query);
+            if (tYaoQingBangDing == null || tYaoQingBangDing.getPromoterId() == null) {
+                throw new InfServerException(Constants.RETURN_CODE_FAIL, "领取失败");
+            }
             Integer isGet = tYaoQingBangDing.getIsGetRoomcards();
             Long promoterId = tYaoQingBangDing.getPromoterId();
-            if (isGet!=null) {
-            	tYaoQingBangDingMapper.updateIsGet(userId);
-            	//填推荐送房卡
-            	TConfig config = new TConfig();
+            if (Integer.valueOf(0).equals(isGet)) {
+                userMapper.lockUser(promoterId);
+                tYaoQingBangDingMapper.updateIsGet(userId);
+                TConfig config = new TConfig();
                 config.setK("bindPromoterSendCard");
-                config=configMapper.selectOne(config);
-                if (config!=null) {
-                    String v = config.getV();
-                    int count = Integer.parseInt(v);
-                    
-                    userMapper.increaseYaoqingRoomCard(promoterId, count);  
-                    userMapper.increaseRoomCard(promoterId, count);
-                }else{
-                	
-                	userMapper.increaseRoomCard(promoterId, 0);
-                	userMapper.increaseYaoqingRoomCard(promoterId, 0);
+                config = configMapper.selectOne(config);
+                int count = 0;
+                if (config != null && StringUtil.isNotEmpty(config.getV())) {
+                    count = Math.max(0, Integer.parseInt(config.getV().trim()));
                 }
-			}else {
-				throw new InfServerException(Constants.RETURN_CODE_FAIL, "领取失败");
-			}
-            		
-        } catch (Exception e) {
-            throw e;
+                if (count > 0) {
+                    userMapper.increaseYaoqingRoomCard(promoterId, count);
+                    baseCacheController.updateRoomCard(promoterId, count);
+                }
+            } else {
+                throw new InfServerException(Constants.RETURN_CODE_FAIL, "奖励已领取或不可领取");
+            }
         } finally {
             if (cache != null) {
                 CacheManager.releaseCache(cache);
             }
         }
     }
-    
-    
+
+
     /*
      * 邀清
      */
-    
-  //用户绑定推荐人
-    public void userBindingPromoter(Long userId,Long promoterId) throws Exception {
+
+    //用户绑定推荐人
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
+    public void userBindingPromoter(Long userId, Long promoterId) throws Exception {
+        if (userId == null || promoterId == null || Objects.equals(userId, promoterId)) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "推荐人无效");
+        }
         ICache cache = CacheManager.getCache();
         try {
-            TUser user = userMapper.findById(userId);
+            TUser user = userMapper.lockUser(userId) == null ? null : userMapper.findById(userId);
             if (user != null) {
                 Integer isYaoqing = user.getIsYaoqing();
-                if (isYaoqing != 1) {
+                if (!Integer.valueOf(1).equals(isYaoqing)) {
                     TUser user1 = userMapper.findById(promoterId);
-                    if (user1!=null) {
-                    	userMapper.updateIsYaoqing(userId);
-                    	//记录推荐表
-                    	TConfig config = new TConfig();
+                    if (user1 != null) {
+                        userMapper.updateIsYaoqing(userId);
+                        TConfig config = new TConfig();
                         config.setK("bindPromoterSendCard");
-                        config=configMapper.selectOne(config);
-                    	TYaoQingBangDing tYaoQingBangDing = new TYaoQingBangDing();
-                    	tYaoQingBangDing.setPromoterId(promoterId);
-                    	String userName = userMapper.selectNickNameByUSerId(userId);
-                    	String promoterName = userMapper.selectNickNameByUSerId(promoterId);
-                    	tYaoQingBangDing.setUserName(userName);
-                    	tYaoQingBangDing.setUserId(userId);
-                    	tYaoQingBangDing.setDate(new Date());
-                    	tYaoQingBangDing.setPromoterName(promoterName);
-                    	tYaoQingBangDing.setIsGetRoomcards(0);
-                    	tYaoQingBangDing.setYaoqingRoomcards(0);
-                    	tYaoQingBangDingMapper.insert(tYaoQingBangDing);
-                    	
-                    	
-                    	
-                    	TYaoQingBangDing tYaoQingBangDing1 = new TYaoQingBangDing();
-                        tYaoQingBangDing1.setUserId(userId);
-                        tYaoQingBangDing1=tYaoQingBangDingMapper.selectOne(tYaoQingBangDing1);
-                        Long promoterId1 = tYaoQingBangDing1.getPromoterId();
-                        String promoterName1 = tYaoQingBangDing1.getPromoterName();
-                        PlayerCacheController playerCacheController = new PlayerCacheController(); 
-                        playerCacheController.updatePlayerField(userId, "promoterId", String.valueOf(promoterId1), cache);
-                        playerCacheController.updatePlayerField(userId, "promoterName", promoterName1, cache);
-                        
-                        if (config!=null) {
-                            String v = config.getV();
-                            int count = Integer.parseInt(v);
-                            userMapper.increaseRoomCard(userId, count);                          
-                        }else{
-                        	
-                        	userMapper.increaseRoomCard(userId, 0);
-                            
+                        config = configMapper.selectOne(config);
+                        TYaoQingBangDing tYaoQingBangDing = new TYaoQingBangDing();
+                        tYaoQingBangDing.setPromoterId(promoterId);
+                        String userName = userMapper.selectNickNameByUSerId(userId);
+                        String promoterName = userMapper.selectNickNameByUSerId(promoterId);
+                        tYaoQingBangDing.setUserName(userName);
+                        tYaoQingBangDing.setUserId(userId);
+                        tYaoQingBangDing.setDate(new Date());
+                        tYaoQingBangDing.setPromoterName(promoterName);
+                        tYaoQingBangDing.setIsGetRoomcards(0);
+                        tYaoQingBangDing.setYaoqingRoomcards(0);
+                        tYaoQingBangDingMapper.insert(tYaoQingBangDing);
+
+                        this.playerCacheController.updatePlayerField(userId, "promoterId", String.valueOf(promoterId), cache);
+                        this.playerCacheController.updatePlayerField(userId, "promoterName", Objects.toString(promoterName, ""), cache);
+
+                        int count = 0;
+                        if (config != null && StringUtil.isNotEmpty(config.getV())) {
+                            count = Math.max(0, Integer.parseInt(config.getV().trim()));
                         }
-                    }else {
+                        if (count > 0) {
+                            baseCacheController.updateRoomCard(userId, count);
+                        }
+                    } else {
                         throw new InfServerException(Constants.RETURN_CODE_FAIL, "该玩家不存在");
                     }
-                }else {
+                } else {
                     throw new InfServerException(Constants.RETURN_CODE_FAIL, "该用户已绑定推荐人");
                 }
-            }else {
+            } else {
                 throw new InfServerException(Constants.RETURN_CODE_FAIL, "该用户不存在");
             }
-        } catch (Exception e) {
-            throw e;
         } finally {
             CacheManager.releaseCache(cache);
         }
@@ -245,11 +274,15 @@ public class PlayerService {
         }
     }
 
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public OAuthVo quickRegister(String nickname, String code, String password, String photo, String sex, String qq, String wechat, String weibo, Integer isRobot) throws Exception {
         ICache cache = null;
         try {
-            if (isOAuthCodeExist(Constants.OAUTH_WECHAT, wechat)) {
+            if (StringUtils.isNotBlank(wechat) && isOAuthCodeExist(Constants.OAUTH_WECHAT, wechat)) {
                 throw new InfServerException(Constants.RETURN_CODE_FAIL, "网络错误，请重试");
+            }
+            if (StringUtils.isBlank(password)) {
+                throw new InfServerException(Constants.RETURN_CODE_FAIL, "密码不可为空");
             }
             nickname = CommonUtil.filterEmoji(nickname);
 
@@ -261,7 +294,7 @@ public class PlayerService {
 
             user.setPhone(code);
             user.setAccount(code);
-            user.setPassword(password);
+            user.setPassword(com.j.joker.service.common.PhonePasswords.encode(password));
             user.setNickName(nickname);
             user.setType(Constants.USER_TYPE_P);
             user.setState(Constants.VALID);
@@ -297,16 +330,24 @@ public class PlayerService {
             initPlayer(player, cache);
             playerMapper.insert(player);
 
-            //用户类型
-            commonCacheController.addUserType(userId.toString(), Constants.USER_TYPE_P, cache);
-
-            //初始化房卡缓存
-            if (!pureWallet) baseCacheController.updateRoomCard(userId, assets.roomCards());
-
             BullfightGameinfo gameInfo = new BullfightGameinfo();
             gameInfo.setMid(userId.intValue());
             gameInfo.setMoney(assets.coins());
             bullFightGameInfoMapper.createUser(gameInfo);
+
+            // 初始积分已通过 assets.apply(user) 写入 t_user.point，首次访问钱包/商城兑换时由现有事务迁移逻辑单次结转至 t_free_game_total，避免双倍发放与 uq_user_id 冲突
+            final int initialCards = assets.roomCards();
+            TxSync.afterCommit(() -> {
+                ICache postCache = null;
+                try {
+                    postCache = CacheManager.getCache();
+                    commonCacheController.addUserType(userId.toString(), Constants.USER_TYPE_P, postCache);
+                    if (!pureWallet) baseCacheController.updateRoomCard(userId, initialCards);
+                } catch (Exception ignored) {
+                } finally {
+                    if (postCache != null) CacheManager.releaseCache(postCache);
+                }
+            });
 
             vo.setPhone(code);
             vo.setPassword(password);
@@ -321,14 +362,76 @@ public class PlayerService {
         }
     }
 
+    @FunctionalInterface
+    private interface PhoneTask<T> {
+        T run() throws Exception;
+    }
+
+    /** 基于 Redis 手机号级分布式互斥锁串行化同手机号注册、发码与绑定，防止非唯一索引竞态产生重复手机号账号。 */
+    private <T> T withPhoneLock(String phone, PhoneTask<T> task) throws Exception {
+        if (jedisPool == null || StringUtils.isBlank(phone)) {
+            return task.run();
+        }
+        String lockKey = "JOKER_PHONE_LOCK:" + phone.trim();
+        String owner = UUID.randomUUID().toString();
+        boolean acquired = false;
+        try (var jedis = jedisPool.getResource()) {
+            acquired = "OK".equals(jedis.set(lockKey, owner, redis.clients.jedis.params.SetParams.setParams().nx().ex(15L)));
+        }
+        if (!acquired) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "该手机号正在处理中，请稍后再试");
+        }
+        try {
+            return task.run();
+        } finally {
+            try (var jedis = jedisPool.getResource()) {
+                jedis.eval("if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0",
+                        List.of(lockKey), List.of(owner));
+            } catch (RuntimeException ignored) {
+                // 锁自带 15 秒过期兜底
+            }
+        }
+    }
+
+    /** 检查该条短信验证码是否已达失败上限（与 ImsMsgService.markUsed 独立事务互为双保险）。 */
+    private boolean isSmsLockedOut(Integer msgId) {
+        if (msgId == null || jedisPool == null) return false;
+        try (var jedis = jedisPool.getResource()) {
+            String raw = jedis.get("JOKER_SMS_FAIL:" + msgId);
+            return raw != null && Long.parseLong(raw) >= 5L;
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    /** 记录短信验证码失败次数，连续错误 5 次立即作废该条验证码以阻断 6 位验证码爆破。 */
+    private void recordSmsFailure(Integer msgId) {
+        if (msgId == null || jedisPool == null) return;
+        String failKey = "JOKER_SMS_FAIL:" + msgId;
+        try (var jedis = jedisPool.getResource()) {
+            Long fails = jedis.incr(failKey);
+            if (fails != null && fails == 1L) {
+                jedis.expire(failKey, 300L);
+            }
+            if (fails != null && fails >= 5L) {
+                msgService.markUsed(msgId);
+            }
+        } catch (RuntimeException ignored) {
+            // Redis 临时不可用时不覆盖原校验错误提示
+        }
+    }
+
     public OAuthVo quickRegisterByPhone(String phone,String nickname,String password,String photo,String sex) throws Exception {
+        boolean isPhone = IDCardUtil.isChinaPhoneLegal(phone);
+        if (!isPhone ) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "手机号码异常...");
+        }
+        return withPhoneLock(phone, () -> inTx(() -> quickRegisterByPhoneLocked(phone, nickname, password, photo, sex)));
+    }
+
+    private OAuthVo quickRegisterByPhoneLocked(String phone,String nickname,String password,String photo,String sex) throws Exception {
         ICache cache = null;
         try {
-
-            boolean isPhone = IDCardUtil.isChinaPhoneLegal(phone);
-            if (!isPhone ) {
-                throw new InfServerException(Constants.RETURN_CODE_FAIL, "手机号码异常...");
-            }
             boolean isExist = UserUtil.isUserExistedInDatabase(userMapper, phone);
             if (isExist ) {
                 throw new InfServerException(Constants.RETURN_CODE_FAIL, "账号已经存在,请直接登录...");
@@ -359,7 +462,7 @@ public class PlayerService {
                 user.setGender(sex);
             }
 
-            if (StringUtils.isBlank(photo) || phone.endsWith(".png")) {
+            if (StringUtils.isBlank(photo) || !(photo.startsWith("http://") || photo.startsWith("https://"))) {
                 if ("1".equals(sex) ) {
                     //用的是讯游的OSS
                     photo = "http://xylm1.oss-cn-shenzhen.aliyuncs.com/common_photo/man1.png";
@@ -369,8 +472,18 @@ public class PlayerService {
             }
             user.setSmallIcon(photo);
             long userId = insertRegisteredPlayer(user, player);
-            commonCacheController.addUserType(Long.toString(userId), Constants.USER_TYPE_P, cache);
-            if (!pureWallet) baseCacheController.updateRoomCard(userId, user.getCardCount());
+            final int initCardCount = user.getCardCount() == null ? 0 : user.getCardCount();
+            TxSync.afterCommit(() -> {
+                ICache postCache = null;
+                try {
+                    postCache = CacheManager.getCache();
+                    commonCacheController.addUserType(Long.toString(userId), Constants.USER_TYPE_P, postCache);
+                    if (!pureWallet) baseCacheController.updateRoomCard(userId, initCardCount);
+                } catch (Exception ignored) {
+                } finally {
+                    if (postCache != null) CacheManager.releaseCache(postCache);
+                }
+            });
 
             vo.setPhone(phone);
             vo.setPhoto(photo);
@@ -407,8 +520,9 @@ public class PlayerService {
     }
 
     private long insertRegisteredPlayer(TUser user, TPlayer player) {
+        Date now = new Date();
         user.setGrade(0F);
-        user.setCreateDate(new Date());
+        user.setCreateDate(now);
         user.setDeprecated(Constants.USER_NOT_DEPRECATED);
         var assets = registrationAssets.current();
         assets.apply(user);
@@ -419,12 +533,21 @@ public class PlayerService {
 
         player.setPromoCode(user.getAccount());
         player.setPlayerId(userId);
+        player.setRegisterdate(now);
+        player.setLastlogondate(now);
+        String clientIp = com.j.joker.utils.RateLimiter.currentRequestIp();
+        if (clientIp != null && !clientIp.isBlank()) {
+            player.setRegisterip(clientIp);
+            player.setLastlogonip(clientIp);
+        }
         playerMapper.insert(player);
 
         BullfightGameinfo gameInfo = new BullfightGameinfo();
         gameInfo.setMid(userId.intValue());
         gameInfo.setMoney(assets.coins());
         bullFightGameInfoMapper.createUser(gameInfo);
+
+        // 初始积分已通过 assets.apply(user) 写入 t_user.point，由钱包/商城首次使用时事务性结转至 t_free_game_total，杜绝新号双倍积分与唯一键冲突
         return userId;
     }
 
@@ -449,60 +572,142 @@ public class PlayerService {
         return false;
     }
 
-    public String bindPhone(Long userId, String phone) throws Exception {
-        ICache cache = null;
-        try {
-            boolean chinaPhoneLegal = IDCardUtil.isChinaPhoneLegal(phone);
-            if  (!chinaPhoneLegal) {
-                throw new InfServerException(Constants.RETURN_CODE_FAIL, "请输入正确的手机号码");
-
+    private void ensurePhoneAvailable(String phone, Long currentUserId) {
+        TUser byPhone = new TUser();
+        byPhone.setPhone(phone);
+        for (TUser u : userMapper.select(byPhone)) {
+            if (!Objects.equals(u.getUserid(), currentUserId)) {
+                throw new InfServerException(Constants.RETURN_CODE_FAIL, "该手机号码已被其他账号绑定");
             }
-            cache = CacheManager.getCache();
-            TUser user = new TUser();
-            user.setUserid(userId);
-            List<TUser> list = userMapper.select(user);
-            if (list.size() <= 0) {
-                throw new InfServerException(Constants.RETURN_CODE_FAIL, "改玩家不存在");
-            }
-            if (list.get(0).getPhone().length() == 11) {
-                throw new InfServerException(Constants.RETURN_CODE_FAIL, "您已经绑定过手机号码了!!");
-            }
-            user = new TUser();
-            user.setUserid(userId);
-            user.setPhone(phone);
-            if (userMapper.updateSelective(user) > 0) {
-                playerCacheController.updatePlayerField(userId, "phone", phone, cache);
-            }
-            //绑定送卡
-            String bindPhoneSendCard = baseCacheController.queryConfig("bindPhoneSendCard", cache);
-            if(StringUtil.isNotEmpty(bindPhoneSendCard)) {
-//                userMapper.increaseRoomCard(userId,Integer.parseInt(bindPhoneSendCard));
-                baseCacheController.updateRoomCard(userId,Integer.parseInt(bindPhoneSendCard));
-                userMapper.insertTplayerShareGiftRecord(userId,bindPhoneSendCard,"0",Constants.bindPhone);
-            }
-            return bindPhoneSendCard;
-        } catch (Exception e) {
-            throw e;
-        } finally {
-            if (cache != null) {
-                CacheManager.releaseCache(cache);
+        }
+        TUser byAccount = new TUser();
+        byAccount.setAccount(phone);
+        for (TUser u : userMapper.select(byAccount)) {
+            if (!Objects.equals(u.getUserid(), currentUserId)) {
+                throw new InfServerException(Constants.RETURN_CODE_FAIL, "该手机号码已被其他账号注册");
             }
         }
     }
 
+    public String bindPhone(Long userId, String phone) throws Exception {
+        return bindPhone(userId, phone, null);
+    }
+
+    public String bindPhone(Long userId, String phone, String code) throws Exception {
+        boolean chinaPhoneLegal = IDCardUtil.isChinaPhoneLegal(phone);
+        if (!chinaPhoneLegal) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "请输入正确的手机号码");
+        }
+        return withPhoneLock(phone, () -> inTx(() -> {
+            ICache cache = null;
+            try {
+                cache = CacheManager.getCache();
+                TUser locked = (userId == null || userMapper.lockUser(userId) == null) ? null : userMapper.findById(userId);
+                if (locked == null) {
+                    throw new InfServerException(Constants.RETURN_CODE_FAIL, "该玩家不存在");
+                }
+                String existingPhone = locked.getPhone();
+                if (existingPhone != null && existingPhone.length() == 11) {
+                    throw new InfServerException(Constants.RETURN_CODE_FAIL, "您已经绑定过手机号码了!!");
+                }
+                if (code == null || code.isBlank()) {
+                    throw new InfServerException(Constants.RETURN_CODE_FAIL, "请先输入短信验证码");
+                }
+                ImsMsg imsMsg = msgService.selectByPhone(phone);
+                boolean smsMatched = false;
+                boolean usedImsMsg = false;
+                boolean usedLegacyCode = false;
+                if (imsMsg != null && imsMsg.getAddtime() != null
+                        && (imsMsg.getStatus() == null || imsMsg.getStatus() == 0)
+                        && !isSmsLockedOut(imsMsg.getId())
+                        && (imsMsg.getType() == null || imsMsg.getType() == 1)
+                        && (imsMsg.getAgentid() == null || Objects.equals(imsMsg.getAgentid().longValue(), userId))
+                        && (System.currentTimeMillis() - Long.parseLong(imsMsg.getAddtime())) <= 180000) {
+                    if (code.trim().equals(imsMsg.getContent())) {
+                        smsMatched = true;
+                        usedImsMsg = true;
+                    } else {
+                        recordSmsFailure(imsMsg.getId());
+                    }
+                }
+                if (!smsMatched && userService.isCodeValid(phone, code.trim(), 5)) {
+                    smsMatched = true;
+                    usedLegacyCode = true;
+                }
+                if (!smsMatched) {
+                    throw new InfServerException(Constants.RETURN_CODE_FAIL, "验证码错误或已过期，请重新获取");
+                }
+                ensurePhoneAvailable(phone, userId);
+                if (usedImsMsg && !msgService.consumeIfUnused(imsMsg.getId())) {
+                    throw new InfServerException(Constants.RETURN_CODE_FAIL, "验证码已使用,请重新获取!!");
+                }
+                TUser user = new TUser();
+                user.setUserid(userId);
+                user.setPhone(phone);
+                if (StringUtils.isBlank(locked.getAccount())) {
+                    user.setAccount(phone);
+                }
+                boolean updated = userMapper.updateSelective(user) > 0;
+                //绑定送卡
+                String bindPhoneSendCard = baseCacheController.queryConfig("bindPhoneSendCard", cache);
+                int cardGift = 0;
+                if (StringUtil.isNotEmpty(bindPhoneSendCard)) {
+                    cardGift = Math.max(0, Integer.parseInt(bindPhoneSendCard.trim()));
+                    if (cardGift > 0) {
+                        if (pureWallet) {
+                            baseCacheController.updateRoomCard(userId, cardGift);
+                        }
+                        userMapper.insertTplayerShareGiftRecord(userId, String.valueOf(cardGift), "0", Constants.bindPhone);
+                    }
+                }
+                final boolean clearLegacy = usedLegacyCode;
+                final String updatedAccount = user.getAccount();
+                final int legacyCardGift = !pureWallet ? cardGift : 0;
+                TxSync.afterCommit(() -> {
+                    ICache postCache = null;
+                    try {
+                        postCache = CacheManager.getCache();
+                        if (clearLegacy) commonCacheController.delRandomCode(phone, postCache);
+                        if (updated) {
+                            playerCacheController.updatePlayerField(userId, "phone", phone, postCache);
+                            if (updatedAccount != null) {
+                                playerCacheController.updatePlayerField(userId, "account", updatedAccount, postCache);
+                            }
+                        }
+                        if (legacyCardGift > 0) baseCacheController.updateRoomCard(userId, legacyCardGift);
+                    } catch (Exception ignored) {
+                    } finally {
+                        if (postCache != null) CacheManager.releaseCache(postCache);
+                    }
+                });
+                return bindPhoneSendCard;
+            } finally {
+                if (cache != null) {
+                    CacheManager.releaseCache(cache);
+                }
+            }
+        }));
+    }
+
     public String queryPhoneByUid(Long userId) {
+        if (userId == null || userId <= 0) {
+            return "";
+        }
         ICache cache = null;
         try {
             cache = CacheManager.getCache();
             String phone = cache.hget(Constants.PLAYER_ + userId, "phone");
-            if (phone.length() != 11) {
-                return "";
-            }else {
-                return phone;
+            if (phone == null) {
+                TUser user = userMapper.findById(userId);
+                phone = user == null ? null : user.getPhone();
             }
-        }catch (Exception e ) {
+            if (phone == null || phone.trim().length() != 11) {
+                return "";
+            }
+            return phone.trim();
+        } catch (Exception e) {
             throw new InfServerException(Constants.RETURN_CODE_FAIL, "网络出错,请稍后再试!!");
-        }finally {
+        } finally {
             if (cache != null) {
                 CacheManager.releaseCache(cache);
             }
@@ -527,10 +732,15 @@ public class PlayerService {
             if (playerDetail == null) {
                 throw new InfServerException(Constants.RETURN_CODE_FAIL, "玩家不存在！");
             }
-            if (StringUtils.isBlank(playerDetail.getPhone())) {
+            String rawPhone = playerDetail.getPhone();
+            if (StringUtils.isBlank(rawPhone)) {
                 playerDetail.setHasBindPhone(false);
+            } else if (IDCardUtil.isChinaPhoneLegal(rawPhone.trim())) {
+                // 已绑定或通过11位手机号注册的玩家保留真实手机号，避免被 wx:/username: 账号标识覆盖
+                playerDetail.setHasBindPhone(true);
+                playerDetail.setPhone(rawPhone.trim());
             } else {
-                playerDetail.setHasBindPhone(!playerDetail.getPhone().equals(playerDetail.getAccount()));
+                playerDetail.setHasBindPhone(!rawPhone.equals(playerDetail.getAccount()));
                 playerDetail.setPhone(playerDetail.getAccount());
             }
             playerDetail.setCardCount(roomCardService.queryRoomCardCount(Long.parseLong(userid)));
@@ -647,50 +857,62 @@ public class PlayerService {
     }
 
     //用户绑定代理
-    public void userBindingAgent(Long userId,Long agentId) throws Exception {
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
+    public void userBindingAgent(Long userId, Long agentId) throws Exception {
+        if (agentId == null || agentId <= 1L || Objects.equals(userId, agentId)) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "无效的代理编号");
+        }
         ICache cache = CacheManager.getCache();
         try {
-            TUser user = userMapper.findById(userId);
+            TUser user = (userId == null || userMapper.lockUser(userId) == null) ? null : userMapper.findById(userId);
             if (user != null) {
                 Long secuserId = user.getAgentId();
                 if (secuserId == null) {
                     TSecUser secUser = secUserMapper.findById(agentId);
-                    if (secUser!=null) {
+                    if (secUser != null && "2".equals(secUser.getUsertype())
+                            && (secUser.getStatus() == null || secUser.getStatus() == (short) 1)) {
                         userMapper.userBindingAgent(userId, agentId);
-                        TSecUser sec = new TSecUser();
-                        sec.setUserid(agentId);
-//                        sec=secUserMapper.selectOne(sec);
-        				String nickNme = secUser.getFullname();
-        				PlayerCacheController playerCacheController = new PlayerCacheController(); 
-                        playerCacheController.updatePlayerField(agentId, "agentId", String.valueOf(agentId), cache);
-                        playerCacheController.updatePlayerField(agentId, "agentName", nickNme, cache);
-                        TConfig config = new TConfig();
-                        config.setK("bindAgentSendCard");
-                        config=configMapper.selectOne(config);
-                        if (config!=null) {
-                            String v = config.getV();
-                            int count = Integer.parseInt(v);
-                            userMapper.increaseRoomCard(userId, count);
-                        }else{
-                            userMapper.increaseRoomCard(userId, 0);
+                        String nickNme = Objects.toString(secUser.getFullname(), "");
+                        String bindAgentSendCard = baseCacheController.queryConfig("bindAgentSendCard", cache);
+                        int cardReward = 0;
+                        if (StringUtil.isNotEmpty(bindAgentSendCard)) {
+                            cardReward = Math.max(0, Integer.parseInt(bindAgentSendCard.trim()));
+                            if (cardReward > 0 && pureWallet) {
+                                baseCacheController.updateRoomCard(userId, cardReward);
+                            }
                         }
-                    }else {
-                        throw new InfServerException(Constants.RETURN_CODE_FAIL, "该代理不存在");
+                        final int legacyReward = !pureWallet ? cardReward : 0;
+                        TxSync.afterCommit(() -> {
+                            ICache postCache = null;
+                            try {
+                                postCache = CacheManager.getCache();
+                                this.playerCacheController.updatePlayerField(userId, "agentId", String.valueOf(agentId), postCache);
+                                this.playerCacheController.updatePlayerField(userId, "agentName", nickNme, postCache);
+                                postCache.hdel(Constants.SANJIFENXIAO, String.valueOf(userId));
+                                if (legacyReward > 0) baseCacheController.updateRoomCard(userId, legacyReward);
+                            } catch (Exception ignored) {
+                            } finally {
+                                if (postCache != null) CacheManager.releaseCache(postCache);
+                            }
+                        });
+                    } else {
+                        throw new InfServerException(Constants.RETURN_CODE_FAIL, "该代理不存在或未启用");
                     }
-                }else {
+                } else {
                     throw new InfServerException(Constants.RETURN_CODE_FAIL, "该用户已绑定代理");
                 }
-            }else {
+            } else {
                 throw new InfServerException(Constants.RETURN_CODE_FAIL, "该用户不存在");
             }
-        } catch (Exception e) {
-            throw e;
         } finally {
             CacheManager.releaseCache(cache);
         }
     }
 
     public OAuthVo OAuthCheck(String type, String code) throws Exception {
+        if (StringUtils.isBlank(code)) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "第三方账号不存在！");
+        }
         TUser user = new TUser();
         user.setDeprecated(Constants.USER_NOT_DEPRECATED);
         if (type.equalsIgnoreCase(Constants.OAUTH_QQ)) {
@@ -715,22 +937,24 @@ public class PlayerService {
 
     public boolean isOAuthCodeExist(String type, String code)
     {
-        TUser user = new TUser();
-        user.setDeprecated(Constants.USER_NOT_DEPRECATED);
-        if (type.equalsIgnoreCase(Constants.OAUTH_QQ)) {
-            user.setQq(code);
-        } else if (type.equalsIgnoreCase(Constants.OAUTH_WECHAT)) {
-            user.setWechat(code);
-        } else if (type.equalsIgnoreCase(Constants.OAUTH_WEIBO)) {
-            user.setWeibo(code);
+        if (StringUtils.isBlank(code)) {
+            return false;
+        }
+        String fieldName;
+        if (Constants.OAUTH_QQ.equalsIgnoreCase(type)) {
+            fieldName = "qq";
+        } else if (Constants.OAUTH_WECHAT.equalsIgnoreCase(type)) {
+            fieldName = "wechat";
+        } else if (Constants.OAUTH_WEIBO.equalsIgnoreCase(type)) {
+            fieldName = "weibo";
         } else {
-            user.setQq(code);
+            fieldName = "qq";
         }
-        List<TUser> list = userMapper.select(user);
-        if (!CollectionUtils.isEmpty(list)) {
-            return true;
-        }
-        return false;
+        var q = com.mybatisflex.core.query.QueryWrapper.create()
+                .where(com.mybatisflex.core.query.QueryMethods.column("deprecated").eq(Constants.USER_NOT_DEPRECATED))
+                .and(com.mybatisflex.core.query.QueryMethods.column(fieldName).eq(code))
+                .limit(1);
+        return !CollectionUtils.isEmpty(userMapper.selectListByQuery(q));
     }
 
     private void initPlayer(TPlayer player, ICache cache) throws Exception {
@@ -846,62 +1070,90 @@ public class PlayerService {
         return agentId;
     }
 
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public Response userBindingAgentByGold(long userId, long agentId) throws Exception {
+        if (agentId <= 1L || userId == agentId) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "无效的代理编号!!");
+        }
         Response response = new Response();
         ICache cache = null;
-//        try {
-            TUser user = userMapper.findById(userId);
+        try {
+            TUser user = userMapper.lockUser(userId) == null ? null : userMapper.findById(userId);
             if (user == null) {
-                throw new InfServerException(Constants.RETURN_CODE_FAIL,"玩家不存在!!");
-            } else if(StringUtil.isNotEmpty(user.getAgentId())) {
-                throw new InfServerException(Constants.RETURN_CODE_FAIL,"您已经绑定过代理了!!");
-            } else{
+                throw new InfServerException(Constants.RETURN_CODE_FAIL, "玩家不存在!!");
+            } else if (StringUtil.isNotEmpty(user.getAgentId())) {
+                throw new InfServerException(Constants.RETURN_CODE_FAIL, "您已经绑定过代理了!!");
+            } else {
                 Long agent = userMapper.selectAgentIsExit(agentId);
-                if (StringUtil.isEmpty(agent) || agent == 1 ) {
-                    throw new InfServerException(Constants.RETURN_CODE_FAIL,"代理不存在!!");
+                if (StringUtil.isEmpty(agent) || agent == 1L) {
+                    throw new InfServerException(Constants.RETURN_CODE_FAIL, "代理不存在!!");
                 }
-                Long id = user.getAgentId();
-                if (StringUtil.isEmpty(id)) {
-
-                    MapVo map = userMapper.selectImsTpUserByIsBind(agentId);
-                    userMapper.updateAgentId(userId,agentId);
-                    if (StringUtil.isNotEmpty(map) && "1".equals(map.getMapValue())) {
-                        cache = CacheManager.getCache();
-                        String bindAgentSendCard = baseCacheController.queryConfig("bindAgentSendCard", cache);
-                        String bindAgentSendGold = baseCacheController.queryConfig("bindAgentSendGold", cache);
-                        if (StringUtil.isEmpty(bindAgentSendCard) || "0".equals(bindAgentSendCard)) {
-                            bindAgentSendCard="0";
-                        }else {
-                            baseCacheController.updateRoomCard(userId,Integer.parseInt(bindAgentSendCard));
+                MapVo map = userMapper.selectImsTpUserByIsBind(agent);
+                userMapper.updateAgentId(userId, agent);
+                cache = CacheManager.getCache();
+                int legacyCardReward = 0;
+                if (StringUtil.isNotEmpty(map) && "1".equals(map.getMapValue())) {
+                    String bindAgentSendCard = baseCacheController.queryConfig("bindAgentSendCard", cache);
+                    String bindAgentSendGold = baseCacheController.queryConfig("bindAgentSendGold", cache);
+                    int cardReward = 0;
+                    if (StringUtil.isEmpty(bindAgentSendCard) || "0".equals(bindAgentSendCard)) {
+                        bindAgentSendCard = "0";
+                    } else {
+                        cardReward = Math.max(0, Integer.parseInt(bindAgentSendCard.trim()));
+                        if (cardReward > 0) {
+                            if (pureWallet) {
+                                baseCacheController.updateRoomCard(userId, cardReward);
+                            } else {
+                                legacyCardReward = cardReward;
+                            }
                         }
-                        if (StringUtil.isEmpty(bindAgentSendGold) || "0".equals(bindAgentSendGold)) {
-                            bindAgentSendGold="0";
-                        }else {
-                            baseChargeService.playerGoldRecharge(1,userId,Integer.parseInt(bindAgentSendGold));
-                        }
-                        if (cache.exist(Constants.PLAYER_+userId)) {
-                            cache.hset(Constants.PLAYER_+userId,"agentId",agentId+"");
-                        }
-                        CacheManager.releaseCache(cache);
-                        userMapper.increaseUseGoldbind(agentId,bindAgentSendGold);
-                        userMapper.insertTplayerShareGiftRecord2AgentId(userId,bindAgentSendCard,bindAgentSendGold,Constants.giftPlayerBindAgent,agentId);
                     }
-
-                    response.setReturnCode(Constants.RETURN_CODE_SUCCESS);
-
-                }else {
-                    if(null != cache) {
-                        CacheManager.releaseCache(cache);
+                    int goldReward = 0;
+                    if (StringUtil.isEmpty(bindAgentSendGold) || "0".equals(bindAgentSendGold)) {
+                        bindAgentSendGold = "0";
+                    } else {
+                        goldReward = Math.max(0, Integer.parseInt(bindAgentSendGold.trim()));
                     }
-                    throw new InfServerException(Constants.RETURN_CODE_FAIL,"您已经绑定过代理了!!");
+                    // 先完成全部本地数据库写入，最后再执行跨进程幂等金币入账，避免本地 SQL 失败回滚而金币已永久到账
+                    userMapper.increaseUseGoldbind(agent, bindAgentSendGold);
+                    userMapper.insertTplayerShareGiftRecord2AgentId(userId, bindAgentSendCard, bindAgentSendGold, Constants.giftPlayerBindAgent, agent);
+                    if (goldReward > 0) {
+                        if (pureWallet) {
+                            Response creditResp = hallWalletClient.execute(Math.toIntExact(userId), 9, goldReward, 0, "bind_agent_" + userId);
+                            if (!"0".equals(creditResp.getReturnCode()) && creditResp.getReturnCode() != null) {
+                                throw new InfServerException(Constants.RETURN_CODE_FAIL,
+                                        creditResp.getError() != null ? creditResp.getError() : "赠送金币入账失败");
+                            }
+                        } else {
+                            baseChargeService.playerGoldRecharge(1, userId, goldReward);
+                        }
+                    }
                 }
+                final Long boundAgent = agent;
+                final int postCardReward = legacyCardReward;
+                TxSync.afterCommit(() -> {
+                    ICache postCache = null;
+                    try {
+                        postCache = CacheManager.getCache();
+                        if (postCache.exist(Constants.PLAYER_ + userId)) {
+                            postCache.hset(Constants.PLAYER_ + userId, "agentId", boundAgent + "");
+                        }
+                        postCache.hdel(Constants.SANJIFENXIAO, String.valueOf(userId));
+                        if (postCardReward > 0) {
+                            baseCacheController.updateRoomCard(userId, postCardReward);
+                        }
+                    } catch (Exception ignored) {
+                    } finally {
+                        if (postCache != null) CacheManager.releaseCache(postCache);
+                    }
+                });
+                response.setReturnCode(Constants.RETURN_CODE_SUCCESS);
             }
-//        }catch (Exception e ) {
-//            CacheManager.releaseCache(cache);
-//            System.out.println(e.getMessage());
-//            response.setReturnCode(Constants.RETURN_CODE_FAIL);
-//            response.setData("网络异常,请稍后再试!!");
-//        }
+        } finally {
+            if (cache != null) {
+                CacheManager.releaseCache(cache);
+            }
+        }
         return response;
     }
 
@@ -973,21 +1225,20 @@ public class PlayerService {
 
     public Response queryMyAgentAdvice(Integer userId) {
         Response response = new Response();
-        String biqiLink = ConfigUtil.get("biqiLink");
+        String biqiLink = Objects.toString(ConfigUtil.get("biqiLink"), "");
         JSONObject json = new JSONObject();
-        json.put("link","");
+        json.put("link", "");
         String agentId = baseCacheController.queryMyAgent(userId);
         if (StringUtil.isEmpty(agentId)) {
-            json.put("advice","");
-        }else {
+            json.put("advice", "");
+        } else {
             String biqiId = userMapper.selectImsTpUserByBiqiId(Long.parseLong(agentId + ""));
             if (StringUtil.isEmpty(biqiId)) {
                 biqiId = "";
             }
-
-            String advice = baseCacheController.queryAgentAdvice(agentId);
-            json.put("advice",advice);
-            json.put("link",biqiLink + biqiId);
+            String advice = Objects.toString(baseCacheController.queryAgentAdvice(agentId), "");
+            json.put("advice", advice);
+            json.put("link", (biqiLink.isEmpty() || biqiId.isEmpty()) ? "" : (biqiLink + biqiId));
         }
         response.setReturnCode(Constants.RETURN_CODE_SUCCESS);
         response.setData(json);
@@ -1001,21 +1252,18 @@ public class PlayerService {
             response = new Response();
             List<TGiftRoomCard> result = null;
 
-            //默认分30页
-            if (StringUtil.isEmpty(pageSize)) {
-                pageSize = "30";
-            }
-
-            Integer beginRowIndex = (Integer.parseInt(currentPage)-1)*(Integer.parseInt(pageSize));
-            if (beginRowIndex < 0) {
+            int page = Integer.parseInt(currentPage == null ? "0" : currentPage.trim());
+            int size = StringUtil.isEmpty(pageSize) ? 30 : Integer.parseInt(pageSize.trim());
+            if (page < 1 || page > 100_000 || size < 1 || size > 100) {
                 throw new InfServerException(Constants.RETURN_CODE_FAIL,"请输入正确的页数");
             }
+            int beginRowIndex = (page - 1) * size;
 
             if (type.equals(Constants.SHONG)) {
-                result =  playerMapper.queryPlayerShong(playerId,beginRowIndex,Integer.parseInt(pageSize));
+                result =  playerMapper.queryPlayerShong(playerId,beginRowIndex,size);
             }
             if (type.equals(Constants.SHOU)) {
-                result = playerMapper.queryPlayerShou(playerId,beginRowIndex,Integer.parseInt(pageSize));
+                result = playerMapper.queryPlayerShou(playerId,beginRowIndex,size);
             }
             response.setData(result);
             response.setReturnCode(Constants.RETURN_CODE_SUCCESS);
@@ -1036,18 +1284,16 @@ public class PlayerService {
             response = new Response();
             List<TWaiWriOrderHistory> result = null;
 
-            //默认分30页
-            if (StringUtil.isEmpty(pageSize)) {
-                pageSize = "30";
-            }
-            Integer beginRowIndex = (Integer.parseInt(currentPage)-1)*(Integer.parseInt(pageSize));
-            if (beginRowIndex < 0) {
+            int page = Integer.parseInt(currentPage == null ? "0" : currentPage.trim());
+            int size = StringUtil.isEmpty(pageSize) ? 30 : Integer.parseInt(pageSize.trim());
+            if (page < 1 || page > 100_000 || size < 1 || size > 100) {
                 throw new InfServerException(Constants.RETURN_CODE_FAIL,"请输入正确的页数");
             }
-            int i = playerId%10;
-            result = playerMapper.queryPlayerWaiWeiHistory(playerId,i,beginRowIndex,Integer.parseInt(pageSize));
+            int beginRowIndex = (page - 1) * size;
+            int i = Math.floorMod(playerId, 10);
+            result = playerMapper.queryPlayerWaiWeiHistory(playerId,i,beginRowIndex,size);
 
-            SimpleDateFormat simpleDateFormat = new SimpleDateFormat("yyyy/MM/dd HH:mm:SS");
+            SimpleDateFormat simpleDateFormat = new SimpleDateFormat("yyyy/MM/dd HH:mm:ss");
             if (StringUtil.isNotEmpty(result)) {
                 for (TWaiWriOrderHistory tw: result) {
                     Date parse = simpleDateFormat.parse(tw.getCreateTime());
@@ -1092,31 +1338,73 @@ public class PlayerService {
         return res;
     }
 
-    public Response sendSMS4bindPhone(Integer userId, String  phone) {
-
+    @org.springframework.transaction.annotation.Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
+    public Response sendSMS4bindPhone(Integer userId, String phone) {
         Response response = new Response();
-
-//        boolean isPhone = IDCardUtil.isChinaPhoneLegal(phone);
-        if (phone.length() != 11) {
+        if (userId == null || userId <= 0) {
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
+            response.setError("该玩家不存在");
+            response.setData("该玩家不存在");
+            return response;
+        }
+        if (phone == null || !IDCardUtil.isChinaPhoneLegal(phone)) {
+            response.setReturnCode(Constants.RETURN_CODE_FAIL);
+            response.setError("请输入正确的手机号码!!");
             response.setData("请输入正确的手机号码!!");
             return response;
         }
-
-        String code = RandomUtil.getRandomNum(4);
-        getRequest2(phone,code);
-        msgService.addOne(phone,1,code,0,userId);
-
-        response.setReturnCode(Constants.RETURN_CODE_SUCCESS);
-        response.setData("发送成功!!");
-
-        return response;
-
+        try {
+            return withPhoneLock(phone, () -> {
+                TUser caller = userMapper.findById(userId.longValue());
+                if (caller == null) {
+                    response.setReturnCode(Constants.RETURN_CODE_FAIL);
+                    response.setError("该玩家不存在");
+                    response.setData("该玩家不存在");
+                    return response;
+                }
+                if (caller.getPhone() != null && IDCardUtil.isChinaPhoneLegal(caller.getPhone().trim())) {
+                    response.setReturnCode(Constants.RETURN_CODE_FAIL);
+                    response.setError("您已经绑定过手机号码了!!");
+                    response.setData("您已经绑定过手机号码了!!");
+                    return response;
+                }
+                ensurePhoneAvailable(phone, userId.longValue());
+                ImsMsg recent = msgService.selectByPhone(phone);
+                if (recent != null && recent.getAddtime() != null
+                        && (System.currentTimeMillis() - Long.parseLong(recent.getAddtime())) < 60_000L) {
+                    response.setReturnCode(Constants.RETURN_CODE_FAIL);
+                    response.setError("验证码发送过于频繁，请 60 秒后再试");
+                    response.setData("验证码发送过于频繁，请 60 秒后再试");
+                    return response;
+                }
+                String code = RandomUtil.getRandomNum(6);
+                if (!getRequest2(phone, code)) {
+                    response.setReturnCode(Constants.RETURN_CODE_FAIL);
+                    response.setError("短信发送失败，请稍后重试");
+                    response.setData("短信发送失败，请稍后重试");
+                    return response;
+                }
+                msgService.addOne(phone, 1, code, 0, userId);
+                response.setReturnCode(Constants.RETURN_CODE_SUCCESS);
+                response.setData("发送成功!!");
+                return response;
+            });
+        } catch (InfServerException occupied) {
+            response.setReturnCode(Constants.RETURN_CODE_FAIL);
+            response.setError(occupied.getErrorMsg());
+            response.setData(occupied.getErrorMsg());
+            return response;
+        } catch (Exception e) {
+            response.setReturnCode(Constants.RETURN_CODE_FAIL);
+            response.setError("短信发送失败，请稍后重试");
+            response.setData("短信发送失败，请稍后重试");
+            return response;
+        }
     }
 
     public static boolean getRequest2(String phone,String code){
         String result =null;
-        String url ="http://v.juhe.cn/sms/send";//请求接口地址
+        String url ="https://v.juhe.cn/sms/send";//请求接口地址
         Map params = new HashMap();//请求参数
         params.put("mobile",phone);//接收短信的手机号码
         params.put("tpl_id",ConfigUtil.get("sms.tpl_id"));//短信模板ID，请参考个人中心短信模板设置
@@ -1141,63 +1429,104 @@ public class PlayerService {
     }
 
 
-    public Response bindPhoneBySms(Integer userId, String phone, String code,String password) throws Exception {
-
-        ICache cache = null;
-        try {
-//            boolean chinaPhoneLegal = IDCardUtil.isChinaPhoneLegal(phone);
-            if  (phone.length() != 11) {
-                throw new InfServerException(Constants.RETURN_CODE_FAIL, "请输入正确的手机号码");
-
-            }
-            cache = CacheManager.getCache();
-            TUser user = new TUser();
-            user.setUserid(Long.parseLong(userId+""));
-            List<TUser> list = userMapper.select(user);
-            if (list.size() <= 0) {
-                throw new InfServerException(Constants.RETURN_CODE_FAIL, "该玩家不存在");
-            }
-            if (list.get(0).getPhone().length() == 11) {
-                throw new InfServerException(Constants.RETURN_CODE_FAIL, "您已经绑定过手机号码了!!");
-            }
-            ImsMsg imsMsg = msgService.selectByPhone(phone);
-            if (StringUtil.isEmpty(imsMsg)) {
-                throw new InfServerException(Constants.RETURN_CODE_FAIL, "请先获取验证码!!");
-            }
-            if (-(Long.parseLong(imsMsg.getAddtime()) - System.currentTimeMillis()) > 180000) {
-                throw new InfServerException(Constants.RETURN_CODE_FAIL, "验证码已经过期,请重新获取!!");
-            }
-            if (!imsMsg.getContent().equals(code)) {
-                throw new InfServerException(Constants.RETURN_CODE_FAIL, "验证码错误,请重新输入!!");
-            }
-
-            user = new TUser();
-            user.setUserid(Long.parseLong(userId+""));
-            user.setPhone(phone);
-            user.setAccount(phone);
-            user.setPassword(Md5.getMd5ofStr(password));
-            if (userMapper.updateSelective(user) > 0) {
-                playerCacheController.updatePlayerField(Long.parseLong(userId+""), "phone", phone, cache);
-            }
-            //绑定送卡
-            String bindPhoneSendCard = baseCacheController.queryConfig("bindPhoneSendCard", cache);
-            if(StringUtil.isNotEmpty(bindPhoneSendCard)) {
-//                userMapper.increaseRoomCard(userId,Integer.parseInt(bindPhoneSendCard));
-                baseCacheController.updateRoomCard(Long.parseLong(userId+""),Integer.parseInt(bindPhoneSendCard));
-                userMapper.insertTplayerShareGiftRecord(Long.parseLong(userId+""),bindPhoneSendCard,"0",Constants.bindPhone);
-            }
-            Response response = new Response();
-            response.setReturnCode(Constants.RETURN_CODE_SUCCESS);
-            response.setData(bindPhoneSendCard);
-            return response;
-        } catch (Exception e) {
-            throw e;
-        } finally {
-            if (cache != null) {
-                CacheManager.releaseCache(cache);
-            }
+    public Response bindPhoneBySms(Integer userId, String phone, String code, String password) throws Exception {
+        if (userId == null || userId <= 0) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "该玩家不存在");
         }
+        if (!IDCardUtil.isChinaPhoneLegal(phone)) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "请输入正确的手机号码");
+        }
+        return withPhoneLock(phone, () -> inTx(() -> {
+            ICache cache = null;
+            try {
+                cache = CacheManager.getCache();
+                long uidLong = userId.longValue();
+                TUser locked = userMapper.lockUser(uidLong) == null ? null : userMapper.findById(uidLong);
+                if (locked == null) {
+                    throw new InfServerException(Constants.RETURN_CODE_FAIL, "该玩家不存在");
+                }
+                String currentPhone = locked.getPhone();
+                if (currentPhone != null && currentPhone.length() == 11) {
+                    throw new InfServerException(Constants.RETURN_CODE_FAIL, "您已经绑定过手机号码了!!");
+                }
+                ImsMsg imsMsg = msgService.selectByPhone(phone);
+                if (StringUtil.isEmpty(imsMsg) || imsMsg.getAddtime() == null) {
+                    throw new InfServerException(Constants.RETURN_CODE_FAIL, "请先获取验证码!!");
+                }
+                if ((imsMsg.getStatus() != null && imsMsg.getStatus() != 0) || isSmsLockedOut(imsMsg.getId())) {
+                    throw new InfServerException(Constants.RETURN_CODE_FAIL, "验证码已使用,请重新获取!!");
+                }
+                if ((imsMsg.getType() != null && imsMsg.getType() != 1)
+                        || (imsMsg.getAgentid() != null && !Objects.equals(imsMsg.getAgentid().longValue(), uidLong))) {
+                    throw new InfServerException(Constants.RETURN_CODE_FAIL, "验证码与当前账号不匹配,请重新获取!!");
+                }
+                if ((System.currentTimeMillis() - Long.parseLong(imsMsg.getAddtime())) > 180000) {
+                    throw new InfServerException(Constants.RETURN_CODE_FAIL, "验证码已经过期,请重新获取!!");
+                }
+                if (code == null || !imsMsg.getContent().equals(code.trim())) {
+                    recordSmsFailure(imsMsg.getId());
+                    throw new InfServerException(Constants.RETURN_CODE_FAIL, "验证码错误,请重新输入!!");
+                }
+                ensurePhoneAvailable(phone, uidLong);
+                if (!msgService.consumeIfUnused(imsMsg.getId())) {
+                    throw new InfServerException(Constants.RETURN_CODE_FAIL, "验证码已使用,请重新获取!!");
+                }
 
+                TUser user = new TUser();
+                user.setUserid(uidLong);
+                user.setPhone(phone);
+                boolean hasPasswordInput = password != null && !password.isBlank();
+                if (hasPasswordInput || StringUtils.isBlank(locked.getAccount())) {
+                    user.setAccount(phone);
+                }
+                if (hasPasswordInput) {
+                    try {
+                        user.setPassword(com.j.joker.service.common.PhonePasswords.encode(password));
+                    } catch (IllegalArgumentException invalidPwd) {
+                        throw new InfServerException(Constants.RETURN_CODE_FAIL, "密码长度须在 1~255 位之间");
+                    }
+                }
+                boolean updated = userMapper.updateSelective(user) > 0;
+                //绑定送卡
+                String bindPhoneSendCard = baseCacheController.queryConfig("bindPhoneSendCard", cache);
+                int cardGift = 0;
+                if (StringUtil.isNotEmpty(bindPhoneSendCard)) {
+                    cardGift = Math.max(0, Integer.parseInt(bindPhoneSendCard.trim()));
+                    if (cardGift > 0) {
+                        if (pureWallet) {
+                            baseCacheController.updateRoomCard(uidLong, cardGift);
+                        }
+                        userMapper.insertTplayerShareGiftRecord(uidLong, String.valueOf(cardGift), "0", Constants.bindPhone);
+                    }
+                }
+                final String updatedAccount = user.getAccount();
+                final int legacyCardGift = !pureWallet ? cardGift : 0;
+                TxSync.afterCommit(() -> {
+                    ICache postCache = null;
+                    try {
+                        postCache = CacheManager.getCache();
+                        if (updated) {
+                            playerCacheController.updatePlayerField(uidLong, "phone", phone, postCache);
+                            if (updatedAccount != null) {
+                                playerCacheController.updatePlayerField(uidLong, "account", updatedAccount, postCache);
+                            }
+                        }
+                        if (legacyCardGift > 0) baseCacheController.updateRoomCard(uidLong, legacyCardGift);
+                    } catch (Exception ignored) {
+                    } finally {
+                        if (postCache != null) CacheManager.releaseCache(postCache);
+                    }
+                });
+                Response response = new Response();
+                response.setReturnCode(Constants.RETURN_CODE_SUCCESS);
+                response.setData(bindPhoneSendCard);
+                return response;
+            } finally {
+                if (cache != null) {
+                    CacheManager.releaseCache(cache);
+                }
+            }
+        }));
     }
 
     public Response updatePassBySms(String phone, String code,String password) throws Exception {
@@ -1211,7 +1540,8 @@ public class PlayerService {
             if (list.size() <= 0) {
                 throw new InfServerException(Constants.RETURN_CODE_FAIL, "该玩家不存在");
             }
-            if (list.get(0).getPhone().length() != 11) {
+            String boundPhone = list.get(0).getPhone();
+            if (boundPhone == null || boundPhone.length() != 11) {
                 throw new InfServerException(Constants.RETURN_CODE_FAIL, "请先绑定手机号码!!");
             }
             ImsMsg imsMsg = msgService.selectByPhone(list.get(0).getPhone());
@@ -1274,31 +1604,30 @@ public class PlayerService {
         return 0;
     }
 
+    @org.springframework.transaction.annotation.Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
     public String uploadPhoto(MultipartFile photo) {
-
+        if (photo == null || photo.getSize() <= 0) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "图片异常...");
+        }
         if (photo.getSize() > 512500) {
             throw new InfServerException(Constants.RETURN_CODE_FAIL, "图片大小不可以超过500K...");
         }
-
-        if (photo.getSize() <= 0) {
-            throw new InfServerException(Constants.RETURN_CODE_FAIL, "图片异常...");
-        }
-
         String userPhotoUrl = null;
         try {
-            InputStream photoInputStream = photo.getInputStream();
-            Integer available = photoInputStream.available();
-            Long size = available.longValue();
-
+            byte[] bytes = photo.getBytes();
+            String ext = detectImageExtension(bytes);
+            if (ext == null) {
+                throw new InfServerException(Constants.RETURN_CODE_FAIL, "仅支持上传 PNG、JPG、GIF 或 WEBP 格式头像");
+            }
             SimpleDateFormat sdf = new SimpleDateFormat("yyyyMMddHHmmss");
-            String fileName = sdf.format(new Date())+"-" + RandomUtil.getRandom(8);
-
-            OSSUtil.uploadObject2OSS(photoInputStream,fileName, size, ConfigUtil.get("oss.bucketName.replay"), "user_photo/");
-
-            userPhotoUrl = ConfigUtil.get("oss.domain") + "user_photo/" +fileName+".png";
-
-
-        }catch (Exception e ) {
+            String fileName = sdf.format(new Date()) + "-" + RandomUtil.getRandom(8) + ext;
+            try (InputStream in = new java.io.ByteArrayInputStream(bytes)) {
+                OSSUtil.uploadObject2OSS(in, fileName, (long) bytes.length, ConfigUtil.get("oss.bucketName.replay"), "user_photo/");
+            }
+            userPhotoUrl = ConfigUtil.get("oss.domain") + "user_photo/" + fileName;
+        } catch (InfServerException ie) {
+            throw ie;
+        } catch (Exception e) {
             throw new InfServerException(Constants.RETURN_CODE_FAIL, "上传图片异常1...");
         }
 
@@ -1307,6 +1636,16 @@ public class PlayerService {
         }
 
         return userPhotoUrl;
+    }
+
+    public static String detectImageExtension(byte[] b) {
+        if (b == null || b.length < 12) return null;
+        if ((b[0] & 0xFF) == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47) return ".png";
+        if ((b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xD8 && (b[2] & 0xFF) == 0xFF) return ".jpg";
+        if (b[0] == 'G' && b[1] == 'I' && b[2] == 'F' && b[3] == '8') return ".gif";
+        if (b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F'
+                && b[8] == 'W' && b[9] == 'E' && b[10] == 'B' && b[11] == 'P') return ".webp";
+        return null;
     }
 }
 

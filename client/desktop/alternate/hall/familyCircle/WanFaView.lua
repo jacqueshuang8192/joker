@@ -42,10 +42,10 @@ function WanFaView:labelLayout(list)
     --     table.insert(list, v.config)
     -- end
     self.ScrollView_1:removeAllChildren()
-    if list and next(list) then
+    if type(list) == "table" and next(list) then
         local countList = 0
-        for k2, v2 in pairs(list or {}) do
-            if v2.name ~= nil then
+        for k2, v2 in pairs(list) do
+            if type(v2) == "table" and v2.name ~= nil then
                 countList = countList + 1
             end
         end
@@ -63,8 +63,8 @@ function WanFaView:labelLayout(list)
         local initX = itemSize.width / 2
 
         local idx = 1
-        for k2, v2 in pairs(list or {}) do
-            if v2.name ~= nil then
+        for k2, v2 in pairs(list) do
+            if type(v2) == "table" and v2.name ~= nil then
                 local item = self.item:clone()
                 GameUtils.setNodeNameBindObj(item)
                 item:show()
@@ -92,15 +92,22 @@ function WanFaView:labelLayout(list)
 end
 
 function WanFaView:onClickItem( event )
-    local targer = event.target
-    local game_data = targer.value
-
-    local temp = {["flag"] = 1  , ["config"] = game_data.gameConfig}
-    self.parent:CreateGameTable(1 , temp , nil, nil)
+    local targer = event and event.target
+    local game_data = targer and targer.value
+    if type(game_data) ~= "table" then
+        return
+    end
+    if self.parent and not (tolua and tolua.isnull and tolua.isnull(self.parent)) and self.parent.CreateGameTable then
+        local temp = {["flag"] = 1, ["config"] = game_data.gameConfig}
+        self.parent:CreateGameTable(1, temp, nil, nil)
+    end
     self:removeSelf()
 end
 
 function WanFaView:getDescInfo(config)
+    if type(config) ~= "table" then
+        return ""
+    end
     local str1 = ""
     local str2 = ""
     local str3 = ""
@@ -110,32 +117,32 @@ function WanFaView:getDescInfo(config)
             if config.gameId == 302 or config.gameId == 303 or config.gameId == 304 or config.gameId == 305 or config.gameId == 368 or config.gameId == 613 or config.gameId == 614 or config.gameId == 615 or config.gameId == 616 then
                 --牛牛玩法过滤
                 if k == 'speTypeOther' or k == 'pointMode' then
-                    if config.gaoji and config.gaoji.optionValue then
-                        if not string.find(config.gaoji.optionValue, '7') then
+                    if type(config.gaoji) == "table" and config.gaoji.optionValue ~= nil then
+                        if not string.find(tostring(config.gaoji.optionValue), '7') then
                             flag = false
                         end
                     else
                         flag = false
                     end
                 end
-                if k == 'speType' or k == 'timesRule'  then
-                    if config.gaoji and config.gaoji.optionValue then
-                        if string.find(config.gaoji.optionValue, '7') then
+                if k == 'speType' or k == 'timesRule' then
+                    if type(config.gaoji) == "table" and config.gaoji.optionValue ~= nil then
+                        if string.find(tostring(config.gaoji.optionValue), '7') then
                             flag = false
                         end
                     end
                 end
             end
             if flag then
-                str3 =  str3.." "..cfg.configName.." "..cfg.optionName
+                str3 = str3 .. " " .. tostring(cfg.configName) .. " " .. tostring(cfg.optionName)
             end
         end
     end
 
-    if config.maxSeatCount then
+    if type(config.maxSeatCount) == "table" then
         str1 = config.maxSeatCount.optionName
     end
-    if config.round then
+    if type(config.round) == "table" then
         str2 = config.round.optionName
     end
     return str3

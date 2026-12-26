@@ -129,7 +129,52 @@ export const labels = {
   player_id: "玩家 UID",
   nick_name: "昵称",
   username: "账号",
+  phone_bound: "手机绑定",
   wechat_bound: "微信绑定",
+  last_logon_ip: "最近登录 IP",
+  register_ip: "注册 IP",
+  ip_addr: "客户端 IP",
+  active_at: "最近活跃",
+  staff_unread: "玩家新回复",
+  last_activity_at: "最近活跃",
+  redeemed_chips: "兑回筹码",
+  gold_credited: "到账金币",
+  type_label: "操作类型",
+  gold_count: "金币数量",
+  area_label: "下注门区",
+  card_labels: "牌面花色",
+  card_type_label: "牛牛牌型",
+  verdict: "胜负结果",
+  summary: "牌局摘要",
+  banker_cards: "庄家手牌",
+  player_cards: "闲家手牌",
+  owner_name: "房主昵称",
+  player_score: "累计积分",
+  played_at: "参玩时间",
+  settled_at: "结算时间",
+  business_day: "营业日",
+  payer_count: "付费人数",
+  paid_amount: "实收金额（元）",
+  commission_cents: "分佣（分）",
+  commission_yuan: "分佣（元）",
+  fixed_share: "保底分成",
+  extra_share: "额外分成",
+  config_id: "配置编号",
+  operator_uid: "操作人 UID",
+  target_uid: "目标成员 UID",
+  point_count: "俱乐部积分",
+  repository_point: "保险箱积分",
+  bonus: "分成比例(%)",
+  min_capital: "上庄门槛",
+  max_rounds: "连庄上限",
+  area_limit: "单门限红",
+  bet_seconds: "下注秒数",
+  capital: "坐庄本金",
+  game_id: "游戏编号",
+  game_name: "玩法名称",
+  mode_label: "牌桌模式",
+  balances: "原始结算串",
+  balances_summary: "结算前后筹码明细",
   login: "运营账号",
   state: "账号状态",
   last_login: "最近登录",
@@ -202,6 +247,11 @@ export const labels = {
   agentId: "代理编号",
   cards: "房卡数量",
   balance_after: "操作后余额",
+  threshold_cards: "复核阈值",
+  review_state: "复核状态",
+  reviewer_name: "复核人",
+  review_reason: "复核意见",
+  reviewed_at: "复核时间",
   reason: "原因",
   operator: "操作人",
   isTest: "测试标记",
@@ -331,25 +381,40 @@ export function Field({ label, children, optional = false }) {
 }
 export function PasswordInput(props) {
   const [visible, setVisible] = useState(false);
+  const [resetTick, setResetTick] = useState(0);
+  const wrapRef = useRef(null);
+  useEffect(() => {
+    const form = wrapRef.current?.closest?.("form");
+    if (!form) return;
+    const onReset = () => {
+      setVisible(false);
+      setResetTick((t) => t + 1);
+    };
+    form.addEventListener("reset", onReset);
+    return () => form.removeEventListener("reset", onReset);
+  }, []);
   const Eye = visible ? IconEyeOpened : IconEyeClosedSolid;
   const action = visible ? "隐藏密码" : "显示密码";
   return (
-    <Input
-      {...props}
-      type={visible ? "text" : "password"}
-      suffix={
-        <button
-          className="field-toggle"
-          type="button"
-          aria-label={action}
-          title={action}
-          disabled={props.disabled}
-          onClick={() => setVisible((current) => !current)}
-        >
-          <Eye aria-hidden="true" />
-        </button>
-      }
-    />
+    <span ref={wrapRef} style={{ display: "contents" }}>
+      <Input
+        key={resetTick}
+        {...props}
+        type={visible ? "text" : "password"}
+        suffix={
+          <button
+            className="field-toggle"
+            type="button"
+            aria-label={action}
+            title={action}
+            disabled={props.disabled}
+            onClick={() => setVisible((current) => !current)}
+          >
+            <Eye aria-hidden="true" />
+          </button>
+        }
+      />
+    </span>
   );
 }
 export function Panel({ title, children, hint, action }) {
@@ -397,6 +462,7 @@ export function Action({
   danger = false,
   size,
   title,
+  htmlType,
 }) {
   return (
     <Button
@@ -407,6 +473,7 @@ export function Action({
       disabled={disabled}
       size={size}
       title={title}
+      htmlType={htmlType}
     >
       {children}
     </Button>
@@ -421,13 +488,24 @@ export function Badge({ tone = "muted", children, className = "" }) {
 }
 export function CopyButton({ text, label = "复制", compact = false, silent = false }) {
   const [done, setDone] = useState(false);
+  const timerRef = useRef(null);
+  useEffect(
+    () => () => {
+      if (timerRef.current) window.clearTimeout(timerRef.current);
+    },
+    [],
+  );
   async function handleCopy(e) {
     e.stopPropagation();
     const ok = await copyText(text);
     if (ok) {
       setDone(true);
       if (!silent) notify("已复制到剪贴板。", { tone: "good", duration: 1800 });
-      window.setTimeout(() => setDone(false), 1500);
+      if (timerRef.current) window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = null;
+        setDone(false);
+      }, 1500);
     } else if (!silent) {
       notify("复制失败，请手动选中复制。", { tone: "warn" });
     }
@@ -488,8 +566,15 @@ export function SummaryStrip({ items = [], label = "统计指标" }) {
 }
 export function Message({ value, onClose }) {
   if (!value || typeof value.text !== "string" || !value.text) return null;
+  const isError = Boolean(value.error || value.tone === "bad");
+  const isWarn = !isError && value.tone === "warn";
   return (
-    <div className="feedback" role={value.error ? "alert" : "status"}>
+    <div
+      className={
+        "feedback" + (isError ? " is-error" : isWarn ? " is-warn" : "")
+      }
+      role={isError ? "alert" : "status"}
+    >
       <span>{value.text}</span>
       {onClose && (
         <button
@@ -537,29 +622,51 @@ export function useTask() {
 export function useLoad(path, body) {
   const [state, setState] = useState({ loading: Boolean(path) }),
     [tick, setTick] = useState(0);
+  const bodyKey = body === undefined ? "" : JSON.stringify(body);
+  const basePath = path ? String(path).split("?")[0] : "";
+  const prevBaseRef = useRef(basePath);
+  const silentRef = useRef(false);
+  const overridePathRef = useRef(null);
   useEffect(() => {
     const c = new AbortController();
-    if (!path) {
+    const isSilent = silentRef.current;
+    silentRef.current = false;
+    const reqPath = overridePathRef.current || path;
+    overridePathRef.current = null;
+    if (!reqPath) {
+      prevBaseRef.current = "";
       setState({});
       return;
     }
-    // 刷新或翻页时保留上一帧数据，仅在首次无数据时显示骨架屏，避免列表剧烈闪烁跳顶
-    setState((prev) =>
-      prev.data !== undefined
-        ? { data: prev.data, refreshing: true }
-        : { loading: true },
-    );
-    request(path, body, c.signal)
+    const reqBase = String(reqPath).split("?")[0];
+    const sameEndpoint = prevBaseRef.current === reqBase;
+    prevBaseRef.current = reqBase;
+    // 仅在同一接口路径刷新/翻页/筛选时保留上一帧数据；静默轮询不闪烁透明度和阻断点击
+    if (!isSilent) {
+      setState((prev) =>
+        sameEndpoint && prev.data !== undefined
+          ? { data: prev.data, refreshing: true }
+          : { loading: true },
+      );
+    }
+    request(reqPath, bodyKey ? JSON.parse(bodyKey) : undefined, c.signal)
       .then((data) => {
         if (!c.signal.aborted) setState({ data });
       })
       .catch((e) => {
         if (!c.signal.aborted && e.name !== "AbortError")
-          setState({ error: e.message });
+          setState((prev) => (isSilent && prev.data !== undefined ? prev : { error: e.message }));
       });
     return () => c.abort();
-  }, [path, body, tick]);
-  return { ...state, reload: () => setTick((v) => v + 1) };
+  }, [path, basePath, bodyKey, tick]);
+  return {
+    ...state,
+    reload: (silent = false, overridePath = null) => {
+      silentRef.current = silent === true;
+      overridePathRef.current = overridePath || null;
+      setTick((v) => v + 1);
+    },
+  };
 }
 export function Loading() {
   return (
@@ -595,8 +702,23 @@ const quantityFields = new Set([
   "money_after",
   "chips",
   "chips_after",
+  "redeemed_chips",
+  "gold_credited",
+  "gold_count",
+  "gold_count_display",
+  "card_cound",
   "before_chips",
   "after_chips",
+  "min_capital",
+  "area_limit",
+  "capital",
+  "player_score",
+  "paid_amount",
+  "commission_cents",
+  "point_count",
+  "repository_point",
+  "fixed_share",
+  "extra_share",
   "cards",
   "card_count",
   "gold",
@@ -631,6 +753,12 @@ const quantityFields = new Set([
   "commission",
   "discount",
   "size",
+  "billAmount",
+  "localAmount",
+  "bill_amount",
+  "local_amount",
+  "threshold_cards",
+  "visits",
 ]);
 const narrativeFields = new Set([
   "advice",
@@ -650,14 +778,23 @@ function columnType(key) {
   if (narrativeFields.has(key)) return "narrative";
   if (
     /(?:_at|_date|_time|_login)$/.test(key) ||
+    /(?:At|Date|Time|Login)$/.test(key) ||
     ["date", "addtime", "created", "time"].includes(key)
   )
     return "date";
   if (/(?:id|_no|code)$/i.test(key)) return "identity";
+  if (
+    /(?:Count|Amount|Yuan|Gmv|Gold|Chips|Points|Point|Pool|Cards|Orders|Rounds|Rooms|Hours|Minutes|Sec|Days|Stock|Profit|Total|Price|Aov|Burn|Spent|Entrants|Balance|Actions|Bought|Redeemed|Dispatched|Restocked|Members|Partners|Players|Buyers|Owners|Users|Logins|Devices|Failures|Granted|Locked|Variance|Children|Num)$/.test(
+      key,
+    ) ||
+    key === "logins24h"
+  )
+    return "quantity";
   return "text";
 }
 
 const localDate = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "Asia/Shanghai",
   year: "numeric",
   month: "2-digit",
   day: "2-digit",
@@ -774,6 +911,7 @@ export function recordValue(key, value, type = columnType(key)) {
     return <span className={"record-state " + tone}>{value}</span>;
   }
   if (typeof value === "boolean") return value ? "是" : "否";
+  if (React.isValidElement(value)) return value;
   if (typeof value === "object") return JSON.stringify(value);
   if (type === "date") return timeValue(value);
   if (type === "quantity") {
@@ -930,11 +1068,25 @@ export function Table({
                       (onRowClick ? "is-clickable" : "") +
                       (selected ? " is-selected" : "")
                     }
+                    tabIndex={onRowClick ? 0 : undefined}
                     onClick={
                       onRowClick
                         ? (e) => {
                             if (e.target.closest("button, a, input, select, textarea"))
                               return;
+                            onRowClick(row);
+                          }
+                        : undefined
+                    }
+                    onKeyDown={
+                      onRowClick
+                        ? (e) => {
+                            if (
+                              (e.key !== "Enter" && e.key !== " ") ||
+                              e.target.closest("button, a, input, select, textarea")
+                            )
+                              return;
+                            e.preventDefault();
                             onRowClick(row);
                           }
                         : undefined

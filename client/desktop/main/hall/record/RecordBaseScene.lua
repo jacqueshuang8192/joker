@@ -76,7 +76,10 @@ function RecordBaseLayer:exChangeForJson(data)
     self._allHandCardsMsgs = {}
     self._allSettlements = {}
 
-    local _msg = json.decode(data)
+    local ok, _msg = pcall(json.decode, data)
+    if not ok or type(_msg) ~= "table" then
+        return
+    end
     dump(_msg.userinfos, "exChangeForJson == ")
     local userSize = self:getUserSize(_msg.userinfos)
     self._userSize = userSize
@@ -137,7 +140,7 @@ function RecordBaseLayer:getUserInfoMsg()
 end
 
 function RecordBaseLayer:getAllHandCardsMsg()
-    return self._allUserInfoMsgs or {}
+    return self._allHandCardsMsgs or {}
 end
 
 function RecordBaseLayer:isUsefulOptCmd(cmd)
@@ -173,14 +176,14 @@ end
 function RecordBaseLayer:initAllUsers()
     local _handle = bm.SocketService:getHandle()
     for i,v in ipairs(self._allUserInfoMsgs or {}) do
-        _handle:callFunc(pack)
+        _handle:callFunc(v)
     end
 end
 
 function RecordBaseLayer:initUsersHandlercards()
     local _handle = bm.SocketService:getHandle()
     for i,v in ipairs(self._allHandCardsMsgs or {}) do
-        _handle:callFunc(pack)
+        _handle:callFunc(v)
     end
 end
 
@@ -201,15 +204,16 @@ function RecordBaseLayer:stopUserOpt()
 end
 
 function RecordBaseLayer:executeOptMsg()
-    if self._gameType == 366 or self._gameType == 308 or self._gameType == 320 or self._gameType == 329
-        or self._gameType == 376 or self._gameType == 612 or self._gameType == 386 
-        or self._gameType == 387 or self._gameType == 371 or self._gameType == 358 
-        or self._gameType == 348 or self._gameType == 370 or self._gameType == 390 or self._gameType == 391
-        or self._gameType == 393 or self._gameType == 394 or self._gameType == 399
-        or self._gameType == 393 or self._gameType == 393 or self._gameType == 389 or self._gameType == 400
+    local gt = tonumber(self._gameType or self.level)
+    if gt == 366 or gt == 308 or gt == 320 or gt == 329
+        or gt == 376 or gt == 612 or gt == 386 
+        or gt == 387 or gt == 371 or gt == 358 
+        or gt == 348 or gt == 370 or gt == 390 or gt == 391
+        or gt == 393 or gt == 394 or gt == 399
+        or gt == 389 or gt == 400 or gt == 403 or gt == 404
         then -- 麻将类的游戏另外的处理方式 战绩数据为原有的json格式
         self:playingNextVideoForMJ()
-    elseif self._gameType == 375 or self.level == 342 or self.level == 353 or self.level == 618 or self.level == 611 or self.level == 359 or self.level == 379 or self.level == 396 or self.level == 392 or self.level == 388 or self.level == 398 or self.level == 345 then 
+    elseif gt == 375 or gt == 342 or gt == 353 or gt == 618 or gt == 611 or gt == 359 or gt == 379 or gt == 396 or gt == 392 or gt == 388 or gt == 398 or gt == 345 then 
         -- 字牌的游戏另外的处理方式 战绩数据为原有的json格式
         self:playingNextVideoForMJ()
     elseif self._gameType == 325 then

@@ -115,11 +115,20 @@ public class scheduleJifenProfitService {
             }
 
             TGroupPlayer tgp = groupPlayerMapper.findById(groupId);
+            if (tgp == null) {
+                return false;
+            }
             Integer ownerId = tgp.getOwerId();
 
             cache = CacheManager.getCache();
             int choushuiCount = 0;
             int shengyuCount = 0;
+            // 先在本地聚合 Redis 日贡献增量，待数据库事务成功提交后通过 TxSync.afterCommit 一次性落 Redis，避免事务回滚后重复累加
+            Map<String, Map<String, Long>> pendingRedisDeltas = new java.util.LinkedHashMap<>();
+            java.util.function.BiConsumer<String, java.util.AbstractMap.SimpleEntry<String, Long>> queueDelta =
+                    (redisKey, entry) -> pendingRedisDeltas
+                            .computeIfAbsent(redisKey, k -> new java.util.LinkedHashMap<>())
+                            .merge(entry.getKey(), entry.getValue(), Long::sum);
             if (!StringUtil.isEmpty(players) && !players.isEmpty() ) {
                 for (int i = 0; i < players.size(); i++) {
 
@@ -128,23 +137,25 @@ public class scheduleJifenProfitService {
 
                         Integer uid = player.getInteger("uid");
                         Integer profit = player.getInteger("profit");
-                        if (!StringUtil.isEmpty(uid) && !StringUtil.isEmpty(profit)) {
+                        if (!StringUtil.isEmpty(uid) && !StringUtil.isEmpty(profit) && profit > 0) {
                             choushuiCount += profit;
                             int shengyuMoney = profit;
                             int sonCommission = 0;
                             List<Integer> shangjiList= groupPlayerCacheController.queryHehuorenList(cache,groupId,uid);
                             //如果没有合伙人,证明是盟主的玩家
                             if (shangjiList == null || shangjiList.size() == 0 ) {
-                                ru.hincrby(ScheduleConstants.STT_CLUB_PLAYER_CONTRI_TODAY_ + groupId, uid + "", (long) shengyuMoney);
+                                queueDelta.accept(ScheduleConstants.STT_CLUB_PLAYER_CONTRI_TODAY_ + groupId,
+                                        new java.util.AbstractMap.SimpleEntry<>(uid + "", (long) shengyuMoney));
                             }
 
                             info.info(shangjiList);
                             int shangjiId = 0;
-                            for (int j =0 ; j < shangjiList.size(); j++ ) {
+                            for (int j = 0; shangjiList != null && j < shangjiList.size(); j++) {
                                 shangjiId = shangjiList.get(j);
                                 int commission = groupPlayerCacheController.queryMyCommission(cache,groupId,shangjiId);
-                                int agentIncome = profit * (commission-sonCommission) / 100;
-                                sonCommission = commission;
+                                int effectiveCommission = nextEffectiveCommission(sonCommission, commission);
+                                int agentIncome = computePartnerIncome(profit, sonCommission, effectiveCommission);
+                                sonCommission = effectiveCommission;
 
                                 if (agentIncome <= 0) {
                                     continue;
@@ -158,12 +169,15 @@ public class scheduleJifenProfitService {
                                 if (j == 0 ) {
                                     if (uid.equals(shangjiId) ) {
                                         //合伙人自己玩,贡献给自己
-                                        ru.hincrby(ScheduleConstants.STT_CLUB_MYSELF_CONTRI_TODAY_ + groupId, uid + "", (long) agentIncome);
+                                        queueDelta.accept(ScheduleConstants.STT_CLUB_MYSELF_CONTRI_TODAY_ + groupId,
+                                                new java.util.AbstractMap.SimpleEntry<>(uid + "", (long) agentIncome));
                                     }else {
-                                        ru.hincrby(ScheduleConstants.STT_CLUB_PLAYER_CONTRI_TODAY_ + groupId, uid + "", (long) agentIncome);
+                                        queueDelta.accept(ScheduleConstants.STT_CLUB_PLAYER_CONTRI_TODAY_ + groupId,
+                                                new java.util.AbstractMap.SimpleEntry<>(uid + "", (long) agentIncome));
                                     }
                                 } else {
-                                    ru.hincrby(ScheduleConstants.STT_CLUB_PLAYER_CONTRI_TODAY_ + groupId, shangjiList.get(j-1) + "", (long) agentIncome);
+                                    queueDelta.accept(ScheduleConstants.STT_CLUB_PLAYER_CONTRI_TODAY_ + groupId,
+                                            new java.util.AbstractMap.SimpleEntry<>(shangjiList.get(j-1) + "", (long) agentIncome));
                                 }
 
                                 //代理的收入
@@ -181,7 +195,8 @@ public class scheduleJifenProfitService {
 
                             // 如果存在合伙人分,并且分了之后还有的盛,最后一个代理就是他贡献给盟主的
                             if (shangjiList != null && shangjiList.size() > 0 && shengyuMoney > 0 && shangjiId > 0) {
-                                ru.hincrby(ScheduleConstants.STT_CLUB_PLAYER_CONTRI_TODAY_ + groupId, shangjiId + "", (long) shengyuMoney);
+                                queueDelta.accept(ScheduleConstants.STT_CLUB_PLAYER_CONTRI_TODAY_ + groupId,
+                                        new java.util.AbstractMap.SimpleEntry<>(shangjiId + "", (long) shengyuMoney));
                             }
                             //群主的收入（日汇总记盟主实际净留存 shengyuMoney 而非总抽水 profit）
                             if (shengyuMoney > 0 ) {
@@ -225,6 +240,16 @@ public class scheduleJifenProfitService {
                 playerGroupMapper.updateJifenInfo(shengyuCount,0,groupId,ownerId);
             }
 
+            if (!pendingRedisDeltas.isEmpty()) {
+                com.j.joker.utils.TxSync.afterCommit(() -> {
+                    for (var keyEntry : pendingRedisDeltas.entrySet()) {
+                        for (var fieldEntry : keyEntry.getValue().entrySet()) {
+                            ru.hincrby(keyEntry.getKey(), fieldEntry.getKey(), fieldEntry.getValue());
+                        }
+                    }
+                });
+            }
+
             return true;
         }catch (Exception e ) {
 
@@ -239,23 +264,44 @@ public class scheduleJifenProfitService {
         return false;
     }
 
+    public static int nextEffectiveCommission(int previousCommission, int rawCommission) {
+        int clamped = Math.max(0, Math.min(100, rawCommission));
+        return Math.max(Math.max(0, previousCommission), clamped);
+    }
+
+    public static int computePartnerIncome(int profit, int previousCommission, int effectiveCommission) {
+        if (profit <= 0 || effectiveCommission <= previousCommission) return 0;
+        return (int) ((long) profit * (effectiveCommission - previousCommission) / 100L);
+    }
+
     @Scheduled(cron = "0 0 0 * * ?")
     public void updateXiaohaoInfo() {
-
-        info.info("每日初始化群主的抽水" + System.currentTimeMillis());
-        try {
-            playerGroupMapper.updateYesterday20();
-            playerGroupMapper.updateToday2Yesterday();
-            playerGroupMapper.updateToday20();
-        }catch (Exception e ) {
-            info.info(e);
+        if (!com.j.joker.core.util.RedisUtil3.getRu().tryLock("LOCK_MIDNIGHT_UPDATE_XIAOHAO", 300)) {
+            return;
         }
+        info.info("每日初始化群主的抽水" + System.currentTimeMillis());
+        playerGroupMapper.updateYesterday20();
+        playerGroupMapper.updateToday2Yesterday();
+        playerGroupMapper.updateToday20();
 
-        //团队昨日打的局数
+        // 团队昨日打的局数：先按俱乐部与直属上级 O(N) 归并，避免全表 O(N²) 扫描
         List<TPlayerGroup> list = playerGroupMapper.selectAll();
-
+        if (list == null || list.isEmpty()) {
+            return;
+        }
+        java.util.Map<Integer, Integer> clubYesterdaySum = new java.util.HashMap<>();
+        java.util.Map<String, Integer> partnerDownlineSum = new java.util.HashMap<>();
+        for (TPlayerGroup row : list) {
+            if (row == null || row.getGroupId() == null) continue;
+            int yesterday = row.getPlayCountYesterday() == null ? 0 : row.getPlayCountYesterday();
+            if (yesterday <= 0) continue;
+            clubYesterdaySum.merge(row.getGroupId(), yesterday, Integer::sum);
+            if (row.getUpPlayerId() != null) {
+                partnerDownlineSum.merge(row.getGroupId() + ":" + row.getUpPlayerId(), yesterday, Integer::sum);
+            }
+        }
         for (TPlayerGroup tpg : list) {
-            int playCountYesterday = tpg.getPlayCountYesterday() == null ? 0 : tpg.getPlayCountYesterday();
+            if (tpg == null) continue;
             Integer playerType = tpg.getPlayerType();
             Integer groupId = tpg.getGroupId();
             Integer playerId = tpg.getPlayerId();
@@ -263,24 +309,13 @@ public class scheduleJifenProfitService {
 
             int teamPlayerCount = 0;
             if (playerType == PlayerTypeEnum.MASTER) {
-                for (TPlayerGroup tpg2: list) {
-                    if (groupId.equals(tpg2.getGroupId()) && tpg2.getPlayCountYesterday() != null) {
-                        teamPlayerCount += tpg2.getPlayCountYesterday();
-                    }
-                }
-                if (teamPlayerCount > 0 ) {
-                    playerGroupMapper.updateTeamPlayCount(groupId,playerId,teamPlayerCount);
-                }
-            }else if (playerType == PlayerTypeEnum.PARTNER) {
-                teamPlayerCount += playCountYesterday;
-                for (TPlayerGroup tpg2: list) {
-                    if (groupId.equals(tpg2.getGroupId()) && playerId.equals(tpg2.getUpPlayerId()) && tpg2.getPlayCountYesterday() != null) {
-                        teamPlayerCount += tpg2.getPlayCountYesterday();
-                    }
-                }
-                if (teamPlayerCount > 0 ) {
-                    playerGroupMapper.updateTeamPlayCount(groupId,playerId,teamPlayerCount);
-                }
+                teamPlayerCount = clubYesterdaySum.getOrDefault(groupId, 0);
+            } else if (playerType == PlayerTypeEnum.PARTNER) {
+                int selfYesterday = tpg.getPlayCountYesterday() == null ? 0 : tpg.getPlayCountYesterday();
+                teamPlayerCount = selfYesterday + partnerDownlineSum.getOrDefault(groupId + ":" + playerId, 0);
+            }
+            if (teamPlayerCount > 0) {
+                playerGroupMapper.updateTeamPlayCount(groupId, playerId, teamPlayerCount);
             }
         }
     }

@@ -6,8 +6,11 @@
           AND invite_code=#{code} FOR UPDATE
     </select>
     <select id="lockActiveRoom" resultType="long">
-        SELECT activity_id FROM t_activity WHERE invite_code=#{code} AND COALESCE(status,0)&lt;&gt;2
-        ORDER BY activity_id DESC LIMIT 1 FOR UPDATE
+        SELECT a.activity_id
+        FROM t_free_game_activity f
+        INNER JOIN t_activity a ON a.activity_id = f.activity_id
+        WHERE f.invite_code = #{code} AND COALESCE(a.status, 0) &lt;&gt; 2
+        ORDER BY a.activity_id DESC LIMIT 1 FOR UPDATE
     </select>
     <select id="openPools" resultType="com.j.joker.mapper.LegacyHallMapper$AwardPool">
         SELECT CAST(p.id AS CHAR) AS poolId,CAST(p.game_id AS CHAR) AS gameId,p.title,

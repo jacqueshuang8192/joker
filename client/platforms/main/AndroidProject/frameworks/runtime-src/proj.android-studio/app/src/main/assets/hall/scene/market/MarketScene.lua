@@ -22,6 +22,7 @@ local isShow = false
 
 
 function MarketScene:showMarketScene()
+    self.exchanging = false
     local existing = SCENENOW["scene"] and SCENENOW["scene"]:getChildByName("MarketScene")
     if existing then existing:removeFromParent() end
     --获取界面
@@ -31,6 +32,7 @@ function MarketScene:showMarketScene()
     serviceSkin.apply(MarketSceneCsb,"market")
     local function closeMarket()
         isShow = false
+        self.exchanging = false
         if not tolua.isnull(MarketSceneCsb) then MarketSceneCsb:removeFromParent() end
     end
     if serviceSkin.frame then serviceSkin.frame(MarketSceneCsb, 1280, 720, closeMarket) end
@@ -243,11 +245,14 @@ function MarketScene:MarketPoint(histories)
                     type_ = "POST",
                     requestMsg = "正在兑换商品",
                     isshowfailTip = false,
-                    onFailure = function()
+                    onUncertain = function()
+                        self.exchanging = false
+                    end,
+                    onFailure = not PURE_JAVA_HALL and function()
                         self.exchanging = false
                         if not isShow or self.sene_ ~= sourcePanel or tolua.isnull(sourcePanel) then return end
                         require(CommonTips_filePath):showTips({type=3, content="网络异常，兑换请求未完成"})
-                    end,
+                    end or nil,
                     callBack = function(res)
                         self.exchanging = false
                         if not isShow or self.sene_ ~= sourcePanel or tolua.isnull(sourcePanel) then
@@ -258,7 +263,7 @@ function MarketScene:MarketPoint(histories)
                         local returnCode = tostring(data_netData["returnCode"] or "")
                         local errorjf = data_netData["error"]
                         local data_result = data_netData["data"]
-                        self:Exchanger(returnCode, errorjf, data_result)
+                        self:Exchanger(returnCode, errorjf, data_result, tostring(data or "积分商品"))
                     end
                 })
             end
@@ -280,7 +285,7 @@ function MarketScene:refreshPoints()
         end})
 end
 
-function MarketScene:Exchanger(returnCode,errorjf,data_result)
+function MarketScene:Exchanger(returnCode,errorjf,data_result,goodsName)
        
         local market_integral = self.sene_:getChildByName("market_integral")
         local market_text = market_integral:getChildByName("market_text") 
@@ -315,12 +320,34 @@ function MarketScene:Exchanger(returnCode,errorjf,data_result)
     bg_changer:addTouchEventListener(touchButtonEvent) 
 
 
-        if returnCode == "0" then
+        if tostring(returnCode or "") == "0" then
             success:setVisible(true)
             local voucherStr = tostring(data_result or "")
             code:setString(voucherStr)
             copyVoucherCode(voucherStr)
             self:refreshPoints()
+            local okSup, hallSupport = pcall(require, "hall.HallSupport")
+            if okSup and hallSupport and hallSupport.open and okSkin and popupSkin and popupSkin.button and ccui and ccui.Button and ccui.Button.create then
+                local supBtn = ccui.Button:create()
+                supBtn:setName("btnRedeemSupport")
+                pcall(function() supBtn:ignoreContentAdaptWithSize(false) end)
+                supBtn:setContentSize(cc.size(196, 46))
+                popupSkin.button(supBtn, "accent", "pressed", "disabled", "联系客服核销")
+                pcall(function() supBtn:setTitleFontSize(20) end)
+                supBtn:setPosition(640, 214)
+                supBtn:addTouchEventListener(function(_, ev)
+                    if ev == TOUCH_EVENT_ENDED then
+                        if not tolua.isnull(ChangerCsb) then ChangerCsb:removeFromParent() end
+                        hallSupport.open(SCENENOW["scene"], nil, "submit", {
+                            category = "兑换核销",
+                            prefillTitle = "积分商城兑换核销 · " .. tostring(goodsName or "积分商品"),
+                            prefillDescription = "兑换商品：" .. tostring(goodsName or "积分商品")
+                                .. "\n兑换码：" .. voucherStr .. "\n请客服协助核销发放。",
+                        })
+                    end
+                end)
+                ChangerCsb:addChild(supBtn, 25)
+            end
         else
             extext:setString(errorjf or "兑换失败")
         end
@@ -396,7 +423,8 @@ function MarketScene:Exppain ()
                 local lines = {}
                 for _, group in ipairs(data_netData.data) do
                     if type(group) == "table" then
-                        for _, item in ipairs(group) do
+                        local items = group[1] and group or {group}
+                        for _, item in ipairs(items) do
                             if type(item) == "table" and type(item.content) == "string" and item.content ~= "" then
                                 lines[#lines + 1] = item.content
                             end

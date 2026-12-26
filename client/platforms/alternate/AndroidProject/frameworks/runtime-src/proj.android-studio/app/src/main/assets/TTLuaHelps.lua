@@ -152,7 +152,7 @@ function cct.luataoPrint(...)
         if type(v)=="table" then
             dump(v)
         else
-            str=str..v.."  "
+            str=str..tostring(v).."  "
         end
     end
 
@@ -164,9 +164,10 @@ function cct.luataoPrint(...)
     else
         file = io.open("./taoLog.log","a")
     end
-    io.output(file)
-    io.write(str.."\n")
-    io.close(file)
+    if file then
+        file:write(str.."\n")
+        file:close()
+    end
 end
 
 
@@ -289,11 +290,36 @@ function cct.httpReq(parm)
     local xhr = cc.XMLHttpRequest:new()
     -- 使用 STRING 类型，避免 Android 端 JSON 解析异常导致回调丢失
     xhr.responseType = cc.XMLHTTPREQUEST_RESPONSE_STRING
+    local settled = false
+    local timeoutSec = tonumber(parm.timeout) or 15
+    local timerId = nil
+    local function stopTimer()
+        if timerId then
+            pcall(function()
+                if cc and cc.Director and cc.Director.getInstance then
+                    cc.Director:getInstance():getScheduler():unscheduleScriptEntry(timerId)
+                end
+            end)
+            timerId = nil
+        end
+    end
+    pcall(function() xhr.timeout = timeoutSec end)
+
+    local function urlEncodeComponent(raw)
+        return (tostring(raw):gsub("([^%w._~-])", function(c)
+            return string.format("%%%02X", string.byte(c))
+        end))
+    end
 
     if type_ == "GET" then
-        url=url.."?"
+        local parts = {}
         for k,v in pairs(date) do
-            url=url..k.."="..v.."&"
+            local keyStr = parm.encodeForm and urlEncodeComponent(k) or tostring(k)
+            local valStr = parm.encodeForm and urlEncodeComponent(v) or tostring(v)
+            parts[#parts + 1] = keyStr .. "=" .. valStr
+        end
+        if #parts > 0 then
+            url = url .. (url:find("?", 1, true) and "&" or "?") .. table.concat(parts, "&")
         end
     end
     xhr:open(type_, url)
@@ -303,53 +329,59 @@ function cct.httpReq(parm)
     local function onReadyStateChanged()
         print("[httpReq] onReadyStateChanged readyState=", xhr.readyState, "status=", xhr.status)
         if xhr.readyState == 4 then
+            if settled then return end
+            settled = true
+            stopTimer()
             if xhr.status >= 200 and xhr.status < 207 then
-                -- if timeOut then
-                --     --todo
-                --     scheduler.unscheduleGlobal(handle);
-                -- end
                 local response   = xhr.response
-                local output = response 
+                local output = response
                 print("[httpReq] response received, length=", response and #response or 0)
                 if oldapi then
-                    --todo
                     arg.net=xhr
                     arg.netData=response
-                    print("[httpReq] calling oldapi callBack, netData type=", type(arg.netData), "netData=", arg.netData ~= nil and string.sub(arg.netData,1,100) or "nil")
-                    callBack(arg)
-                    print("[httpReq] oldapi callBack finished")
+                    if callBack then callBack(arg) end
                 else
                     if requType==cc.XMLHTTPREQUEST_RESPONSE_JSON then
-                        --todo
-                        output = json.decode(response,1)
+                        local ok, parsed = pcall(json.decode, response, 1)
+                        output = ok and parsed or nil
                     end
-                    print("[httpReq] calling newapi callBack, output type=", type(output))
-                    callBack(output,parm)
-                    print("[httpReq] newapi callBack finished")
+                    if callBack then callBack(output,parm) end
                 end
             else
                 print("[httpReq] error - readyState=4 but status=", xhr.status)
                 if parm.onError then parm.onError(xhr.status) end
             end
-            -- 只在 readyState==4 时解除注册，避免中间状态提前取消回调
-            xhr:unregisterScriptHandler()
+            pcall(function() xhr:unregisterScriptHandler() end)
         end
     end
 
     xhr:registerScriptHandler(onReadyStateChanged)
     print("[httpReq] scriptHandler registered for", url)
+    pcall(function()
+        if cc and cc.Director and cc.Director.getInstance and timeoutSec > 0 then
+            local dir = cc.Director:getInstance()
+            local sched = dir and dir.getScheduler and dir:getScheduler()
+            if sched and sched.scheduleScriptFunc then
+                timerId = sched:scheduleScriptFunc(function()
+                    stopTimer()
+                    if settled then return end
+                    settled = true
+                    pcall(function() xhr:unregisterScriptHandler() end)
+                    pcall(function() if xhr.abort then xhr:abort() end end)
+                    if parm.onError then parm.onError(0) end
+                end, timeoutSec + 2, false)
+            end
+        end
+    end)
 
     if type_ == "POST" then
-        local postData = ""
+        local parts = {}
         for k,v in pairs(date) do
-            if postData ~= "" then postData = postData .. "&" end
-            local value = tostring(v)
-            if parm.encodeForm then
-                value = value:gsub("([^%w._~-])", function(c) return string.format("%%%02X", string.byte(c)) end)
-            end
-            postData = postData .. k .. "=" .. value
+            local keyStr = parm.encodeForm and urlEncodeComponent(k) or tostring(k)
+            local valStr = parm.encodeForm and urlEncodeComponent(v) or tostring(v)
+            parts[#parts + 1] = keyStr .. "=" .. valStr
         end
-        xhr:send(postData)
+        xhr:send(table.concat(parts, "&"))
     else
         xhr:send()
     end
@@ -754,12 +786,13 @@ cct.runErrorScene=function (msg)
  end
 
 
-function cct.tableSplice(table,start,endin)
-    endin=endin or #table
+function cct.tableSplice(tbl,start,endin)
+    if type(tbl) ~= "table" then return {} end
+    endin=endin or #tbl
     start=start or 1
     local tab={}
     for i=start,endin do
-        table.insert(tab,table[i])
+        table.insert(tab,tbl[i])
     end
     return tab
 end

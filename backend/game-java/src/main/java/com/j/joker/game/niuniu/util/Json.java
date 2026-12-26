@@ -15,9 +15,15 @@ public final class Json {
     }
 
     public static Object parse(String text) {
+        if (text == null) {
+            throw new IllegalArgumentException("JSON 输入不能为空");
+        }
         Parser p = new Parser(text);
         Object v = p.value();
         p.skipWs();
+        if (p.i < text.length()) {
+            throw new IllegalArgumentException("JSON 根元素后存在多余内容 @" + p.i);
+        }
         return v;
     }
 
@@ -46,10 +52,18 @@ public final class Json {
                 switch (c) {
                     case '"' -> sb.append("\\\"");
                     case '\\' -> sb.append("\\\\");
+                    case '\b' -> sb.append("\\b");
+                    case '\f' -> sb.append("\\f");
                     case '\n' -> sb.append("\\n");
                     case '\r' -> sb.append("\\r");
                     case '\t' -> sb.append("\\t");
-                    default -> sb.append(c);
+                    default -> {
+                        if (c < 0x20) {
+                            sb.append(String.format("\\u%04x", (int) c));
+                        } else {
+                            sb.append(c);
+                        }
+                    }
                 }
             }
             sb.append('"');
@@ -77,14 +91,30 @@ public final class Json {
                 writeValue(sb, o);
             }
             sb.append(']');
+        } else if (v.getClass().isArray()) {
+            sb.append('[');
+            int len = java.lang.reflect.Array.getLength(v);
+            for (int i = 0; i < len; i++) {
+                if (i > 0) sb.append(',');
+                writeValue(sb, java.lang.reflect.Array.get(v, i));
+            }
+            sb.append(']');
+        } else if (v instanceof Double d) {
+            if (!Double.isFinite(d)) throw new IllegalArgumentException("JSON 不支持非有限浮点数: " + d);
+            sb.append(d);
+        } else if (v instanceof Float f) {
+            if (!Float.isFinite(f)) throw new IllegalArgumentException("JSON 不支持非有限浮点数: " + f);
+            sb.append(f);
         } else {
             sb.append(v);
         }
     }
 
     private static final class Parser {
+        private static final int MAX_DEPTH = 64;
         private final String s;
         private int i;
+        private int depth;
 
         Parser(String s) {
             this.s = s;
@@ -122,49 +152,69 @@ public final class Json {
         }
 
         private Map<String, Object> object() {
-            i++; // {
-            Map<String, Object> map = new LinkedHashMap<>();
-            skipWs();
-            if (i < s.length() && s.charAt(i) == '}') {
-                i++;
-                return map;
+            if (++depth > MAX_DEPTH) {
+                throw new IllegalArgumentException("JSON 嵌套层级超限");
             }
-            while (true) {
+            try {
+                i++; // {
+                Map<String, Object> map = new LinkedHashMap<>();
                 skipWs();
-                String key = string();
-                skipWs();
-                expect(':');
-                Object v = value();
-                map.put(key, v);
-                skipWs();
-                char c = s.charAt(i++);
-                if (c == '}') {
+                if (i < s.length() && s.charAt(i) == '}') {
+                    i++;
                     return map;
                 }
-                if (c != ',') {
-                    throw new IllegalArgumentException("对象分隔符错误 @" + i);
+                while (true) {
+                    skipWs();
+                    String key = string();
+                    skipWs();
+                    expect(':');
+                    Object v = value();
+                    map.put(key, v);
+                    skipWs();
+                    if (i >= s.length()) {
+                        throw new IllegalArgumentException("JSON 对象未闭合 @" + i);
+                    }
+                    char c = s.charAt(i++);
+                    if (c == '}') {
+                        return map;
+                    }
+                    if (c != ',') {
+                        throw new IllegalArgumentException("对象分隔符错误 @" + i);
+                    }
                 }
+            } finally {
+                depth--;
             }
         }
 
         private List<Object> array() {
-            i++; // [
-            List<Object> list = new ArrayList<>();
-            skipWs();
-            if (i < s.length() && s.charAt(i) == ']') {
-                i++;
-                return list;
+            if (++depth > MAX_DEPTH) {
+                throw new IllegalArgumentException("JSON 嵌套层级超限");
             }
-            while (true) {
-                list.add(value());
+            try {
+                i++; // [
+                List<Object> list = new ArrayList<>();
                 skipWs();
-                char c = s.charAt(i++);
-                if (c == ']') {
+                if (i < s.length() && s.charAt(i) == ']') {
+                    i++;
                     return list;
                 }
-                if (c != ',') {
-                    throw new IllegalArgumentException("数组分隔符错误 @" + i);
+                while (true) {
+                    list.add(value());
+                    skipWs();
+                    if (i >= s.length()) {
+                        throw new IllegalArgumentException("JSON 数组未闭合 @" + i);
+                    }
+                    char c = s.charAt(i++);
+                    if (c == ']') {
+                        return list;
+                    }
+                    if (c != ',') {
+                        throw new IllegalArgumentException("数组分隔符错误 @" + i);
+                    }
                 }
+            } finally {
+                depth--;
             }
         }
 
@@ -178,6 +228,9 @@ public final class Json {
                     return sb.toString();
                 }
                 if (c == '\\') {
+                    if (i >= s.length()) {
+                        throw new IllegalArgumentException("字符串转义未闭合 @" + i);
+                    }
                     char e = s.charAt(i++);
                     switch (e) {
                         case '"' -> sb.append('"');
@@ -189,7 +242,18 @@ public final class Json {
                         case 'r' -> sb.append('\r');
                         case 't' -> sb.append('\t');
                         case 'u' -> {
-                            sb.append((char) Integer.parseInt(s.substring(i, i + 4), 16));
+                            if (i + 4 > s.length()) {
+                                throw new IllegalArgumentException("Unicode 转义不完整 @" + i);
+                            }
+                            int codePoint = 0;
+                            for (int k = 0; k < 4; k++) {
+                                int digit = Character.digit(s.charAt(i + k), 16);
+                                if (digit < 0) {
+                                    throw new IllegalArgumentException("非法 Unicode 十六进制转义 @" + (i + k));
+                                }
+                                codePoint = (codePoint << 4) | digit;
+                            }
+                            sb.append((char) codePoint);
                             i += 4;
                         }
                         default -> throw new IllegalArgumentException("非法转义 \\" + e);

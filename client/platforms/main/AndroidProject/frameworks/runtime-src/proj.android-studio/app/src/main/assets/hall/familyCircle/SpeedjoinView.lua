@@ -76,8 +76,8 @@ function SpeedjoinView:initGameDataDraw()
         end
     end
 
-    for k, value in pairs(self.gameConfigList) do
-        -- if gameNameList[k] and gameTypeReal[k] then
+    for k, value in pairs(self.gameConfigList or {}) do
+        if gameNameList[k] then
             local btn_1 = self.btn_1:clone()
             btn_1:show()
             GameUtils.setNodeNameBindObj(btn_1)
@@ -93,7 +93,7 @@ function SpeedjoinView:initGameDataDraw()
             if selectLevel == gameNameList[k] then
                 selectedBtn = btn_1
             end
-        -- end
+        end
     end
     if selectedBtn then
         firstBtn = selectedBtn
@@ -173,6 +173,7 @@ end
 
 function SpeedjoinView:onClickItem( event )
     local target = event.target
+    if not target or not target.value then return end
     local value = target.value
     local parant = target:getParent()
     for k,node in ipairs(parant:getChildren()) do
@@ -180,11 +181,11 @@ function SpeedjoinView:onClickItem( event )
     end
     target:loadTexture("hall/res/FriendScircle/SpeedjoinView/btn_3.png")
 
-    cc.UserDefault:getInstance():setStringForKey("SelectLevelAndConfigID", value.level..":"..value.id)
+    cc.UserDefault:getInstance():setStringForKey("SelectLevelAndConfigID", tostring(value.level or "")..":"..tostring(value.id or ""))
 
-    cc.UserDefault:getInstance():setStringForKey("SpeedjoinViewWanFaName", target.showName)
+    cc.UserDefault:getInstance():setStringForKey("SpeedjoinViewWanFaName", target.showName or "")
 
-    if event.x then
+    if event.x and self:getParent() and self:getParent().initSpeedjoinTxt then
         self:getParent():initSpeedjoinTxt()
     end
 

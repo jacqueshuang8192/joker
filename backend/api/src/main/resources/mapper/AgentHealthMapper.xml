@@ -1,0 +1,176 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.mapper.AgentHealthMapper">
+
+  <!-- 1. 在业代理清单（按 parentId 命中 idx_tpuser_parent_id 或全局命中 idx_tpuser_status_id） -->
+  <select id="listActiveAgents" resultType="java.util.LinkedHashMap">
+    SELECT id,
+           COALESCE(username, '') AS username,
+           COALESCE(userid, 0) AS userid,
+           COALESCE(parentid, 0) AS parentid,
+           COALESCE(cardcount, 0) AS cardcount,
+           COALESCE(discount, 100) AS discount,
+           COALESCE(settled_commission_cents, 0) AS settled_commission_cents,
+           addtime
+    FROM ims_tpuser
+    WHERE typeid = 0
+      AND id &gt; 1
+      AND status = 1
+      <if test="parentId != null">
+        AND parentid = #{parentId}
+      </if>
+    ORDER BY id DESC
+    LIMIT #{limit}
+  </select>
+
+  <!-- 2. 本期 vs 上期等长窗口代理经营日报对比（命中 PRIMARY KEY (business_day, agent_id)） -->
+  <select id="aggregateDualWindowReports" resultType="java.util.LinkedHashMap">
+    SELECT agent_id,
+           COALESCE(SUM(CASE WHEN business_day &gt;= #{curFromDay} THEN order_count ELSE 0 END), 0) AS cur_orders,
+           COALESCE(SUM(CASE WHEN business_day &gt;= #{curFromDay} THEN paid_amount ELSE 0 END), 0) AS cur_paid,
+           COALESCE(SUM(CASE WHEN business_day &gt;= #{curFromDay} THEN commission_cents ELSE 0 END), 0) AS cur_comm_cents,
+           COALESCE(SUM(CASE WHEN business_day &gt;= #{curFromDay} THEN payer_count ELSE 0 END), 0) AS cur_payers,
+           COALESCE(SUM(CASE WHEN business_day &lt; #{curFromDay} THEN order_count ELSE 0 END), 0) AS prev_orders,
+           COALESCE(SUM(CASE WHEN business_day &lt; #{curFromDay} THEN paid_amount ELSE 0 END), 0) AS prev_paid,
+           COALESCE(SUM(CASE WHEN business_day &lt; #{curFromDay} THEN commission_cents ELSE 0 END), 0) AS prev_comm_cents
+    FROM joker_agent_report_total
+    WHERE business_day &gt;= #{prevFromDay}
+      AND business_day &lt; #{untilDay}
+      AND agent_id IN
+      <foreach collection="agentIds" item="aid" open="(" separator="," close=")">#{aid}</foreach>
+    GROUP BY agent_id
+  </select>
+
+  <!-- 3. 当日实时直属已付订单补充（双索引 UNION ALL，排除隐藏单，关联 e.order_id） -->
+  <select id="aggregateTodayOrdersByAgents" resultType="java.util.LinkedHashMap">
+    SELECT o.parentid AS agent_id,
+           COUNT(*) AS today_orders,
+           COALESCE(SUM(COALESCE(o.price, 0)), 0) AS today_paid
+    FROM (
+      SELECT orderid, parentid, price
+      FROM ims_tporders
+      WHERE ordersstatus = 1
+        AND callback_time &gt;= #{fromSec}
+        AND callback_time &lt; #{untilSec}
+      UNION ALL
+      SELECT orderid, parentid, price
+      FROM ims_tporders
+      WHERE ordersstatus = 1
+        AND (callback_time IS NULL OR callback_time &lt;= 0)
+        AND create_at &gt;= #{fromSec}
+        AND create_at &lt; #{untilSec}
+    ) o
+    LEFT JOIN joker_ops_order_edit e ON e.order_id = o.orderid
+    WHERE COALESCE(e.hidden, 0) = 0
+      AND o.parentid IN
+      <foreach collection="agentIds" item="aid" open="(" separator="," close=")">#{aid}</foreach>
+    GROUP BY o.parentid
+  </select>
+
+  <!-- 4. 代理名下绑定的真人玩家总量及双期拉新对比（命中 idx_t_user_agent_id） -->
+  <select id="aggregateAgentBoundPlayers" resultType="java.util.LinkedHashMap">
+    SELECT agent_id,
+           COUNT(*) AS total_players,
+           SUM(CASE WHEN create_date &gt;= #{curSinceLocal} THEN 1 ELSE 0 END) AS cur_new_players,
+           SUM(CASE WHEN create_date &gt;= #{prevSinceLocal} AND create_date &lt; #{curSinceLocal} THEN 1 ELSE 0 END) AS prev_new_players
+    FROM t_user
+    WHERE agent_id IN
+      <foreach collection="agentIds" item="aid" open="(" separator="," close=")">#{aid}</foreach>
+      AND COALESCE(is_robot, 0) = 0
+    GROUP BY agent_id
+  </select>
+
+  <!-- 5. 代理库存双期出库派卡量（命中 KEY(agent_id, created_at)，TIMESTAMP 严格走 FROM_UNIXTIME） -->
+  <select id="aggregateAgentDispatches" resultType="java.util.LinkedHashMap">
+    SELECT agent_id,
+           COALESCE(SUM(CASE WHEN created_at &gt;= FROM_UNIXTIME(#{curFromSec}) AND kind = 'agent' THEN cards ELSE 0 END), 0) AS cur_dispatched,
+           COALESCE(SUM(CASE WHEN created_at &gt;= FROM_UNIXTIME(#{prevFromSec}) AND created_at &lt; FROM_UNIXTIME(#{curFromSec}) AND kind = 'agent' THEN cards ELSE 0 END), 0) AS prev_dispatched
+    FROM joker_ops_card_issue
+    WHERE agent_id IN
+      <foreach collection="agentIds" item="aid" open="(" separator="," close=")">#{aid}</foreach>
+      AND review_state IN ('issued', 'approved')
+      AND created_at &gt;= FROM_UNIXTIME(#{prevFromSec})
+      AND created_at &lt; FROM_UNIXTIME(#{untilSec})
+    GROUP BY agent_id
+  </select>
+
+  <!-- 6. 窗口内已批准结算的现金提现 vs 分佣复投兑卡占比（命中 ix_agent_settlement_agent_time） -->
+  <select id="aggregateAgentSettlementMix" resultType="java.util.LinkedHashMap">
+    SELECT agent_id,
+           COALESCE(SUM(CASE WHEN settle_kind = 'withdraw' THEN amount_cents ELSE 0 END), 0) AS withdraw_cents,
+           COALESCE(SUM(CASE WHEN settle_kind = 'stock_exchange' THEN amount_cents ELSE 0 END), 0) AS reinvest_cents,
+           COALESCE(SUM(CASE WHEN settle_kind = 'stock_exchange' THEN cards_granted ELSE 0 END), 0) AS reinvest_cards,
+           COUNT(*) AS approved_count
+    FROM joker_agent_settlement
+    WHERE state = 'approved'
+      AND agent_id IN
+      <foreach collection="agentIds" item="aid" open="(" separator="," close=")">#{aid}</foreach>
+      AND created_at &gt;= #{sinceLocal}
+      AND created_at &lt; #{untilLocal}
+    GROUP BY agent_id
+  </select>
+
+  <!-- 7. 全局三级分佣标准比例配置 -->
+  <select id="findGlobalCommissionRates" resultType="java.util.LinkedHashMap">
+    SELECT COALESCE(commissions1, 0) AS l1_rate,
+           COALESCE(commissions2, 0) AS l2_rate,
+           COALESCE(commissions3, 0) AS l3_rate
+    FROM ims_tpcommissions
+    ORDER BY id ASC
+    LIMIT 1
+  </select>
+
+  <!-- 8. 运营全局三级分佣渗透与平台净留存（PK 尾窗 50000 行封顶；严禁在代理自助门户调用） -->
+  <select id="aggregateGlobalCommissionMix" resultType="java.util.LinkedHashMap">
+    SELECT COUNT(*) AS receipt_count,
+           COALESCE(SUM(COALESCE(c.money, 0)), 0) AS gross_cents,
+           COALESCE(SUM(COALESCE(c.agentincome, 0)), 0) AS l1_cents,
+           COALESCE(SUM(COALESCE(c.parentincome, 0)), 0) AS l2_cents,
+           COALESCE(SUM(COALESCE(c.grandparentincome, 0)), 0) AS l3_cents,
+           COALESCE(SUM(COALESCE(c.surplus, 0)), 0) AS surplus_cents
+    FROM (
+      SELECT money, agentincome, parentincome, grandparentincome, surplus, create_time
+      FROM ims_tpcard
+      ORDER BY id DESC
+      LIMIT #{limit}
+    ) c
+    WHERE c.create_time &gt;= #{sinceLocal}
+      AND c.create_time &lt; #{untilLocal}
+  </select>
+
+  <!-- 9. 代理自助视角个人 L1/L2/L3 收益构成（严格命中三套二级索引，绝不返回平台 surplus） -->
+  <select id="aggregateScopedAgentTierIncome" resultType="java.util.LinkedHashMap">
+    SELECT COALESCE(SUM(l1_cents), 0) AS l1_cents,
+           COALESCE(SUM(l2_cents), 0) AS l2_cents,
+           COALESCE(SUM(l3_cents), 0) AS l3_cents,
+           COALESCE(SUM(cnt), 0) AS receipt_count
+    FROM (
+      SELECT COALESCE(SUM(COALESCE(agentincome, 0)), 0) AS l1_cents,
+             0 AS l2_cents,
+             0 AS l3_cents,
+             COUNT(*) AS cnt
+      FROM ims_tpcard
+      WHERE agentid = #{agentId}
+        AND create_time &gt;= #{sinceLocal}
+        AND create_time &lt; #{untilLocal}
+      UNION ALL
+      SELECT 0 AS l1_cents,
+             COALESCE(SUM(COALESCE(parentincome, 0)), 0) AS l2_cents,
+             0 AS l3_cents,
+             COUNT(*) AS cnt
+      FROM ims_tpcard
+      WHERE parentid = #{agentId}
+        AND create_time &gt;= #{sinceLocal}
+        AND create_time &lt; #{untilLocal}
+      UNION ALL
+      SELECT 0 AS l1_cents,
+             0 AS l2_cents,
+             COALESCE(SUM(COALESCE(grandparentincome, 0)), 0) AS l3_cents,
+             COUNT(*) AS cnt
+      FROM ims_tpcard
+      WHERE grandparentid = #{agentId}
+        AND create_time &gt;= #{sinceLocal}
+        AND create_time &lt; #{untilLocal}
+    ) t
+  </select>
+</mapper>

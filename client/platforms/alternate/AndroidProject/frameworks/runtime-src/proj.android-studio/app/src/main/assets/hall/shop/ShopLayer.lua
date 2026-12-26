@@ -26,7 +26,7 @@ local EVENTNAME = {
 }
 
 function ShopLayer:onExit()
-    ReqMgr:delHandle("ShopLayer", EVENTNAME)
+    ReqMgr:delHandle(self._reqKey or ShopLayer._reqKey or "ShopLayer", EVENTNAME)
 end
 
 function ShopLayer:showShop()
@@ -34,7 +34,9 @@ function ShopLayer:showShop()
 end
 
 function ShopLayer:loadShop()
-    ReqMgr:addHandle("ShopLayer", EVENTNAME)
+    ReqMgr:delHandle(self._reqKey or "ShopLayer", EVENTNAME)
+    self._reqKey = "ShopLayer_" .. tostring(os.time()) .. "_" .. tostring(self)
+    ReqMgr:addHandle(self._reqKey, EVENTNAME)
     local params = {}
     params["type"] = 1
     params["userId"] = USER_INFO.uid
@@ -42,35 +44,36 @@ function ShopLayer:loadShop()
 end
 
 function ShopLayer:query_goods_list(event)
-    local netData = event.netData
-    local param = event.param
-    local returnCode = netData.returnCode
+    local netData = event and event.netData or {}
     local data = netData.data
-    local error = netData.error
-    if returnCode == 0 then
-        if not SCENENOW["scene"]:getChildByName("ShopLayer") then
-            self.new(data.list):addTo(SCENENOW["scene"])
+    local scene = SCENENOW and SCENENOW["scene"]
+    if tonumber(netData.returnCode) == 0 then
+        if scene and not (tolua and tolua.isnull and tolua.isnull(scene)) and not scene:getChildByName("ShopLayer") then
+            local list = type(data) == "table" and data.list or nil
+            self.new(list):addTo(scene)
+        else
+            ReqMgr:delHandle(self._reqKey or "ShopLayer", EVENTNAME)
         end
     else
-        viewMgr:showTip({text = error})
+        ReqMgr:delHandle(self._reqKey or "ShopLayer", EVENTNAME)
+        viewMgr:showTip({text = netData.error})
     end
 end
 
 
 function ShopLayer:ctor(data)
-    -- display.addSpriteFrames("hall/res/shop/image/shop.plist","hall/res/shop/image/shop.png")
     local csbPath = "hall/res/shop/shopLayer.csb"
     ShopLayer.super.ctor(self, csbPath)
     self:enableMask(true)
     self:setName("ShopLayer")
     self.item:hide()
-    self.goodsData = data or GOODS
+    self.goodsData = (type(data) == "table" and #data > 0) and data or clone(GOODS)
     self:loadAllGoods(self.goodsData)
     self:setUserFXB()
 end
 
 function ShopLayer:loadAllGoods(datas)
-    if datas == nil then return end
+    if type(datas) ~= "table" then return end
     local dataNum = #datas
     self.ScrollView:removeAllChildren()
     local interval_width = 25
@@ -88,26 +91,27 @@ function ShopLayer:loadAllGoods(datas)
     end
     self.ScrollView:setInnerContainerSize(cc.size(panelSize.width, height))
     table.sort(datas, function(a, b)
-        return a.amount < b.amount
+        return (tonumber(a and a.amount) or 0) < (tonumber(b and b.amount) or 0)
     end)
     for index,data in ipairs(datas) do
         local item = self.item:clone():show()
         GameUtils.setNodeNameBindObj(item)
-        local  y = math.ceil(index / interval)
+        local y = math.ceil(index / interval)
         local indexY = height - (itemHeight + interval_height) * y + itemHeight/2
+        local colIndex = index
         if y > 1 then
-            index = index % interval
-            if index == 0 then
-                index = interval
-            end 
+            colIndex = colIndex % interval
+            if colIndex == 0 then
+                colIndex = interval
+            end
         end
-        local x = (index-1) * (itemWidth + interval_width) + itemWidth/2
+        local x = (colIndex - 1) * (itemWidth + interval_width) + itemWidth/2
         item:setPosition(cc.p(x, indexY))
 
         self.ScrollView:addChild(item)
         local path = data.path or "4.png"
-        item.number:setString(data.amount)
-        item.btn.price:setString(data.price)
+        item.number:setString(tostring(data.amount or ""))
+        item.btn.price:setString(tostring(data.price or ""))
         item.goodsId = data.goodsId
         item.icon:loadTexture("hall/res/shop/"..path)
         item.btn:onClick(handler(self, self.onClickItem),true)
@@ -116,7 +120,9 @@ function ShopLayer:loadAllGoods(datas)
 end
 
 function ShopLayer:onClickItem( event)
-    local goodsId = event.target:getParent().goodsId
+    local parent = event and event.target and event.target:getParent()
+    local goodsId = parent and parent.goodsId
+    if goodsId == nil then return end
     require("hall.login.ChannelSettings").recharge(self,function()
         if not tolua.isnull(self) and self:getParent() then self:openOrder(goodsId) end
     end)

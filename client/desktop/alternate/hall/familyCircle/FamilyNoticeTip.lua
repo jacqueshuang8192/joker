@@ -36,9 +36,12 @@ function FamilyNoticeTip:onClickBtnCreate()
 end
 
 function FamilyNoticeTip:SendInterFace(notice_data)
+    if tolua and tolua.isnull and tolua.isnull(self) then return end
     CommonTips:showTips(FamilyUntils:SetCommTipLabel("修改联盟公告成功"))    
-    self:getParent():InitBroadCast() --公告
-
+    if self:getParent() and self:getParent().InitBroadCast then
+        self:getParent():InitBroadCast() --公告
+    end
+    self:removeSelf()
 end 
 
 function FamilyNoticeTip:onClickBtnClose()

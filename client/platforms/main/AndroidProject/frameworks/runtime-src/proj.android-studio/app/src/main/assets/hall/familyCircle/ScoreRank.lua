@@ -28,14 +28,14 @@ function ScoreRank:ctor(parents)
     self:InitGame()
 end
 function ScoreRank:initEvent()
-	
-    ReqMgr:addHandle("ScoreRank", EVENTNAME)
+    self._reqKey = "ScoreRank_" .. tostring(self)
+    ReqMgr:addHandle(self._reqKey, EVENTNAME)
     self.btn_r:onClick(handler(self, self.btn_r_page))
 	self.btn_l:onClick(handler(self, self.btn_l_page))
 end
 
 function ScoreRank:onExit()
-    ReqMgr:delHandle("ScoreRank", EVENTNAME)
+    ReqMgr:delHandle(self._reqKey or "ScoreRank", EVENTNAME)
 end
 --test
 function ScoreRank:createTableView()
@@ -70,11 +70,12 @@ function ScoreRank:tableCellAtIndex(view, idx)
 end
 
 function ScoreRank:initCellInfo(item, data, index)
+    data = data or {}
     local playerId = data.playerId or ""
-    local pointCount = data.pointCount/100
+    local pointCount = (tonumber(data.pointCount) or 0)/100
     local nickName = data.nickName or ""
-    local photo = data.photo
-    local dayingjiaCount = data.dayingjiaCount
+    local photo = data.photo or ""
+    local dayingjiaCount = data.dayingjiaCount or 0
     pointCount = string.format("%.2f", pointCount)
     local head = item.head
     local width = head:getContentSize().width
@@ -82,7 +83,7 @@ function ScoreRank:initCellInfo(item, data, index)
     item.id:setString(playerId)
     item.dyj:setString(dayingjiaCount)
     item.score:setString(pointCount)
-    local scale = 70 /item.name:getContentSize().width
+    local scale = 70 / math.max(1, item.name:getContentSize().width)
     if scale > 1 then
         scale = 1
     end
@@ -99,6 +100,7 @@ function ScoreRank:initCellInfo(item, data, index)
         item.rankImg:hide()
         item.rank:show()
     end
+    head:removeAllChildren()
     require("hall.GameCommon"):getUserHead(photo, "", "", head, width , false, "", true)
 end
 
@@ -129,14 +131,14 @@ function ScoreRank.cellSizeForTable()
 end
 
 function ScoreRank:numberOfCellsInTableView()
-    if not (self and self.AllHeHuoRenList) then return end
+    if not (self and self.AllHeHuoRenList) then return 0 end
     return #self.AllHeHuoRenList or 0
 end
 
 
 function ScoreRank:InitGame(page, playerId)
 	page = page or 1
-    local data = {groupId = self.parents.family_id, playerId = USER_INFO.uid, pageSize = self.page_num, currentPage = page}
+    local data = {groupId = self.parents and self.parents.family_id, playerId = USER_INFO.uid, pageSize = self.page_num, currentPage = page}
     if tonumber(playerId) then
         data["playerId"] = tonumber(playerId)
     end
@@ -145,32 +147,27 @@ function ScoreRank:InitGame(page, playerId)
 end
 
 function ScoreRank:FlushPartnerInfo(event)
-    local netData = event.netData
-	local param = event.param
-	local returnCode = netData.returnCode
-	local data = netData.data
-    local error = netData.error
-    if not (returnCode == 0) then
-        viewMgr:showTip({text = error})
+    if tolua and tolua.isnull and tolua.isnull(self) then
         return
     end
-    dump(data,"FlushPartnerInfo_data")
-    self.AllHeHuoRenList = {}
-    self.AllHeHuoRenList = data.list
-	self.allPartnerList = data
-
-    self.tatolPage = math.ceil(data.listCount / self.page_num)
-	if self.tatolPage == 0 then
-        self.tatolPage = 1
+    local netData = event and event.netData or {}
+    local param = event and event.param or {}
+    local data = netData.data
+    if tonumber(netData.returnCode) ~= 0 or type(data) ~= "table" then
+        viewMgr:showTip({text = netData.error})
+        return
     end
-	self.curPage = param.page
-    self.txt_page:setString(self.curPage.."/"..self.tatolPage)
+    self.AllHeHuoRenList = type(data.list) == "table" and data.list or {}
+    self.allPartnerList = data
+
+    local totalCount = tonumber(data.listCount) or tonumber(data.count) or #self.AllHeHuoRenList
+    self.tatolPage = math.max(1, math.ceil(totalCount / self.page_num))
+    self.curPage = tonumber(param.page) or 1
+    self.txt_page:setString(self.curPage .. "/" .. self.tatolPage)
     self:FlushPartnerList_new(data)
-    
 end
 
 function ScoreRank:FlushPartnerList_new(data)
-    if not data.list then return end
     self.userList:reloadData()
 end
 

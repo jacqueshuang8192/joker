@@ -79,8 +79,13 @@ end
 
 function GameMsgLayer:onEnter()
     self.dt = 0
-    self:scheduleUpdateWithPriorityLua(handler(self, self.update), 0)
     local parent = self:getParent()
+end
+
+function GameMsgLayer:onExit()
+    if self.unscheduleUpdate then
+        pcall(function() self:unscheduleUpdate() end)
+    end
 end
 
 function GameMsgLayer:update(dt)

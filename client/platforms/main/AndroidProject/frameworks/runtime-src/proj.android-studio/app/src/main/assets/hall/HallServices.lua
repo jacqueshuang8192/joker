@@ -340,7 +340,9 @@ function M.assets(parent, ui)
             tagLbl:setAnchorPoint(cc.p(1, 0.5))
             fitLabelWidth(tagLbl, 84)
 
-            ui.box(card, cardW - 36, 1, 18, cardH - 58, ui.theme.darkEdge):setTouchEnabled(false)
+            local ruleSep = ui.box(card, cardW - 36, 1, 18, cardH - 58, ui.gold)
+            if ruleSep.setBackGroundColorOpacity then ruleSep:setBackGroundColorOpacity(105) end
+            ruleSep:setTouchEnabled(false)
 
             local balLbl = ui.label(card, item.balance, 20, cardH - 84, 26, ui.gold)
             balLbl:setAnchorPoint(cc.p(0, 0.5))
@@ -520,7 +522,7 @@ function M.awards(parent, ui)
             callBack = function(reply)
                 busy = false
                 if not alive then return end
-                local ok, res = pcall(json.decode, reply.netData)
+                local ok, res = pcall(json.decode, reply and reply.netData)
                 if not ok or type(res) ~= "table" then
                     message:setString("回执读取失败，请刷新")
                 elseif tostring(res.returnCode) ~= "0" then
@@ -544,10 +546,11 @@ function M.awards(parent, ui)
     render = function(data)
         content:removeAllChildren()
         local cw = w - 56
-        if #data.pools == 0 then
+        local pools = (type(data) == "table" and type(data.pools) == "table") and data.pools or {}
+        if #pools == 0 then
             ui.label(content, "当前没有开放报名的活动", cw / 2, 220, 22, ui.theme.lightMuted)
         end
-        for i, pool in ipairs(data.pools) do
+        for i, pool in ipairs(pools) do
             local y = 314 - (i - 1) * 78
             local rowBody = createSurface(content, "card-dark", cw - 28, 68, 14, y, cc.p(0, 0), 2)
             if not rowBody then
@@ -555,10 +558,10 @@ function M.awards(parent, ui)
                 rowBody = ui.box(rowFrame, cw - 30, 66, 1, 1, ui.rail)
             end
             ui.box(rowBody, 4, 42, 14, 13, ui.gold):setTouchEnabled(false)
-            local title = ui.label(rowBody, pool.title, 30, 44, 22, ui.gold)
+            local title = ui.label(rowBody, tostring(pool.title or "赛事活动"), 30, 44, 22, ui.gold)
             title:setAnchorPoint(cc.p(0, 0.5))
             title:setContentSize(cc.size(610, 30))
-            local detail = ui.label(rowBody, "玩法 " .. pool.gameId .. "    ·    截止 " .. pool.endsAt, 30, 19, 16, ui.theme.lightMuted)
+            local detail = ui.label(rowBody, "玩法 " .. tostring(pool.gameId or "-") .. "    ·    截止 " .. tostring(pool.endsAt or "待定"), 30, 19, 16, ui.theme.lightMuted)
             detail:setAnchorPoint(cc.p(0, 0.5))
             if tonumber(pool.enrolled) == 1 then
                 ui.label(rowBody, "已报名", cw - 110, 34, 19, ui.gold)
@@ -574,8 +577,8 @@ function M.awards(parent, ui)
         end
         local page = #cursors
         if page > 1 then ui.button(content, "上一页", 112, 38, cw / 2 - 140, 26, function() refresh(cursors[page - 1], page - 1) end) end
-        if data.hasMore then
-            ui.button(content, "下一页", 112, 38, cw / 2 + 140, 26, function() refresh(data.pools[#data.pools].poolId, page + 1) end)
+        if type(data) == "table" and data.hasMore and #pools > 0 and pools[#pools].poolId then
+            ui.button(content, "下一页", 112, 38, cw / 2 + 140, 26, function() refresh(pools[#pools].poolId, page + 1) end)
         end
     end
 

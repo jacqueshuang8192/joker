@@ -20,8 +20,8 @@ android {
         applicationId "com.shenshou.game"
         minSdkVersion 19
         targetSdkVersion 28
-        versionCode 18
-        versionName "1.2.13"
+        versionCode 19
+        versionName "1.2.14"
 
         externalNativeBuild {
             ndkBuild {

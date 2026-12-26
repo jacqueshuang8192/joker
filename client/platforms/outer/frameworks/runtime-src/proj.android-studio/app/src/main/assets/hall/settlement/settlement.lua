@@ -137,26 +137,34 @@ end
 
 function SettlementView:onClick_vw(event)
     if event.name == "began" then
+        if self.handle then
+            scheduler.unscheduleGlobal(self.handle)
+            self.handle = nil
+        end
         dump("定时器------------------------------")
         self.handle = scheduler.performWithDelayGlobal(function()
-            if self and self.root == nil then
+            self.handle = nil
+            if not self or not self.root or tolua.isnull(self.root) then
                 return
             end
             self.root:hide()
-            self.btn_hall:hide()
-            self.btn_extend:hide()
-            self.btn_share:hide()
-            self.maskLayout:hide()
+            if self.btn_hall and not tolua.isnull(self.btn_hall) then self.btn_hall:hide() end
+            if self.btn_extend and not tolua.isnull(self.btn_extend) then self.btn_extend:hide() end
+            if self.btn_share and not tolua.isnull(self.btn_share) then self.btn_share:hide() end
+            if self.maskLayout and not tolua.isnull(self.maskLayout) then self.maskLayout:hide() end
         end, 0.1)
     elseif event.name == "ended" or event.name == "cancelled" then
-        if self and self.handle and self.root then
+        if self and self.handle then
+            scheduler.unscheduleGlobal(self.handle)
+            self.handle = nil
+        end
+        if self and self.root and not tolua.isnull(self.root) then
             dump("清除定时器------------------------------")
             self.root:show()
-            self.btn_hall:show()
-            self.btn_extend:show()
-            self.btn_share:show()
-            self.maskLayout:show()
-            scheduler.unscheduleGlobal(self.handle)
+            if self.btn_hall and not tolua.isnull(self.btn_hall) then self.btn_hall:show() end
+            if self.btn_extend and not tolua.isnull(self.btn_extend) then self.btn_extend:show() end
+            if self.btn_share and not tolua.isnull(self.btn_share) then self.btn_share:show() end
+            if self.maskLayout and not tolua.isnull(self.maskLayout) then self.maskLayout:show() end
         end
     end
 end
@@ -315,7 +323,7 @@ function SettlementView:showScene(data, backHall_action, share_action)
                 end
 
                 --总分
-                total = tonumber(total/100) or 0
+                total = (tonumber(total) or 0) / 100
                 local str = ""
                 if total >= 0 then
                     str = "+"..tostring(total)
@@ -400,9 +408,27 @@ function SettlementView:setItem(item, score, gameDetail)
 end
 
 function SettlementView:removeScene()
-    local s = SCENENOW["scene"]:getChildByName("SettlementView")
+    if self.handle then
+        scheduler.unscheduleGlobal(self.handle)
+        self.handle = nil
+    end
+    local s = SCENENOW and SCENENOW["scene"] and SCENENOW["scene"]:getChildByName("SettlementView")
     if s then
+        if s.handle then
+            scheduler.unscheduleGlobal(s.handle)
+            s.handle = nil
+        end
         s:removeSelf()
+    end
+end
+
+function SettlementView:onExit()
+    if self.handle then
+        scheduler.unscheduleGlobal(self.handle)
+        self.handle = nil
+    end
+    if SettlementView.super and SettlementView.super.onExit then
+        SettlementView.super.onExit(self)
     end
 end
 

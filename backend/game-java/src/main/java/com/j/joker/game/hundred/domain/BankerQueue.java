@@ -16,8 +16,12 @@ public final class BankerQueue {
     }
 
     public void apply(int uid,int available,boolean seated) {
-        if (uid<=0 || available<minimum || seated || serving.containsKey(uid))
+        if (uid<=0 || available<minimum || seated)
             throw new IllegalArgumentException("不符合申请上庄条件");
+        if (serving.containsKey(uid)) {
+            if (retiring.remove(uid)) return;
+            throw new IllegalArgumentException("已在庄上无需重复申请");
+        }
         waiting.add(uid);
     }
 

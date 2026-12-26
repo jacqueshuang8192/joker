@@ -39,7 +39,7 @@ function TotalCell:initItem(obj, info, isBigWin)
     self:setUserInfo(cell, info)
     local subCell = cell:getChildByName("subCell")
     subCell:setVisible(false)
-    for i,v in ipairs(info.turnchip) do
+    for i,v in ipairs(info.turnchip or {}) do
         local subItem = subCell:clone()
         subItem:setVisible(true)
         self:initSubItem(subItem, v, i)
@@ -65,11 +65,12 @@ function TotalCell:getUnformatPic(url)
 end
 
 function TotalCell:setUserInfo(obj, info)
+    if info == nil then return end
     obj:getChildByName("name"):setString(require("hall.GameCommon"):formatNick(info.nickName, 4))
 
     local strHead = self:getUnformatPic(info.portrait)
-    local imgFullPath = device.writablePath..strHead
-    local fileexists = require("hall.tool.utils.fs").exists(imgFullPath)
+    local imgFullPath = (type(strHead) == "string" and strHead ~= "") and (device.writablePath .. strHead) or nil
+    local fileexists = imgFullPath and require("hall.tool.utils.fs").exists(imgFullPath) or false
     if fileexists then
         local headImg = obj:getChildByName("headImg")
         headImg:loadTexture(imgFullPath)

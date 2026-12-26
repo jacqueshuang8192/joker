@@ -14,6 +14,7 @@ import com.j.joker.cache.controller.GroupPlayerCacheController;
 import com.j.joker.constants.ClubConstants;
 import com.j.joker.constants.Constants;
 import com.j.joker.enums.PlayerTypeEnum;
+import com.j.joker.mapper.TGameMapper;
 import com.j.joker.mapper.TGroupPlayerMapper;
 import com.j.joker.mapper.TPlayerGroupMapper;
 import com.j.joker.model.*;
@@ -44,26 +45,38 @@ public class TPlayerGroupService {
     private TGroupGameconfigService gameconfigService;
     @Autowired
     private BaseCacheController baseCacheController;
+    @Autowired
+    private TGameMapper gameMapper;
 
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public void addPlayerGroup(Integer playerId1, Integer playerId2, Integer groupId, Double bonus) throws InfServerException, Exception {
 
         ICache cache = null;
         try {
             cache = CacheManager.getCache();
-            // 分红比例不能大于100%
-            if(bonus > 100){
-                throw new InfServerException(Constants.RETURN_CODE_PARAM_ERROR, "分红比例不能大于100%!!");
+            if (bonus == null || !Double.isFinite(bonus) || bonus < 0d || bonus > 100d) {
+                throw new InfServerException(Constants.RETURN_CODE_PARAM_ERROR, "分红比例必须在0%~100%之间!!");
             }
-            // 判断邀请人是不是群主或合伙人，群主合伙人才能邀请合伙人
-            TGroupPlayer groupPlayer = groupPlayerMapper.findById(groupId);
+            // 判断邀请人是不是群主或合伙人，加俱乐部行锁串行化成员职务变更
+            TGroupPlayer groupPlayer = groupPlayerMapper.lockClub(groupId);
+            if (groupPlayer == null) {
+                throw new InfServerException(Constants.RETURN_CODE_PARAM_ERROR, "联盟不存在!!");
+            }
             Integer owerId = groupPlayer.getOwerId();
-            Integer p1PlayerType = playerGroupMapper.getPlayTypeByGroupIdAndPlayerId(groupId, playerId1);
-            // 判断是不是普通成员，普通成员不能添加合伙人
-            if (p1PlayerType == PlayerTypeEnum.MEMBER){
-                throw new InfServerException(Constants.RETURN_CODE_PARAM_ERROR, "群主不允许成员邀请其他玩家,请联系群主申请!!");
+            TPlayerGroup callerGroup = playerId1 == null ? null : playerGroupMapper.selectByPlayerIdAndGroupId(playerId1, groupId);
+            Integer p1PlayerType = callerGroup == null ? null : callerGroup.getPlayerType();
+            if (!Objects.equals(p1PlayerType, PlayerTypeEnum.MASTER)
+                    && !Objects.equals(p1PlayerType, PlayerTypeEnum.PARTNER)) {
+                throw new InfServerException(Constants.RETURN_CODE_PARAM_ERROR, "无权添加合伙人，请联系群主或上级合伙人!!");
+            }
+            double callerMaxBonus = Objects.equals(p1PlayerType, PlayerTypeEnum.MASTER)
+                    ? 100d
+                    : (callerGroup.getBonus() == null ? 0d : callerGroup.getBonus());
+            if (bonus > callerMaxBonus) {
+                throw new InfServerException(Constants.RETURN_CODE_PARAM_ERROR, "下级的比例不可以高于" + callerMaxBonus + "!!");
             }
             // 不能邀请群主作为合伙人
-            if(owerId.equals(playerId2)){
+            if (Objects.equals(owerId, playerId2)) {
                 throw new InfServerException(Constants.RETURN_CODE_PARAM_ERROR, "不能邀请群主作为合伙人!!");
             }
             Integer p2PlayerType = playerGroupMapper.getPlayTypeByGroupIdAndPlayerId(groupId, playerId2);
@@ -73,82 +86,106 @@ public class TPlayerGroupService {
                 throw new InfServerException(Constants.RETURN_CODE_PARAM_ERROR, "请先邀请玩家加入联盟!!");
             }
 
-
-            if (p1PlayerType == PlayerTypeEnum.PARTNER && !playerId1.equals(p2Player.getUpPlayerId())) {
+            if (Objects.equals(p1PlayerType, PlayerTypeEnum.PARTNER) && !Objects.equals(playerId1, p2Player.getUpPlayerId())) {
                 throw new InfServerException(Constants.RETURN_CODE_PARAM_ERROR, "该玩家不是您邀请过来的玩家!!");
             }
 
             // 不允许重复添加合伙人
-            if(p2PlayerType != null && p2PlayerType == PlayerTypeEnum.PARTNER){
+            if (Objects.equals(p2PlayerType, PlayerTypeEnum.PARTNER)) {
                 throw new InfServerException(Constants.RETURN_CODE_PARAM_ERROR, "不允许重复添加合伙人!!");
             }
             String inviteCode = groupPlayerCacheController.getClubInviteCode(cache);
 
-            if(p2PlayerType == null){
-                // 不在联盟，加进联盟,设置为合伙人
-                TPlayerGroup vo = new TPlayerGroup();
-                vo.setGroupId(groupId);
-                vo.setPlayerId(playerId2);
-                vo.setUpPlayerId(playerId1);
-                vo.setCreateTime(new Date());
-                vo.setPlayerType(PlayerTypeEnum.PARTNER);
-                vo.setBonus(bonus);
-                vo.setInviteCode(inviteCode);
-                vo.setBonus(0d);
-                vo.setIsRobot(0);
-                playerGroupMapper.add(vo);
+            // 在联盟，设置成合伙人并赋予邀请码
+            playerGroupMapper.setPlayerType(groupId, playerId2, PlayerTypeEnum.PARTNER, bonus, inviteCode);
 
-            }else{
-                // 在联盟，就设置成合伙人 | 如果是合伙人,则有邀请码
-                playerGroupMapper.setPlayerType(groupId, playerId2, PlayerTypeEnum.PARTNER,bonus,inviteCode);
-                groupPlayerCacheController.removeRoleType(cache,groupId,playerId2);
-            }
-            cache.hset(ClubConstants.Club2InviteCode + playerId2,groupId + "",inviteCode);
-            cache.hdel(Constants.Group_Hehuoren_Commission + groupId,playerId2 + "");
+            final boolean wasManager = Objects.equals(p2PlayerType, PlayerTypeEnum.MANAGER);
+            com.j.joker.utils.TxSync.afterCommit(() -> {
+                ICache postCache = null;
+                try {
+                    postCache = CacheManager.getCache();
+                    groupPlayerCacheController.removeRoleType(postCache, groupId, playerId2);
+                    if (wasManager) {
+                        groupPlayerCacheController.removeManager(postCache, groupId, playerId2);
+                    }
+                    postCache.hset(ClubConstants.Club2InviteCode + playerId2, groupId + "", inviteCode);
+                    postCache.hdel(Constants.Group_Hehuoren_Commission + groupId, playerId2 + "");
+                    try {
+                        JSONObject jo = new JSONObject();
+                        jo.put("groupId", groupId);
+                        jo.put("type", "addHhr");
+                        GameServerUtil.notice2HallPublice(Long.parseLong(playerId2 + ""), jo);
+                    } catch (Exception ignored) {
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    if (postCache != null) CacheManager.releaseCache(postCache);
+                }
+            });
 
-            JSONObject jo = new JSONObject();
-            jo.put("groupId",groupId);
-            jo.put("type","addHhr");
-            GameServerUtil.notice2HallPublice(Long.parseLong(playerId2 + ""),jo);
-
-        }catch (Exception e ) {
+        } catch (Exception e) {
             throw e;
-        }finally {
-            CacheManager.releaseCache(cache);
+        } finally {
+            if (cache != null) CacheManager.releaseCache(cache);
         }
 
     }
+
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public void setBonus(Integer groupId, Integer playerId1, Integer playerId2, Double bonus) throws Exception {
-        ICache cache = null;
-        try {
-            cache = CacheManager.getCache();
-            TPlayerGroup playerGroup = playerGroupMapper.getPlayerGroupByGroupIdAndPlayerId(groupId, playerId2);
-            if(playerGroup == null){
-                throw new InfServerException(Constants.RETURN_CODE_FAIL, "玩家不在当前群组，设置失败！");
-            }
-            if(!playerGroup.getUpPlayerId().equals(playerId1)){
-                throw new InfServerException(Constants.RETURN_CODE_FAIL, "不能越权设置，设置失败！");
-            }
-            if(playerGroup.getPlayerType() == PlayerTypeEnum.MEMBER){
-                throw new InfServerException(Constants.RETURN_CODE_FAIL, "普通成员不能设置分红!");
-            }
-            TPlayerGroup playerGroup1 = playerGroupMapper.getPlayerGroupByGroupIdAndPlayerId(groupId, playerId1);
-            if (playerGroup1.getBonus() < bonus.doubleValue()) {
-                throw new InfServerException(Constants.RETURN_CODE_FAIL, "下级的比例不可以高于" + playerGroup1.getBonus() + "!!");
-            }
-            // 如果设置的分红跟之前一致，不需要执行修改
-            if(playerGroup.getBonus() != bonus) {
-                cache.hdel(Constants.Group_Hehuoren_Commission + groupId,playerId2 + "");
-                playerGroupMapper.setBonus(groupId, playerId1, playerId2, bonus);
-            }
-        }catch (Exception e ) {
-            throw e;
-        }finally {
-            CacheManager.releaseCache(cache);
+        if (bonus == null || !Double.isFinite(bonus) || bonus < 0d || bonus > 100d) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "分红比例必须在0%~100%之间！");
         }
-
+        if (groupPlayerMapper.lockClub(groupId) == null) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "联盟不存在！");
+        }
+        TPlayerGroup playerGroup = playerGroupMapper.getPlayerGroupByGroupIdAndPlayerId(groupId, playerId2);
+        if (playerGroup == null) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "玩家不在当前群组，设置失败！");
+        }
+        if (!Objects.equals(playerGroup.getUpPlayerId(), playerId1)) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "不能越权设置，设置失败！");
+        }
+        if (Objects.equals(playerGroup.getPlayerType(), PlayerTypeEnum.MEMBER)) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "普通成员不能设置分红!");
+        }
+        TPlayerGroup playerGroup1 = playerGroupMapper.getPlayerGroupByGroupIdAndPlayerId(groupId, playerId1);
+        if (playerGroup1 == null) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "操作人不在当前群组，设置失败！");
+        }
+        double callerBonus = Objects.equals(playerGroup1.getPlayerType(), PlayerTypeEnum.MASTER)
+                ? 100d
+                : (playerGroup1.getBonus() == null ? 0d : playerGroup1.getBonus());
+        if (callerBonus < bonus.doubleValue()) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "下级的比例不可以高于" + callerBonus + "!!");
+        }
+        // 校验不能低于直属下级合伙人已有分红比例，保证分成层级单调不倒挂
+        List<TPlayerGroup> children = playerGroupMapper.selectMySonList(groupId, playerId2, null, null, null);
+        if (children != null) {
+            for (TPlayerGroup child : children) {
+                if (child != null && Objects.equals(child.getPlayerType(), PlayerTypeEnum.PARTNER)
+                        && child.getBonus() != null && child.getBonus() > bonus) {
+                    throw new InfServerException(Constants.RETURN_CODE_FAIL, "分红比例不能低于下级合伙人当前比例(" + child.getBonus() + "%)！");
+                }
+            }
+        }
+        // 如果设置的分红跟之前一致，不需要执行修改
+        if (playerGroup.getBonus() == null || Double.compare(playerGroup.getBonus(), bonus) != 0) {
+            playerGroupMapper.setBonus(groupId, playerId1, playerId2, bonus);
+            com.j.joker.utils.TxSync.afterCommit(() -> {
+                ICache postCache = null;
+                try {
+                    postCache = CacheManager.getCache();
+                    postCache.hdel(Constants.Group_Hehuoren_Commission + groupId, playerId2 + "");
+                } catch (Exception ignored) {
+                } finally {
+                    if (postCache != null) CacheManager.releaseCache(postCache);
+                }
+            });
+        }
     }
 
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public void deletePlayerGroup(Integer groupId, Integer playerId1, Integer playerId2) throws Exception {
         ICache cache = null;
         try {
@@ -156,6 +193,9 @@ public class TPlayerGroupService {
 
             if (java.util.Objects.equals(playerId1, playerId2)) {
                 throw new InfServerException(Constants.RETURN_CODE_FAIL, "不能把自己移除群！");
+            }
+            if (groupPlayerMapper.lockClub(groupId) == null) {
+                throw new InfServerException(Constants.RETURN_CODE_FAIL, "联盟不存在！");
             }
             Integer playerType1 = playerGroupMapper.getPlayTypeByGroupIdAndPlayerId(groupId, playerId1);
             if (playerType1 == null || (playerType1 != PlayerTypeEnum.MASTER && playerType1 != PlayerTypeEnum.PARTNER)) {
@@ -165,39 +205,75 @@ public class TPlayerGroupService {
             if (tPlayerGroup == null) {
                 throw new InfServerException(Constants.RETURN_CODE_FAIL, "该玩家不在本联盟中！");
             }
-            // 只要还有积分就不能踢
+            if (baseCacheController.isInGame(playerId2, cache)) {
+                throw new InfServerException(Constants.RETURN_CODE_FAIL, "该成员正在牌局中，请待牌局结束后再移除！");
+            }
+            // 只要还有未结清的正负积分就不能踢
             Double playerPoint = groupPlayerCacheController.queryClubPoint(groupId, playerId2, null);
-            if (playerPoint != null && playerPoint >= 100) {
+            if (playerPoint != null && (playerPoint < 0 || playerPoint >= 100)) {
                 throw new InfServerException(Constants.RETURN_CODE_FAIL, "玩家还有积分未结算！");
             }
-            if (tPlayerGroup.getRepositoryPoint() != null && tPlayerGroup.getRepositoryPoint() >= 100) {
-                throw new InfServerException(Constants.RETURN_CODE_FAIL,"该玩家仓库还有积分,不允许删除");
+            if (tPlayerGroup.getRepositoryPoint() != null && (tPlayerGroup.getRepositoryPoint() < 0 || tPlayerGroup.getRepositoryPoint() >= 100)) {
+                throw new InfServerException(Constants.RETURN_CODE_FAIL, "该玩家仓库还有积分,不允许删除");
             }
 
-            if (playerType1 == PlayerTypeEnum.MASTER) { // 踢人者是群主
-
-            } else { // 踢人者是合伙人
-                // 如果不是自己邀请进来的，不能踢
+            if (playerType1 != PlayerTypeEnum.MASTER) { // 踢人者是合伙人
                 if (!java.util.Objects.equals(tPlayerGroup.getUpPlayerId(), playerId1)) {
                     throw new InfServerException(Constants.RETURN_CODE_FAIL, "没有移除这个玩家的权限！");
                 }
             }
-            groupPlayerCacheController.deleteRedisGroupPlayer(playerId2,groupId,cache);
+            groupPlayerMapper.deleteClubDistributions(groupId, playerId2);
+            groupPlayerCacheController.deleteRedisGroupPlayer(playerId2, groupId, cache);
 
-            JSONObject jo = new JSONObject();
-            jo.put("groupId",groupId);
-            jo.put("type","delMember");
-            GameServerUtil.notice2HallPublice(Long.parseLong(playerId2 + ""),jo);
+            com.j.joker.utils.TxSync.afterCommit(() -> {
+                ICache postCache = null;
+                try {
+                    postCache = CacheManager.getCache();
+                    String groupJsonRaw = postCache.hget(Constants.GROUP_PLAYER, String.valueOf(groupId));
+                    if (StringUtil.isNotEmpty(groupJsonRaw)) {
+                        JSONObject groupObj = JSONObject.parseObject(groupJsonRaw);
+                        if (groupObj != null) {
+                            JSONArray players = groupObj.getJSONArray("players");
+                            List<JSONObject> kept = new ArrayList<>();
+                            for (int i = 0; players != null && i < players.size(); i++) {
+                                JSONObject item = players.getJSONObject(i);
+                                if (item != null && !Objects.equals(playerId2, item.getInteger("userId"))) {
+                                    kept.add(item);
+                                }
+                            }
+                            groupObj.put("players", new JSONArray((List) kept));
+                            Integer pc = groupObj.getInteger("playerCount");
+                            groupObj.put("playerCount", pc != null ? Math.max(1, pc - 1) : Math.max(1, kept.size()));
+                            postCache.hset(Constants.GROUP_PLAYER, String.valueOf(groupId), groupObj.toJSONString());
+                        }
+                    }
+                    groupPlayerCacheController.removeRoleType(postCache, groupId, playerId2);
+                    groupPlayerCacheController.removeManager(postCache, groupId, playerId2);
+                    try {
+                        JSONObject jo = new JSONObject();
+                        jo.put("groupId", groupId);
+                        jo.put("type", "delMember");
+                        GameServerUtil.notice2HallPublice(Long.parseLong(playerId2 + ""), jo);
+                    } catch (Exception ignored) {
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    if (postCache != null) CacheManager.releaseCache(postCache);
+                }
+            });
 
-        }catch (Exception e ) {
+        } catch (Exception e) {
             throw e;
-        }finally {
-            CacheManager.releaseCache(cache);
+        } finally {
+            if (cache != null) CacheManager.releaseCache(cache);
         }
 
     }
 
     public List<TGroupGameconfig> selectGameConfig(Integer groupId, Integer playerId, Integer configId, Integer level, Integer gameType) throws Exception {
+        if (playerId != null && playerGroupMapper.selectByPlayerIdAndGroupId(playerId, groupId) == null) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "您不是该联盟成员");
+        }
         ICache cache = null;
         try {
             cache = CacheManager.getCache();
@@ -256,69 +332,77 @@ public class TPlayerGroupService {
     }
 
     private void requireTemplateOwner(int groupId, Integer playerId) {
-        var club = groupPlayerMapper.findById(groupId);
+        var club = groupPlayerMapper.lockClub(groupId);
         if (club == null || playerId == null || !playerId.equals(club.getOwerId()))
             throw new InfServerException(Constants.RETURN_CODE_FAIL, "仅本联盟盟主可管理玩法");
     }
 
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public void updateGameConfig(Integer groupId, Integer playerId, Integer configId, String name, String config) throws Exception {
-        ICache cache = null;
-        try {
-            cache = CacheManager.getCache();
+        requireTemplateOwner(groupId, playerId);
 
-            requireTemplateOwner(groupId, playerId);
+        if (gameconfigService.updateOne(groupId, configId, name, config) != 1)
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "本联盟玩法不存在");
 
-            if (gameconfigService.updateOne(groupId, configId, name, config) != 1)
-                throw new InfServerException(Constants.RETURN_CODE_FAIL, "本联盟玩法不存在");
-
-            String hget = cache.hget("GroupGameConfig_" + groupId, configId + "");
-            TGroupGameconfig gameconfig = gameconfigService.selectOne(configId);
-            if (!StringUtil.isEmpty(hget)) {
-                if (!StringUtil.isEmpty(gameconfig)) {
-                    cache.hset("GroupGameConfig_" + groupId, configId + "", JSON.toJSONString(gameconfig));
+        TGroupGameconfig gameconfig = gameconfigService.selectOne(configId);
+        com.j.joker.utils.TxSync.afterCommit(() -> {
+            ICache postCache = null;
+            try {
+                postCache = CacheManager.getCache();
+                String hget = postCache.hget("GroupGameConfig_" + groupId, configId + "");
+                if (!StringUtil.isEmpty(hget) && !StringUtil.isEmpty(gameconfig)) {
+                    postCache.hset("GroupGameConfig_" + groupId, configId + "", JSON.toJSONString(gameconfig));
                 }
+                if (!StringUtil.isEmpty(gameconfig)) {
+                    GameServerUtil.notice2HallAboutCluConfig(groupId, configId, gameconfig.getGameType(), gameconfig.getConfig(), Constants.Club_GameConfig_Update, gameconfig.getName());
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (postCache != null) CacheManager.releaseCache(postCache);
             }
-
-            //通知游戏服
-            if (!StringUtil.isEmpty(gameconfig)) {
-                GameServerUtil.notice2HallAboutCluConfig(groupId,configId,gameconfig.getGameType(),gameconfig.getConfig(),Constants.Club_GameConfig_Update,gameconfig.getName());
-            }
-
-        }catch (Exception e ) {
-            throw e;
-        }finally {
-            CacheManager.releaseCache(cache);
-        }
+        });
     }
 
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public void delGameConfig(Integer groupId, Integer playerId, Integer configId) throws Exception {
-        ICache cache = null;
-        try {
-            cache = CacheManager.getCache();
+        requireTemplateOwner(groupId, playerId);
+        TGroupGameconfig gameconfig = gameconfigService.selectOne(configId);
 
-            requireTemplateOwner(groupId, playerId);
-            TGroupGameconfig gameconfig = gameconfigService.selectOne(configId);
+        if (gameconfigService.delOne(groupId, configId) != 1)
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "本联盟玩法不存在");
 
-            if (gameconfigService.delOne(groupId, configId) != 1)
-                throw new InfServerException(Constants.RETURN_CODE_FAIL, "本联盟玩法不存在");
-            cache.hdel("GroupGameConfig_" + groupId, configId + "");
-            if (!StringUtil.isEmpty(gameconfig)) {
-                GameServerUtil.notice2HallAboutCluConfig(groupId, configId, gameconfig.getGameType(), "", Constants.Club_GameConfig_Del,"");
+        com.j.joker.utils.TxSync.afterCommit(() -> {
+            ICache postCache = null;
+            try {
+                postCache = CacheManager.getCache();
+                postCache.hdel("GroupGameConfig_" + groupId, configId + "");
+                if (!StringUtil.isEmpty(gameconfig)) {
+                    GameServerUtil.notice2HallAboutCluConfig(groupId, configId, gameconfig.getGameType(), "", Constants.Club_GameConfig_Del, "");
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (postCache != null) CacheManager.releaseCache(postCache);
             }
-        }catch (Exception e ) {
-            throw e;
-        }finally {
-            CacheManager.releaseCache(cache);
-        }
+        });
     }
 
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public Map<String,Integer> addGameConfig(Integer groupId, Integer playerId, Integer level, String name, String config) throws Exception {
         ICache cache = null;
         try {
             cache = CacheManager.getCache();
 
             requireTemplateOwner(groupId, playerId);
-            TGame g = baseCacheController.queryGameById(Long.parseLong(level + ""), cache);
+            if (level == null) {
+                throw new InfServerException(Constants.RETURN_CODE_FAIL, "游戏玩法配置不存在");
+            }
+            TGame g = baseCacheController.queryGameById(level.longValue(), cache);
+            if (g == null) {
+                g = gameMapper.selectGameByLevel(level);
+            }
+            if (g == null || StringUtil.isEmpty(g.getGameType())) {
+                throw new InfServerException(Constants.RETURN_CODE_FAIL, "游戏玩法配置不存在");
+            }
 
             Integer configCount = gameconfigService.selectConfigCountByGameType(g.getGameType(),groupId);
             String maxConfigStr = ConfigUtil.get("maxGameConfigCount");
@@ -333,15 +417,23 @@ public class TPlayerGroupService {
 
             TGroupGameconfig gameconfig = gameconfigService.addOne(groupId, level,Integer.parseInt(g.getGameType()), name, config);
 
-            cache.hset("GroupGameConfig_" + groupId, gameconfig.getId() + "", JSON.toJSONString(gameconfig));
-
             Map<String, Integer> result = new HashMap<String, Integer>();
             result.put("configId",gameconfig.getId());
             result.put("gameType",gameconfig.getGameType());
 
-            if (!StringUtil.isEmpty(gameconfig)) {
-                GameServerUtil.notice2HallAboutCluConfig(groupId, gameconfig.getId(), gameconfig.getGameType(), gameconfig.getConfig(), Constants.Club_GameConfig_Add,gameconfig.getName());
-            }
+            com.j.joker.utils.TxSync.afterCommit(() -> {
+                ICache postCache = null;
+                try {
+                    postCache = CacheManager.getCache();
+                    if (!StringUtil.isEmpty(gameconfig)) {
+                        postCache.hset("GroupGameConfig_" + groupId, gameconfig.getId() + "", JSON.toJSONString(gameconfig));
+                        GameServerUtil.notice2HallAboutCluConfig(groupId, gameconfig.getId(), gameconfig.getGameType(), gameconfig.getConfig(), Constants.Club_GameConfig_Add, gameconfig.getName());
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    if (postCache != null) CacheManager.releaseCache(postCache);
+                }
+            });
 
             return result;
 
@@ -353,7 +445,11 @@ public class TPlayerGroupService {
     }
 
     public Map<String, Object> getClubPointRanking(Integer groupId, Integer playerId, Integer currentPage, Integer pageSize) throws Exception {
-
+        if (playerId == null || playerGroupMapper.selectByPlayerIdAndGroupId(playerId, groupId) == null) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "您不是该联盟成员");
+        }
+        int safePage = currentPage == null ? 1 : Math.clamp(currentPage, 1, 100_000);
+        int safeSize = pageSize == null ? 10 : Math.clamp(pageSize, 1, 100);
         ICache cache = null;
         try {
 
@@ -364,8 +460,10 @@ public class TPlayerGroupService {
             Map<String, String> hgetall = ru.hgetall(key);
 
             Map<Integer, Integer> newAll = new HashMap<Integer, Integer>();
-            for (Map.Entry<String, String> entry : hgetall.entrySet()) {
-                newAll.put(Integer.parseInt(entry.getKey()), Integer.parseInt(entry.getValue()));
+            if (hgetall != null) {
+                for (Map.Entry<String, String> entry : hgetall.entrySet()) {
+                    newAll.put(Integer.parseInt(entry.getKey()), Integer.parseInt(entry.getValue()));
+                }
             }
 
 
@@ -373,9 +471,9 @@ public class TPlayerGroupService {
 
             JSONArray list = new JSONArray();
             int i = 0;
-            Integer startIndex = (currentPage-1) * pageSize;
+            int startIndex = (safePage - 1) * safeSize;
             for (Map.Entry<Integer, Integer> entry : sortMap.entrySet()) {
-                if ( (startIndex + pageSize) <= i) {
+                if ((startIndex + safeSize) <= i) {
                     break;
                 }
 
@@ -407,7 +505,7 @@ public class TPlayerGroupService {
 
             Map<String , Object> map = new HashMap<String, Object>();
             map.put("list",list);
-            map.put("listCount",hgetall.size());
+            map.put("listCount", hgetall == null ? 0 : hgetall.size());
 
             return map;
 
@@ -419,47 +517,58 @@ public class TPlayerGroupService {
 
     }
 
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public void removeHhr(Integer ownerId, Integer playerId, Integer groupId) throws Exception {
+        TGroupPlayer tGroupPlayer = groupPlayerMapper.lockClub(groupId);
+        if (StringUtil.isEmpty(tGroupPlayer)) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "联盟不存在");
+        }
+        TPlayerGroup owner = playerGroupMapper.selectByPlayerIdAndGroupId(ownerId, groupId);
+        TPlayerGroup player = playerGroupMapper.selectByPlayerIdAndGroupId(playerId, groupId);
 
-        ICache cache = null;
-        try {
-            cache = CacheManager.getCache();
-
-            TPlayerGroup owner = playerGroupMapper.selectByPlayerIdAndGroupId(ownerId, groupId);
-            TPlayerGroup player = playerGroupMapper.selectByPlayerIdAndGroupId(playerId, groupId);
-
-            if (StringUtil.isEmpty(player) || player.getPlayerType() != PlayerTypeEnum.PARTNER) {
-                throw new InfServerException(Constants.RETURN_CODE_FAIL,"玩家不存在或者不是合伙人");
-            }
-
-            if (StringUtil.isEmpty(owner) || owner.getPlayerType() != PlayerTypeEnum.MASTER) {
-                throw new InfServerException(Constants.RETURN_CODE_FAIL,"成员数据异常");
-            }
-
-            List<TPlayerGroup> sonList = playerGroupMapper.selectMySonList(groupId,playerId,null,null,null);
-            for (TPlayerGroup son : sonList) {
-                cache.hdel(ClubConstants.Club2InviteCode+son.getPlayerId(),groupId.toString());
-                cache.hdel(Constants.Group_Uid_Shangji_Id + groupId,son.getPlayerId() + "");
-            }
-            //将下级玩家全部都归到群主身上
-            TGroupPlayer tGroupPlayer = groupPlayerMapper.findById(groupId);
-            if (!StringUtil.isEmpty(tGroupPlayer)) {
-                playerGroupMapper.updateUpPlayerId(groupId,playerId,tGroupPlayer.getOwerId());
-            }
-
-            JSONObject jo = new JSONObject();
-            jo.put("groupId",groupId);
-            jo.put("type","removeHhr");
-            GameServerUtil.notice2HallPublice(Long.parseLong(playerId + ""),jo);
-            playerGroupMapper.setPlayerType(groupId,playerId,PlayerTypeEnum.MEMBER,0d,null);
-            groupPlayerCacheController.removeHhr(playerId,groupId,cache);
-
-        }catch (Exception e ) {
-            throw e;
-        }finally {
-            CacheManager.releaseCache(cache);
+        if (StringUtil.isEmpty(player) || !Integer.valueOf(PlayerTypeEnum.PARTNER).equals(player.getPlayerType())) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "玩家不存在或者不是合伙人");
+        }
+        if (StringUtil.isEmpty(owner) || !Integer.valueOf(PlayerTypeEnum.MASTER).equals(owner.getPlayerType())) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "成员数据异常");
         }
 
+        List<TPlayerGroup> sonList = playerGroupMapper.selectMySonList(groupId, playerId, null, null, null);
+        List<Integer> sonIds = new ArrayList<>();
+        if (sonList != null) {
+            for (TPlayerGroup son : sonList) {
+                if (son != null && son.getPlayerId() != null) sonIds.add(son.getPlayerId());
+            }
+        }
+        // 将下级玩家归到群主名下，移除该合伙人职务与固定分成规则
+        playerGroupMapper.updateUpPlayerId(groupId, playerId, tGroupPlayer.getOwerId());
+        playerGroupMapper.setPlayerType(groupId, playerId, PlayerTypeEnum.MEMBER, 0d, null);
+        groupPlayerMapper.deleteClubDistributions(groupId, playerId);
+
+        com.j.joker.utils.TxSync.afterCommit(() -> {
+            ICache postCache = null;
+            try {
+                postCache = CacheManager.getCache();
+                for (Integer sonId : sonIds) {
+                    postCache.hdel(ClubConstants.Club2InviteCode + sonId, groupId.toString());
+                    postCache.hdel(Constants.Group_Uid_Shangji_Id + groupId, sonId + "");
+                }
+                groupPlayerCacheController.removeHhr(playerId, groupId, postCache);
+                // 同步撤除该前合伙人可能兼任的 Redis 管理员标记，防止降级为普通成员后残留管理权限
+                groupPlayerCacheController.removeManager(postCache, groupId, playerId);
+                groupPlayerCacheController.removeRoleType(postCache, groupId, playerId);
+                try {
+                    JSONObject jo = new JSONObject();
+                    jo.put("groupId", groupId);
+                    jo.put("type", "removeHhr");
+                    GameServerUtil.notice2HallPublice(Long.parseLong(playerId + ""), jo);
+                } catch (Exception ignored) {
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (postCache != null) CacheManager.releaseCache(postCache);
+            }
+        });
     }
 
     public Map<String, Object> getMyIDCard(Integer groupId, Integer playerId) {
@@ -558,21 +667,25 @@ public class TPlayerGroupService {
                 return null;
             }
             String ossDomain = ConfigUtil.get("oss.domain");
-            if (ossDomain != null && !ossDomain.isBlank()) {
-                java.net.URI allowed = java.net.URI.create(ossDomain.trim());
-                if (allowed.getHost() != null && !allowed.getHost().equalsIgnoreCase(host)) {
-                    return null;
-                }
+            if (ossDomain == null || ossDomain.isBlank()) {
+                return null;
+            }
+            java.net.URI allowed = java.net.URI.create(ossDomain.trim());
+            if (allowed.getHost() == null || !allowed.getHost().equalsIgnoreCase(host)) {
+                return null;
             }
             java.net.InetAddress addr = java.net.InetAddress.getByName(host);
             if (addr.isAnyLocalAddress() || addr.isLoopbackAddress() || addr.isLinkLocalAddress()
                     || addr.isSiteLocalAddress() || addr.isMulticastAddress()) {
                 return null;
             }
-            java.net.URLConnection conn = uri.toURL().openConnection();
-            conn.setConnectTimeout(2000);
-            conn.setReadTimeout(3000);
-            return new DataInputStream(conn.getInputStream());
+            java.net.URLConnection rawConn = uri.toURL().openConnection();
+            if (rawConn instanceof java.net.HttpURLConnection httpConn) {
+                httpConn.setInstanceFollowRedirects(false);
+            }
+            rawConn.setConnectTimeout(2000);
+            rawConn.setReadTimeout(3000);
+            return new DataInputStream(rawConn.getInputStream());
         } catch (Exception ignored) {
             return null;
         }

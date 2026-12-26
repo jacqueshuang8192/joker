@@ -11,7 +11,8 @@ local EVENTNAME = {
 }
 
 function UpdateGameName:ctor(parents,level,gameType,configId,groupId)
-    ReqMgr:addHandle("UpdateGameName", EVENTNAME)
+    self._reqKey = "UpdateGameName_" .. tostring(self)
+    ReqMgr:addHandle(self._reqKey, EVENTNAME)
     self.parents = parents
     self.configId = configId
     self.groupId = groupId
@@ -25,7 +26,7 @@ function UpdateGameName:ctor(parents,level,gameType,configId,groupId)
 end
 
 function UpdateGameName:onExit()
-    ReqMgr:delHandle("UpdateGameName", EVENTNAME)
+    ReqMgr:delHandle(self._reqKey or "UpdateGameName", EVENTNAME)
 end
 
 function UpdateGameName:InitGame()
@@ -58,16 +59,23 @@ function UpdateGameName:UpdateConfigName(configId,str)
 end
 
 function UpdateGameName:update_game_config(event)
-    local netData = event.netData
-    local param = event.param
-    local returnCode = netData.returnCode
-    local data = netData.data
-    local error = netData.error
-
-    if returnCode == 0 and self.parents then
-        self.parents:upDateName(self.gameType, param.configId, param.str)
-        self.parents:InitTakeTable(nil,self.level,self.gameType)
+    if tolua and tolua.isnull and tolua.isnull(self) then
+        return
+    end
+    local netData = event and event.netData or {}
+    local param = event and event.param or {}
+    if tonumber(netData.returnCode) == 0 then
+        if self.parents and not (tolua and tolua.isnull and tolua.isnull(self.parents)) then
+            if self.parents.upDateName then
+                self.parents:upDateName(self.gameType, param.configId, param.str)
+            end
+            if self.parents.InitTakeTable then
+                self.parents:InitTakeTable(nil, self.level, self.gameType)
+            end
+        end
         self:removeSelf()
+    else
+        viewMgr:showTip({text = netData.error or "修改名称失败"})
     end
 end
 return UpdateGameName

@@ -45,118 +45,83 @@ public class HttpClient4Utils {
 	
 	//post请求
 	public static String httpPost(String url, Map<String, String> params, String charset, int timeout) {
-		
-		if(url == null || url.equals("")) {
+		if (url == null || url.isBlank()) {
 			return null;
 		}
-		
-		String result		= null;
-		
-		//超时设置
-		RequestConfig requestConfig = RequestConfig.custom().setConnectTimeout(timeout).setSocketTimeout(timeout).build();
-		
-		//参数组装
-		List<NameValuePair> pairs	= new ArrayList<NameValuePair>();
-		for(Entry<String, String> entry : params.entrySet()) {
-			String key		= entry.getKey();
-			String value	= entry.getValue();
-			pairs.add(new BasicNameValuePair(key, formatStr(value)));
+		String effCharset = (charset == null || charset.isBlank()) ? "UTF-8" : charset;
+		int effTimeout = timeout > 0 ? Math.min(timeout, DEFAULT_TIME_OUT) : DEFAULT_TIME_OUT;
+		RequestConfig requestConfig = RequestConfig.custom()
+				.setConnectTimeout(Math.min(effTimeout, 10_000))
+				.setConnectionRequestTimeout(Math.min(effTimeout, 10_000))
+				.setSocketTimeout(effTimeout)
+				.build();
+
+		List<NameValuePair> pairs = new ArrayList<>();
+		if (params != null) {
+			for (Entry<String, String> entry : params.entrySet()) {
+				pairs.add(new BasicNameValuePair(entry.getKey(), formatStr(entry.getValue())));
+			}
 		}
 
-		CloseableHttpClient httpClient 	= HttpClients.createDefault();
-		HttpPost httpPost 				= null;
-		String responseBody 			= null;
-		CloseableHttpResponse response	= null;
-
-		try {
-			httpPost = new HttpPost(url);
+		try (CloseableHttpClient httpClient = HttpClients.custom().setDefaultRequestConfig(requestConfig).build()) {
+			HttpPost httpPost = new HttpPost(url);
 			httpPost.setConfig(requestConfig);
-			httpPost.setEntity(new UrlEncodedFormEntity(pairs));
-			response = httpClient.execute(httpPost);
-			
-			int statusCode = response.getStatusLine().getStatusCode();
-			if (statusCode != 200) {
-				httpPost.abort();
-				throw new RuntimeException("HttpClient,error status code :" + statusCode);
+			httpPost.setEntity(new UrlEncodedFormEntity(pairs, effCharset));
+			try (CloseableHttpResponse response = httpClient.execute(httpPost)) {
+				int statusCode = response.getStatusLine().getStatusCode();
+				HttpEntity entity = response.getEntity();
+				if (statusCode != 200) {
+					EntityUtils.consumeQuietly(entity);
+					httpPost.abort();
+					throw new RuntimeException("HttpClient,error status code :" + statusCode);
+				}
+				return entity == null ? "" : EntityUtils.toString(entity, effCharset);
 			}
-			
-			HttpEntity entity 	= response.getEntity();
-			responseBody 		= EntityUtils.toString(entity, charset);
-			result				= responseBody; 
 		} catch (Exception e) {
-			e.printStackTrace();
-		} finally {
-			try {
-				// 关闭连接,释放资源  
-				if (response != null) {
-					response.close();
-				}
-				if (httpClient != null) {
-					httpClient.close();
-				}
-			} catch (IOException e) {
-				e.printStackTrace();
-			}
+			org.slf4j.LoggerFactory.getLogger(HttpClient4Utils.class).warn("httpPost failed: {}", e.getMessage());
+			return null;
 		}
-		
-		return result;
 	}
 
 	//get请求
 	public static String httpGet(String url, Map<String, String> params, String charset, int timeout) {
-		
-		if(url == null || url.equals("")) {
+		if (url == null || url.isBlank()) {
 			return null;
 		}
-		
-		String result = null;
-		
-		CloseableHttpClient httpClient 	= HttpClients.createDefault();
-		HttpGet httpGet 				= null;
-		String responseBody 			= null;
-		CloseableHttpResponse response	= null;
+		String effCharset = (charset == null || charset.isBlank()) ? "UTF-8" : charset;
+		int effTimeout = timeout > 0 ? Math.min(timeout, DEFAULT_TIME_OUT) : DEFAULT_TIME_OUT;
+		RequestConfig requestConfig = RequestConfig.custom()
+				.setConnectTimeout(Math.min(effTimeout, 10_000))
+				.setConnectionRequestTimeout(Math.min(effTimeout, 10_000))
+				.setSocketTimeout(effTimeout)
+				.build();
 
-		try {
-			
-			if(params != null && !params.isEmpty()) {
-				List<NameValuePair> pairs	= new ArrayList<NameValuePair>();
-				for(Entry<String, String> entry : params.entrySet()) {
-					String key		= entry.getKey();
-					String value	= entry.getValue();
-					pairs.add(new BasicNameValuePair(key, formatStr(value)));
+		try (CloseableHttpClient httpClient = HttpClients.custom().setDefaultRequestConfig(requestConfig).build()) {
+			String fullUrl = url;
+			if (params != null && !params.isEmpty()) {
+				List<NameValuePair> pairs = new ArrayList<>();
+				for (Entry<String, String> entry : params.entrySet()) {
+					pairs.add(new BasicNameValuePair(entry.getKey(), formatStr(entry.getValue())));
 				}
-				url = url + "?" + EntityUtils.toString(new UrlEncodedFormEntity(pairs, charset));
-			}
-			
-			httpGet		= new HttpGet(url);
-			response	= httpClient.execute(httpGet);
-			
-			int statusCode = response.getStatusLine().getStatusCode();
-			if (statusCode != 200) {
-				httpGet.abort();
-				throw new RuntimeException("HttpClient,error status code :" + statusCode);
+				fullUrl = fullUrl + (fullUrl.contains("?") ? "&" : "?") + EntityUtils.toString(new UrlEncodedFormEntity(pairs, effCharset));
 			}
 
-			HttpEntity entity 	= response.getEntity();
-			responseBody 		= EntityUtils.toString(entity, charset);
-			result				= responseBody; 
+			HttpGet httpGet = new HttpGet(fullUrl);
+			httpGet.setConfig(requestConfig);
+			try (CloseableHttpResponse response = httpClient.execute(httpGet)) {
+				int statusCode = response.getStatusLine().getStatusCode();
+				HttpEntity entity = response.getEntity();
+				if (statusCode != 200) {
+					EntityUtils.consumeQuietly(entity);
+					httpGet.abort();
+					throw new RuntimeException("HttpClient,error status code :" + statusCode);
+				}
+				return entity == null ? "" : EntityUtils.toString(entity, effCharset);
+			}
 		} catch (Exception e) {
-			e.printStackTrace();
-		} finally {
-			try {
-				// 关闭连接,释放资源  
-				if (response != null) {
-					response.close();
-				}
-				if (httpClient != null) {
-					httpClient.close();
-				}
-			} catch (IOException e) {
-				e.printStackTrace();
-			}
+			org.slf4j.LoggerFactory.getLogger(HttpClient4Utils.class).warn("httpGet failed: {}", e.getMessage());
+			return null;
 		}
-		
-		return result;
 	}
 	
 	public static String formatStr(String text) {

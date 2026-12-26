@@ -56,30 +56,132 @@ end
 
 local function cardName(code,level)
     if code == 0 then return "暗" end
-    if level==315 or level==318 then return domino[code] end
+    if level==315 or level==318 then return domino[code] or tostring(code) end
     if word[level] then
         if code==42 then return "鬼" end
-        return (code>16 and large or small)[code%16]
+        return (code>16 and large or small)[code%16] or tostring(code)
     end
     if level==388 then
         if code==45 then return "别杠" end
-        if code>32 then return flower[code-32] end
-        return (code>16 and "花" or "")..(code%16==1 and "乙" or small[code%16])
+        if code>32 then return flower[code-32] or tostring(code) end
+        return (code>16 and "花" or "")..(code%16==1 and "乙" or (small[code%16] or tostring(code%16)))
     end
     if level==384 then return (code>16 and "红" or "黑")..(({[1]="A",[11]="J",[12]="Q"})[code%16] or tostring(code%16)) end
     if mahjong[level] then
         if code>=49 and code<=55 then return ({"东","南","西","北","中","发","白"})[code-48] end
         if code == 65 then return "红中" end
-        return tostring(code%16)..({"万","条","筒"})[math.floor(code/16)+1]
+        return tostring(code%16)..(({"万","条","筒"})[math.floor(code/16)+1] or "")
     end
     if code == 78 then return "小王" end
     if code == 79 then return "大王" end
-    return ({"♦","♣","♥","♠"})[math.floor(code/16)+1]..(({[1]="A",[11]="J",[12]="Q",[13]="K"})[code%16] or tostring(code%16))
+    return (({"♦","♣","♥","♠"})[math.floor(code/16)+1] or "")..(({[1]="A",[11]="J",[12]="Q",[13]="K"})[code%16] or tostring(code%16))
+end
+
+local function hasRuntimeFile(path)
+    if not (cc and cc.FileUtils and cc.FileUtils.getInstance) then return false end
+    local ok, exists = pcall(function() return cc.FileUtils:getInstance():isFileExist(path) end)
+    return ok and exists == true
+end
+
+local pokerAtlasReady = nil
+local function ensurePokerAtlas()
+    if pokerAtlasReady ~= nil then return pokerAtlasReady end
+    if not (cc and cc.SpriteFrameCache and cc.SpriteFrameCache.getInstance and ccui and ccui.ImageView and ccui.ImageView.create) then
+        pokerAtlasReady = false; return false
+    end
+    if not hasRuntimeFile("hall/res/poker_card.plist") or not hasRuntimeFile("hall/res/poker_card.png") then
+        pokerAtlasReady = false; return false
+    end
+    local ok = pcall(function()
+        local cache = cc.SpriteFrameCache:getInstance()
+        if not cache:isSpriteFramesWithFileLoaded("hall/res/poker_card.plist") then
+            cache:addSpriteFrames("hall/res/poker_card.plist", "hall/res/poker_card.png")
+        end
+    end)
+    pokerAtlasReady = ok == true
+    return pokerAtlasReady
+end
+
+local function isStandardPoker(level)
+    return not (mahjong[level] or word[level] or level == 388 or level == 384 or level == 315 or level == 318)
+end
+
+local function safeCardName(code,level)
+    if code == 0 then return "暗牌" end
+    if not isStandardPoker(level) then return cardName(code,level) end
+    if code == 78 then return "小王" end
+    if code == 79 then return "大王" end
+    local suit = ({"方","梅","红","黑"})[math.floor(code/16)+1] or ""
+    return suit..(({[1]="A",[11]="J",[12]="Q",[13]="K"})[code%16] or tostring(code%16))
+end
+
+local function mahjongAssetPath(code)
+    if code == 0 then
+        local back = "hall/2DMahjongCard/res/newImage/last_card/an_back.png"
+        return hasRuntimeFile(back) and back or nil
+    end
+    local mapped
+    if code >= 1 and code <= 9 then mapped = code
+    elseif code >= 17 and code <= 25 then mapped = code + 16
+    elseif code >= 33 and code <= 41 then mapped = code - 16
+    elseif code >= 49 and code <= 52 then mapped = code
+    elseif code == 53 or code == 65 then mapped = 65
+    elseif code == 54 then mapped = 66
+    elseif code == 55 then mapped = 67 end
+    if not mapped then return nil end
+    local path = "hall/2DMahjongCard/res/newImage/down_holds/" .. tostring(mapped) .. ".png"
+    return hasRuntimeFile(path) and path or nil
+end
+
+local function makeHandCard(parent, code, level, w, h, x, y, onClick)
+    local tagText = cardName(code, level)
+    if isStandardPoker(level) and ensurePokerAtlas() then
+        local node = ccui.Layout:create()
+        node:setContentSize(cc.size(w, h)); node:setPosition(x - w/2, y - h/2); parent:addChild(node)
+        local bg = ccui.ImageView:create()
+        bg:ignoreContentAdaptWithSize(false); bg:setContentSize(cc.size(w, h)); bg:setPosition(w/2, h/2); bg:setTouchEnabled(false)
+        node:addChild(bg, 1)
+        if code == 0 then bg:loadTexture("poker_card_back.png", 1)
+        elseif code == 78 then bg:loadTexture("poker_card_small_king.png", 1)
+        elseif code == 79 then bg:loadTexture("poker_card_big_king.png", 1)
+        else
+            local suit, pip = math.floor(code / 16), code % 16
+            if suit >= 0 and suit <= 3 and pip >= 1 and pip <= 13 then
+                bg:loadTexture("poker_card_front.png", 1)
+                local cs = (suit == 0 or suit == 2) and "red" or "black"
+                local rk = ccui.ImageView:create(); rk:ignoreContentAdaptWithSize(true)
+                rk:loadTexture(string.format("poker_card_%s_%d.png", cs, pip), 1)
+                rk:setScale((h * 0.24) / 76); rk:setPosition(w * 0.22, h * 0.79); rk:setTouchEnabled(false); node:addChild(rk, 2)
+                local hs = ccui.ImageView:create(); hs:ignoreContentAdaptWithSize(true)
+                hs:loadTexture(string.format("poker_card_huase_%d.png", suit), 1)
+                hs:setScale((h * 0.16) / 100); hs:setPosition(w * 0.22, h * 0.54); hs:setTouchEnabled(false); node:addChild(hs, 2)
+                local bh = ccui.ImageView:create(); bh:ignoreContentAdaptWithSize(true)
+                bh:loadTexture(string.format("poker_card_huase_%d.png", suit), 1)
+                bh:setScale((h * 0.34) / 100); bh:setPosition(w * 0.62, h * 0.33); bh:setTouchEnabled(false); node:addChild(bh, 2)
+            else bg:loadTexture("poker_card_back.png", 1) end
+        end
+        local hidden = label(node, tagText, w/2, h/2, 12, ink); hidden:setVisible(false); hidden:setTouchEnabled(false)
+        node:setTouchEnabled(true); node:addClickEventListener(onClick)
+        return node
+    elseif mahjong[level] and ccui and ccui.ImageView and ccui.ImageView.create then
+        local tilePath = mahjongAssetPath(code)
+        if tilePath then
+            local node = ccui.Layout:create()
+            node:setContentSize(cc.size(w, h)); node:setPosition(x - w/2, y - h/2); parent:addChild(node)
+            local img = ccui.ImageView:create(tilePath)
+            img:ignoreContentAdaptWithSize(false); img:setContentSize(cc.size(w, h)); img:setPosition(w/2, h/2); img:setTouchEnabled(false)
+            node:addChild(img, 1)
+            local hidden = label(node, tagText, w/2, h/2, 12, ink); hidden:setVisible(false); hidden:setTouchEnabled(false)
+            node:setTouchEnabled(true); node:addClickEventListener(onClick)
+            return node
+        end
+    end
+    return button(parent, tagText, w, h, x, y, onClick, true)
 end
 
 local function faces(cards,level)
     local list = {}
-    for _,code in ipairs(cards or {}) do list[#list+1]=cardName(code,level) end
+    for _,code in ipairs(cards or {}) do list[#list+1]=safeCardName(code,level) end
     return table.concat(list," ")
 end
 
@@ -87,6 +189,10 @@ local ui={box=box,label=label,button=button,faces=faces,gold=gold,felt=felt,rail
 
 function M.openAwards(parent)
     require("hall.HallServices").awards(parent,ui)
+end
+
+function M.openSupport(parent, tab, opts)
+    require("hall.HallSupport").open(parent,ui,tab,opts)
 end
 
 -- 复用大厅游戏栏的卡槽和字号，好友入口与原有联盟入口分别保留。
@@ -151,6 +257,8 @@ function M.open(parent,level)
     end
     local render,home,send,openHistory
     local browsing=false
+    local deferredHomeAction=nil
+    local roomNumber=""
     local function remember(code)
         cached:setIntegerForKey(cacheKey,code or 0)
         cached:flush()
@@ -158,14 +266,30 @@ function M.open(parent,level)
     local function show(s)
         if s and s.terms then terms=s.terms end
         if s and s.unchanged then return end
-        if not s or not s.code then state=nil; home(); return end
+        if not s or not s.code then
+            state=nil
+            if terms and deferredHomeAction then
+                local fn=deferredHomeAction
+                deferredHomeAction=nil
+                home()
+                fn()
+                return
+            end
+            home()
+            return
+        end
         if state and state.code==s.code and state.version==s.version then return end
-        remember(s.code)
+        deferredHomeAction=nil
+        if s.phase=="FINISHED" or s.phase=="CLOSED" then
+            remember(nil)
+        else
+            remember(s.code)
+        end
         state,selected=s,{}
         render()
     end
-    local pollInFlight,latestRequest=false,0
-    send=function(path,params,callback,isPoll)
+    local pollInFlight,latestRequest,pollFailures=false,0,0
+    send=function(path,params,callback,isPoll,onError)
         if not alive or pending or (isPoll and pollInFlight) then return end
         if isPoll then pollInFlight=true else pending=true end
         latestRequest=latestRequest+1
@@ -177,12 +301,25 @@ function M.open(parent,level)
         end
         cct.createHttRq({url=HttpAddr.."/friendTable/"..path,date=params,type_="POST",isshowfailTip=false,encodeForm=true,
             onFailure=function()
-                if finish() then message:setString("网络暂时中断，可重试或重新进入牌桌") end
+                if finish() then
+                    if not isPoll then
+                        message:setString("网络暂时中断，可重试或重新进入牌桌")
+                    else
+                        pollFailures = pollFailures + 1
+                        if pollFailures >= 2 then message:setString("网络波动，正在自动重连…") end
+                    end
+                end
             end,
             callBack=function(reply)
                 if not finish() then return end
-                local res=json.decode(reply.netData) or {}
-                if tostring(res.returnCode)~="0" then message:setString(res.error or "请求失败"); return end
+                local ok,res=pcall(json.decode,reply and reply.netData)
+                res=(ok and type(res)=="table") and res or {}
+                if tostring(res.returnCode)~="0" then
+                    if onError then onError(res) end
+                    if not isPoll then message:setString(res.error or "请求失败") end
+                    return
+                end
+                pollFailures = 0
                 message:setString("")
                 local receive=callback or show
                 receive(res.data)
@@ -198,7 +335,7 @@ function M.open(parent,level)
             message:setString("请先点选手牌"); return
         end
         send("act",{code=state.code,version=state.version,action=action,cards=table.concat(cards,",")},function(s)
-            if action=="leave" and not s.code then remember(nil) end
+            if action=="leave" and (not s or not s.code) then remember(nil) end
             show(s)
         end)
     end
@@ -218,13 +355,14 @@ function M.open(parent,level)
         send("replay",{code=code,round=item.round,deal=deal,step=step},function(frame)
             historyControls()
             label(body,"房号 "..code.." · 第 "..item.round.." 局 · 第 "..deal.." 次发牌",468,396,22,gold)
-            local move=frame.move
-            local title=move and ((move.seat+1).."座  "..(verbs[move.action] or move.action).."  "..faces(move.cards,level)) or "发牌"
+            frame = type(frame) == "table" and frame or {}
+            local move = type(frame.move) == "table" and frame.move or nil
+            local title = move and (((tonumber(move.seat) or 0)+1).."座  "..tostring(verbs[move.action] or move.action or "").."  "..faces(move.cards,level)) or "发牌"
             local detail=label(body,title,468,345,21)
             detail:setTextAreaSize(cc.size(894,65))
-            for i,hand in ipairs(frame.hands) do
-                local score=frame.points and string.format("  积分 %+d",frame.points[i]) or ""
-                local line=label(body,i.."座 "..frame.players[i]..score.."    "..faces(hand,level),468,282-(i-1)*48,17)
+            for i,hand in ipairs(frame.hands or {}) do
+                local score=(frame.points and frame.points[i] ~= nil) and string.format("  积分 %+d",tonumber(frame.points[i]) or 0) or ""
+                local line=label(body,i.."座 "..tostring(frame.players and frame.players[i] or "?")..score.."    "..faces(hand,level),468,282-(i-1)*48,17)
                 line:setTextAreaSize(cc.size(900,48))
             end
             local board=frame.board or {}
@@ -252,11 +390,14 @@ function M.open(parent,level)
         send("rounds",{code=code},function(data)
             historyControls()
             label(body,"房号 "..code.." · 逐局战绩",468,396,24,gold)
-            if #data.rounds==0 then label(body,"此桌没有已完成的牌局",468,220,20) end
+            data = type(data) == "table" and data or {}
+            local roundsList = type(data.rounds) == "table" and data.rounds or {}
+            data.rounds = roundsList
+            if #roundsList==0 then label(body,"此桌没有已完成的牌局",468,220,20) end
             for i=page,math.min(page+5,#data.rounds) do
                 local item=data.rounds[i]
-                local title="第 "..item.round.." 局     "..(item.outcome=="DISSOLVED" and "局中解散" or string.format("我的积分 %+d",item.points))
-                if item.deals>0 then
+                local title="第 "..item.round.." 局     "..(item.outcome=="DISSOLVED" and "局中解散" or string.format("我的积分 %+d",tonumber(item.points) or 0))
+                if (tonumber(item.deals) or 0)>0 then
                     button(body,title.."     查看牌谱",570,38,468,343-(i-page)*45,function() showReplay(code,item,1,0,page) end)
                 else label(body,title.."     仅存积分",468,343-(i-page)*45,19) end
             end
@@ -274,14 +415,18 @@ function M.open(parent,level)
             browsing=true
             historyControls()
             label(body,names[level].." · 我的战绩",468,396,24,gold)
-            if #data.rooms==0 then label(body,"暂无已结束的好友桌",468,220,20) end
+            data = type(data) == "table" and data or {}
+            local roomsList = type(data.rooms) == "table" and data.rooms or {}
+            data.rooms = roomsList
+            if #roomsList==0 then label(body,"暂无已结束的好友桌",468,220,20) end
             for i,item in ipairs(data.rooms) do
                 local date=os.date("%Y-%m-%d %H:%M",item.endedAt)
-                local text=string.format("%s    房号 %d    %s    累计 %+d",date,item.code,phases[item.phase],item.points)
+                local phaseLabel=phases[item.phase] or tostring(item.phase or "已结算")
+                local text=string.format("%s    房号 %d    %s    累计 %+d",date,tonumber(item.code) or 0,phaseLabel,tonumber(item.points) or 0)
                 button(body,text,720,38,468,344-(i-1)*45,function() showRounds(item.code,1) end)
             end
             if page>1 then button(body,"上一页",110,38,280,75,function() openHistory(page-1) end) end
-            if data.more then button(body,"下一页",110,38,655,75,function()
+            if data.more and #data.rooms > 0 then button(body,"下一页",110,38,655,75,function()
                 openHistory(page+1,data.rooms[#data.rooms].code)
             end) end
         end)
@@ -316,16 +461,27 @@ function M.open(parent,level)
         field:setMaxLength(8)
         field:setFontSize(23)
         field:setFontColor(ink)
+        field:setText(roomNumber)
         field:setPosition(136,27)
         fieldBg:addChild(field)
-        button(body,"凭房号加入",158,50,565,level==308 and 122 or 151,function()
-            local code=field:getText()
+        local function doJoinRoom(code)
             if #code~=8 or not code:match("^%d+$") then message:setString("请输入八位房号"); return end
-            if not setup[level] and not terms then send("current",{level=level}); return end
+            if not setup[level] and not terms then
+                roomNumber=code
+                deferredHomeAction=function() doJoinRoom(code) end
+                message:setString("正在读取本桌独立规则，稍候自动加入…")
+                send("current",{level=level})
+                return
+            end
             send("join",{level=level,code=code})
-        end,true)
-        button(body,"创建牌桌",158,50,370,level==308 and 122 or 151,function()
-            if not setup[level] and not terms then send("current",{level=level}); return end
+        end
+        local function doCreateRoom()
+            if not setup[level] and not terms then
+                deferredHomeAction=doCreateRoom
+                message:setString("正在读取本桌独立规则，稍候自动开桌…")
+                send("current",{level=level})
+                return
+            end
             if not creationKey then
                 local key="friendCreateSequence"
                 local n=cached:getIntegerForKey(key,0)+1
@@ -333,20 +489,26 @@ function M.open(parent,level)
                 creationKey=crypto.md5(table.concat({tostring(token),tostring(os.time()),tostring(n)},":"),false)
             end
             send("create",{level=level,requestId=creationKey,rounds=rounds,red=tostring(red),birds=birdCounts[birdIndex]},function(s) creationKey=nil; show(s) end)
+        end
+        button(body,"凭房号加入",158,50,565,level==308 and 122 or 151,function()
+            doJoinRoom(field:getText())
         end,true)
+        button(body,"创建牌桌",158,50,370,level==308 and 122 or 151,doCreateRoom,true)
         local code=cached:getIntegerForKey(cacheKey,0)
-        if code~=0 then button(body,"查看上桌",180,38,468,60,function() send("state",{code=code}) end) end
+        if code~=0 then button(body,"查看上桌",180,38,468,60,function()
+            send("state",{code=code},nil,false,function() remember(nil); home() end)
+        end) end
     end
     render=function()
         body:removeAllChildren()
         local s=state
         label(body,"房号 "..s.code.."     "..(phases[s.phase] or s.phase).."     "..(s.roundNo or 1).."/"..(s.roundLimit or 1).." 局",468,398,25,gold)
         local members={}
-        for i,uid in ipairs(s.players) do
-            local count=s.counts and (" · "..s.counts[i].."张") or ""
+        for i,uid in ipairs(s.players or {}) do
+            local count=(s.counts and s.counts[i] ~= nil) and (" · "..tostring(s.counts[i]).."张") or ""
             local seat=i-1
-            local prefix=s.turn==seat and s.phase~="FINISHED" and "▶ " or ""
-            members[#members+1]=prefix..(seat==s.seat and "我" or tostring(uid))..count
+            local prefix=s.turn==seat and s.phase~="FINISHED" and "● " or ""
+            members[#members+1]=prefix..i.."座 "..(seat==s.seat and "我" or tostring(uid))..count
         end
         label(body,table.concat(members,"       "),468,355,20)
         if s.phase~="WAITING" and s.phase~="FINISHED" and s.phase~="CLOSED" and s.phase~="INTERMISSION" then
@@ -362,15 +524,26 @@ function M.open(parent,level)
             if s.waitingMinutes then
                 label(body,s.waitingMinutes.." 分钟无人加入或退出后，房间自动解散",468,135,17,gold)
             end
-            button(body,"退出等候",160,48,468,92,function() act("leave") end)
+            button(body,"复制房号",160,48,370,92,function()
+                local roomText = tostring(s.code or "")
+                local okCopy, api = pcall(require, "hall.support.SupportApi")
+                if okCopy and api and api.copyToClipboard and api.copyToClipboard(roomText) then
+                    message:setString("房号 " .. roomText .. " 已复制，可发给好友加入")
+                else
+                    message:setString("当前房号：" .. roomText)
+                end
+            end,true)
+            button(body,"退出等候",160,48,566,92,function() act("leave") end)
             return
         end
         local board=s.board or {}
         if s.phase=="FINISHED" or s.phase=="CLOSED" or s.phase=="INTERMISSION" then
             for i,points in ipairs(s.points or {}) do
-                local last=s.lastPoints and s.lastPoints[i] or points
-                local text=s.phase=="CLOSED" and string.format("%s     累计 %+d",s.players[i],points)
-                    or string.format("%s     本局 %+d     累计 %+d",s.players[i],last,points)
+                local last=tonumber(s.lastPoints and s.lastPoints[i] or points) or 0
+                local ptsNum=tonumber(points) or 0
+                local pName=tostring((s.players and s.players[i]) or (i.."座"))
+                local text=s.phase=="CLOSED" and string.format("%s     累计 %+d",pName,ptsNum)
+                    or string.format("%s     本局 %+d     累计 %+d",pName,last,ptsNum)
                 label(body,text,468,307-i*40,24)
             end
             if board.outcome then label(body,board.outcome,468,335,20,gold) end
@@ -381,8 +554,8 @@ function M.open(parent,level)
                 for i,h in ipairs(board.hands) do
                     if level==365 then
                         local lanes={}
-                        local laneNames={"头道","中道","尾道"}; for seat,group in ipairs(h) do lanes[#lanes+1]=(laneNames[seat] or (seat.."道")).." "..faces(group,level) end
-                        cards[#cards+1]=table.concat(lanes,"   ")
+                        local laneNames={"头道","中道","尾道"}; for seat,group in ipairs(h) do lanes[#lanes+1]=seat.."座 "..faces(group,level) end
+                        cards[#cards+1]=(laneNames[i] or (i.."道")).."  "..table.concat(lanes,"   ")
                     else cards[#cards+1]=i.."座 "..faces(h,level) end
                 end
                 local result=label(body,table.concat(cards,level==365 and "\n" or "     "),468,109,15)
@@ -393,18 +566,18 @@ function M.open(parent,level)
                 button(body,s.ready and ("已准备 "..s.readyCount.."/"..s.capacity) or "准备下一局",174,44,570,43,
                     function() if not s.ready then act("next") end end,true)
             else
-                button(body,"返回开桌",160,44,468,43,function() state=nil; home() end,true)
+                button(body,"返回开桌",160,44,468,43,function() remember(nil); state=nil; home() end,true)
             end
             return
         end
         if board.wall then
-            label(body,"牌墙 "..board.wall.." 张     最近弃牌 "..(board.discard~=0 and cardName(board.discard,level) or "—"),468,310,20)
-            for i,river in ipairs(board.rivers) do
+            label(body,"牌墙 "..board.wall.." 张     最近弃牌 "..((board.discard and board.discard~=0) and cardName(board.discard,level) or "—"),468,310,20)
+            for i,river in ipairs(board.rivers or {}) do
                 local groups={}
                 if board.groups then
-                    for _,g in ipairs(board.groups[i]) do groups[#groups+1]=faces(g,level) end
+                    for _,g in ipairs(board.groups[i] or {}) do groups[#groups+1]=faces(g,level) end
                 else
-                    for _,g in ipairs(board.melds[i]) do groups[#groups+1]=cardName(g.tile,level).."×"..g.copies end
+                    for _,g in ipairs((board.melds and board.melds[i]) or {}) do groups[#groups+1]=cardName(g.tile,level).."×"..g.copies end
                 end
                 local recent={}
                 for n=math.max(1,#river-3),#river do recent[#recent+1]=river[n] end
@@ -413,20 +586,22 @@ function M.open(parent,level)
                 local t=label(body,info,10+col*460,275-math.floor((i-1)/2)*54,15)
                 t:setAnchorPoint(cc.p(0,0.5)); t:setTextAreaSize(cc.size(445,53))
             end
-            if board.chi and #board.chi>0 and s.actions[1]=="chi" then
+            if board.chi and #board.chi>0 and s.actions and s.actions[1]=="chi" then
                 local choices={}
                 for _,g in ipairs(board.chi) do choices[#choices+1]=faces(g,level) end
                 label(body,"可选  "..table.concat(choices," / "),468,173,16,gold)
             end
         elseif board.summary then
             label(body,board.summary,468,285,21,gold)
-            if board.lead and #board.lead>0 then label(body,(board.leader+1).."座   "..faces(board.lead,level),468,239,16) end
+            if board.lead and #board.lead>0 and type(board.leader)=="number" and board.leader>=0 then label(body,(board.leader+1).."座   "..faces(board.lead,level),468,239,16) end
             if board.head then label(body,"头道  "..faces(board.head,level),468,236,18) end
             if board.hands then
                 for i,h in ipairs(board.hands) do label(body,i.."座  "..faces(h,level),468+(i-(#board.hands+1)/2)*(900/#board.hands),224,16) end
             end
         else
-            local last=#board.lead>0 and ((board.leader+1).."座   "..faces(board.lead,level)) or "等待领出"
+            local waitText = (s.phase=="PLAY") and "等待领出" or ("等待 "..((s.turn or 0)+1).."座 "..(phases[s.phase] or ""))
+            local lead = board.lead or {}
+            local last=(#lead>0 and type(board.leader)=="number" and board.leader>=0) and ((board.leader+1).."座   "..faces(lead,level)) or waitText
             label(body,last,468,270,22)
             if board.openHands then
                 for i,h in ipairs(board.openHands) do
@@ -436,8 +611,8 @@ function M.open(parent,level)
                 label(body,"各座飘分  "..table.concat(board.floats," / "),468,313,20)
             end
             if level==324 or level==9324 then
-                local landlord=board.landlord>=0 and tostring(board.landlord+1).."座" or "待定"
-                label(body,"地主 "..landlord.."    底牌 "..faces(board.bottom,level).."    "..board.multiplier.." 倍",468,313,20)
+                local landlord=(board.landlord and board.landlord>=0) and tostring(board.landlord+1).."座" or "待定"
+                label(body,"地主 "..landlord.."    底牌 "..faces(board.bottom,level).."    "..tostring(board.multiplier or 1).." 倍",468,313,20)
             end
         end
         local hand={}
@@ -450,16 +625,19 @@ function M.open(parent,level)
         table.sort(hand,function(a,b) return rank(a.code)<rank(b.code) end)
         local rows=#hand>24 and 2 or 1
         local cols=math.max(1,math.ceil(#hand/rows))
-        local width=math.min(60,math.floor(900/cols))
+        local isSprite = (isStandardPoker(level) and ensurePokerAtlas()) or (mahjong[level] and ccui and ccui.ImageView and ccui.ImageView.create)
+        local cardW = isSprite and (rows==1 and (isStandardPoker(level) and 76 or math.min(54, math.floor(880/cols)-2)) or 58) or math.min(60,math.floor(900/cols))-2
+        local cardH = isSprite and math.floor(cardW * (isStandardPoker(level) and 188/138 or 120/85)) or (rows==1 and 56 or 40)
+        local step = isSprite and (cols>1 and math.min(isStandardPoker(level) and math.floor(cardW*0.62) or (cardW+2), math.floor((900-cardW)/(cols-1))) or 0) or math.min(60,math.floor(900/cols))
         for n,item in ipairs(hand) do
-            local x=468+((n-1)%cols-(cols-1)/2)*width
-            local y=rows==1 and 130 or 156-46*math.floor((n-1)/cols)
-            local height=rows==1 and 56 or 40
+            local x=468+((n-1)%cols-(cols-1)/2)*step
+            local y=rows==1 and (isSprite and 136 or 130) or (162-56*math.floor((n-1)/cols))
             local card
-            card=button(body,cardName(item.code,level),width-2,height,x,y,function()
+            card=makeHandCard(body,item.code,level,cardW,cardH,x,y,function()
                 selected[item.i]=not selected[item.i]
-                card:setPositionY(y-height/2+(selected[item.i] and 8 or 0))
-            end,true)
+                card:setPositionY(y-cardH/2+(selected[item.i] and (isSprite and 16 or 8) or 0))
+            end)
+            card:setLocalZOrder(10 + n)
         end
         for i,name in ipairs(s.actions or {}) do
             local step=math.min(124,math.floor(910/#s.actions))
@@ -469,11 +647,16 @@ function M.open(parent,level)
     home()
     send("current",{level=level})
     local scheduler=cc.Director:getInstance():getScheduler()
-    local timer=scheduler:scheduleScriptFunc(function()
+    local timer
+    timer=scheduler:scheduleScriptFunc(function()
+        if not alive or (tolua and tolua.isnull and tolua.isnull(root)) then
+            if timer then scheduler:unscheduleScriptEntry(timer); timer=nil end
+            return
+        end
         if not browsing and state and state.phase~="FINISHED" and state.phase~="CLOSED" then send("state",{code=state.code,version=state.version},nil,true) end
     end,1.5,false)
     root:registerScriptHandler(function(event)
-        if event=="exit" and alive then alive=false; scheduler:unscheduleScriptEntry(timer) end
+        if event=="exit" and alive then alive=false; if timer then scheduler:unscheduleScriptEntry(timer); timer=nil end end
     end)
 end
 

@@ -14,6 +14,12 @@ import java.util.List;
 import java.util.Map;
 
 public interface TUserMapper extends EntityMapper<TUser> {
+    default Long findAccountId(String account) {
+        if (account == null) return null;
+        return selectObjectByQueryAs(QueryWrapper.create().select(TUser::getUserid)
+                .where(TUser::getAccount).eq(account).and(TUser::getDeprecated).eq(0), Long.class);
+    }
+
     default Long lockAccount(String account) {
         if (account == null) return null;
         return selectObjectByQueryAs(QueryWrapper.create().select(TUser::getUserid)
@@ -60,11 +66,11 @@ public interface TUserMapper extends EntityMapper<TUser> {
     void giftRoomCardEveryDay1(@Param("userId") Long userId,
                               @Param("cardEveryDay") String cardEveryDay);
 
-    List<MapVo> isCardCountEnough(@Param("users") String users,
+    List<MapVo> isCardCountEnough(@Param("users") List<Long> users,
                                   @Param("cardNum") Integer cardNum);
 
-    void cutRoomCardByUsersAndNum(@Param("users") String users,
-                                  @Param("cardNum") Integer cardNum);
+    int cutRoomCardByUsersAndNum(@Param("users") List<Long> users,
+                                 @Param("cardNum") Integer cardNum);
 
     public String getSign(@Param("playerId") Long playerId);
 
@@ -76,8 +82,8 @@ public interface TUserMapper extends EntityMapper<TUser> {
     void updateAgentId(@Param("userId") Long userId,
                        @Param("agentId") Long agentId);
 
-    public void pickUpGold(@Param("playerId") Long playerId,
-                           @Param("count") Long count);
+    public int pickUpGold(@Param("playerId") Long playerId,
+                          @Param("count") Long count);
 
     public Long selectAgentIsExit(@Param("agentId") long agentId);
 
@@ -96,7 +102,7 @@ public interface TUserMapper extends EntityMapper<TUser> {
                                              @Param("type") int type,
                                              @Param("agentId")Long agentId);
 
-    public List<TUser> selectMaxPoint(@Param("rankNum")String rankNum);
+    public List<TUser> selectMaxPoint(@Param("rankNum")int rankNum);
 
     public void updateCardCount(@Param("card")Long card);
 

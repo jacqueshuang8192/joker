@@ -78,8 +78,11 @@ function ShiSanZhangUtils:collectPlayerData(data)
         updateUserInfoData["invote_code"] = USER_INFO["invote_code"]
     end
 
-    if  data.otherInfo then
-        updateUserInfoData["city"] = json.decode(data.otherInfo)["city"]
+    if type(data.otherInfo) == "string" and data.otherInfo ~= "" then
+        local okOther, parsedOther = pcall(json.decode, data.otherInfo)
+        if okOther and type(parsedOther) == "table" then
+            updateUserInfoData["city"] = parsedOther["city"]
+        end
     end
 
     updateUserInfoData["nickName"] = userInfo["nickName"]

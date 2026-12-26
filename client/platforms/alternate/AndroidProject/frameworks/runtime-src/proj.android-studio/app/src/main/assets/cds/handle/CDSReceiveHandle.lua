@@ -1218,7 +1218,7 @@ function CDSReceiveHandle:SERVER_CMD_MESSAGE(pack)
         return
     end
 
-    local msg = json.decode(pack.msg)
+    local msg = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(pack.msg)
     dump(msg, "-----SERVER_CMD_MESSAGE 表情-----")
     if msg ~= nil then
         local msgType = msg.msgType
@@ -1458,8 +1458,11 @@ function CDSReceiveHandle:SERVER_BROADCAST_CARD(pack,flag,isShow,timeStr)
     
     if self.chupai_cuopai then
         SCHEDULER.unscheduleGlobal(self.chupai_cuopai)
+        self.chupai_cuopai = nil
     end
     self.chupai_cuopai = SCHEDULER.performWithDelayGlobal(function ()
+        self.chupai_cuopai = nil
+        if not SCENENOW or not SCENENOW["scene"] or (tolua and tolua.isnull and tolua.isnull(SCENENOW["scene"])) then return end
         GamePlaneOperator:showControlButtons(4)
     end, SendCardTime)
 
@@ -1516,12 +1519,15 @@ function CDSReceiveHandle:SERVER_BROADCAST_OUT_CARD(pack)
     TIMES_COUNT = TIMES_COUNT + pack.outCardAniTime
     if GAME_OUT_CARD_COUNT == 1 then
         GAME_OUT_CARD_COUNT = GAME_OUT_CARD_COUNT+1
-        if CHECK_SCHEDULER_GLOBAL then
-            SCHEDULER.unscheduleGlobal(CHECK_SCHEDULER_GLOBAL)
-        end
+    end
+    if CHECK_SCHEDULER_GLOBAL then
+        SCHEDULER.unscheduleGlobal(CHECK_SCHEDULER_GLOBAL)
+        CHECK_SCHEDULER_GLOBAL = nil
     end
 
-    CHECK_SCHEDULER_GLOBAL =SCHEDULER.performWithDelayGlobal(function ()
+    CHECK_SCHEDULER_GLOBAL = SCHEDULER.performWithDelayGlobal(function ()
+        CHECK_SCHEDULER_GLOBAL = nil
+        if not SCENENOW or not SCENENOW["scene"] or (tolua and tolua.isnull and tolua.isnull(SCENENOW["scene"])) then return end
         local playerType = CDS_PLAYERTYPE_TABLE[pack.uid]
         if All_Card_Nodes[playerType]  then
             GamePlaneOperator:outCard(playerType,pack.handCardArr)
@@ -2282,6 +2288,17 @@ function CDSReceiveHandle:BROADCAST_SHOW_HEAD(pack)
     end
 end
 
+
+function CDSReceiveHandle:clearTimers()
+    if self.chupai_cuopai then
+        SCHEDULER.unscheduleGlobal(self.chupai_cuopai)
+        self.chupai_cuopai = nil
+    end
+    if CHECK_SCHEDULER_GLOBAL then
+        SCHEDULER.unscheduleGlobal(CHECK_SCHEDULER_GLOBAL)
+        CHECK_SCHEDULER_GLOBAL = nil
+    end
+end
 
 return CDSReceiveHandle
 

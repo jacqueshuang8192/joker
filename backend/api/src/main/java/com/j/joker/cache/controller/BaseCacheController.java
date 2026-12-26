@@ -26,6 +26,7 @@ public class BaseCacheController {
     @org.springframework.beans.factory.annotation.Value("${JOKER_PURE_JAVA:false}")
     private boolean pureWallet;
     @Autowired private com.j.joker.wallet.RoomCardAccounts cardAccounts;
+    @Autowired(required = false) private redis.clients.jedis.JedisPool jedisPool;
 
     
     @Autowired
@@ -288,7 +289,7 @@ public class BaseCacheController {
      * @return
      */
     public List<TGoods> queryGoodsByType(String type, ICache cache) {
-    	String key = ITEM_KEY + type;
+    	String key = ITEM_KEY + "MALL_" + (type == null ? "ALL" : type);
         Map<String, String> goodsMap = cache.hgetAll(key);
         if(CollectionUtils.isEmpty(goodsMap)) {
             List<TGoods> list = null;
@@ -315,7 +316,7 @@ public class BaseCacheController {
      * @return
      */
     public List<ImsGoods> queryImsGoodsByType(String type,String status, ICache cache) {
-        String key = ITEM_KEY+type;
+        String key = ITEM_KEY + "IMS_" + (type == null ? "ALL" : type) + "_" + (status == null ? "ALL" : status);
         Map<String, String> goodsMap = cache.hgetAll(key);
         if(CollectionUtils.isEmpty(goodsMap)) {
             List<ImsGoods> list = null;
@@ -741,7 +742,9 @@ public class BaseCacheController {
         if (treasure != null && treasure.getStatus().equals(Constants.NORMAL_STATUS_PUBLISH) ) {
             isTreasureEnabled = true;
         }
-        version.setIsTreasureEnabled(isTreasureEnabled);
+        if (version != null) {
+            version.setIsTreasureEnabled(isTreasureEnabled);
+        }
         return version;
     }
 
@@ -914,13 +917,12 @@ public class BaseCacheController {
                 return Integer.parseInt(hget);
             }else {
                 TUser tUser = userMapper.findById(userId);
-                System.out.println(tUser.getCardCount());
                 if (null == tUser) {
                     return 0;
-                }else {
-                    cache.hset(Constants.PLAYER_ROOM_CARD,userId.toString(),tUser.getCardCount().toString());
                 }
-                return tUser.getCardCount();
+                int cards = tUser.getCardCount() == null ? 0 : tUser.getCardCount();
+                cache.hset(Constants.PLAYER_ROOM_CARD, userId.toString(), Integer.toString(cards));
+                return cards;
             }
         }catch (Exception e ) {
             throw new InfServerException(Constants.RETURN_CODE_FAIL,"网络异常!!");
@@ -930,24 +932,84 @@ public class BaseCacheController {
     }
 
     public void updateRoomCard(Long userId,Integer cardCount) {
+        if (userId == null || userId <= 0 || cardCount == null || cardCount == Integer.MIN_VALUE) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "房卡参数无效");
+        }
         if (pureWallet) { cardAccounts.adjust(userId,cardCount); return; }
         ICache cache = null;
         try {
             cache = CacheManager.getCache();
             int hget = queryPlayerRoomCard(userId);
-            if (cardCount < 0 ) {
-                if (hget < -cardCount ) {
-                    throw new InfServerException(Constants.RETURN_CODE_FAIL,"您的房卡不足");
+            long next = (long) hget + cardCount;
+            if (next < 0 || next > Integer.MAX_VALUE) {
+                throw new InfServerException(Constants.RETURN_CODE_FAIL,"您的房卡不足");
+            }
+            if (jedisPool != null) {
+                try (var jedis = jedisPool.getResource()) {
+                    Long result = (Long) jedis.eval(
+                            "local cur = tonumber(redis.call('HGET', KEYS[1], ARGV[1]) or '0') " +
+                            "local delta = tonumber(ARGV[2]) " +
+                            "if cur + delta < 0 or cur + delta > 2147483647 then return -1 end " +
+                            "return redis.call('HINCRBY', KEYS[1], ARGV[1], delta)",
+                            java.util.List.of(Constants.PLAYER_ROOM_CARD),
+                            java.util.List.of(userId.toString(), Integer.toString(cardCount)));
+                    if (result == null || result < 0) {
+                        throw new InfServerException(Constants.RETURN_CODE_FAIL, "您的房卡不足");
+                    }
+                    return;
                 }
             }
             cache.hincrby(Constants.PLAYER_ROOM_CARD,userId.toString(),cardCount);
-//            userMapper.increaseRoomCard(userId,cardCount);
-
-        }catch (Exception e ) {
+        } catch (InfServerException e) {
+            throw e;
+        } catch (Exception e ) {
             throw new InfServerException(Constants.RETURN_CODE_FAIL,"网络异常!!");
-        }finally {
+        } finally {
             CacheManager.releaseCache(cache);
         }
+    }
+
+    /** 原子执行双方房卡划转并返回 [发送方新余额, 接收方新余额]。 */
+    public int[] transferRoomCard(Long fromUserId, Long toUserId, int amount) {
+        if (fromUserId == null || toUserId == null || fromUserId <= 0 || toUserId <= 0
+                || amount <= 0 || fromUserId.equals(toUserId)) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "请输入有效的房卡赠送数量");
+        }
+        if (pureWallet) {
+            // 调用方已按 UID 升序锁住 t_user 行，cardAccounts.adjust 会自动完成首次旧余额迁移与上下限校验
+            cardAccounts.adjust(fromUserId, -amount);
+            cardAccounts.adjust(toUserId, amount);
+            return new int[]{cardAccounts.balance(fromUserId), cardAccounts.balance(toUserId)};
+        }
+        // 兼容非纯 Java Redis 钱包：先确保双方缓存已预热，再在单条 Redis Lua 脚本内原子扣减并入账
+        queryPlayerRoomCard(fromUserId);
+        queryPlayerRoomCard(toUserId);
+        if (jedisPool != null) {
+            try (var jedis = jedisPool.getResource()) {
+                @SuppressWarnings("unchecked")
+                java.util.List<Long> res = (java.util.List<Long>) jedis.eval(
+                        "local a = tonumber(redis.call('HGET', KEYS[1], ARGV[1]) or '0') " +
+                        "local b = tonumber(redis.call('HGET', KEYS[1], ARGV[2]) or '0') " +
+                        "local n = tonumber(ARGV[3]) " +
+                        "if a < n then return {-1, a, b} end " +
+                        "if b + n > 2147483647 then return {-2, a, b} end " +
+                        "local na = redis.call('HINCRBY', KEYS[1], ARGV[1], -n) " +
+                        "local nb = redis.call('HINCRBY', KEYS[1], ARGV[2], n) " +
+                        "return {1, na, nb}",
+                        java.util.List.of(Constants.PLAYER_ROOM_CARD),
+                        java.util.List.of(fromUserId.toString(), toUserId.toString(), Integer.toString(amount)));
+                if (res == null || res.size() < 3 || res.get(0) == -1L) {
+                    throw new InfServerException(Constants.RETURN_CODE_FAIL, "您的房卡不够哦");
+                }
+                if (res.get(0) == -2L) {
+                    throw new InfServerException(Constants.RETURN_CODE_FAIL, "对方房卡余额超限");
+                }
+                return new int[]{Math.toIntExact(res.get(1)), Math.toIntExact(res.get(2))};
+            }
+        }
+        updateRoomCard(fromUserId, -amount);
+        updateRoomCard(toUserId, amount);
+        return new int[]{queryPlayerRoomCard(fromUserId), queryPlayerRoomCard(toUserId)};
     }
 
     public String queryMyAgent(Integer userId) {

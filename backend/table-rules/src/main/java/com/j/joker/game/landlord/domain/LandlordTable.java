@@ -9,7 +9,9 @@ import java.util.LinkedHashMap;
 /** 三人房卡说明中的首局，房主首叫。 */
 public final class LandlordTable implements FriendRound {
     private final LandlordRound round;
+    private final int firstCaller;
     private List<Integer> lead = List.of();
+    private LandlordPlay leadPlay;
     private int leader = -1;
 
     private final boolean openGame;
@@ -18,9 +20,11 @@ public final class LandlordTable implements FriendRound {
     public LandlordTable(List<Integer> deck,int first) { this(deck,first,false); }
     public LandlordTable(List<Integer> deck,int first,boolean openGame) {
         round = new LandlordRound(first, deck);
+        this.firstCaller = first;
         this.openGame=openGame;
     }
     public int nextStarter(java.util.random.RandomGenerator random) {
+        if (round.phase() == LandlordRound.Phase.REDEAL || round.landlord() < 0) return firstCaller;
         return round.winner() == round.landlord() ? round.winner() : (round.landlord()+1+random.nextInt(2))%3;
     }
     public String phase() { return choosing<0 ? round.phase().name() : "DOUBLE"; }
@@ -59,13 +63,54 @@ public final class LandlordTable implements FriendRound {
         };
     }
 
+    private static LandlordPlay tryPlay(List<Integer> cards, LandlordPlay target) {
+        try { return LandlordPlay.of(cards, target); }
+        catch (IllegalArgumentException invalid) { return null; }
+    }
+
+    private List<Integer> autoPlayChoice(int seat) {
+        var sorted = hand(seat).stream().sorted(java.util.Comparator.comparingInt(LandlordPlay::rank)).toList();
+        var groups = new LinkedHashMap<Integer, List<Integer>>();
+        for (int c : sorted) groups.computeIfAbsent(LandlordPlay.rank(c), unused -> new ArrayList<>()).add(c);
+        if (!actions(seat).contains("pass")) {
+            if (tryPlay(sorted, null) != null) return sorted;
+            for (var g : groups.values()) if (g.size() < 4) return List.copyOf(g);
+            return List.copyOf(groups.values().iterator().next());
+        }
+        var target = leadPlay != null ? leadPlay : tryPlay(lead, null);
+        if (target == null) return List.of();
+        var whole = tryPlay(sorted, target);
+        if (whole != null && whole.beats(target)) return sorted;
+        if (target.kind() == LandlordPlay.Kind.SINGLE || target.kind() == LandlordPlay.Kind.PAIR
+                || target.kind() == LandlordPlay.Kind.TRIPLE) {
+            int need = lead.size();
+            for (var g : groups.values()) {
+                if (g.size() == need) {
+                    var sub = List.copyOf(g);
+                    var p = tryPlay(sub, target);
+                    if (p != null && p.beats(target)) return sub;
+                }
+            }
+            for (var g : groups.values()) {
+                if (g.size() > need && g.size() < 4) {
+                    var sub = List.copyOf(g.subList(0, need));
+                    var p = tryPlay(sub, target);
+                    if (p != null && p.beats(target)) return sub;
+                }
+            }
+        }
+        return List.of();
+    }
+
     public Move automatic(int seat) {
         if(choosing>=0) return new Move(seat,"normal",List.of());
         return switch (round.phase()) {
             case CALL -> new Move(seat,"call1",List.of());
             case ROB -> new Move(seat,"decline",List.of());
-            case PLAY -> actions(seat).contains("pass") ? new Move(seat,"pass",List.of())
-                    : new Move(seat,"play", List.of(hand(seat).getFirst()));
+            case PLAY -> {
+                var chosen = autoPlayChoice(seat);
+                yield chosen.isEmpty() ? new Move(seat,"pass",List.of()) : new Move(seat,"play",chosen);
+            }
             default -> throw new IllegalStateException("本局已结束");
         };
     }
@@ -81,6 +126,9 @@ public final class LandlordTable implements FriendRound {
             return;
         }
         var before=round.phase();
+        if (!"play".equals(m.action()) && !m.cards().isEmpty()) {
+            throw new IllegalArgumentException("非出牌操作不得附带手牌");
+        }
         switch (m.action()) {
             case "call1", "call3" -> round.call(seat, m.action().equals("call1") ? 1 : 3);
             case "decline" -> {
@@ -90,9 +138,15 @@ public final class LandlordTable implements FriendRound {
             case "rob" -> round.rob(seat, true);
             case "pass" -> {
                 round.pass(seat);
-                if (round.turn() == leader) lead = List.of();
+                if (round.turn() == leader) { lead = List.of(); leadPlay = null; }
             }
-            case "play" -> { round.play(seat, m.cards()); lead = m.cards(); leader = seat; }
+            case "play" -> {
+                var resolved = LandlordPlay.of(m.cards(), seat == leader ? null : leadPlay);
+                round.play(seat, m.cards());
+                lead = m.cards();
+                leadPlay = resolved;
+                leader = seat;
+            }
             default -> throw new IllegalArgumentException("未知斗地主操作");
         }
         if(openGame && before==LandlordRound.Phase.ROB && round.phase()==LandlordRound.Phase.PLAY) choosing=round.landlord();

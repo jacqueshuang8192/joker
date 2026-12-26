@@ -43,4 +43,10 @@ public interface GroupUnionMemberMapper {
             @Param("groupId") Integer groupId,
             @Param("bonus") Double bonus,
             @Param("now") Date now);
+
+    void setBonus(
+            @Param("unionId") Integer unionId,
+            @Param("groupId") Integer groupId,
+            @Param("bonus") Double bonus,
+            @Param("playerType") Integer playerType);
 }

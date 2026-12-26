@@ -42,7 +42,7 @@ end
 --上麦
 function YaYaVoiceServerUtil:micUp()
 
-	if not mediaSendMode == 1 then
+	if mediaSendMode ~= 1 then
 		return
 	end
 
@@ -79,7 +79,7 @@ end
 --上麦成功
 function YaYaVoiceServerUtil:micUpSuccess()
 
-	if not mediaSendMode == 1 then
+	if mediaSendMode ~= 1 then
 		return
 	end
 
@@ -110,7 +110,7 @@ end
 --下麦
 function YaYaVoiceServerUtil:micDown()
 
-	if not mediaSendMode == 1 then
+	if mediaSendMode ~= 1 then
 		return
 	end
 
@@ -139,7 +139,7 @@ end
 --下麦成功
 function YaYaVoiceServerUtil:micDownSuccess()
 
-	if not mediaSendMode == 1 then
+	if mediaSendMode ~= 1 then
 		return
 	end
 

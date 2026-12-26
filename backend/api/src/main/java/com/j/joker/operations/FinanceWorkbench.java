@@ -33,9 +33,24 @@ public class FinanceWorkbench {
     private final FinanceMapper mapper;
     private final AgentDailyReports reports;
     private final OperationsController access;
+    private final AgentLeaderboardService leaderboard;
+    private final VipChurnService vipChurn;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private PaymentFunnelService paymentFunnel;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private EconomyBalanceService economyBalance;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ReconSettlementSlaService reconSla;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private RoomOwnerRebateService roomOwnerRebate;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AgentHealthService agentHealth;
 
-    FinanceWorkbench(FlexStore db, FinanceMapper mapper, AgentDailyReports reports, OperationsController access) {
+    FinanceWorkbench(FlexStore db, FinanceMapper mapper, AgentDailyReports reports,
+                     OperationsController access, AgentLeaderboardService leaderboard,
+                     VipChurnService vipChurn) {
         this.db=db; this.mapper=mapper; this.reports=reports; this.access=access;
+        this.leaderboard=leaderboard; this.vipChurn=vipChurn;
     }
     @ModelAttribute void noCache(HttpServletResponse response) { response.setHeader("Cache-Control","no-store"); }
 
@@ -168,6 +183,50 @@ public class FinanceWorkbench {
         return Map.of("total",count,"rows",page(q.orderBy(field("orderid").desc()),page));
     }
 
+    /** 导出未归属支付渠道的历史已付订单 CSV（最多导出最近 10000 条，供财务线下补录渠道归属）。 */
+    @GetMapping("/unassigned.csv")
+    public void exportUnassigned(HttpServletRequest req, HttpServletResponse res,
+                                 @RequestParam(defaultValue = "") String orderNo,
+                                 @RequestParam(required = false) LocalDate day) throws java.io.IOException {
+        String who = access.permit(req, "ledger");
+        require(orderNo.length() <= 255, "商户单号过长");
+        var channel = field("joker_channel");
+        var countQuery = select("ims_tporders", "orderid")
+                .where(field("ordersstatus").eq(1))
+                .and(channel.isNull().or(com.mybatisflex.core.query.QueryMethods.trim(channel).eq("")));
+        exactOrder(countQuery, orderNo);
+        if (day != null) countQuery.and(field("callback_time").ge(start(day))).and(field("callback_time").lt(start(day.plusDays(1))));
+        long total = db.count(countQuery);
+        res.setHeader("X-Export-Limit", "10000");
+        if (total > 10_000) res.setHeader("X-Export-Truncated", "true");
+        access.auditNewTx(who, "导出未归属渠道订单", day == null ? "all" : day.toString(), "预计导出 " + Math.min(total, 10_000L) + " 条");
+        var out = CsvExport.begin(res, "unassigned-orders" + (day == null ? "" : ("-" + day)) + ".csv");
+        CsvExport.writeRow(out, "订单编号", "商户单号", "玩家UID", "原始金额(元)", "回调到账时间");
+        Integer beforeId = null;
+        int exported = 0;
+        while (exported < 10_000) {
+            var q = select("ims_tporders", "orderid", "order_no", "player_id", "price", "callback_time")
+                    .where(field("ordersstatus").eq(1))
+                    .and(channel.isNull().or(com.mybatisflex.core.query.QueryMethods.trim(channel).eq("")));
+            exactOrder(q, orderNo);
+            if (day != null) q.and(field("callback_time").ge(start(day))).and(field("callback_time").lt(start(day.plusDays(1))));
+            if (beforeId != null) q.and(field("orderid").lt(beforeId));
+            var rows = db.rows(q.orderBy(field("orderid").desc()).limit(500));
+            if (rows.isEmpty()) break;
+            for (var r : rows) {
+                beforeId = r.getInt("orderid");
+                long cbSec = r.getLong("callback_time", 0L);
+                String paidAt = cbSec > 0
+                        ? SupportText.DATE.format(java.time.LocalDateTime.ofInstant(java.time.Instant.ofEpochSecond(cbSec), BUSINESS_ZONE))
+                        : "";
+                CsvExport.writeRow(out, beforeId, r.getString("order_no"), r.get("player_id"), r.get("price"), paidAt);
+                exported++;
+                if (exported >= 10_000) break;
+            }
+            if (rows.size() < 500) break;
+        }
+    }
+
     @PostMapping(value="/unassigned/{id}/attribute",headers="X-Joker-Ops=1")
     @Transactional
     public void attribute(HttpServletRequest req,@PathVariable int id,@RequestBody Attribution input) {
@@ -252,5 +311,554 @@ public class FinanceWorkbench {
         return page(select(DETAIL,"source_kind","source_id","order_no","player_id","direct_orders","paid_amount","commission_cents")
                 .where(field("business_day").eq(day)).and(field("agent_id").eq(agent))
                 .orderBy(field("source_kind").asc(),field("source_id").asc()),page);
+    }
+
+    /** 导出对账批次核查明细 CSV（默认导出全部异常或按 filter 与单号筛选，最多 10000 条）。 */
+    @GetMapping("/batches/{batch}/export.csv")
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public void exportBatchItems(HttpServletRequest req, HttpServletResponse res,
+                                 @PathVariable String batch,
+                                 @RequestParam(defaultValue = "issues") String filter,
+                                 @RequestParam(defaultValue = "") String orderNo) throws java.io.IOException {
+        String who = access.permit(req, "ledger");
+        require(batch != null && batch.matches("[0-9a-f]{64}") && Set.of("open", "resolved", "issues", "all").contains(filter)
+                && orderNo.length() <= 255, "筛选参数无效");
+        var countQ = select(ITEM, "id").where(field("batch_id").eq(batch));
+        if (!filter.equals("all")) countQ.and(field("result").ne("matched"));
+        if (filter.equals("open")) countQ.and(field("resolution").isNull());
+        if (filter.equals("resolved")) countQ.and(field("resolution").isNotNull());
+        exactOrder(countQ, orderNo);
+        res.setHeader("X-Export-Limit", "10000");
+        if (db.count(countQ) > 10_000) res.setHeader("X-Export-Truncated", "true");
+        var out = CsvExport.begin(res, "recon-" + batch.substring(0, 12) + "-" + filter + ".csv");
+        CsvExport.writeRow(out, "明细编号", "商户单号", "渠道账单金额", "本地订单编号", "本地金额", "本地到账时间戳", "本地登记渠道", "核对结果", "核查结论", "处理人", "处理时间");
+        Long afterId = 0L;
+        int exported = 0;
+        while (exported < 10_000) {
+            var q = select(ITEM, "id", "order_no", "bill_amount", "local_id", "local_amount", "local_paid_at", "local_channel",
+                    "result", "resolution", "resolved_by", "resolved_at")
+                    .where(field("batch_id").eq(batch)).and(field("id").gt(afterId));
+            if (!filter.equals("all")) q.and(field("result").ne("matched"));
+            if (filter.equals("open")) q.and(field("resolution").isNull());
+            if (filter.equals("resolved")) q.and(field("resolution").isNotNull());
+            exactOrder(q, orderNo);
+            var rows = db.rows(q.orderBy(field("id").asc()).limit(500));
+            if (rows.isEmpty()) break;
+            for (var r : rows) {
+                if (exported >= 10_000) break;
+                afterId = r.getLong("id");
+                CsvExport.writeRow(out,
+                        afterId,
+                        r.getString("order_no"),
+                        r.get("bill_amount"),
+                        r.get("local_id"),
+                        r.get("local_amount"),
+                        r.get("local_paid_at"),
+                        r.getString("local_channel"),
+                        r.getString("result"),
+                        r.getString("resolution"),
+                        r.getString("resolved_by"),
+                        r.get("resolved_at"));
+                exported++;
+            }
+            if (rows.size() < 500) break;
+        }
+        access.auditNewTx(who, "导出对账明细", batch.substring(0, 12), "filter=" + filter + " · 条数=" + exported);
+    }
+
+    /** 财务营收与渠道结构汇总（严格读取原始已付订单 ims_tporders，由数据库双索引有界聚合完成，不受展示改价或隐藏影响）。 */
+    @GetMapping("/summary")
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Map<String, Object> revenueSummary(HttpServletRequest req,
+                                              @RequestParam(required = false) LocalDate from,
+                                              @RequestParam(required = false) LocalDate to) {
+        access.permit(req, "ledger");
+        LocalDate today = LocalDate.now(BUSINESS_ZONE);
+        LocalDate endDay = to == null ? today : to;
+        LocalDate startDay = from == null ? endDay.minusDays(6) : from;
+        require(!startDay.isBefore(LocalDate.of(1970, 1, 1))
+                && !endDay.isAfter(today.plusDays(1))
+                && !startDay.isAfter(endDay)
+                && !startDay.plusDays(92).isBefore(endDay), "汇总区间须为 1970-01-01 至今且不超过 93 天");
+        long fromSec = start(startDay);
+        long untilSec = start(endDay.plusDays(1));
+        Map<String, Object> totals = mapper.summarizeRevenueTotals(fromSec, untilSec);
+        BigDecimal totalAmount = decimalValue(totals == null ? null : totals.get("total_amount"));
+        long totalOrders = longValue(totals == null ? null : totals.get("total_orders"));
+        long uniquePayers = longValue(totals == null ? null : totals.get("unique_payers"));
+        List<Map<String, Object>> byChannel = new ArrayList<>();
+        for (var row : mapper.summarizeRevenueByChannel(fromSec, untilSec)) {
+            byChannel.add(Map.of(
+                    "channel", Objects.toString(row.get("channel"), "unassigned"),
+                    "orderCount", longValue(row.get("order_count")),
+                    "amount", decimalValue(row.get("amount")).setScale(2, java.math.RoundingMode.HALF_UP).toPlainString()));
+        }
+        List<Map<String, Object>> byCategory = new ArrayList<>();
+        for (var row : mapper.summarizeRevenueByCategory(fromSec, untilSec)) {
+            byCategory.add(Map.of(
+                    "category", Objects.toString(row.get("category"), "unknown"),
+                    "orderCount", longValue(row.get("order_count")),
+                    "amount", decimalValue(row.get("amount")).setScale(2, java.math.RoundingMode.HALF_UP).toPlainString()));
+        }
+        var pendingAgg = db.rows(QueryWrapper.create()
+                .select(new com.mybatisflex.core.query.RawQueryColumn("COUNT(*) AS cnt"),
+                        new com.mybatisflex.core.query.RawQueryColumn("COALESCE(SUM(GREATEST(amount_cents, 0)), 0) AS total_cents"))
+                .from("joker_agent_settlement")
+                .where(field("state").eq("pending")));
+        long pendingSettlements = pendingAgg.isEmpty() ? 0L : pendingAgg.getFirst().getLong("cnt", 0L);
+        long pendingSettlementCents = pendingAgg.isEmpty() ? 0L : pendingAgg.getFirst().getLong("total_cents", 0L);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("from", startDay.toString());
+        out.put("to", endDay.toString());
+        out.put("totalAmount", totalAmount.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString());
+        out.put("totalOrders", totalOrders);
+        out.put("uniquePayers", uniquePayers);
+        out.put("byChannel", byChannel);
+        out.put("byCategory", byCategory);
+        out.put("pendingSettlements", pendingSettlements);
+        out.put("pendingSettlementYuan", BigDecimal.valueOf(pendingSettlementCents, 2).toPlainString());
+        return out;
+    }
+
+    private static BigDecimal decimalValue(Object raw) {
+        if (raw == null) return BigDecimal.ZERO;
+        if (raw instanceof BigDecimal bd) return bd;
+        if (raw instanceof Number n) return BigDecimal.valueOf(n.doubleValue());
+        return new BigDecimal(raw.toString());
+    }
+
+    private static long longValue(Object raw) {
+        return raw instanceof Number n ? n.longValue() : 0L;
+    }
+
+    /** 财务查询代理分佣结算申请队列（支持按状态与代理编号过滤）。 */
+    @GetMapping("/agent-settlements")
+    public List<Map<String, Object>> listAgentSettlements(HttpServletRequest req,
+                                                          @RequestParam(defaultValue = "pending") String state,
+                                                          @RequestParam(required = false) Long agentId,
+                                                          @RequestParam(defaultValue = "0") int page) {
+        access.permit(req, "ledger");
+        require(Set.of("pending", "approved", "rejected", "all").contains(state), "结算状态筛选无效");
+        require(agentId == null || agentId > 0, "代理编号无效");
+        var q = QueryWrapper.create()
+                .select(
+                        field("joker_agent_settlement.id").as("id"),
+                        field("joker_agent_settlement.agent_id").as("agent_id"),
+                        field("ims_tpuser.username").as("agent_username"),
+                        field("ims_tpuser.userid").as("agent_uid"),
+                        field("joker_agent_settlement.request_id").as("request_id"),
+                        field("joker_agent_settlement.amount_cents").as("amount_cents"),
+                        field("joker_agent_settlement.settle_kind").as("settle_kind"),
+                        field("joker_agent_settlement.cards_granted").as("cards_granted"),
+                        field("joker_agent_settlement.payee_info").as("payee_info"),
+                        field("joker_agent_settlement.state").as("state"),
+                        field("joker_agent_settlement.reviewer_name").as("reviewer_name"),
+                        field("joker_agent_settlement.review_note").as("review_note"),
+                        field("joker_agent_settlement.created_at").as("created_at"),
+                        field("joker_agent_settlement.reviewed_at").as("reviewed_at"))
+                .from("joker_agent_settlement")
+                .leftJoin("ims_tpuser").on(field("ims_tpuser.id").eq(field("joker_agent_settlement.agent_id")));
+        if (!"all".equals(state)) q.where(field("joker_agent_settlement.state").eq(state));
+        if (agentId != null) q.and(field("joker_agent_settlement.agent_id").eq(agentId));
+        return page(q.orderBy(field("joker_agent_settlement.id").desc()), page);
+    }
+
+    public record SettlementDecision(boolean approve, String note) {}
+
+    /** 财务审批代理分佣提现或分佣兑卡单据：兑卡通过自动入账代理房卡库存，驳回自动退回冻结分佣额度。 */
+    @PostMapping(value = "/agent-settlements/{id}/decision", headers = "X-Joker-Ops=1", consumes = "application/json")
+    @Transactional
+    public void decideAgentSettlement(HttpServletRequest req, @PathVariable long id, @RequestBody SettlementDecision input) {
+        String who = access.permit(req, "financeWrite");
+        String note = input == null ? null : SupportText.cleanMessage(input.note(), 1, 200);
+        require(id > 0 && note != null, "请填写 1 至 200 字的财务审批说明");
+        var rows = db.rows(select("joker_agent_settlement",
+                "id", "agent_id", "amount_cents", "settle_kind", "cards_granted", "state", "reviewer_name", "review_note")
+                .where(field("id").eq(id)).forUpdate());
+        if (rows.isEmpty()) throw new ResponseStatusException(NOT_FOUND, "分佣结算单不存在");
+        Row item = rows.getFirst();
+        String currentState = item.getString("state");
+        String targetState = input.approve() ? "approved" : "rejected";
+        if (!"pending".equals(currentState)) {
+            if (targetState.equals(currentState) && who.equals(item.getString("reviewer_name")) && note.equals(item.getString("review_note"))) {
+                return;
+            }
+            throw new ResponseStatusException(CONFLICT, "该结算单已审批处理");
+        }
+        long agentId = item.getLong("agent_id");
+        long amountCents = Math.max(0L, item.getLong("amount_cents", 0L));
+        String kind = item.getString("settle_kind");
+        int cardsGranted = Math.max(0, item.getInt("cards_granted", 0));
+        var agentRows = db.rows(select("ims_tpuser", "id", "status", "typeid", "cardcount", "settled_commission_cents")
+                .where(field("id").eq(agentId)).forUpdate());
+        if (agentRows.isEmpty() || agentId <= 1 || agentRows.getFirst().getInt("typeid", 0) != 0) {
+            throw new ResponseStatusException(NOT_FOUND, "关联代理账号不存在");
+        }
+        Row agent = agentRows.getFirst();
+
+        if (input.approve()) {
+            if (agent.getInt("status", 0) != 1) {
+                throw new ResponseStatusException(CONFLICT, "该代理账号未启用，请先恢复账号状态或驳回结算单");
+            }
+            if ("stock_exchange".equals(kind) && cardsGranted > 0) {
+                int currentCards = Math.max(0, agent.getInt("cardcount", 0));
+                int nextCards;
+                try {
+                    nextCards = Math.addExact(currentCards, cardsGranted);
+                } catch (ArithmeticException overflow) {
+                    throw new ResponseStatusException(CONFLICT, "代理房卡库存超出上限");
+                }
+                db.update("ims_tpuser", Row.of("cardcount", nextCards), field("id").eq(agentId));
+            }
+        } else {
+            long currentSettled = Math.max(0L, agent.getLong("settled_commission_cents", 0L));
+            long restored = Math.max(0L, currentSettled - amountCents);
+            db.update("ims_tpuser", Row.of("settled_commission_cents", restored), field("id").eq(agentId));
+        }
+
+        java.time.LocalDateTime reviewedAt = java.time.LocalDateTime.now(BUSINESS_ZONE);
+        db.update("joker_agent_settlement",
+                Row.of("state", targetState)
+                        .set("reviewer_name", who)
+                        .set("review_note", note)
+                        .set("reviewed_at", reviewedAt),
+                field("id").eq(id));
+        String actionLabel = input.approve()
+                ? ("stock_exchange".equals(kind) ? "审批代理分佣兑卡" : "审批代理分佣提现")
+                : "驳回代理分佣结算";
+        access.audit(who, actionLabel, String.valueOf(id),
+                "代理#" + agentId + " · " + BigDecimal.valueOf(amountCents, 2).toPlainString() + " 元 · " + note);
+    }
+
+    /** 导出代理分佣结算审批台账 CSV（支持按审批状态与代理编号筛选）。 */
+    @GetMapping("/agent-settlements.csv")
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public void exportAgentSettlements(HttpServletRequest req, HttpServletResponse res,
+                                       @RequestParam(defaultValue = "all") String state,
+                                       @RequestParam(required = false) Long agentId) throws java.io.IOException {
+        access.permit(req, "ledger");
+        require(Set.of("pending", "approved", "rejected", "all").contains(state), "结算状态筛选无效");
+        require(agentId == null || agentId > 0, "代理编号无效");
+        var countQ = select("joker_agent_settlement", "id");
+        if (!"all".equals(state)) countQ.where(field("state").eq(state));
+        if (agentId != null) countQ.and(field("agent_id").eq(agentId));
+        res.setHeader("X-Export-Limit", "10000");
+        if (db.count(countQ) > 10_000) res.setHeader("X-Export-Truncated", "true");
+        var out = CsvExport.begin(res, "agent-settlements-" + state + ".csv");
+        CsvExport.writeRow(out, "结算单号", "代理编号", "代理账号", "代理玩家UID", "请求幂等号", "结算类型",
+                "结算金额(元)", "兑换房卡数", "收款/套餐说明", "审批状态", "审批人", "审批意见", "申请时间", "审批时间");
+        Long beforeId = null;
+        int exported = 0;
+        while (exported < 10_000) {
+            var q = QueryWrapper.create()
+                    .select(
+                            field("joker_agent_settlement.id").as("id"),
+                            field("joker_agent_settlement.agent_id").as("agent_id"),
+                            field("ims_tpuser.username").as("agent_username"),
+                            field("ims_tpuser.userid").as("agent_uid"),
+                            field("joker_agent_settlement.request_id").as("request_id"),
+                            field("joker_agent_settlement.amount_cents").as("amount_cents"),
+                            field("joker_agent_settlement.settle_kind").as("settle_kind"),
+                            field("joker_agent_settlement.cards_granted").as("cards_granted"),
+                            field("joker_agent_settlement.payee_info").as("payee_info"),
+                            field("joker_agent_settlement.state").as("state"),
+                            field("joker_agent_settlement.reviewer_name").as("reviewer_name"),
+                            field("joker_agent_settlement.review_note").as("review_note"),
+                            field("joker_agent_settlement.created_at").as("created_at"),
+                            field("joker_agent_settlement.reviewed_at").as("reviewed_at"))
+                    .from("joker_agent_settlement")
+                    .leftJoin("ims_tpuser").on(field("ims_tpuser.id").eq(field("joker_agent_settlement.agent_id")));
+            if (!"all".equals(state)) q.where(field("joker_agent_settlement.state").eq(state));
+            if (agentId != null) q.and(field("joker_agent_settlement.agent_id").eq(agentId));
+            if (beforeId != null) q.and(field("joker_agent_settlement.id").lt(beforeId));
+            var rows = db.rows(q.orderBy(field("joker_agent_settlement.id").desc()).limit(500));
+            if (rows.isEmpty()) break;
+            for (var r : rows) {
+                beforeId = r.getLong("id");
+                String kindLabel = "stock_exchange".equals(r.getString("settle_kind")) ? "兑换房卡库存" : "分佣提现";
+                String stateLabel = switch (Objects.toString(r.getString("state"), "")) {
+                    case "approved" -> "已通过";
+                    case "rejected" -> "已驳回";
+                    case "pending" -> "待审批";
+                    default -> Objects.toString(r.getString("state"), "");
+                };
+                CsvExport.writeRow(out,
+                        beforeId,
+                        r.get("agent_id"),
+                        r.getString("agent_username"),
+                        r.get("agent_uid"),
+                        r.getString("request_id"),
+                        kindLabel,
+                        BigDecimal.valueOf(r.getLong("amount_cents", 0L), 2).toPlainString(),
+                        r.get("cards_granted"),
+                        r.getString("payee_info"),
+                        stateLabel,
+                        r.getString("reviewer_name"),
+                        r.getString("review_note"),
+                        r.get("created_at"),
+                        r.get("reviewed_at"));
+                exported++;
+                if (exported >= 10_000) break;
+            }
+            if (rows.size() < 500) break;
+        }
+        access.auditNewTx(access.session(req).username(), "导出代理结算台账", state,
+                "agent=" + (agentId == null ? "全部" : agentId) + " · 条数=" + exported);
+    }
+
+    /** 导出指定营业日代理日报汇总 CSV（最多 10000 条）。 */
+    @GetMapping("/agent-days.csv")
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public void exportAgentDays(HttpServletRequest req, HttpServletResponse res,
+                                @RequestParam LocalDate day,
+                                @RequestParam(required = false) Long agent) throws java.io.IOException {
+        String who = access.permit(req, "ledger");
+        var countQ = select(TOTAL, "agent_id").where(field("business_day").eq(day));
+        if (agent != null) countQ.and(field("agent_id").eq(agent));
+        res.setHeader("X-Export-Limit", "10000");
+        if (db.count(countQ) > 10_000) res.setHeader("X-Export-Truncated", "true");
+        var out = CsvExport.begin(res, "agent-report-" + day + ".csv");
+        CsvExport.writeRow(out, "营业日", "代理编号", "直属付费人数", "直属订单数", "直属付费总额(元)", "应计分佣(分)", "应计分佣(元)");
+        Long afterAgent = 0L;
+        int exported = 0;
+        while (exported < 10_000) {
+            var q = select(TOTAL, "agent_id", "payer_count", "order_count", "paid_amount", "commission_cents")
+                    .where(field("business_day").eq(day)).and(field("agent_id").gt(afterAgent));
+            if (agent != null) q.and(field("agent_id").eq(agent));
+            var rows = db.rows(q.orderBy(field("agent_id").asc()).limit(500));
+            if (rows.isEmpty()) break;
+            for (var r : rows) {
+                if (exported >= 10_000) break;
+                afterAgent = r.getLong("agent_id");
+                long cents = r.getLong("commission_cents", 0L);
+                BigDecimal yuan = BigDecimal.valueOf(cents, 2);
+                CsvExport.writeRow(out,
+                        day.toString(),
+                        afterAgent,
+                        r.get("payer_count"),
+                        r.get("order_count"),
+                        r.get("paid_amount"),
+                        cents,
+                        yuan.toPlainString());
+                exported++;
+            }
+            if (rows.size() < 500) break;
+        }
+        access.auditNewTx(who, "导出代理营业日报", day.toString(),
+                "agent=" + (agent == null ? "全部" : agent) + " · 条数=" + exported);
+    }
+
+    /** 代理排行榜与转化漏斗（近 7/30 日 GMV、活跃付费、复购率、绑定转化率及已结/待结分佣）。 */
+    @GetMapping("/agent-leaderboard")
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Map<String, Object> agentLeaderboard(HttpServletRequest req,
+                                                @RequestParam(defaultValue = "7") int days,
+                                                @RequestParam(defaultValue = "gmv") String sort,
+                                                @RequestParam(required = false) Long parentId,
+                                                @RequestParam(defaultValue = "") String key,
+                                                @RequestParam(defaultValue = "50") int limit) {
+        access.permit(req, "ledger");
+        require(limit >= 1 && limit <= 200, "返回条数须在 1 至 200 之间");
+        return leaderboard.opsLeaderboard(days, sort, parentId, key, limit);
+    }
+
+    /** 导出代理排行榜与转化漏斗 CSV（最多 2000 条并写入独立审计）。 */
+    @GetMapping("/agent-leaderboard.csv")
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public void exportAgentLeaderboard(HttpServletRequest req, HttpServletResponse res,
+                                       @RequestParam(defaultValue = "7") int days,
+                                       @RequestParam(defaultValue = "gmv") String sort,
+                                       @RequestParam(required = false) Long parentId,
+                                       @RequestParam(defaultValue = "") String key) throws java.io.IOException {
+        String who = access.permit(req, "ledger");
+        Map<String, Object> data = leaderboard.opsLeaderboard(days, sort, parentId, key, 2000);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) data.getOrDefault("rows", List.of());
+        var out = CsvExport.begin(res, "agent-leaderboard-" + days + "d.csv");
+        leaderboard.writeLeaderboardCsv(out, rows);
+        access.auditNewTx(who, "导出代理排行榜", days + "d",
+                "sort=" + sort + (parentId != null ? " · parent=" + parentId : "") + " · 条数=" + rows.size());
+    }
+
+    /** VIP 高价值玩家留存与流失预警雷达（需要 orders 或 ledger 权限，support-only 严格拒绝）。 */
+    @GetMapping("/vip-churn")
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Map<String, Object> vipChurn(HttpServletRequest req,
+                                        @RequestParam(defaultValue = "14") int inactiveDays,
+                                        @RequestParam(defaultValue = "10000") long minPaidCents,
+                                        @RequestParam(defaultValue = "365") int lookbackDays,
+                                        @RequestParam(defaultValue = "normal") String accountState,
+                                        @RequestParam(defaultValue = "50") int limit) {
+        access.permitAny(req, "orders", "ledger");
+        require(limit >= 1 && limit <= 200, "返回条数须在 1 至 200 之间");
+        boolean canViewTickets = access.session(req).permissions().contains("tickets");
+        return vipChurn.queryChurn(inactiveDays, minPaidCents, lookbackDays, accountState, limit, canViewTickets);
+    }
+
+    /** 导出 VIP 流失预警名单 CSV（最多 500 条并写入独立审计）。 */
+    @GetMapping("/vip-churn.csv")
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public void exportVipChurn(HttpServletRequest req, HttpServletResponse res,
+                               @RequestParam(defaultValue = "14") int inactiveDays,
+                               @RequestParam(defaultValue = "10000") long minPaidCents,
+                               @RequestParam(defaultValue = "365") int lookbackDays,
+                               @RequestParam(defaultValue = "normal") String accountState) throws java.io.IOException {
+        String who = access.permitAny(req, "orders", "ledger");
+        boolean canViewTickets = access.session(req).permissions().contains("tickets");
+        Map<String, Object> data = vipChurn.queryChurn(inactiveDays, minPaidCents, lookbackDays, accountState, 500, canViewTickets);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) data.getOrDefault("rows", List.of());
+        var out = CsvExport.begin(res, "vip-churn-" + inactiveDays + "d.csv");
+        vipChurn.writeChurnCsv(out, rows, canViewTickets);
+        access.auditNewTx(who, "导出VIP流失预警名单", inactiveDays + "d",
+                "minPaidCents=" + minPaidCents + " · state=" + accountState + " · 条数=" + rows.size());
+    }
+
+    /** 支付转化漏斗、渠道成功率与疑似掉单诊断（严格限定 orders/ledger 权限，support-only 严格拒绝）。 */
+    @GetMapping("/payment-funnel")
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Map<String, Object> paymentFunnel(HttpServletRequest req,
+                                             @RequestParam(defaultValue = "7") int days,
+                                             @RequestParam(defaultValue = "") String channel,
+                                             @RequestParam(defaultValue = "true") boolean excludeManual,
+                                             @RequestParam(defaultValue = "15") int staleMinutes) {
+        access.permitAny(req, "ledger", "orders");
+        if (paymentFunnel == null) throw new ResponseStatusException(SERVICE_UNAVAILABLE, "支付转化诊断服务未就绪");
+        boolean canViewTickets = access.session(req).permissions().contains("tickets");
+        return paymentFunnel.analyze(days, channel, excludeManual, staleMinutes, canViewTickets);
+    }
+
+    /** 导出支付转化与掉单诊断 CSV。 */
+    @GetMapping("/payment-funnel.csv")
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public void exportPaymentFunnel(HttpServletRequest req, HttpServletResponse res,
+                                    @RequestParam(defaultValue = "7") int days,
+                                    @RequestParam(defaultValue = "") String channel,
+                                    @RequestParam(defaultValue = "true") boolean excludeManual,
+                                    @RequestParam(defaultValue = "15") int staleMinutes,
+                                    @RequestParam(defaultValue = "channels") String section) throws java.io.IOException {
+        String who = access.permitAny(req, "ledger", "orders");
+        if (paymentFunnel == null) throw new ResponseStatusException(SERVICE_UNAVAILABLE, "支付转化诊断服务未就绪");
+        PaymentFunnelService.validateCsvSection(section);
+        boolean canViewTickets = access.session(req).permissions().contains("tickets");
+        Map<String, Object> data = paymentFunnel.analyze(days, channel, excludeManual, staleMinutes, canViewTickets);
+        var out = CsvExport.begin(res, "payment-funnel-" + section + "-" + days + "d.csv");
+        paymentFunnel.writeCsv(out, section, data);
+        access.auditNewTx(who, "导出支付转化与掉单诊断", section + "/" + days + "d",
+                "channel=" + (channel.isBlank() ? "all" : channel) + " · excludeManual=" + excludeManual);
+    }
+
+    /** 全服虚拟经济资产负债与产消监控（严格限定 ledger 财务账务权限，support-only 严格拒绝）。 */
+    @GetMapping("/economy")
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Map<String, Object> economyBalance(HttpServletRequest req,
+                                              @RequestParam(defaultValue = "7") int days,
+                                              @RequestParam(defaultValue = "gold") String whaleKind,
+                                              @RequestParam(defaultValue = "false") boolean refresh) {
+        access.permit(req, "ledger");
+        if (economyBalance == null) throw new ResponseStatusException(SERVICE_UNAVAILABLE, "虚拟经济监控服务未就绪");
+        return economyBalance.snapshot(days, whaleKind, refresh);
+    }
+
+    /** 导出虚拟经济产消台账或大户持仓 CSV。 */
+    @GetMapping("/economy.csv")
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public void exportEconomyBalance(HttpServletRequest req, HttpServletResponse res,
+                                     @RequestParam(defaultValue = "7") int days,
+                                     @RequestParam(defaultValue = "gold") String whaleKind,
+                                     @RequestParam(defaultValue = "flows") String section) throws java.io.IOException {
+        String who = access.permit(req, "ledger");
+        if (economyBalance == null) throw new ResponseStatusException(SERVICE_UNAVAILABLE, "虚拟经济监控服务未就绪");
+        EconomyBalanceService.validateCsvSection(section);
+        Map<String, Object> data = economyBalance.snapshot(days, whaleKind, false);
+        var out = CsvExport.begin(res, "economy-" + section + "-" + days + "d.csv");
+        economyBalance.writeCsv(out, section, data);
+        access.auditNewTx(who, "导出虚拟经济产消报表", section + "/" + days + "d", "whaleKind=" + whaleKind);
+    }
+
+    /** 渠道对账覆盖率、差异核查 SLA、代理分佣结算积压与房卡库存周转监控（严格仅限 ledger 财务权限，support 严格 403）。 */
+    @GetMapping("/recon-sla")
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Map<String, Object> reconSettlementSla(HttpServletRequest req,
+                                                  @RequestParam(defaultValue = "14") int days,
+                                                  @RequestParam(defaultValue = "") String channel,
+                                                  @RequestParam(defaultValue = "false") boolean refresh) {
+        access.permit(req, "ledger");
+        if (reconSla == null) throw new ResponseStatusException(SERVICE_UNAVAILABLE, "对账结算与库存周转服务未就绪");
+        return reconSla.analyze(days, channel, refresh);
+    }
+
+    /** 导出对账覆盖率、未处理差异、待审结算或代理库存周转 CSV（严格仅限 ledger 财务权限）。 */
+    @GetMapping("/recon-sla.csv")
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public void exportReconSettlementSla(HttpServletRequest req, HttpServletResponse res,
+                                         @RequestParam(defaultValue = "14") int days,
+                                         @RequestParam(defaultValue = "") String channel,
+                                         @RequestParam(defaultValue = "coverage") String section) throws java.io.IOException {
+        String who = access.permit(req, "ledger");
+        if (reconSla == null) throw new ResponseStatusException(SERVICE_UNAVAILABLE, "对账结算与库存周转服务未就绪");
+        ReconSettlementSlaService.validateCsvSection(section);
+        Map<String, Object> data = reconSla.analyze(days, channel, false);
+        var out = CsvExport.begin(res, "recon-sla-" + section.strip() + "-" + days + "d.csv");
+        reconSla.writeCsv(out, section, data);
+        access.auditNewTx(who, "导出对账结算与库存周转报表", section.strip() + "/" + days + "d",
+                "channel=" + (channel.isBlank() ? "all" : channel.strip()));
+    }
+
+    /** 房主返利 ROI、筹码买入兑回留存与未领收益负债中心（严格仅限 ledger 财务权限，support 严格 403）。 */
+    @GetMapping("/rebate-yield")
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Map<String, Object> roomOwnerRebateYield(HttpServletRequest req,
+                                                    @RequestParam(defaultValue = "30") int days,
+                                                    @RequestParam(defaultValue = "false") boolean refresh) {
+        access.permit(req, "ledger");
+        if (roomOwnerRebate == null) throw new ResponseStatusException(SERVICE_UNAVAILABLE, "房主返利与筹码留存服务未就绪");
+        return roomOwnerRebate.analyze(days, refresh);
+    }
+
+    /** 导出房主返利与筹码留存报表 CSV（严格仅限 ledger 财务权限）。 */
+    @GetMapping("/rebate-yield.csv")
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public void exportRoomOwnerRebateYield(HttpServletRequest req, HttpServletResponse res,
+                                           @RequestParam(defaultValue = "30") int days,
+                                           @RequestParam(defaultValue = "daily") String section) throws java.io.IOException {
+        String who = access.permit(req, "ledger");
+        if (roomOwnerRebate == null) throw new ResponseStatusException(SERVICE_UNAVAILABLE, "房主返利与筹码留存服务未就绪");
+        RoomOwnerRebateService.validateCsvSection(section);
+        Map<String, Object> data = roomOwnerRebate.analyze(days, false);
+        var out = CsvExport.begin(res, "rebate-yield-" + section.strip() + "-" + days + "d.csv");
+        roomOwnerRebate.writeCsv(out, section, data);
+        access.auditNewTx(who, "导出房主返利与筹码留存报表", section.strip() + "/" + days + "d", "days=" + days);
+    }
+
+    /** 代理网络留存衰减、冷启动漏斗与三级分佣结构效率分析（严格限定 agents/ledger 权限，support 严格 403）。 */
+    @GetMapping("/agent-health")
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Map<String, Object> agentHealth(HttpServletRequest req,
+                                           @RequestParam(defaultValue = "14") int days,
+                                           @RequestParam(defaultValue = "all") String lifecycle,
+                                           @RequestParam(required = false) Long parentId,
+                                           @RequestParam(defaultValue = "false") boolean refresh) {
+        access.permitAny(req, "agents", "ledger");
+        if (agentHealth == null) throw new ResponseStatusException(SERVICE_UNAVAILABLE, "代理网络健康分析服务未就绪");
+        return agentHealth.analyzeOps(days, lifecycle, parentId, refresh);
+    }
+
+    /** 导出代理网络留存衰减、冷启动或三级分佣效率 CSV（严格限定 agents/ledger 权限）。 */
+    @GetMapping("/agent-health.csv")
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public void exportAgentHealth(HttpServletRequest req, HttpServletResponse res,
+                                  @RequestParam(defaultValue = "14") int days,
+                                  @RequestParam(defaultValue = "all") String lifecycle,
+                                  @RequestParam(required = false) Long parentId,
+                                  @RequestParam(defaultValue = "lifecycle") String section) throws java.io.IOException {
+        String who = access.permitAny(req, "agents", "ledger");
+        if (agentHealth == null) throw new ResponseStatusException(SERVICE_UNAVAILABLE, "代理网络健康分析服务未就绪");
+        AgentHealthService.validateCsvSection(section);
+        Map<String, Object> data = agentHealth.analyzeOps(days, lifecycle, parentId, false);
+        var out = CsvExport.begin(res, "agent-health-" + section.strip() + "-" + days + "d.csv");
+        agentHealth.writeCsv(out, section, data, true);
+        access.auditNewTx(who, "导出代理留存衰减与分佣效率报表", section.strip() + "/" + days + "d",
+                "lifecycle=" + lifecycle + (parentId == null ? "" : (" · parent=" + parentId)));
     }
 }

@@ -20,7 +20,6 @@ import org.apache.http.conn.ManagedHttpClientConnection;
 import org.apache.http.conn.routing.HttpRoute;
 import org.apache.http.conn.socket.ConnectionSocketFactory;
 import org.apache.http.conn.socket.PlainConnectionSocketFactory;
-import org.apache.http.conn.ssl.NoopHostnameVerifier;
 import org.apache.http.conn.ssl.SSLConnectionSocketFactory;
 import org.apache.http.cookie.Cookie;
 import org.apache.http.entity.ContentType;
@@ -68,10 +67,16 @@ public class HttpHelper {
     private Map<String, String> headers = new HashMap<String, String>();
 
     static {
-        RequestConfig config = RequestConfig.copy(RequestConfig.DEFAULT).setConnectionRequestTimeout(30000).setSocketTimeout(40000).build();
+        RequestConfig config = RequestConfig.copy(RequestConfig.DEFAULT)
+                .setConnectTimeout(10000)
+                .setConnectionRequestTimeout(15000)
+                .setSocketTimeout(30000).build();
         SSLContext sslcontext = SSLContexts.createSystemDefault();
         HttpMessageWriterFactory<HttpRequest> requestWriterFactory = new DefaultHttpRequestWriterFactory();
-        Registry<ConnectionSocketFactory> socketFactoryRegistry = RegistryBuilder.<ConnectionSocketFactory>create().register("http", PlainConnectionSocketFactory.INSTANCE).register("https", new SSLConnectionSocketFactory(sslcontext, NoopHostnameVerifier.INSTANCE)).build();
+        Registry<ConnectionSocketFactory> socketFactoryRegistry = RegistryBuilder.<ConnectionSocketFactory>create()
+                .register("http", PlainConnectionSocketFactory.INSTANCE)
+                .register("https", new SSLConnectionSocketFactory(sslcontext, SSLConnectionSocketFactory.getDefaultHostnameVerifier()))
+                .build();
         HttpConnectionFactory<HttpRoute, ManagedHttpClientConnection> connFactory = new ManagedHttpClientConnectionFactory(requestWriterFactory, new DefaultHttpResponseParserFactory());
         PoolingHttpClientConnectionManager connManager = new PoolingHttpClientConnectionManager(socketFactoryRegistry, connFactory, new SystemDefaultDnsResolver());
         connManager.setMaxTotal(100);
@@ -297,37 +302,34 @@ public class HttpHelper {
     private void parseCookie(HttpClientContext context, String url) {
         List<Cookie> cookies = context.getCookieStore().getCookies();
         String urlPrefix = getUrlPerfix(url);
-        List<Cookie> oldCookies = cookiesMap.get(urlPrefix);
-        if (oldCookies != null) {
-            for (Cookie cookie : cookies) {
-                for (Cookie oldCookie : oldCookies) {
-                    if (cookie.getName().equals(oldCookie.getName())) {
-                        oldCookies.remove(oldCookie);
-                        oldCookies.add(cookie);
-                    }
+        synchronized (cookiesMap) {
+            List<Cookie> oldCookies = cookiesMap.get(urlPrefix);
+            if (oldCookies != null) {
+                for (Cookie cookie : cookies) {
+                    oldCookies.removeIf(oldCookie -> cookie.getName().equals(oldCookie.getName()));
+                    oldCookies.add(cookie);
                 }
+            } else {
+                cookiesMap.put(urlPrefix, new ArrayList<>(cookies));
             }
-        } else cookiesMap.put(urlPrefix, cookies);
+        }
     }
 
     private String responseProc(HttpResponse response) throws IOException {
-        switch (response.getStatusLine().getStatusCode()) {
-            case 200: {
-                HttpEntity entity = response.getEntity();
-                    return EntityUtils.toString(entity, "UTF-8");
-                }
-            case 302: {
-                return sendGetHttp(response.getFirstHeader("location").getValue(), "");
-            }
-            case 303:
-            case 304: {
-                Header[] headers = response.getAllHeaders();
-                for (Header header : headers) {
+        int code = response.getStatusLine().getStatusCode();
+        HttpEntity entity = response.getEntity();
+        if (code == 200) {
+            return entity == null ? "" : EntityUtils.toString(entity, "UTF-8");
+        }
+        try {
+            if (code == 303 || code == 304) {
+                for (Header header : response.getAllHeaders()) {
                     logger.debug(header.getName() + " : " + header.getValue());
                 }
             }
-            default:
-                throw new HttpResponseException(response.getStatusLine().getStatusCode(), response.getStatusLine().getReasonPhrase());
+            throw new HttpResponseException(code, response.getStatusLine().getReasonPhrase());
+        } finally {
+            EntityUtils.consumeQuietly(entity);
         }
     }
 

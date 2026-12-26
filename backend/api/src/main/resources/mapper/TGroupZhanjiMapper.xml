@@ -16,12 +16,12 @@
         <result column="play_point_count" property="playPointCount" jdbcType="INTEGER"/>
     </resultMap>
     <update id="updateZhanjiPoint">
-        update t_group_zhanji set play_point_count = ${score}
+        update t_group_zhanji set play_point_count = #{score}
         where activity_id = #{activityId} and player_id = #{uid}
     </update>
     <select id="selectByTime" resultType="TGroupZhanji">
         SELECT * from t_group_zhanji
-        WHERE group_id = ${groupId} and date_format(create_time,'%Y-%m-%d') >= #{startTime} and  date_format(create_time,'%Y-%m-%d') &lt;= #{endTime}
+        WHERE group_id = #{groupId} and date_format(create_time,'%Y-%m-%d') >= #{startTime} and  date_format(create_time,'%Y-%m-%d') &lt;= #{endTime}
     </select>
 
     <select id="selectByActivityId" parameterType="hashMap" resultType="TGroupZhanji">
@@ -44,6 +44,6 @@
          <if test="tempUid != null">
              and player_id = #{tempUid}
          </if>
-         order by create_time desc limit ${pageIndex},${pageSize}
+         order by create_time desc limit #{pageIndex},#{pageSize}
     </select>
 </mapper>

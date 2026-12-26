@@ -21,4 +21,7 @@
         WHERE
             id=#{unionId}
     </update>
+    <select id="lockById" resultType="com.j.joker.model.TGroupUnion">
+        SELECT * FROM t_group_union WHERE id = #{unionId} FOR UPDATE
+    </select>
 </mapper>

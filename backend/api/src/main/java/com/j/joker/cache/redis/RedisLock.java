@@ -9,7 +9,7 @@ import java.util.Random;
 /**
  * Created by yrou on 3/21/2016.
  */
-public class RedisLock {
+public class RedisLock implements AutoCloseable {
     /** 加锁标志 */
     public static final String LOCKED = "TRUE";
     /** 毫秒与毫微秒的换算单位 1毫秒 = 1000000毫微秒 */
@@ -20,9 +20,10 @@ public class RedisLock {
     /** 锁的超时时间（秒），过期删除 */
     public static final int EXPIRE = 3 * 60;
 
-    private String key;
-    // 锁状态标志
-//    private boolean locked = false;
+    private final String key;
+    private final String ownerToken = java.util.UUID.randomUUID().toString();
+    /** 仅当当前实例真正持有该锁时才允许释放，防止超时线程误删他人持有的活跃锁。 */
+    private boolean locked = false;
 
     /**
      * This creates a RedisLock
@@ -70,15 +71,16 @@ public class RedisLock {
         try {
             cache = CacheManager.getCache();
             while ((System.nanoTime() - nano) < timeout) {
-                if (cache.setnx(this.key, LOCKED) == 1) {
-                    cache.expire(this.key, expire);
-//                    this.locked = true;
-//                    return this.locked;
+                if (cache.setNxEx(this.key, this.ownerToken, expire)) {
+                    this.locked = true;
                     return true;
                 }
                 // 短暂休眠，避免出现活锁
-                Thread.sleep(3, new Random().nextInt(500));
+                Thread.sleep(3, java.util.concurrent.ThreadLocalRandom.current().nextInt(500));
             }
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("Locking interrupted", ie);
         } catch (Exception e) {
             throw new RuntimeException("Locking error", e);
         } finally {
@@ -118,16 +120,23 @@ public class RedisLock {
      * 的方式调用
      */
     public void unlock() {
+        if (!this.locked) {
+            return;
+        }
         ICache cache = null;
         try {
             cache = CacheManager.getCache();
-//            if (this.locked) {
-                cache.del(this.key);
-//            }
+            cache.delIfEquals(this.key, this.ownerToken);
         } finally {
+            this.locked = false;
             if (cache != null) {
                 CacheManager.releaseCache(cache);
             }
         }
+    }
+
+    @Override
+    public void close() {
+        unlock();
     }
 }

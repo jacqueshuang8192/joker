@@ -123,6 +123,11 @@ public class XmlUtils {
      */
     public static Map<String, String> toMap(byte[] xmlBytes,String charset) throws Exception{
         SAXReader reader = new SAXReader(false);
+        // 禁用 DOCTYPE 与外部实体解析，防止支付回调 XML 触发 XXE 文件读取或 SSRF。
+        reader.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        reader.setFeature("http://xml.org/sax/features/external-general-entities", false);
+        reader.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+        reader.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
         InputSource source = new InputSource(new ByteArrayInputStream(xmlBytes));
         source.setEncoding(charset);
         Document doc = reader.read(source);

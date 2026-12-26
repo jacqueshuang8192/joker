@@ -65,9 +65,23 @@ export async function request(path, body, signal) {
     error.status = response.status;
     throw error;
   }
-  return response.headers.get("content-type")?.includes("json")
-    ? response.json()
-    : null;
+  if (!response.headers.get("content-type")?.includes("json")) {
+    return null;
+  }
+  const payload = await response.json();
+  // 防御历史玩家接口拦截器偶发返回的 HTTP 200 + {returnCode != "0"} 信封，避免前端误判为正常业务数据
+  if (
+    payload &&
+    typeof payload === "object" &&
+    !Array.isArray(payload) &&
+    "returnCode" in payload &&
+    String(payload.returnCode) !== "0"
+  ) {
+    const err = new Error(payload.error || "接口返回状态异常，请刷新后重试。");
+    err.status = 401;
+    throw err;
+  }
+  return payload;
 }
 /** 拼接 URL 查询参数，自动过滤值为 undefined / null 的字段。 */
 export function query(path, values) {

@@ -56,7 +56,7 @@ function SingleResultLayer:initItem(obj, info)
     local cell = obj:getChildByName("cell")
     cell:getChildByName("tScore"):setString(info.Turningscore)
     self:setUserInfo(cell, info)
-    -- if next(info.Cardbuf) then
+    -- if type(info.Cardbuf) == "table" and next(info.Cardbuf) then
     --     self:showHandlerCards(cell, info.Cardbuf)
     -- end
 end
@@ -121,7 +121,7 @@ end
 -- end
 
 function SingleResultLayer:getUnformatPic(url)
-    if url == nil or url == "" then return nil end
+    if type(url) ~= "string" or url == "" then return nil end
     local strUrl = string.reverse(url)
     local nPos = string.find(strUrl,"/")
     if nPos == nil then

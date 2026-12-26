@@ -22,7 +22,7 @@ public interface GroupUnionMapper {
             @Param("unionId") Integer unionId,
             @Param("groupId") Integer groupId,
             @Param("bonus") Double bonus,
-            @Param("palyerType") Integer playerType);
+            @Param("playerType") Integer playerType);
 
     /**
      * 设置联盟抽水
@@ -33,4 +33,6 @@ public interface GroupUnionMapper {
             @Param("costPattern") Integer costPattern,
             @Param("commission") Double commission,
             @Param("costUserType") Integer costUserType);
+
+    TGroupUnion lockById(@Param("unionId") Integer unionId);
 }

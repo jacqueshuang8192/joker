@@ -484,7 +484,9 @@ public class CommonCacheController {
         System.out.println(others.toString() + "开放json");
         cache.hset(key,"others",others.toString());
         if (StringUtil.isNotEmpty(groupId) && 0 != groupId ) {
-            cache.hset(key,"groupOwerId",groupOwerId+"");
+            if (groupOwerId != null && groupOwerId > 0L) {
+                cache.hset(key,"groupOwerId",groupOwerId+"");
+            }
             cache.hset(key,"groupId",groupId+"");
         }
         if (StringUtil.isNotEmpty(password)) {
@@ -501,6 +503,13 @@ public class CommonCacheController {
             return JSON.parseObject(info, CheckCodeInfo.class);
         }
         return null;
+    }
+
+    /** 校验成功后立即消费历史短信验证码缓存，防止有效期内重复使用。 */
+    public void delRandomCode(String phone, ICache cache) {
+        if (StringUtils.isNotBlank(phone) && cache != null) {
+            cache.hdel(RANDOM_CODE_KEY, phone);
+        }
     }
     
     /**

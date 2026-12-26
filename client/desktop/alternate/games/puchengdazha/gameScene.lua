@@ -871,7 +871,7 @@ function DDZgameScene:disbandGroup()
     --         local responseData = data.netData
     --         responseData = json.decode(responseData)
     --         local returnCode = responseData.returnCode
-    --         if returnCode == "0" then
+    --         if tostring(returnCode or "") == "0" then
     --             local data = tonumber(responseData.data)
     --             dump(data, "检查当前组局状态")
     --             if data == 1 then

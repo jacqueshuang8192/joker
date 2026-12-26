@@ -11,7 +11,7 @@ compile=(javac --release 23 --limit-modules java.base -cp "$classes" -sourcepath
 "${compile[@]}" "$game/niuniu/util/Json.java" "$game"/niuniu/domain/{card,rules,table}/*.java
 "${compile[@]}" backend/table-rules/src/main/java/com/j/joker/game/*/domain/*.java "$game"/{hundred,rooms}/domain/*.java "$api"/domain/*.java
 "${compile[@]}" "$game"/replay/*.java "$game"/{rooms,hundred,landlord,mahjong,runfast}/application/*.java
-"${compile[@]}" backend/game-java/tests/{RoomAllocationCheck,SettlementCheck,VariantsCheck,HundredPlayerCheck,LandlordCheck,HongzhongCheck,RunFastCheck,FriendRulesCheck,IndependentRulesCheck,HundredOrdersCheck}.java
+"${compile[@]}" backend/game-java/tests/{RoomAllocationCheck,SettlementCheck,VariantsCheck,HundredPlayerCheck,LandlordCheck,HongzhongCheck,RunFastCheck,FriendRulesCheck,IndependentRulesCheck,HundredOrdersCheck,RuleEdgeCasesCheck}.java
 java -cp "$classes" RoomAllocationCheck
 java -cp "$classes" SettlementCheck
 java -cp "$classes" VariantsCheck
@@ -24,5 +24,6 @@ java -cp "$classes" HongzhongCheck
 java -cp "$classes" RunFastCheck
 java -cp "$classes" IndependentRulesCheck
 java -cp "$classes" FriendRulesCheck
+java -cp "$classes" RuleEdgeCasesCheck
 java -cp "$classes" com.j.joker.game.runfast.application.VerifyRunFast backend/game-java/tests/fixtures/runfast-bombs.jsonl
 java -cp "$classes" com.j.joker.game.landlord.application.ReplayLandlord backend/game-java/tests/fixtures/landlord-house.jsonl

@@ -424,12 +424,14 @@ end
 
 function GameSceneView:update( dt )
     if self.timing and #self.timing >= 1 then
-        for idx, timing in ipairs(self.timing) do
-            timing.time = timing.time - dt
-            self.timing[idx].time = timing.time
-            if timing.time <= 0 then
-                timing.func()
-                table.remove(self.timing, idx)
+        for idx = #self.timing, 1, -1 do
+            local timing = self.timing[idx]
+            if timing then
+                timing.time = timing.time - dt
+                if timing.time <= 0 then
+                    table.remove(self.timing, idx)
+                    if timing.func then timing.func() end
+                end
             end
         end
     end
@@ -640,6 +642,8 @@ function GameSceneView:getCurCards()
 end
 
 function GameSceneView:onExit( )
+    self:unscheduleUpdate()
+    self.timing = {}
     self:stopAllActions()
 end
 

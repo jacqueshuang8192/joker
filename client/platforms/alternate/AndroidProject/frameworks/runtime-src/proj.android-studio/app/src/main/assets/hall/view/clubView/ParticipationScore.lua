@@ -11,6 +11,8 @@ end)
 local clubSendData = require("hall.view.clubView.clubSendData")
 
 function ParticipationScore:ctor()
+	self.integralNumMode = 1
+	self.costUserType = 1
 	self:initGetValidNode()
 	self:initOnTouchEvent()
 end
@@ -70,68 +72,72 @@ function ParticipationScore:OnTouchEvent(sender, event)
    elseif event == TOUCH_EVENT_ENDED then
         sender:setScale(1)
         local touchName = sender:getName()
-        local integralNumMode = 1
-         if touchName == "Button_1" then
-             self.Fen1:setString(self:getFen(self.Fen1))
-             dump(self.club_Id,"999911111")
-             dump(self.myowener,"111999")
-             dump(self:getFen(self.Fen1),"10086999")
-             clubSendData:requestUpdateMinCoins(self.club_Id, self.myowener, tonumber(self.Fen1:getString()), handler(self, self.callback))
-         elseif touchName == "buttonOne" then
-         	 self:showMake1()
-         elseif touchName == "buttonTwo" then
-         	 self:showMake2()
-         elseif touchName == "zuoshang" then
-         	 self.buttonOneText:setString("大赢家")
-         	 self:closeMake1()
-         elseif touchName == "zuoxia" then
-         	 self.buttonOneText:setString("所有赢家")
-         	 self:closeMake1()
-         elseif touchName == "youshang" then
-         	self.buttonTwoText:setString("固定分数")
-         	self:closeMake2()
-         	self.Text_16:setVisible(true)
-         	self.Text_6:setVisible(false)
-         	self.Text_17:setVisible(false)
-            integralNumMode = 1
-         elseif touchName == "youxia" then
-         	self.buttonTwoText:setString("百分比分数")
-         	self:closeMake2()
-         	self.Text_16:setVisible(false)
-         	self.Text_6:setVisible(true)
-         	self.Text_17:setVisible(true)
-             integralNumMode = 2
-         elseif touchName == "xuanzhong1" then
-         	self.gou1:setVisible(true)
-         	if self.gou1:isVisible() then
-         		self.gou2:setVisible(fasle)
-         	end
-         elseif touchName == "xuanzhong2" then
-         	self.gou2:setVisible(true)
-         	if self.gou2:isVisible() then
-         		self.gou1:setVisible(fasle)
-         	end
-         elseif touchName == "queDing" then
-            if USER_INFO.uid ~= self.myowener then
-              require("hall.GameTips"):showTips("提示", "disbandGroup_fail", 3, "不是联盟群主，无权设置。")
-            else
-              dump(integralNumMode,"888666")
-              print(self:getFen(self.Text_16))
-              print(self:getFen(self.Text_17))
-              if integralNumMode == 1 then
-                 self.Text_16:setString(self:getFen(self.Text_16)) 
-              elseif integralNumMode == 2 then
-                 self.Text_17:setString(self:baiNum(self.Text_17))
-              end
-              if self.Text_16:getString() ~= "" or self.Text_17:getString() ~= "" then
-
-                clubSendData:requestUpdatePattern(self.club_Id, self.myowener,integralNumMode,tonumber(self:getFen(self.Text_17)),tonumber(self:getFen(self.Text_16)),handler(self, self.callback))
-
-                self:removeSelf()
-              end
+        if touchName == "Button_1" then
+            local fen = self:getFen(self.Fen1)
+            if fen == "" then
+                return
             end
-            
-         end
+            self.Fen1:setString(tostring(fen))
+            clubSendData:requestUpdateMinCoins(self.club_Id, self.myowener, tonumber(fen), handler(self, self.callback))
+        elseif touchName == "buttonOne" then
+            self:showMake1()
+        elseif touchName == "buttonTwo" then
+            self:showMake2()
+        elseif touchName == "zuoshang" then
+            self.buttonOneText:setString("大赢家")
+            self.costUserType = 1
+            self:closeMake1()
+        elseif touchName == "zuoxia" then
+            self.buttonOneText:setString("所有赢家")
+            self.costUserType = 0
+            self:closeMake1()
+        elseif touchName == "youshang" then
+            self.buttonTwoText:setString("固定分数")
+            self:closeMake2()
+            self.Text_16:setVisible(true)
+            self.Text_6:setVisible(false)
+            self.Text_17:setVisible(false)
+            self.integralNumMode = 1
+        elseif touchName == "youxia" then
+            self.buttonTwoText:setString("百分比分数")
+            self:closeMake2()
+            self.Text_16:setVisible(false)
+            self.Text_6:setVisible(true)
+            self.Text_17:setVisible(true)
+            self.integralNumMode = 2
+        elseif touchName == "xuanzhong1" then
+            self.gou1:setVisible(true)
+            self.gou2:setVisible(false)
+        elseif touchName == "xuanzhong2" then
+            self.gou2:setVisible(true)
+            self.gou1:setVisible(false)
+        elseif touchName == "queDing" then
+            if USER_INFO.uid ~= self.myowener then
+                require("hall.GameTips"):showTips("提示", "disbandGroup_fail", 3, "不是联盟群主，无权设置。")
+            else
+                local mode = self.integralNumMode or 1
+                local val = nil
+                if mode == 1 then
+                    local fen = self:getFen(self.Text_16)
+                    if fen == "" then
+                        return
+                    end
+                    self.Text_16:setString(tostring(fen))
+                    val = tonumber(fen)
+                else
+                    local pct = self:baiNum(self.Text_17)
+                    if pct == "" then
+                        return
+                    end
+                    self.Text_17:setString(tostring(pct))
+                    val = tonumber(pct)
+                end
+                if val ~= nil then
+                    clubSendData:requestUpdatePattern(self.club_Id, self.myowener, mode, self.costUserType or 1, val, nil, nil, handler(self, self.callback))
+                    self:removeSelf()
+                end
+            end
+        end
     end
 end
 
@@ -175,7 +181,7 @@ end
 
 function ParticipationScore:callback(returnCode, data)
       local clubListCache = nil
-    if returnCode == 0 then
+    if tonumber(returnCode) == 0 then
        clubListCache = data
     end
 end
@@ -191,7 +197,7 @@ function ParticipationScore:longingData(clubData, clubId)
     dump(clubData,"111111")
     dump(clubId,"22222")
     self.club_Id = clubId
-    for k,v in pairs(clubData) do
+    for k,v in pairs(type(clubData) == "table" and clubData or {}) do
         if self.club_Id == tonumber(v.clubId) then
            self.myowener = v.owener
         end

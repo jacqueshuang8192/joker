@@ -2274,7 +2274,8 @@ function GameTips:showDisbandNewTips(title, code, bShowButton, msg, disband_call
                     Text_5:setString(math.round(times).."秒自动默认同意解散")
                     -- Text_5:setString("默认"..dissolutionTime.."秒自动默认同意解散（"..math.round(times).."）")
                 else
-                    Text_5:hide()
+                    if Text_5 and not tolua.isnull(Text_5) then Text_5:hide() end
+                    if scene and not tolua.isnull(scene) then scene:unscheduleUpdate() end
                 end
             end, 0)
         else
@@ -2588,7 +2589,16 @@ end
 
 function GameTips:StartTimer(times)
     -- body
-    local s = SCENENOW["scene"]:getChildByName("layer_tips")
+    local scene = SCENENOW and SCENENOW["scene"]
+    if not scene or (tolua and tolua.isnull and tolua.isnull(scene)) then
+        self:DeleteTimer()
+        return
+    end
+    local s = scene:getChildByName("layer_tips")
+    if not s or (tolua and tolua.isnull and tolua.isnull(s)) then
+        self:DeleteTimer()
+        return
+    end
     self.Text_5 = s:getChildByName("Text_5")
     self.times = times or 300
 
@@ -2606,11 +2616,12 @@ function GameTips:DeleteTimer( ... )
 end
 
 function GameTips:StartClock( ... )
-    -- body
-    if self.times > 0 and (not tolua.isnull(self.Text_5)) then
-        self.Text_5:setString("默认"..self.times.."秒自动默认同意解散")
-        self.times = self.times - 1
+    if not self.Text_5 or tolua.isnull(self.Text_5) or (tonumber(self.times) or 0) <= 0 then
+        self:DeleteTimer()
+        return
     end
+    self.Text_5:setString("默认"..self.times.."秒自动默认同意解散")
+    self.times = self.times - 1
 end
 
 return GameTips

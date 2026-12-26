@@ -651,35 +651,38 @@ public class OldGameServerUtil {
         } else {
             port = 13003;
         }
-        Socket socket = new Socket(GAME_SERVER_IP, port);
-        OutputStream out = socket.getOutputStream();
-        InputStream in = socket.getInputStream();
+        try (Socket socket = new Socket()) {
+            socket.connect(new java.net.InetSocketAddress(GAME_SERVER_IP, port), 3000);
+            socket.setSoTimeout(10 * 1000);
+            socket.setTcpNoDelay(true);
+            try (OutputStream out = socket.getOutputStream();
+                 InputStream in = socket.getInputStream()) {
+                byte[] packet = createTable(userId, baseChip, money, roomName, password, inviteCode, activityId, seconds);
+                out.write(packet);
+                out.flush();
 
-        try {
-            byte[] packet = createTable(userId, baseChip, money, roomName, password, inviteCode, activityId, seconds);
-            out.write(packet);
-            out.flush();
+                java.io.DataInputStream dis = new java.io.DataInputStream(in);
+                int length = dis.readInt();
+                if (length < 23 || length > 65536) return -1;
+                byte[] b = new byte[length + 4];
+                b[0] = (byte) ((length >> 24) & 0xFF);
+                b[1] = (byte) ((length >> 16) & 0xFF);
+                b[2] = (byte) ((length >> 8) & 0xFF);
+                b[3] = (byte) (length & 0xFF);
+                dis.readFully(b, 4, length);
+                boolean result = isValidResponse(b);
 
-            byte[] b = new byte[1024];
-            in.read(b);
-            boolean result = isValidResponse(b);
-
-            if (result) {
-                byte[] t = Arrays.copyOfRange(b, 23, 27);
-                int tid = 0;
-                for (int i = 0; i < t.length; i++) {
-                    tid += (int)(t[i] & 0xff) * Math.pow(256, t.length - 1 - i);
+                if (result) {
+                    byte[] t = Arrays.copyOfRange(b, 23, 27);
+                    int tid = 0;
+                    for (int i = 0; i < t.length; i++) {
+                        tid = (tid << 8) | (t[i] & 0xff);
+                    }
+                    return tid;
+                } else {
+                    return -1;
                 }
-                return tid;
-            } else {
-                return -1;
             }
-        } catch (Exception e) {
-            throw e;
-        } finally {
-            out.close();
-            in.close();
-            socket.close();
         }
     }
 }

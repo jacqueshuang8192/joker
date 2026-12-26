@@ -6,6 +6,16 @@ local gold_tf
 
 local tbNumber = {}
 local numPos = 0
+local MAX_WITHDRAW_DIGITS = 10
+
+local function formatExactIncome(val)
+    local n = math.floor(tonumber(val) or 0)
+    local sign = ""
+    if n < 0 then sign = "-"; n = -n end
+    local strVal = tostring(n)
+    local formatted = strVal:reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
+    return sign .. formatted
+end
 
 local bill_sv
 local bill_content_ly
@@ -16,6 +26,7 @@ function getmoneyScene:showScene()
 	if SCENENOW["scene"] ~= nil then
 
         self:removeScene()
+        self.submitting = false
         if PURE_JAVA_HALL then require(GameScene_filePath):queryRoomCardCount() end
 
 	    local s = cc.CSLoader:createNode(GetMoneySceneCsb_filePath)
@@ -174,9 +185,10 @@ function getmoneyScene:showScene()
 
         --当前收益
         local gold_tt = getmoney_ly:getChildByName("gold_tt")
-        if USER_INFO["owerIncome"] ~= nil then
+        if gold_tt and USER_INFO and USER_INFO["owerIncome"] ~= nil then
             gold_tt:setString(require(NumberUtil_filePath):toWan(USER_INFO["owerIncome"], 99999))
         end
+        if self._updateWithdrawPreview then self._updateWithdrawPreview() end
         local okTheme, theme = pcall(require, "hall.Theme")
         if okTheme and ccui and ccui.Text and ccui.Text.create and Image_1 then
             local okSz, sz = pcall(function() return Image_1:getContentSize() end)
@@ -198,21 +210,59 @@ function getmoneyScene:showScene()
         tbNumber = {}
         numPos = 0
         local str = 1
-        local function reFresh()
-            
-            if numPos == 0 then
-                gold_tf:setString("")
-
-            else
-
-                gold_tf:setString("")
-
-                for k,v in pairs(tbNumber) do
-                    gold_tf:setString(gold_tf:getString() .. tostring(v))
+        local function currentInputAmount()
+            if numPos <= 0 then return 0 end
+            local buf = {}
+            for idx = 1, numPos do buf[idx] = tostring(tbNumber[idx] or 0) end
+            return math.floor(tonumber(table.concat(buf)) or 0)
+        end
+        local function setDigitsFromAmount(whole)
+            tbNumber = {}
+            numPos = 0
+            whole = math.min(2147483647, math.max(0, math.floor(tonumber(whole) or 0)))
+            if whole > 0 then
+                local digits = tostring(whole)
+                if #digits > MAX_WITHDRAW_DIGITS then digits = digits:sub(1, MAX_WITHDRAW_DIGITS) end
+                for idx = 1, #digits do
+                    numPos = numPos + 1
+                    tbNumber[numPos] = tonumber(digits:sub(idx, idx)) or 0
                 end
-
             end
+        end
+        local function updateWithdrawPreview()
+            local hintNode = getmoney_ly and getmoney_ly:getChildByName("qiangyunIncomeRuleHint")
+            if not hintNode then return end
+            local rawAvail = USER_INFO and USER_INFO["owerIncome"]
+            local avail = math.max(0, math.floor(tonumber(rawAvail) or 0))
+            local wallet = math.max(0, math.floor(tonumber(USER_INFO and USER_INFO["gold"]) or 0))
+            local amt = currentInputAmount()
+            if amt <= 0 then
+                hintNode:setString("当前可提取收益：" .. formatExactIncome(avail) .. "  ·  提取后实时转入钱包可用金币")
+                if okTheme and theme and theme.brass then hintNode:setColor(theme.brass) end
+                return
+            end
+            if (rawAvail ~= nil and amt > avail) or amt > 2147483647 then
+                local cap = math.min(2147483647, avail)
+                hintNode:setString("超出可提取收益（最多可提取 " .. formatExactIncome(cap) .. " 金币）")
+                hintNode:setColor(cc.c3b(226, 98, 88))
+            else
+                hintNode:setString("提取后预览：剩余收益 " .. formatExactIncome(math.max(0, avail - amt)) .. "  ·  预计钱包 " .. formatExactIncome(wallet + amt))
+                if okTheme and theme and theme.brass then hintNode:setColor(theme.brass) end
+            end
+        end
+        self._updateWithdrawPreview = updateWithdrawPreview
 
+        local function reFresh()
+            if numPos <= 0 then
+                gold_tf:setString("")
+            else
+                local digits = {}
+                for idx = 1, numPos do
+                    digits[#digits + 1] = tostring(tbNumber[idx] or 0)
+                end
+                gold_tf:setString(table.concat(digits))
+            end
+            updateWithdrawPreview()
         end
         reFresh()
 
@@ -244,7 +294,7 @@ function getmoneyScene:showScene()
 
                 --触摸结束
                 if event == TOUCH_EVENT_ENDED then
-                    local avail = math.floor(tonumber(USER_INFO["owerIncome"]) or 0)
+                    local avail = math.min(2147483647, math.floor(tonumber(USER_INFO["owerIncome"]) or 0))
                     tbNumber = {}
                     numPos = 0
                     if avail > 0 then
@@ -258,12 +308,65 @@ function getmoneyScene:showScene()
                         gold_tf:setString("")
                         require(CommonTips_filePath):showTips({type=3,title="提示",content="当前暂无可提取收益"})
                     end
+                    updateWithdrawPreview()
 
                 end
 
             end
 
         )
+
+        local function addQuickWithdraw(delta)
+            local avail = math.min(2147483647, math.max(0, math.floor(tonumber(USER_INFO and USER_INFO["owerIncome"]) or 0)))
+            if avail <= 0 then
+                require(CommonTips_filePath):showTips({type=3,title="提示",content="当前暂无可提取收益"})
+                return
+            end
+            setDigitsFromAmount(math.min(avail, currentInputAmount() + delta))
+            reFresh()
+        end
+        local okSkin, popupSkin = pcall(require, "hall.PopupSkin")
+        if okSkin and popupSkin and popupSkin.button and ccui and ccui.Button and ccui.Button.create and gold_tf then
+            local okPos, tfX, tfY = pcall(function() return gold_tf:getPositionX(), gold_tf:getPositionY() end)
+            local okTfSz, tfSz = pcall(function() return gold_tf:getContentSize() end)
+            if okPos and type(tfX) == "number" and type(tfY) == "number" then
+                local halfW = (okTfSz and type(tfSz) == "table" and tonumber(tfSz.width) or 260) / 2
+                local btnAll = ccui.Button:create()
+                btnAll:setName("btnGetMoneyAll")
+                pcall(function() btnAll:ignoreContentAdaptWithSize(false) end)
+                btnAll:setContentSize(cc.size(72, 36))
+                popupSkin.button(btnAll, "button", "selected", "disabled", "全 部")
+                pcall(function() btnAll:setTitleFontSize(17) end)
+                btnAll:setPosition(tfX + halfW - 38, tfY)
+                btnAll:addTouchEventListener(function(_, ev)
+                    if ev == TOUCH_EVENT_ENDED then
+                        local avail = math.min(2147483647, math.max(0, math.floor(tonumber(USER_INFO and USER_INFO["owerIncome"]) or 0)))
+                        setDigitsFromAmount(avail)
+                        reFresh()
+                    end
+                end)
+                getmoney_ly:addChild(btnAll, 28)
+
+                local presets = {
+                    { name = "btnGetMoneyAdd1k", label = "+1千", delta = 1000, dx = -92 },
+                    { name = "btnGetMoneyAdd10k", label = "+1万", delta = 10000, dx = 0 },
+                    { name = "btnGetMoneyAdd100k", label = "+10万", delta = 100000, dx = 92 },
+                }
+                for _, item in ipairs(presets) do
+                    local pBtn = ccui.Button:create()
+                    pBtn:setName(item.name)
+                    pcall(function() pBtn:ignoreContentAdaptWithSize(false) end)
+                    pBtn:setContentSize(cc.size(82, 30))
+                    popupSkin.button(pBtn, "button", "selected", "disabled", item.label)
+                    pcall(function() pBtn:setTitleFontSize(15) end)
+                    pBtn:setPosition(tfX + item.dx, tfY - 38)
+                    pBtn:addTouchEventListener(function(_, ev)
+                        if ev == TOUCH_EVENT_ENDED then addQuickWithdraw(item.delta) end
+                    end)
+                    getmoney_ly:addChild(pBtn, 28)
+                end
+            end
+        end
 
         --按钮事件
         local function touchButtonEvent(sender, event)
@@ -273,15 +376,27 @@ function getmoneyScene:showScene()
                 for i=1, 10 do
 
                     if sender == tbBtnNumbers[i] then
-
-                        numPos = numPos + 1
-                        tbNumber[numPos] = i
-
-                        if tbNumber[numPos] >= 10 then
-                            tbNumber[numPos] = 0
+                        local digit = (i >= 10) and 0 or i
+                        if not (numPos == 0 and digit == 0) and numPos < 10 then
+                            local candidateStr = ""
+                            for idx = 1, numPos do
+                                candidateStr = candidateStr .. tostring(tbNumber[idx] or 0)
+                            end
+                            candidateStr = candidateStr .. tostring(digit)
+                            local candidateVal = tonumber(candidateStr) or 0
+                            if candidateVal > 2147483647 then
+                                candidateStr = "2147483647"
+                                tbNumber = {}
+                                for idx = 1, #candidateStr do
+                                    tbNumber[idx] = tonumber(candidateStr:sub(idx, idx))
+                                end
+                                numPos = #tbNumber
+                            else
+                                numPos = numPos + 1
+                                tbNumber[numPos] = digit
+                            end
+                            reFresh()
                         end
-
-                        reFresh()
 
                     end
 
@@ -491,6 +606,7 @@ function getmoneyScene:showScene()
         month_content_ly:setPosition(0, 30 * #month_list + 15)
 
         --查询按钮
+        local billMode = "daily"
         local search_bt = bill_ly:getChildByName("search_bt")
         search_bt:setTouchEnabled(true)
         search_bt:addTouchEventListener(
@@ -499,14 +615,55 @@ function getmoneyScene:showScene()
 
                 --触摸结束
                 if event == TOUCH_EVENT_ENDED then
-
-                    self:getPlayerCommissionList(USER_INFO["uid"], year, month)
-
+                    if billMode == "detail" then
+                        self:getPickUpGoldList(USER_INFO["uid"])
+                    else
+                        self:getPlayerCommissionList(USER_INFO["uid"], year, month)
+                    end
                 end
 
             end
 
         )
+
+        -- 收益账单子视图切换：每日汇总 / 提取与返利明细（对接 /gold/getPickUpGoldList）
+        if ccui and ccui.Button and ccui.Button.create then
+            local popupSkin = require("hall.PopupSkin")
+            local btnDaily = ccui.Button:create()
+            btnDaily:setName("btnBillDaily")
+            btnDaily:setContentSize(cc.size(116, 36))
+            btnDaily:setPosition(-280, 178)
+            local btnDetail = ccui.Button:create()
+            btnDetail:setName("btnBillDetail")
+            btnDetail:setContentSize(cc.size(152, 36))
+            btnDetail:setPosition(-138, 178)
+            local function refreshBillModeButtons()
+                local dailyActive = (billMode == "daily")
+                popupSkin.button(btnDaily, dailyActive and "accent" or "button", "selected", "disabled", "每日汇总")
+                btnDaily:setTitleFontSize(17)
+                popupSkin.button(btnDetail, (not dailyActive) and "accent" or "button", "selected", "disabled", "提取与返利明细")
+                btnDetail:setTitleFontSize(17)
+                year_bt:setVisible(dailyActive)
+                month_bt:setVisible(dailyActive)
+            end
+            refreshBillModeButtons()
+            btnDaily:addClickEventListener(function()
+                if billMode == "daily" then return end
+                billMode = "daily"
+                refreshBillModeButtons()
+                self:getPlayerCommissionList(USER_INFO["uid"], year, month)
+            end)
+            btnDetail:addClickEventListener(function()
+                if billMode == "detail" then return end
+                billMode = "detail"
+                year_ly:setVisible(false); year_state = 0
+                month_ly:setVisible(false); month_state = 0
+                refreshBillModeButtons()
+                self:getPickUpGoldList(USER_INFO["uid"])
+            end)
+            bill_ly:addChild(btnDaily, 20)
+            bill_ly:addChild(btnDetail, 20)
+        end
 
         --返利列表
         bill_sv = bill_ly:getChildByName("bill_sv")
@@ -590,14 +747,14 @@ function getmoneyScene:pickUpGold(playerId, count)
     if self.submitting then return end
     local trimmed = tostring(count or ""):match("^%s*(.-)%s*$")
     local amount = tonumber(trimmed)
-    if not amount or amount <= 0 or amount ~= math.floor(amount) then
-        require(CommonTips_filePath):showTips({type=3,title="提示",content="请输入有效的提取金额"})
+    if not amount or amount <= 0 or amount > 2147483647 or amount ~= math.floor(amount) then
+        require(CommonTips_filePath):showTips({type=3,title="提示",content="请输入有效的提取金额（单笔上限 2147483647）"})
         return
     end
     self.submitting = true
     local params = {}
     params["playerId"] = playerId
-    params["count"] = count
+    params["count"] = tostring(amount)
 
     cct.createHttRq({
         url = HttpAddr .. "/gold/pickUpGold",
@@ -605,10 +762,13 @@ function getmoneyScene:pickUpGold(playerId, count)
         type_= "POST",
         requestMsg = "正在提取金币",
         isshowfailTip = false,
-        onFailure = function()
+        onUncertain = function()
+            self.submitting = false
+        end,
+        onFailure = not PURE_JAVA_HALL and function()
             self.submitting = false
             require(CommonTips_filePath):showTips({type=3,title="提示",content="网络异常，请稍后重试"})
-        end,
+        end or nil,
         callBack = function(data)
             self.submitting = false
             local ok, responseData = pcall(json.decode, data and data.netData)
@@ -751,6 +911,99 @@ function getmoneyScene:getPlayerCommissionList(playerId, year, month)
 
     })
 
+end
+
+--查询提取记录与来源牌局返利明细（对接 POST /gold/getPickUpGoldList）
+function getmoneyScene:getPickUpGoldList(playerId)
+    local request, panel = {}, bill_content_ly
+    self.commissionRequest = request
+
+    local function showDetailStatus(msg)
+        if self.commissionRequest ~= request or panel ~= bill_content_ly or tolua.isnull(panel) then return end
+        bill_content_ly:removeAllChildren()
+        if ccui and ccui.Text and ccui.Text.create then
+            pcall(function()
+                local theme = require("hall.Theme")
+                local lbl = ccui.Text:create(msg, theme.font, 20)
+                lbl:setColor(theme.lightMuted)
+                lbl:setPosition(375, -72)
+                bill_content_ly:addChild(lbl)
+            end)
+        end
+    end
+
+    showDetailStatus("正在加载提取与牌局返利明细…")
+    cct.createHttRq({
+        url = HttpAddr .. "/gold/getPickUpGoldList",
+        date = {playerId = playerId},
+        type_ = "POST",
+        requestMsg = "",
+        isshowfailTip = false,
+        onFailure = function()
+            showDetailStatus("明细加载失败，请点击查询重试")
+        end,
+        callBack = function(data)
+            if self.commissionRequest ~= request or panel ~= bill_content_ly or tolua.isnull(panel) then return end
+            local ok, decoded = pcall(json.decode, data and data.netData)
+            if not ok or type(decoded) ~= "table" or tostring(decoded.returnCode or "") ~= "0" or type(decoded.data) ~= "table" then
+                showDetailStatus((type(decoded) == "table" and decoded.error) or "明细加载失败，请点击查询重试")
+                return
+            end
+            local payload = decoded.data
+            local withdrawals = type(payload.withdrawals) == "table" and payload.withdrawals or {}
+            local rebates = type(payload.rebates) == "table" and payload.rebates or {}
+            local rows = {}
+            for _, w in ipairs(withdrawals) do
+                local ts = tostring(w.create_time or w.createTime or "")
+                if #ts > 16 then ts = ts:sub(1, 16) end
+                rows[#rows + 1] = {
+                    sortKey = tostring(w.create_time or w.createTime or ""),
+                    left = (ts ~= "" and (ts .. " ") or "") .. "提取收益入钱包",
+                    right = "提取 " .. tostring(w.gold_count or w.goldCount or 0),
+                    isCredit = false,
+                }
+            end
+            for _, r in ipairs(rebates) do
+                local ts = tostring(r.rebate_time or r.rebateTime or "")
+                if #ts > 16 then ts = ts:sub(1, 16) end
+                local act = tostring(r.rebate_activity or r.rebateActivity or "-")
+                local playerUid = tostring(r.uid or "-")
+                rows[#rows + 1] = {
+                    sortKey = tostring(r.rebate_time or r.rebateTime or ""),
+                    left = string.format("%s 牌局#%s(ID:%s)", ts, act, playerUid),
+                    right = "+" .. tostring(r.rebate_gold or r.rebateGold or 0),
+                    isCredit = true,
+                }
+            end
+            table.sort(rows, function(a, b) return a.sortKey > b.sortKey end)
+            bill_content_ly:removeAllChildren()
+            if not tolua.isnull(totalincome_tt) then
+                totalincome_tt:setString(string.format("提取 %d 笔 / 返利 %d 笔", #withdrawals, #rebates))
+            end
+            if #rows == 0 then
+                showDetailStatus("暂无提取或牌局返利明细")
+                return
+            end
+            local popupSkin = require("hall.PopupSkin")
+            local theme = require("hall.Theme")
+            for idx, entry in ipairs(rows) do
+                local BillCell = cc.CSLoader:createNode(BillCellScene_filePath)
+                BillCell:setPosition(0, 30 * idx * -1)
+                bill_content_ly:addChild(BillCell)
+                local root_ly = BillCell:getChildByName("root_ly")
+                local time_tt = root_ly:getChildByName("time_tt")
+                time_tt:setString(entry.left)
+                popupSkin.readable(time_tt, theme.paper)
+                local gold_tt = root_ly:getChildByName("gold_tt")
+                gold_tt:setString(entry.right)
+                popupSkin.readable(gold_tt, entry.isCredit and theme.brass or theme.lightMuted)
+            end
+            local totalH = math.max(150, 30 * #rows)
+            bill_sv:setCascadeOpacityEnabled(true)
+            bill_sv:setInnerContainerSize(cc.size(750.00, totalH))
+            bill_content_ly:setPosition(0, totalH)
+        end,
+    })
 end
 
 --显示剩余收益

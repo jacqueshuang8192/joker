@@ -22,6 +22,8 @@
         <if test="groupId != null">
             and group_id = #{groupId}
         </if>
+        ORDER BY id DESC
+        LIMIT 200
     </select>
     <select id="selectMsg" resultType="java.lang.Integer">
         SELECT
@@ -29,5 +31,18 @@
         FROM
         t_msg_playergroup
         WHERE player_id=#{playerId} and ower_id=#{owerId} and group_id=#{groupId} and status=#{i}
+    </select>
+    <select id="findPendingInvite" resultType="com.j.joker.model.TMsgPlayerGroup">
+        SELECT *
+        FROM t_msg_playergroup
+        WHERE group_id = #{groupId}
+          AND status = #{status}
+          AND (player_id = #{playerId} OR ower_id = #{playerId})
+        ORDER BY id DESC
+        LIMIT 1
+        FOR UPDATE
+    </select>
+    <select id="lockById" resultType="com.j.joker.model.TMsgPlayerGroup">
+        SELECT * FROM t_msg_playergroup WHERE id = #{msgId} FOR UPDATE
     </select>
 </mapper>

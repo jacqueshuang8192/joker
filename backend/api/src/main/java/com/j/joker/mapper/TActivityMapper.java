@@ -16,9 +16,9 @@ public interface TActivityMapper extends EntityMapper<TActivity> {
 	Long insertActivity(TActivity activity);
 	Long selectActivityIdByuserId(@Param("userId") Long userId);
 	Integer selectcardSumByuserId(@Param("userId") Long userId);
-	void updateIsdeduct(@Param("activityId") Long activityId);
+	int updateIsdeduct(@Param("activityId") Long activityId);
 
-    public void updateStatus22(@Param("activityId") Long activityId);
+    public int updateStatus22(@Param("activityId") Long activityId);
 
 	List<TActivity> selectByGroupIdAndPlayerId(
 			@Param("groupId") Integer groupId,
@@ -28,4 +28,10 @@ public interface TActivityMapper extends EntityMapper<TActivity> {
 			@Param("pageSize") Integer pageSize);
 
     Integer selectClubTables(@Param("clubId") String clubId, @Param("gameLevel") String gameLevel);
+
+    /** 持行锁读取活动记录，防止多节点并发续房重复开桌扣卡。 */
+    TActivity lockById(@Param("activityId") Long activityId);
+
+    /** 查询指定原活动是否已在数据库落盘续开记录（弥补 Redis 缓存窗口与重启失效）。 */
+    TActivity findLatestExtended(@Param("extendActivityId") Long extendActivityId);
 }

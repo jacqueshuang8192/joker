@@ -15,6 +15,6 @@
     <result column="crate_time" property="crateTime" jdbcType="TIMESTAMP" />
   </resultMap>
     <select id="selectConfigCountByGameType" resultType="java.lang.Integer">
-        select count(1) from t_group_gameconfig where game_type = #{gameType} and group_id = ${groupId}
+        select count(1) from t_group_gameconfig where game_type = #{gameType} and group_id = #{groupId}
     </select>
 </mapper>

@@ -59,8 +59,9 @@ public class CommonUtil {
 			response.setReturnCode(infse.getErrorCode());
 			response.setError(infse.getErrorMsg());
 		} else {
-			response.setReturnCode(Constants.SYSTEM_ERROR);
-			response.setError(e.getLocalizedMessage());
+			// 屏蔽未预期运行时异常与底层 SQL 栈信息，统一返回标准失败码与安全中文提示
+			response.setReturnCode(Constants.RETURN_CODE_FAIL);
+			response.setError("系统繁忙，请稍后再试");
 		}
 	}
 

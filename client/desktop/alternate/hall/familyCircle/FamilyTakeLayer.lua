@@ -124,18 +124,22 @@ function FamilyTakeLayer:InitGame()
 
         -- dump(data)
         local take_tab = {}
-        if returnCode == 0 then
-    
+        if tolua and tolua.isnull and tolua.isnull(self) then return end
+        if tonumber(returnCode) == 0 and type(data) == "table" then
             for clubId , v in pairs(data) do 
-                -- dump(v,"ggggggggggggg====")
-                local v = json.decode(v)
-                -- dump(v,"kkkkkkkkkk====")
-                local config = json.decode(v.config) or {}
-                -- dump(config,"hhhhhhhhh====")
-                if clubId == self.family_id then 
-                    -- local tempConfig = json.decode(config.SelectGameConfig)
-                    -- dump(tempConfig,"uuuuuuuuuuuuu------")
-                    -- self:setFloorInfo(tempConfig)
+                if type(v) == "string" then
+                    local okV, pv = pcall(json.decode, v)
+                    v = (okV and type(pv) == "table") and pv or {}
+                end
+                local rawCfg = type(v) == "table" and v.config or nil
+                local config = {}
+                if type(rawCfg) == "table" then
+                    config = rawCfg
+                elseif type(rawCfg) == "string" and rawCfg ~= "" then
+                    local okC, pc = pcall(json.decode, rawCfg)
+                    if okC and type(pc) == "table" then config = pc end
+                end
+                if tonumber(clubId) == tonumber(self.family_id) then 
                     self:setFloorInfo(config.SelectGameConfig)
                 end 
             end
@@ -167,8 +171,8 @@ end
 function FamilyTakeLayer:IncreaseTake(layout , index)
     layout.take_id:setString("玩法" .. index)
     layout.BtnAddTake:onClick(CocosUtil:Bind(self.OnClickBtnTake , self))
-    layout.BtnAddTake:setVisible(tonumber(USER_INFO.uid) == self.family_ownID)
-    layout.Text_8_0:setVisible(not (tonumber(USER_INFO.uid) == self.family_ownID))
+    layout.BtnAddTake:setVisible(tonumber(USER_INFO and USER_INFO.uid) == tonumber(self.family_ownID))
+    layout.Text_8_0:setVisible(not (tonumber(USER_INFO and USER_INFO.uid) == tonumber(self.family_ownID)))
 end
 
 function FamilyTakeLayer:setGameWFText(layout,take_data,index)
@@ -244,14 +248,14 @@ function FamilyTakeLayer:ChangeTake(layout , take_data , index)
     layout.btn_playing:onClick(CocosUtil:Bind(self.OnClickBtnChange , self , index,self.FloorData))
     layout.btn_closewf:onClick(CocosUtil:Bind(self.OnClickBtnCloseWf , self , index,self.FloorData))
 
-    layout.btn_playing:setVisible(tonumber(USER_INFO.uid) == self.family_ownID)
-    layout.btn_closewf:setVisible(tonumber(USER_INFO.uid) == self.family_ownID)
-    -- layout.Text_8_0_0:setVisible(not (tonumber(USER_INFO.uid) == self.family_ownID))
+    layout.btn_playing:setVisible(tonumber(USER_INFO and USER_INFO.uid) == tonumber(self.family_ownID))
+    layout.btn_closewf:setVisible(tonumber(USER_INFO and USER_INFO.uid) == tonumber(self.family_ownID))
+    -- layout.Text_8_0_0:setVisible(not (tonumber(USER_INFO and USER_INFO.uid) == tonumber(self.family_ownID)))
     layout.Text_8_0_0:setVisible(false)
 
     -- layout.btn_playing:setVisible(true)
     -- layout.btn_closewf:setVisible(true)
-    -- layout.Text_8_0_0:setVisible(not (tonumber(USER_INFO.uid) == self.family_ownID))
+    -- layout.Text_8_0_0:setVisible(not (tonumber(USER_INFO and USER_INFO.uid) == tonumber(self.family_ownID)))
 end 
 
 function FamilyTakeLayer:OnClickBtnCloseWf(index,data)

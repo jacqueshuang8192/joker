@@ -35,7 +35,8 @@ function SingleResultLayer:__initUI()
     end
     dump(USER_INFO, " ============= 【 USER_INFO 】 =============== ")
     for i,v in ipairs(self._data) do
-        if tonumber(USER_INFO.uid) == tonumber(v.uid) then
+        local myUid, rowUid = tonumber(USER_INFO and USER_INFO.uid), tonumber(v and v.uid)
+        if myUid ~= nil and myUid == rowUid then
             self.rankFlag:setVisible(true)
             self.rankFlag:setTexture("qs510k/images/single/rank_" .. v.rank ..".png")
         end
@@ -63,7 +64,7 @@ function SingleResultLayer:initItem(obj, info)
     cell:getChildByName("sScore"):setString(info.turnchip or "0")
     cell:getChildByName("tScore"):setString(info.bombchip + info.turnchip)
     self:setUserInfo(cell, info)
-    if next(info.cards) then
+    if type(info.cards) == "table" and next(info.cards) then
         self:showHandlerCards(cell, info.cards)
     end
 end
@@ -81,6 +82,7 @@ function SingleResultLayer:showHandlerCards(obj, cards)
 end
 
 function SingleResultLayer:getUnformatPic(url)
+    if type(url) ~= "string" or url == "" then return nil end
     local strUrl = string.reverse(url)
     local nPos = string.find(strUrl,"/")
     if nPos == nil then
@@ -97,6 +99,7 @@ function SingleResultLayer:getUnformatPic(url)
 end
 
 function SingleResultLayer:setUserInfo(obj, info)
+    if info == nil then return end
     local userInfo = nil
     if USER_INFO["uid"] == info.uid then
         userInfo = USER_INFO
@@ -108,8 +111,8 @@ function SingleResultLayer:setUserInfo(obj, info)
     obj:getChildByName("name"):setString(require("hall.GameCommon"):formatNick(userInfo.nick, 4))
 
     local strHead = self:getUnformatPic(userInfo.icon_url)
-    local imgFullPath = device.writablePath..strHead
-    local fileexists = require("hall.tool.utils.fs").exists(imgFullPath)
+    local imgFullPath = (type(strHead) == "string" and strHead ~= "") and (device.writablePath .. strHead) or nil
+    local fileexists = imgFullPath and require("hall.tool.utils.fs").exists(imgFullPath) or false
     if fileexists then
         obj:getChildByName("headImg"):loadTexture(imgFullPath, 0)
     end

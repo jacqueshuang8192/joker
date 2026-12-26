@@ -52,13 +52,15 @@ public class TGroupActivityService {
             Integer tempUid = playerId;
             if(selectAll != null && selectAll == 1) {
                 TGroupPlayer tGroupPlayer = groupPlayerMapper.findById(groupId);
-                if (tGroupPlayer.getOwerId().equals(playerId)) {
+                if (tGroupPlayer != null && playerId != null && playerId.equals(tGroupPlayer.getOwerId())) {
                     tempUid = null;
                 }
             }
-            Integer pageIndex = (currentPage - 1) * pageSize;
+            int safePage = currentPage == null || currentPage < 1 ? 1 : Math.min(currentPage, 100_000);
+            int safeSize = pageSize == null || pageSize < 1 ? 20 : Math.min(pageSize, 100);
+            int pageIndex = (safePage - 1) * safeSize;
 
-            List<TGroupZhanji> zhanjis = groupZhanjiMapper.selectByMyExample(groupId,tempUid,dateStr,pageIndex,pageSize);
+            List<TGroupZhanji> zhanjis = groupZhanjiMapper.selectByMyExample(groupId,tempUid,dateStr,pageIndex,safeSize);
 
             for (TGroupZhanji zhanji : zhanjis) {
                 JSONObject jsonObject = new JSONObject();
@@ -136,6 +138,26 @@ public class TGroupActivityService {
     }
 
     public JSONArray selectGroupZhanjiByActivityId(Integer activityId) throws Exception {
+        return selectGroupZhanjiByActivityId(activityId, null);
+    }
+
+    public JSONArray selectGroupZhanjiByActivityId(Integer activityId, Integer actorUid) throws Exception {
+        if (activityId == null || activityId <= 0) {
+            throw new InfServerException(Constants.RETURN_CODE_PARAM_ERROR, "组局编号无效");
+        }
+        if (actorUid != null) {
+            TActivity activity = activityMapper.findById(activityId.longValue());
+            boolean authorized = false;
+            if (activity != null && activity.getGroupId() != null && activity.getGroupId() > 0) {
+                authorized = playerGroupMapper.selectByPlayerIdAndGroupId(actorUid, activity.getGroupId()) != null;
+            }
+            if (!authorized) {
+                authorized = activityMapper.canReadRounds(actorUid.longValue(), activityId.longValue());
+            }
+            if (!authorized) {
+                throw new InfServerException(Constants.RETURN_CODE_FAIL, "无权查看非所属联盟的战绩详情");
+            }
+        }
         ICache cache = null;
         try {
             cache = CacheManager.getCache();

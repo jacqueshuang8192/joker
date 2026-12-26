@@ -359,7 +359,7 @@ function NiuNiuReceiveHandle:SVR_LOGIN_ROOM(pack)
     local gameConfigTable
 
     if type(gameConfig) == 'string' then
-        gameConfigTable = json.decode(gameConfig)
+        gameConfigTable = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(gameConfig)
         g_mainScene.gameConfigTable = gameConfigTable
         dump(gameConfigTable, 'gameConfigTable')
         if gameConfigTable['times'] then
@@ -485,16 +485,16 @@ function NiuNiuReceiveHandle:SVR_LOGIN_ROOM(pack)
     end
 
     GAME_PARTICIPANTS = {}
+    local selfUserInfo = nil
 
     for _, v in pairs(pack.users_infos) do
+        if v.uid == USER_INFO['uid'] then
+            selfUserInfo = v
+        end
         if v.user_status > 0 and v.user_status < 9 then
             USERS_READY_STATE[v.uid] = 1
             if v.user_status > 1 then
                 table.insert(GAME_PARTICIPANTS, v.uid)
-            end
-            if v.keTuizhu > 0 then
-                local playerType = NIUNIU_PLAYERTYPE_TABLE[v.uid]
-                GamePlaneOperator:setMaxTuizhuTimes(playerType, v.keTuizhu, true)
             end
         else
             if GAME_TYPE == 5 and v.user_status == 10 then
@@ -533,6 +533,12 @@ function NiuNiuReceiveHandle:SVR_LOGIN_ROOM(pack)
             local userInfo = NIUNIU_USERINFO_TABLE[uid]
             local user_if_outline = v.user_if_outline
             NiuNiuUtils:showPlayer(uid, seat_id, userInfo, user_if_outline)
+            if v.user_status > 0 and v.user_status < 9 and (v.keTuizhu or 0) > 0 then
+                local playerType = NIUNIU_PLAYERTYPE_TABLE[uid]
+                if playerType then
+                    GamePlaneOperator:setMaxTuizhuTimes(playerType, v.keTuizhu, true)
+                end
+            end
             GamePlaneOperator:clearBankerFlag()
             
             if uid == USER_INFO['uid'] then
@@ -570,7 +576,7 @@ function NiuNiuReceiveHandle:SVR_LOGIN_ROOM(pack)
     -- 8 outcard
     -- 9 isspectator
     ----------------------------------------------------------------
-    USERS_READY_STATE[USER_INFO['uid']] = 0
+    USERS_READY_STATE[USER_INFO['uid']] = (pack.user_status >= 1 and pack.user_status < 9) and 1 or 0
 
     if pack.user_status == 0 or pack.user_status == 9 then --没准备或者是围观
         -- RELATIVE_SEAT_ID = 0
@@ -674,7 +680,7 @@ function NiuNiuReceiveHandle:SVR_LOGIN_ROOM(pack)
             local pack_tmp = {}
             pack_tmp.uid = USER_INFO['uid']
             pack_tmp.base = pack.user_base_calltime
-            pack_tmp.tuizhu = data.tuizhu
+            pack_tmp.tuizhu = (selfUserInfo and selfUserInfo.tuizhu) or 0
             NiuNiuReceiveHandle:SVR_USER_BASES_RESULT_BROADCAST(pack_tmp)
         end
     elseif pack.user_status == 7 or pack.user_status == 8 then
@@ -691,7 +697,7 @@ function NiuNiuReceiveHandle:SVR_LOGIN_ROOM(pack)
                 local pack_tmp = {}
                 pack_tmp.uid = USER_INFO['uid']
                 pack_tmp.base = pack.user_base_waitplay
-                pack_tmp.tuizhu = data.tuizhu
+                pack_tmp.tuizhu = (selfUserInfo and selfUserInfo.tuizhu) or 0
                 NiuNiuReceiveHandle:SVR_USER_BASES_RESULT_BROADCAST(pack_tmp)
             end
             GamePlaneOperator:showControlButtons(5)
@@ -710,7 +716,7 @@ function NiuNiuReceiveHandle:SVR_LOGIN_ROOM(pack)
                 local pack_tmp = {}
                 pack_tmp.uid = USER_INFO['uid']
                 pack_tmp.base = pack.user_base_out
-                pack_tmp.tuizhu = data.tuizhu
+                pack_tmp.tuizhu = (selfUserInfo and selfUserInfo.tuizhu) or 0
 
                 NiuNiuReceiveHandle:SVR_USER_BASES_RESULT_BROADCAST(pack_tmp)
             end
@@ -2355,7 +2361,7 @@ function NiuNiuReceiveHandle:SERVER_CMD_FORWARD_MESSAGE(pack)
 
     for k, v in pairs(msgList) do
         if v and v ~= '' then
-            local msg = json.decode(v)
+            local msg = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(v)
             if msg and msg.uid then
                 dump(msg, '更新对应玩家的数据')
                 require('hall.view.userInfoView.userInfoView'):upDateUserInfo(msg.uid, msg)
@@ -2370,7 +2376,7 @@ function NiuNiuReceiveHandle:SERVER_CMD_MESSAGE(pack)
         return
     end
 
-    local msg = json.decode(pack.msg)
+    local msg = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(pack.msg)
     --dump(msg, "-----NiuNiuReceiveHandle 接收服务器返回的组局信息-----")
     if msg ~= nil then
         local msgType = msg.msgType

@@ -325,10 +325,10 @@ function GXLZScene:ctor()
                     type_= "POST",
                     callBack = function(data)
                         --dump(data, "检查当前组局状态")
-                        local responseData = data.netData
-                        responseData = json.decode(responseData)
+                        local okDec, responseData = pcall(json.decode, data and data.netData)
+                        if not okDec or type(responseData) ~= "table" then return end
                         local returnCode = responseData.returnCode
-                        if returnCode == "0" then
+                        if tostring(returnCode) == "0" then
                             local data = tonumber(responseData.data)
                             -- --dump(data, "检查当前组局状态")
                             if data == 1 then
@@ -666,6 +666,13 @@ function GXLZScene:onEnter()
           end   
         end
 
+       if tolua.isnull(self) or tolua.isnull(wifi_level) or tolua.isnull(battery_level) or tolua.isnull(time) then
+           if self.deviceInfoTimer then
+               cc.Director:getInstance():getScheduler():unscheduleScriptEntry(self.deviceInfoTimer)
+               self.deviceInfoTimer = nil
+           end
+           return
+       end
        wifi_level:setTexture("gxlz_majiang/image/wifi_0"..wifi_level_num..".png")
 
        local battery_level_degree = 100
@@ -684,7 +691,10 @@ function GXLZScene:onEnter()
     end
     
     local scheduler=cc.Director:getInstance():getScheduler()
-    scheduler:scheduleScriptFunc(getDeviceInfo,5,false)
+    if self.deviceInfoTimer then
+        scheduler:unscheduleScriptEntry(self.deviceInfoTimer)
+    end
+    self.deviceInfoTimer = scheduler:scheduleScriptFunc(getDeviceInfo,5,false)
     local room_lb_plane = self._scene:getChildByName("room_lb_plane")
     local room_lb = room_lb_plane:getChildByName(CHILD_NAME_ROOM_LB)
     room_lb:setString(USER_INFO["invote_code"])
@@ -821,10 +831,10 @@ function GXLZScene:disbandGroup()
         },
         type_= "POST",
         callBack = function(data)
-            local responseData = data.netData
-            responseData = json.decode(responseData)
+            local okDec, responseData = pcall(json.decode, data and data.netData)
+            if not okDec or type(responseData) ~= "table" then return end
             local returnCode = responseData.returnCode
-            if returnCode == "0" then
+            if tostring(returnCode) == "0" then
                 local data = tonumber(responseData.data)
                 --dump(data, "检查当前组局状态")
                 if data == 1 then
@@ -1036,5 +1046,12 @@ function GXLZScene:sendFaceByIdx(id)
     sendHandle:CLI_MSG_FACE(id)
 end
 
+
+function GXLZScene:onExit()
+    if self.deviceInfoTimer then
+        cc.Director:getInstance():getScheduler():unscheduleScriptEntry(self.deviceInfoTimer)
+        self.deviceInfoTimer = nil
+    end
+end
 
 return GXLZScene

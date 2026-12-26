@@ -432,7 +432,8 @@ function Scene:getMemoryGameConfig(gameName)
     local level = level or parameter["level"]
 
     --本地保存的当前选中游戏的记忆配（根据level区别储存）
-    local rememberGameConfig = json.decode(cc.UserDefault:getInstance():getStringForKey("rememberGameConfig"..gameName,""))
+    local _okGc, _parsedGc = pcall(json.decode, cc.UserDefault:getInstance():getStringForKey("rememberGameConfig"..tostring(gameName or ""),""))
+    local rememberGameConfig = (_okGc and type(_parsedGc) == "table") and _parsedGc or nil
 
     if rememberGameConfig and next(rememberGameConfig)~=nil then 
         
@@ -523,7 +524,8 @@ end
 function Scene:copyAndPasteTable(gameName)
 
     --本地保存的当前选中游戏的记忆配（根据level区别储存）
-    local rememberGameConfig = json.decode(cc.UserDefault:getInstance():getStringForKey("rememberGameConfig"..gameName,""))
+    local _okGc, _parsedGc = pcall(json.decode, cc.UserDefault:getInstance():getStringForKey("rememberGameConfig"..tostring(gameName or ""),""))
+    local rememberGameConfig = (_okGc and type(_parsedGc) == "table") and _parsedGc or nil
 
     if rememberGameConfig and next(rememberGameConfig)~=nil then 
         

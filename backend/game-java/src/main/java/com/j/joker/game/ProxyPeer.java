@@ -34,8 +34,11 @@ public final class ProxyPeer {
     public static String observed(Channel channel) {
         String forwarded = channel.attr(PLAYER_IP).get();
         if (forwarded != null) return forwarded;
-        if (channel.remoteAddress() instanceof InetSocketAddress addr && addr.getAddress()!=null)
-            return addr.getAddress().getHostAddress();
+        if (channel.remoteAddress() instanceof InetSocketAddress addr && addr.getAddress()!=null) {
+            String host = addr.getAddress().getHostAddress();
+            int zone = host.indexOf('%');
+            return zone >= 0 ? host.substring(0, zone) : host;
+        }
         return null;
     }
 

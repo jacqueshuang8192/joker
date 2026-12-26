@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 require("framework.init")
 local hallHandle = require("hall.HallHandle")
 local ReceiveHandle = class("ReceiveHandle", hallHandle)
@@ -161,8 +172,11 @@ function ReceiveHandle:unfreezeEventAll(cmd)
     end)
     dump(packs,"解冻")
     for i,pack in ipairs(packs) do
-        for idx, pack1 in ipairs(self.frozenEvents[pack.cmd] or {}) do
-            table.remove(self.frozenEvents[pack1.cmd], idx)
+        local q = self.frozenEvents[pack.cmd]
+        if type(q) == "table" then
+            for idx = #q, 1, -1 do
+                table.remove(q, idx)
+            end
         end
         if self.frozenEvents[pack.cmd] and #self.frozenEvents[pack.cmd] == 0 then
             self.frozenEvents[pack.cmd] = nil
@@ -353,7 +367,7 @@ function ReceiveHandle:SVR_LOGIN_ROOM_OK(pack)
     USER_INFO.family_id = pack.club_id
     require(NetworkLoadingView_filePath):removeView(888)
     g_398.TOTAL_PLAYERNUM = pack.max_mount
-    pack.RoomInfo = json.decode(pack.RoomInfo)
+    pack.RoomInfo = _w40SafeJsonDecode(pack.RoomInfo)
     g_398.gameConfig = pack.RoomInfo
     g_398.OwnerID = pack.OwnerID
     self.GameSceneView:showGameConfig(pack.RoomInfo)
@@ -414,7 +428,7 @@ function ReceiveHandle:SVR_RELOAD_ROOM(pack)
     g_398.OwnerID = pack.OwnerID
     self.GAME_STATE = pack.GAME_STATE
     self.GameSceneView:clearData()
-    pack.RoomInfo = json.decode(pack.RoomInfo)
+    pack.RoomInfo = _w40SafeJsonDecode(pack.RoomInfo)
     g_398.gameConfig = pack.RoomInfo
     g_398.banker_seat_id = pack.banker_seat_id
 
@@ -664,7 +678,7 @@ function ReceiveHandle:SERVER_CMD_MESSAGE(pack)
     if bm.isInGame == false then
         return
     end
-    local msg = json.decode(pack.msg)
+    local msg = _w40SafeJsonDecode(pack.msg)
     if msg ~= nil then
         local msgType = msg.msgType
         local uid = msg.uid

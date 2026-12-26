@@ -105,6 +105,9 @@ public class UserController extends BaseController {
     {
         Response response =  new Response();
         try {
+            if (!com.j.joker.utils.RateLimiter.allow("user:login", request, phone, 30, 12, 60_000L)) {
+                throw new InfServerException(Constants.RETURN_CODE_FAIL, "登录过于频繁，请稍后再试");
+            }
             LoginVo vo = userService.login(phone, password, type, device, nickname, gender, photo);
             Long userId = vo.getUserid();
             CacheUserProfile profile = userService.getUserInfo(userId, type);

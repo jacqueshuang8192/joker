@@ -12,6 +12,18 @@ public final class ClimbingRound implements FriendRound {
     private Play lead;
 
     ClimbingRound(ClimbingRules rules, List<Integer> deck, int first) {
+        if (rules == null || deck == null) throw new IllegalArgumentException("规则与牌堆不能为空");
+        if (first < 0 || first >= 4) throw new IllegalArgumentException("首家座位越界: " + first);
+        var expected = rules.pack();
+        if (deck.size() < 4 || deck.size() % 4 != 0 || deck.size() > expected.size())
+            throw new IllegalArgumentException("牌堆张数与玩法配置不符");
+        var packCounts = new HashMap<Integer, Integer>();
+        for (int c : expected) packCounts.merge(c, 1, Integer::sum);
+        var actualCounts = new HashMap<Integer, Integer>();
+        for (int c : deck) {
+            if (actualCounts.merge(c, 1, Integer::sum) > packCounts.getOrDefault(c, 0))
+                throw new IllegalArgumentException("牌堆包含非法或超量牌码: " + c);
+        }
         this.rules = rules;
         this.turn = this.leader = first;
         for (int i = 0; i < 4; i++) hands.add(new ArrayList<>());
@@ -82,11 +94,37 @@ public final class ClimbingRound implements FriendRound {
         var sorted = hands.get(seat).stream().sorted(Comparator.comparingInt(ClimbingRound::rank)).toList();
         var groups = new LinkedHashMap<Integer,List<Integer>>();
         sorted.forEach(c -> groups.computeIfAbsent(rank(c), k -> new ArrayList<>()).add(c));
-        for (var group : groups.values()) {
-            int n = lead == null ? group.size() : Math.min(group.size(), lead.size);
-            for (int size = n; size <= group.size(); size++) {
-                var cards = group.subList(0,size);
-                if (classify(cards).beats(lead)) return new Move(seat,"play",cards);
+        if (lead == null) {
+            for (var group : groups.values()) {
+                if (group.size() < 4) return new Move(seat,"play",List.copyOf(group));
+            }
+            return new Move(seat,"play",List.copyOf(groups.values().iterator().next()));
+        }
+        boolean partnerLeading = leader == (seat + 2) % 4;
+        if (partnerLeading && (lead.category >= 5 || lead.high >= 13) && hands.get(seat).size() > lead.size()) {
+            return new Move(seat,"pass",List.of());
+        }
+        // 先找不拆炸弹的同张数常规牌跟牌，再找拆三张/对子的跟牌，最后仅在敌方领出时才动用炸弹。
+        if (lead.category <= 2 && lead.size() < 4) {
+            for (var group : groups.values()) {
+                if (group.size() == lead.size()) {
+                    var cards = List.copyOf(group);
+                    if (classify(cards).beats(lead)) return new Move(seat,"play",cards);
+                }
+            }
+            for (var group : groups.values()) {
+                if (group.size() > lead.size() && group.size() < 4) {
+                    var cards = List.copyOf(group.subList(0,lead.size()));
+                    if (classify(cards).beats(lead)) return new Move(seat,"play",cards);
+                }
+            }
+        }
+        if (!partnerLeading) {
+            for (var group : groups.values()) {
+                if (group.size() >= 4) {
+                    var cards = List.copyOf(group);
+                    if (classify(cards).beats(lead)) return new Move(seat,"play",cards);
+                }
             }
         }
         return new Move(seat,"pass",List.of());

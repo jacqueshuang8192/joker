@@ -454,9 +454,10 @@ function UserInfoPlaneOperator:setDefaultFangHead(head, strIco, size, uid, sex, 
     stencil:addChild(spStnecil)
 
     local content
-    local file,fileErr = io.open(strIco)
+    local file, fileErr = io.open(strIco, "rb")
     if fileErr == nil then
-        local x = file:seek("end")
+        local x = file and file:seek("end") or 0
+        if file then file:close() end
         if x > 0 then
             content = display.newSprite(strIco)
         else
@@ -508,16 +509,20 @@ function UserInfoPlaneOperator:getUserHead(url,uid,sex,sp,width,height,isCircle,
         self:setDefaultHead(sp,uid,sex,width,height,isCircle,nick)
         return
     end
-    sp:retain();
 
     --先在本地获取
     local imgFullPath = device.writablePath..strHead
-    file,fileErr = io.open(imgFullPath)
+    if not sp or (tolua and tolua.isnull and tolua.isnull(sp)) then return end
+    local file, fileErr = io.open(imgFullPath, "rb")
+    local x = 0
+    if file then
+        x = file:seek("end") or 0
+        file:close()
+        file = nil
+    end
     if fileErr == nil then
 
         if not isCircle then
-
-            local x = file:seek("end")
             if x > 0 then
 
             else
@@ -547,6 +552,7 @@ function UserInfoPlaneOperator:getUserHead(url,uid,sex,sp,width,height,isCircle,
     else
 
         local function onRequestFinished(event,filename)
+            if not head or (tolua and tolua.isnull and tolua.isnull(head)) then return end
             -- body
             local ok = (event.name == "completed")
             print("onRequestFinished")
@@ -578,6 +584,7 @@ function UserInfoPlaneOperator:getUserHead(url,uid,sex,sp,width,height,isCircle,
 
             cc.Director:getInstance():getTextureCache():reloadTexture(imgFullPath)
 
+            if not sp or (tolua and tolua.isnull and tolua.isnull(sp)) then return end
             if not isCircle then
                 sp:loadTexture(imgFullPath)
                 sp:setContentSize(cc.size(width,height))

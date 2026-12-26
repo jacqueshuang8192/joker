@@ -1052,7 +1052,7 @@ function PlayerInfoLayer:getUserHeadInfo(info)
     result.longitude = info.longitude
     result.otherInfo = info.otherInfo
 
-    local otherInfo = json.decode(info.otherInfo) or {}
+    local otherInfo = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(info.otherInfo) or {}
     result.city = otherInfo.city
     if otherInfo.ip then
         result.ip = otherInfo.ip

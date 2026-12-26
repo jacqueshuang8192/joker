@@ -21,6 +21,7 @@ public final class HongzhongRound implements FriendRound {
 
     public HongzhongRound(List<Integer> deck) { this(deck,0,HongzhongOptions.DEFAULT); }
     public HongzhongRound(List<Integer> deck,int dealer,HongzhongOptions options) {
+        if (dealer < 0 || dealer >= 4) throw new IllegalArgumentException("庄家座位越界: " + dealer);
         this.options=options;
         this.dealer = this.turn = dealer;
         if (deck.size() != (options.red()?112:108)) throw new IllegalArgumentException("牌堆张数与红中配置不符");
@@ -95,15 +96,18 @@ public final class HongzhongRound implements FriendRound {
     public void apply(Move m) {
         if (!actions(m.seat()).contains(m.action())) throw new IllegalArgumentException("当前不能执行此操作");
         if (opening) {
+            if (!m.cards().isEmpty()) throw new IllegalArgumentException("起手胡阶段无需选牌");
             opening = false;
             if (m.action().equals("win")) settle(List.of(turn),-1);
             else turn = dealer;
         } else if (!offers.isEmpty()) {
+            if (!m.cards().isEmpty()) throw new IllegalArgumentException("响应操作无需选牌");
             if (offers.get(turn).contains("win") && !m.action().equals("win")) missed[turn] = true;
             answers.put(turn,m.action());
             turn = offers.keySet().stream().filter(i -> !answers.containsKey(i)).findFirst().orElse(-1);
             if (turn < 0) resolve();
         } else if (m.action().equals("win")) {
+            if (!m.cards().isEmpty()) throw new IllegalArgumentException("胡牌操作无需选牌");
             settle(List.of(turn),-1);
         } else {
             if (m.cards().size() != 1 || !hands.get(turn).contains(m.cards().getFirst()))
@@ -116,6 +120,7 @@ public final class HongzhongRound implements FriendRound {
 
     private void discard(int tile) {
         afterPong = false;
+        missed[turn] = false;
         source = turn;
         discard = tile;
         hands.get(turn).remove(Integer.valueOf(tile));
@@ -125,7 +130,9 @@ public final class HongzhongRound implements FriendRound {
             var test = new ArrayList<>(hands.get(seat));
             test.add(tile);
             var choices = new ArrayList<String>();
-            if (!missed[seat] && HongzhongHand.wins(test,melds.get(seat),options.red(),false)) choices.add("win");
+            // 红中（万能牌）打出后不可被他家当万能牌点炮捉胡。
+            if ((!options.red() || tile != HongzhongHand.RED) && !missed[seat]
+                    && HongzhongHand.wins(test,melds.get(seat),options.red(),false)) choices.add("win");
             int copies = Collections.frequency(hands.get(seat),tile);
             if (tile != HongzhongHand.RED && copies >= 2) choices.add("pong");
             if (tile != HongzhongHand.RED && copies == 3 && drawn < back) choices.add("exposedKong");
@@ -184,7 +191,14 @@ public final class HongzhongRound implements FriendRound {
     private void transfer(int from,int to,int points) { scores[from] -= points; scores[to] += points; }
     private void settle(List<Integer> winning, int payer) {
         winners = List.copyOf(winning);
-        birds = wall.subList(drawn,Math.min(back,drawn+options.drawCount()));
+        if (drawn < back) {
+            birds = wall.subList(drawn,Math.min(back,drawn+options.drawCount()));
+        } else if (options.drawCount() > 0 && !wall.isEmpty()) {
+            // 海底/河底牌墙摸空胡牌时，取最后一张底牌作为海底鸟。
+            birds = List.of(wall.get(Math.max(0, back - 1)));
+        } else {
+            birds = List.of();
+        }
         int hits = options.hits(birds);
         for (int win : winners) {
             if (payer >= 0) transfer(payer,win,1 + (payer == dealer || win == dealer ? 1 : 0) + hits);

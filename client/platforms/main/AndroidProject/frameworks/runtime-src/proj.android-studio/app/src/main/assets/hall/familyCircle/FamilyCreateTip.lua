@@ -59,7 +59,13 @@ function FamilyCreateTip:CreateFamilySucess(family_name)
         end
         if 0 == returnCode then
             CommonTips:showTips(FamilyUntils:SetCommTipLabel("创建联盟成功"))
-            if self.__parentes and self.__parentes.loadClub then self.__parentes:loadClub() end
+            if self.__parentes then
+                if self.__parentes.loadClub then
+                    self.__parentes:loadClub()
+                elseif self.__parentes.InitGame then
+                    self.__parentes:InitGame()
+                end
+            end
             self:removeSelf()
             return    
         end

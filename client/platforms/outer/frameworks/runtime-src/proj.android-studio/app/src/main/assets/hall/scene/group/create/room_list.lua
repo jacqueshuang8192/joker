@@ -5,13 +5,24 @@ local isShow = false
 local s = nil
 local itype = 1
 
+local function safeDecodeRoomJson(raw)
+	if type(raw) ~= "string" or raw == "" then
+		return nil
+	end
+	local ok, decoded = pcall(json.decode, raw)
+	if ok and type(decoded) == "table" then
+		return decoded
+	end
+	return nil
+end
+
 function room_list:ctor()
 	room_list.super.ctor(self)
 end
 
 function room_list:show(_isShow)
 	-- body
-	_isShow = _isShow or true
+	if _isShow == nil then _isShow = true end
 	
 	if SCENENOW["scene"] then
 		--释放之前的
@@ -37,7 +48,7 @@ function room_list:show(_isShow)
 		isShow = false
 		itype = 1
 		self:init(s)
-		self:queryRoomList()
+		if not tolua.isnull(s) and _w and not tolua.isnull(_w["room_list"]) then self:queryRoomList() end
 	end
 	
 end	
@@ -113,24 +124,28 @@ function room_list:queryRoomList()
 	_w["title_opera_txt"]:setVisible(true)
 	print("######init room list######")
 	_w["room_list"]:removeAllChildren()
-	local table = {}
-    table["userId"] = USER_INFO["uid"]
-    table["interfaceType"] = "J"
+	local params = {}
+    params["userId"] = USER_INFO["uid"]
+    params["interfaceType"] = "J"
     require(NetworkLoadingView_filePath):showLoading("拼命加载中")
     cct.createHttRq({
         url = HttpAddr .. "/freeGame/queryGroupGameByOwner",
-        date = table,
+        date = params,
+        onFailure = function()
+            require(NetworkLoadingView_filePath):removeView(14)
+        end,
         type_= "GET",
         requestMsg = "",
         callBack = function(data)
 
             dump(data, "-----代开房间数据-----")
 
-            local responseData = data.netData
+            require(NetworkLoadingView_filePath):removeView(14)
+            if tolua.isnull(s) or not _w or tolua.isnull(_w["room_list"]) then return end
+            local responseData = safeDecodeRoomJson(data and data.netData)
             if responseData then
-            	responseData = json.decode(responseData)
             	local roomlist = responseData.data
-            		if roomlist  then
+            		if type(roomlist) == "table" then
             			if #roomlist > 0 then
             				if SCENENOW["scene"] ~= nil then
             					if SCENENOW["scene"]._scene ~= nil then
@@ -148,7 +163,7 @@ function room_list:queryRoomList()
 										local itemLayout = roomCell:getChildByName("itemLayout")
                                         --itemLayout:setTouchEnabled(false)
                                        	itemLayout:removeFromParent()
-										item = itemLayout
+										local item = itemLayout
 										item:setVisible(true)
 
 										local _itemW = room_list:loadChildrenWidget(item)
@@ -181,6 +196,7 @@ function room_list:queryRoomList()
                                         if playTab ~= nil then
 	                                        for i,j in pairs(playTab) do
 	                                        	local playerpanel = itemLayout:getChildByName("player_panel" .. i)
+	                                        	if playerpanel == nil then break end
 	                                        	playerpanel:setVisible(true)
 
 	                                        	local player_img = playerpanel:getChildByName("player_img" .. i)
@@ -218,8 +234,9 @@ function room_list:queryRoomList()
 												            	-- body
 												            	dump(data,"closeGroupGameByOwner")
 													            local netData = data.netData
-													            netData = json.decode(netData)
-												            	if netData.returnCode == "0" then
+													            local okRl, parsedRl = pcall(json.decode, netData)
+    netData = (okRl and type(parsedRl) == "table") and parsedRl or nil
+												            	if tostring(netData.returnCode) == "0" then
 												            		print("-------解散房间-----------------")
 												            		--解散组局
 												            		require(CommonTips_filePath):showTips("提示", "", 3, "解散房间成功")
@@ -299,11 +316,12 @@ function room_list:RecordRoomList()
 
             dump(data, "-----代开记录数据-----")
 
-            local responseData = data.netData
+            require(NetworkLoadingView_filePath):removeView(15)
+            if tolua.isnull(s) or not _w or tolua.isnull(_w["room_list"]) then return end
+            local responseData = safeDecodeRoomJson(data and data.netData)
             if responseData then
-            	responseData = json.decode(responseData)
             	local roomlist = responseData.data
-            		if roomlist  then
+            		if type(roomlist) == "table" then
             			if #roomlist > 0 then
             				if SCENENOW["scene"] ~= nil then
             					if SCENENOW["scene"]._scene ~= nil then
@@ -318,13 +336,13 @@ function room_list:RecordRoomList()
                                         --itemLayout:setTouchEnabled(false)
 
                                         itemLayout:removeFromParent()
-										item = itemLayout
+										local item = itemLayout
 										item:setVisible(true)
 
 										local _itemW = room_list:loadChildrenWidget(item)
 
                                         local tmpstr = v["content"]
-                                        local content = json.decode(tmpstr)
+                                        local content = safeDecodeRoomJson(tmpstr) or {}
 
 
                                         local room_id = itemLayout:getChildByName("room_id")
@@ -351,6 +369,7 @@ function room_list:RecordRoomList()
                                         if playTab ~= nil then
 	                                        for i,j in pairs(playTab) do
 	                                        	local playerpanel = itemLayout:getChildByName("player_panel" .. i)
+	                                        	if playerpanel == nil then break end
 	                                        	playerpanel:setVisible(true)
 
 	                                        	local player_img = playerpanel:getChildByName("player_img" .. i)

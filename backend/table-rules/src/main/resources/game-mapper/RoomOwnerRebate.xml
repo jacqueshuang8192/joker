@@ -27,7 +27,8 @@
     <select id="eligibleOwner" resultType="map">
         SELECT a.owner_id, COALESCE(o.nick_name, '')
         <include refid="eligibleSeats"/>
-        AND r.activity_id = #{activity} LIMIT 1
+        AND r.activity_id = #{activity}
+        AND r.end_time >= NOW() - INTERVAL 169 HOUR LIMIT 1
     </select>
     <update id="credit">
         UPDATE t_user SET gift_gold = COALESCE(gift_gold, 0) + #{gold},

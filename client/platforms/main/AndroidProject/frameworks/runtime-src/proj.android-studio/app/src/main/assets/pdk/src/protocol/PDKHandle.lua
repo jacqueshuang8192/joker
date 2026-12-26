@@ -106,8 +106,9 @@ end
 function PDKHandle:callFunc(pack)
 
     dump(pack.cmd,"当前游戏解析协议号")
-    print("PDKHandle:callFunc - pack.cmd:", pack.cmd)
-    
+    if not SCENENOW or SCENENOW["name"] ~= TpackageName .. ".gameScene" then
+        return
+    end
 	if self.func_[pack.cmd] and self.func_[pack.cmd][1] then
         print("PDKHandle:callFunc - 开始调用处理函数!")
         self.func_[pack.cmd][1](pack)
@@ -150,12 +151,12 @@ function PDKHandle:BROADCAST_ERROR_TIPS(pack)
         SCENENOW["scene"]:performWithDelay(function()
 
             --去掉提示弹框
-            local layer_tips = SCENENOW["scene"]:getTag(99998)
-            if  layer_tips then
+            local layer_tips = SCENENOW and SCENENOW["scene"] and SCENENOW["scene"]:getChildByTag(99998)
+            if layer_tips and not tolua.isnull(layer_tips) then
                 layer_tips:removeSelf()
             end
 
-            if not isiOSVerify then
+            if not isiOSVerify and SCENENOW and SCENENOW["scene"] and SCENENOW["scene"].requestCharge then
                 SCENENOW["scene"]:requestCharge()
             end
 
@@ -235,7 +236,7 @@ function PDKHandle:SVR_LOGIN_ROOM_OK(pack)
     print("[ANDROID] PDKHandle:SVR_LOGIN_ROOM_OK - pack dump end")
     
     print("[ANDROID] PDKHandle:SVR_LOGIN_ROOM_OK - Setting invite_code:", pack["inviteCode"])
-    USER_INFO["invite_code"] = pack["inviteCode"]
+    USER_INFO["invote_code"] = pack["inviteCode"]
     
     print("[ANDROID] PDKHandle:SVR_LOGIN_ROOM_OK - Checking g_mainScene...")
     print("[ANDROID] PDKHandle:SVR_LOGIN_ROOM_OK - g_mainScene:", g_mainScene)
@@ -1221,7 +1222,7 @@ function PDKHandle:SERVER_CMD_MESSAGE(pack)
         return
     end
     
-    local msg = json.decode(pack.msg)
+    local msg = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(pack.msg)
     --dump(msg, "-----NiuniuroomHandle 接收服务器返回的组局信息-----")
     if msg ~= nil then
         local msgType = msg.msgType
@@ -1319,7 +1320,7 @@ function PDKHandle:SERVER_CMD_FORWARD_MESSAGE(pack)
     local msgList = pack.msgList
     for k,v in pairs(msgList) do
         if v ~= nil and v ~= "" then
-            local msg = json.decode(v)
+            local msg = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(v)
             if msg ~= nil and msg ~= "" then
                 if msg.uid ~= nil and msg.uid ~= "" then
                     if  next(DDZ_SEAT_TABLE)~=nil then

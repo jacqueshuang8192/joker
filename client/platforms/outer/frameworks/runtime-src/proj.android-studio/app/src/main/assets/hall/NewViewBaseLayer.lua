@@ -84,15 +84,19 @@ end
 function NewViewBaseLayer:_getScaleParam()
     local frameHeight = CONFIG_WIN_HEIGHT
     local disHeight = CONFIG_DESIGN_HEIGHT
-
-    return ((frameHeight or 0)/(disHeight or 1))*(CONFIG_DESIGN_WIDTH/CONFIG_WIN_WIDTH)
+    if not frameHeight or frameHeight <= 0 or not disHeight or disHeight <= 0 or not CONFIG_WIN_WIDTH or CONFIG_WIN_WIDTH <= 0 or not CONFIG_DESIGN_WIDTH or CONFIG_DESIGN_WIDTH <= 0 then
+        return 1
+    end
+    return (frameHeight / disHeight) * (CONFIG_DESIGN_WIDTH / CONFIG_WIN_WIDTH)
 end
 
 function NewViewBaseLayer:_getScaleParam2()
     local frameHeight = CONFIG_WIN_HEIGHT
     local disHeight = CONFIG_DESIGN_HEIGHT
-    return (CONFIG_WIN_WIDTH/CONFIG_DESIGN_WIDTH)*(disHeight/(frameHeight or 0))
-    -- return ((frameHeight or 0)/(disHeight or 1))*(CONFIG_DESIGN_WIDTH/CONFIG_WIN_WIDTH)
+    if not frameHeight or frameHeight <= 0 or not CONFIG_DESIGN_WIDTH or CONFIG_DESIGN_WIDTH <= 0 then
+        return 1
+    end
+    return ((CONFIG_WIN_WIDTH or CONFIG_DESIGN_WIDTH)/CONFIG_DESIGN_WIDTH)*((disHeight or frameHeight)/frameHeight)
 end
 
 function NewViewBaseLayer:_addToBtnListen(node)
@@ -220,8 +224,13 @@ function NewViewBaseLayer:commonRequest(interfaceName, data, callback, httpType,
         url = HttpAddr .. interfaceName,
         date = data,
         type_= httpType,
-        callBack = function(data)
-            callback(data, param)
+        callBack = function(resData)
+            if tolua and tolua.isnull and tolua.isnull(self) then
+                return
+            end
+            if type(callback) == "function" then
+                callback(resData, param)
+            end
     	end })
 end
 

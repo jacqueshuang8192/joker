@@ -346,4 +346,22 @@ public interface ICache {
 
 	public String setex(String key,int seconds,String value);
 
+	/** 原子加锁：仅当 key 不存在时写入并设置秒级过期时间（SET key value NX EX seconds）。 */
+	default boolean setNxEx(String key, String value, int seconds) {
+		if (setnx(key, value) == 1) {
+			expire(key, seconds);
+			return true;
+		}
+		return false;
+	}
+
+	/** 原子校验并删除：仅当 key 当前值等于 expectedValue 时删除，防止超时线程误删他人锁。 */
+	default boolean delIfEquals(String key, String expectedValue) {
+		if (expectedValue != null && expectedValue.equals(get(key))) {
+			Long removed = del(key);
+			return removed != null && removed > 0;
+		}
+		return false;
+	}
+
 }

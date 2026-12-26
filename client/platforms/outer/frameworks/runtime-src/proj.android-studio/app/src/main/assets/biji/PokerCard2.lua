@@ -76,6 +76,9 @@ function PokerCard:ctor()
 
     -- 打开node event
     self.frontBatch_:setNodeEventEnabled(true)
+    if self.setNodeEventEnabled then
+        self:setNodeEventEnabled(true)
+    end
 end
 
 -- 设置扑克牌面
@@ -174,6 +177,18 @@ function PokerCard:flip()
     --     return
     -- end
     self.isBack_ = false
+    if self.flipBackAction_ then
+        if not (tolua and tolua.isnull and tolua.isnull(self.flipBackAction_)) then
+            self.flipBackAction_:release()
+        end
+        self.flipBackAction_ = nil
+    end
+    if self.flipFrontAction_ then
+        if not (tolua and tolua.isnull and tolua.isnull(self.flipFrontAction_)) then
+            self.flipFrontAction_:release()
+        end
+        self.flipFrontAction_ = nil
+    end
 
     local delayAction = cc.DelayTime:create(0.2)
     local orbitAction = cc.OrbitCamera:create(0.25, 1, 0, 0, 90, 0, 0)
@@ -208,14 +223,14 @@ end
 -- 显示正面
 function PokerCard:showFront()
     self.isBack_ = false
-    self.backBg_:removeFromParent()
-    if not tolua.isnull(self.frontBatch_) then
+    if self.backBg_ and self.backBg_ ~= self and not (tolua and tolua.isnull and tolua.isnull(self.backBg_)) then
+        self.backBg_:removeFromParent()
+    end
+    if self.frontBatch_ and self.frontBatch_ ~= self and not (tolua and tolua.isnull and tolua.isnull(self.frontBatch_)) then
         if not self.frontBatch_:getParent() then
             self.frontBatch_:addTo(self)
             self.frontBatch_:runAction(cc.OrbitCamera:create(0, 1, 0, 0, 0, 0, 0))
         end
-    else
-        self.frontBatch_=self
     end
     return self
 end
@@ -227,14 +242,14 @@ function PokerCard:showBack()
 end
 
 function PokerCard:showBack_()
-    self.frontBatch_:removeFromParent()
-    if not tolua.isnull(self.backBg_) then
+    if self.frontBatch_ and self.frontBatch_ ~= self and not (tolua and tolua.isnull and tolua.isnull(self.frontBatch_)) then
+        self.frontBatch_:removeFromParent()
+    end
+    if self.backBg_ and self.backBg_ ~= self and not (tolua and tolua.isnull and tolua.isnull(self.backBg_)) then
         if not self.backBg_:getParent() then
             self.backBg_:addTo(self)
             self.backBg_:runAction(cc.OrbitCamera:create(0, 1, 0, 0, 0, 0, 0))
         end
-    else
-        self.backBg_=self
     end
 
     return self
@@ -280,7 +295,9 @@ function PokerCard:stopShake()
     if self._isShaking then
         self:unscheduleUpdate()
     end
-    self.frontBatch_:pos(0, 0)
+    if self.frontBatch_ and self.frontBatch_ ~= self and not (tolua and tolua.isnull and tolua.isnull(self.frontBatch_)) then
+        self.frontBatch_:pos(0, 0)
+    end
     self._isShaking = false
 
     return self
@@ -321,42 +338,55 @@ function PokerCard:getCardHeight()
     return CARD_HEIGHT
 end
 
+function PokerCard:releaseRetained_()
+    if self.delayHandle_ then
+        scheduler.unscheduleGlobal(self.delayHandle_)
+        self.delayHandle_ = nil
+    end
+    if self.unscheduleUpdate then
+        pcall(function() self:unscheduleUpdate() end)
+    end
+    if self.frontBatch_ then
+        if self.frontBatch_ ~= self and not (tolua and tolua.isnull and tolua.isnull(self.frontBatch_)) then
+            self.frontBatch_:removeFromParent()
+            self.frontBatch_:release()
+        end
+        self.frontBatch_ = nil
+    end
+    if self.backBg_ then
+        if self.backBg_ ~= self and not (tolua and tolua.isnull and tolua.isnull(self.backBg_)) then
+            self.backBg_:removeFromParent()
+            self.backBg_:release()
+        end
+        self.backBg_ = nil
+    end
+    if self.flipBackAction_ then
+        if not (tolua and tolua.isnull and tolua.isnull(self.flipBackAction_)) then
+            self.flipBackAction_:release()
+        end
+        self.flipBackAction_ = nil
+    end
+    if self.flipFrontAction_ then
+        if not (tolua and tolua.isnull and tolua.isnull(self.flipFrontAction_)) then
+            self.flipFrontAction_:release()
+        end
+        self.flipFrontAction_ = nil
+    end
+end
+
 -- 重置扑克牌（移除舞台时自动调用）
 function PokerCard:onCleanup()
     -- 恢复扑克
     self:stopShake()
     self:removeDark()
-
-    -- 移除scheduler的handle
-    if self.delayHandle_ then
-        scheduler.unscheduleGlobal(self.delayHandle_)
-    end
-
-    -- 移除扑克视图
-    self.frontBatch_:removeFromParent()
-    self.backBg_:removeFromParent()
+    self:releaseRetained_()
 end
 
 -- 清理
 function PokerCard:dispose()
-    dump("应该回来这把")
-    -- 释放retain的对象
-    self.backBg_:release()
-    self.frontBatch_:release()
-    if self.flipBackAction_ then
-        self.flipBackAction_:release()
-    end
-    if self.flipFrontAction_ then
-        self.flipFrontAction_:release()
-    end
-
-    -- 移除node事件
-    self:unscheduleUpdate();
-    self:removeAllNodeEventListeners()
-
-    -- 移除scheduler的handle
-    if self.delayHandle_ then
-        scheduler.unscheduleGlobal(self.delayHandle_)
+    self:releaseRetained_()
+    if self.removeAllNodeEventListeners then
+        pcall(function() self:removeAllNodeEventListeners() end)
     end
 end
 

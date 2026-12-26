@@ -55,7 +55,7 @@
 		fg.invite_code as inviteCode,
 		fg.level as level
 		from t_user u, t_activity a, t_free_game_activity fg, t_game g
-		where au.userid=#{userId} and a.activity_id=fg.activity_id
+		where a.activity_id=fg.activity_id
 		and u.userid=a.owner_id and a.owner_id = #{userId} and
 		g.game_id=fg.game_id
 		and a.status = 0 order by a.create_date desc
@@ -93,8 +93,10 @@
 		t_activity a
 		WHERE
 		fg.activity_id = a.activity_id
-		AND a.`status` = 0
+		AND a.`status` != 2
 		AND invite_code = #{inviteCode}
+		ORDER BY fg.activity_id DESC
+		LIMIT 1
 	</select>
 
 	<select id="queryNonCloseFreeGameByLevel" resultType="com.j.joker.cache.model.CacheGameActivity">

@@ -1,0 +1,194 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.mapper.OpsTrendMapper">
+
+  <!-- 1. 每日实收订单趋势（双索引 UNION ALL + 北京营业日偏移量，兼容 UTC 会话时区与 ONLY_FULL_GROUP_BY） -->
+  <select id="dailyRevenue" resultType="java.util.LinkedHashMap">
+    SELECT day_offset,
+           COUNT(*) AS paid_orders,
+           COALESCE(SUM(price), 0) AS paid_amount,
+           COUNT(DISTINCT IF(player_id &gt; 0, player_id, NULL)) AS unique_payers
+    FROM (
+      SELECT FLOOR((callback_time - #{fromSec}) / 86400) AS day_offset,
+             COALESCE(price, 0) AS price,
+             player_id
+      FROM ims_tporders
+      WHERE ordersstatus = 1
+        AND callback_time &gt;= #{fromSec}
+        AND callback_time &lt; #{untilSec}
+      UNION ALL
+      SELECT FLOOR((create_at - #{fromSec}) / 86400) AS day_offset,
+             COALESCE(price, 0) AS price,
+             player_id
+      FROM ims_tporders
+      WHERE ordersstatus = 1
+        AND (callback_time IS NULL OR callback_time &lt;= 0)
+        AND create_at &gt;= #{fromSec}
+        AND create_at &lt; #{untilSec}
+    ) paid
+    GROUP BY day_offset
+  </select>
+
+  <!-- 2. 每日新增注册玩家（走 idx_t_user_create_date） -->
+  <select id="dailyNewUsers" resultType="java.util.LinkedHashMap">
+    SELECT day, COUNT(*) AS new_users
+    FROM (
+      SELECT DATE_FORMAT(create_date, '%Y-%m-%d') AS day
+      FROM t_user
+      WHERE create_date &gt;= #{sinceLocal}
+        AND create_date &lt; #{untilLocal}
+    ) u
+    GROUP BY day
+  </select>
+
+  <!-- 3. 每日牛牛完局数（走覆盖索引 ix_rebate_recent_round(level, end_time, activity_id)） -->
+  <select id="dailyDouniuRounds" resultType="java.util.LinkedHashMap">
+    SELECT day, COUNT(*) AS douniu_rounds
+    FROM (
+      SELECT DATE_FORMAT(end_time, '%Y-%m-%d') AS day
+      FROM t_free_game_round
+      WHERE level = 302
+        AND end_time &gt;= #{sinceLocal}
+        AND end_time &lt; #{untilLocal}
+    ) r
+    GROUP BY day
+  </select>
+
+  <!-- 4. 每日百人场真实完局数（走 ix_hundred_business_day(closed_at, tid)，排除系统庄空局） -->
+  <select id="dailyHundredRounds" resultType="java.util.LinkedHashMap">
+    SELECT day_offset, COUNT(*) AS hundred_rounds
+    FROM (
+      SELECT FLOOR(((r.closed_at DIV 1000) - #{fromSec}) / 86400) AS day_offset
+      FROM joker_hundred_round r
+      WHERE r.closed_at &gt;= #{fromMs}
+        AND r.closed_at &lt; #{untilMs}
+        AND r.receipt IS NOT NULL
+        AND (
+          EXISTS (SELECT 1 FROM joker_hundred_order o WHERE o.round_id = r.id)
+          OR (CASE WHEN JSON_VALID(r.receipt) THEN (
+                JSON_TYPE(r.receipt) = 'ARRAY' AND (
+                  JSON_LENGTH(r.receipt) &gt; 1
+                  OR (JSON_LENGTH(r.receipt) = 1
+                      AND COALESCE(JSON_EXTRACT(r.receipt, '$[0].uid'), 999999999) &lt;&gt; 999999999))
+              ) ELSE 0 END = 1)
+        )
+    ) hr
+    GROUP BY day_offset
+  </select>
+
+  <!-- 5a. 每日新增工单（created_at 为 TIMESTAMP，用 UNIX_TIMESTAMP 按北京营业日分桶） -->
+  <select id="dailyNewCases" resultType="java.util.LinkedHashMap">
+    SELECT day_offset, COUNT(*) AS new_cases
+    FROM (
+      SELECT FLOOR((UNIX_TIMESTAMP(created_at) - #{fromSec}) / 86400) AS day_offset
+      FROM joker_ops_case
+      WHERE created_at &gt;= FROM_UNIXTIME(#{fromSec})
+        AND created_at &lt; FROM_UNIXTIME(#{untilSec})
+    ) c
+    GROUP BY day_offset
+  </select>
+
+  <!-- 5b. 每日办结工单（resolved_at 为北京时间 DATETIME，走 state 索引） -->
+  <select id="dailyResolvedCases" resultType="java.util.LinkedHashMap">
+    SELECT day, COUNT(*) AS resolved_cases
+    FROM (
+      SELECT DATE_FORMAT(resolved_at, '%Y-%m-%d') AS day
+      FROM joker_ops_case
+      WHERE state = 'resolved'
+        AND resolved_at &gt;= #{sinceLocal}
+        AND resolved_at &lt; #{untilLocal}
+    ) c
+    GROUP BY day
+  </select>
+
+  <!-- 6a. 积分兑换待发积压 SLA 统计（走 idx_exchange_status_id(status, id)） -->
+  <select id="redemptionPendingSummary" resultType="java.util.LinkedHashMap">
+    SELECT COUNT(*) AS pending_total,
+           SUM(CASE WHEN time IS NOT NULL AND time &lt;= #{cutoff24h} THEN 1 ELSE 0 END) AS pending_over_24h,
+           SUM(CASE WHEN time IS NOT NULL AND time &lt;= #{cutoff72h} THEN 1 ELSE 0 END) AS pending_over_72h,
+           MIN(time) AS oldest_pending_at
+    FROM t_exchange_history
+    WHERE status = 0
+  </select>
+
+  <!-- 6b. 积分兑换按商品待发积压明细（走 idx_exchange_status_id） -->
+  <select id="redemptionPendingByGoods" resultType="java.util.LinkedHashMap">
+    SELECT COALESCE(goods_id, 0) AS goods_id,
+           MAX(COALESCE(NULLIF(TRIM(goods_name), ''), '未登记商品')) AS goods_name,
+           COUNT(*) AS pending_count,
+           SUM(CASE WHEN time IS NOT NULL AND time &lt;= #{cutoff24h} THEN 1 ELSE 0 END) AS pending_over_24h
+    FROM t_exchange_history
+    WHERE status = 0
+    GROUP BY COALESCE(goods_id, 0)
+  </select>
+
+  <!-- 6c. 积分兑换近 N 日汇总与履约时效（PK 倒序 20000 条有界子查询，杜绝全表扫） -->
+  <select id="redemptionWindowSummary" resultType="java.util.LinkedHashMap">
+    SELECT COUNT(CASE WHEN recent.time &gt;= #{sinceLocal} THEN 1 END) AS window_total,
+           COUNT(DISTINCT CASE WHEN recent.time &gt;= #{sinceLocal} AND recent.user_id &gt; 0 THEN recent.user_id END) AS window_unique_users,
+           COALESCE(SUM(CASE WHEN recent.time &gt;= #{sinceLocal} THEN COALESCE(g.price, 0) ELSE 0 END), 0) AS window_points_spent,
+           COUNT(CASE WHEN recent.status IN (1, 2) AND recent.fulfilled_at &gt;= #{sinceLocal} THEN 1 END) AS window_fulfilled,
+           COUNT(CASE WHEN recent.status IN (1, 2) AND recent.fulfilled_at &gt;= #{todayLocal} THEN 1 END) AS today_fulfilled,
+           ROUND(AVG(CASE WHEN recent.status IN (1, 2) AND recent.fulfilled_at &gt;= #{sinceLocal}
+                               AND recent.time IS NOT NULL AND recent.fulfilled_at &gt;= recent.time
+                          THEN TIMESTAMPDIFF(MINUTE, recent.time, recent.fulfilled_at) / 60.0 END), 1) AS avg_fulfill_hours,
+           COUNT(CASE WHEN recent.status IN (1, 2) AND recent.fulfilled_at &gt;= #{sinceLocal}
+                           AND recent.time IS NOT NULL
+                           AND TIMESTAMPDIFF(HOUR, recent.time, recent.fulfilled_at) &lt; 24 THEN 1 END) AS fulfilled_within_24h,
+           COUNT(CASE WHEN recent.status IN (1, 2) AND recent.fulfilled_at &gt;= #{sinceLocal}
+                           AND recent.time IS NOT NULL THEN 1 END) AS fulfilled_with_time
+    FROM (
+      SELECT id, user_id, goods_id, goods_name, time, status, fulfilled_by, fulfilled_at
+      FROM t_exchange_history
+      ORDER BY id DESC
+      LIMIT 20000
+    ) recent
+    LEFT JOIN t_goods g ON g.goods_id = recent.goods_id
+    WHERE recent.time &gt;= #{sinceLocal} OR recent.fulfilled_at &gt;= #{sinceLocal}
+  </select>
+
+  <!-- 6d. 积分兑换近 N 日按商品拆解（TOP 30，PK 倒序 20000 条有界） -->
+  <select id="redemptionWindowByGoods" resultType="java.util.LinkedHashMap">
+    SELECT COALESCE(recent.goods_id, 0) AS goods_id,
+           MAX(COALESCE(NULLIF(TRIM(g.name), ''), NULLIF(TRIM(recent.goods_name), ''), '未登记商品')) AS goods_name,
+           MAX(COALESCE(g.price, 0)) AS unit_price,
+           MAX(COALESCE(g.status, '')) AS goods_status,
+           COUNT(CASE WHEN recent.time &gt;= #{sinceLocal} THEN 1 END) AS window_count,
+           COALESCE(SUM(CASE WHEN recent.time &gt;= #{sinceLocal} THEN COALESCE(g.price, 0) ELSE 0 END), 0) AS window_points_spent,
+           COUNT(CASE WHEN recent.status IN (1, 2) AND recent.fulfilled_at &gt;= #{sinceLocal} THEN 1 END) AS fulfilled_count,
+           ROUND(AVG(CASE WHEN recent.status IN (1, 2) AND recent.fulfilled_at &gt;= #{sinceLocal}
+                               AND recent.time IS NOT NULL AND recent.fulfilled_at &gt;= recent.time
+                          THEN TIMESTAMPDIFF(MINUTE, recent.time, recent.fulfilled_at) / 60.0 END), 1) AS avg_fulfill_hours
+    FROM (
+      SELECT id, goods_id, goods_name, time, status, fulfilled_at
+      FROM t_exchange_history
+      ORDER BY id DESC
+      LIMIT 20000
+    ) recent
+    LEFT JOIN t_goods g ON g.goods_id = recent.goods_id
+    WHERE recent.time &gt;= #{sinceLocal} OR recent.fulfilled_at &gt;= #{sinceLocal}
+    GROUP BY COALESCE(recent.goods_id, 0)
+    ORDER BY window_count DESC, window_points_spent DESC, goods_id DESC
+    LIMIT 30
+  </select>
+
+  <!-- 6e. 积分核销近 N 日经办人效率排行（TOP 20，PK 倒序 20000 条有界） -->
+  <select id="redemptionWindowByOperator" resultType="java.util.LinkedHashMap">
+    SELECT COALESCE(NULLIF(TRIM(recent.fulfilled_by), ''), '未知经办人') AS operator_name,
+           COUNT(*) AS fulfilled_count,
+           ROUND(AVG(CASE WHEN recent.time IS NOT NULL AND recent.fulfilled_at &gt;= recent.time
+                          THEN TIMESTAMPDIFF(MINUTE, recent.time, recent.fulfilled_at) / 60.0 END), 1) AS avg_fulfill_hours,
+           COUNT(CASE WHEN recent.time IS NOT NULL AND TIMESTAMPDIFF(HOUR, recent.time, recent.fulfilled_at) &lt; 24 THEN 1 END) AS within_24h_count
+    FROM (
+      SELECT id, time, status, fulfilled_by, fulfilled_at
+      FROM t_exchange_history
+      ORDER BY id DESC
+      LIMIT 20000
+    ) recent
+    WHERE recent.status IN (1, 2)
+      AND recent.fulfilled_at &gt;= #{sinceLocal}
+    GROUP BY COALESCE(NULLIF(TRIM(recent.fulfilled_by), ''), '未知经办人')
+    ORDER BY fulfilled_count DESC, operator_name ASC
+    LIMIT 20
+  </select>
+</mapper>

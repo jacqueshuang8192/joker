@@ -12,6 +12,7 @@ local function showPhoto(head, path, size)
     sprite:setScale(size / side)
     -- 徽章和照片共享同一个圆形轮廓，裁剪时保留照片中心且不拉伸五官。
     local mask = cc.Sprite:create(crest)
+    if not mask or mask:getContentSize().width <= 0 then return false end
     mask:setScale(size / mask:getContentSize().width)
     local clip = cc.ClippingNode:create()
     clip:setStencil(mask)
@@ -44,7 +45,7 @@ function M.set(head, url, size)
     xhr:open("GET", url)
     xhr.timeout = 10
     xhr:registerScriptHandler(function()
-        if xhr.readyState ~= 4 and xhr.status ~= 0 then return end
+        if xhr.readyState ~= nil and xhr.readyState ~= 4 then return end
         xhr:unregisterScriptHandler()
         if tolua.isnull(head) or head.profileURL ~= url or xhr.status ~= 200 then return end
         -- 此绑定以实际长度返回 Lua 字符串，图片中的零字节可以原样写入磁盘。

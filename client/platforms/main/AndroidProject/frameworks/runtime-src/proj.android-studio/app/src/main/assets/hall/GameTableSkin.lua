@@ -15,16 +15,15 @@ local function paintText(node, color)
     node:setTextColor(cc.c4b(color.r, color.g, color.b, 255))
 end
 
--- 透明渐变保留玩家选的桌布和底纹，也让白牌在不同背景下维持相同的辨识度。
+-- 克制的暗角墨玉渐变保留桌布绒面层次，不再发灰发闷，同时让白牌保持清晰高辨识度。
 function skin.tabletop(node)
     local host = renderer(node)
     if not host then return end
     local size = host:getContentSize()
     local wash = host:getChildByName(surfaceName)
     if not wash then
-        local top, bottom = theme.raised, theme.ink
-        wash = cc.LayerGradient:create(cc.c4b(top.r, top.g, top.b, 84),
-            cc.c4b(bottom.r, bottom.g, bottom.b, 164), cc.p(0, -1))
+        wash = cc.LayerGradient:create(cc.c4b(10, 26, 22, 42),
+            cc.c4b(5, 14, 13, 112), cc.p(0, -1))
         wash:setName(surfaceName)
         host:addChild(wash)
     end

@@ -7,7 +7,7 @@ local _w = nil
 
 function morra_score:show()
 	
-	isShow = true
+	local isShow = true
 
 
 	local s = cc.CSLoader:createNode("hall/scene/res/" .. resFolder .."/morra/morra_score.csb"):addTo(SCENENOW["scene"])
@@ -67,10 +67,12 @@ function morra_score:getMorraScoreData()
         type_="POST",
         callBack = function(data)
         	      
-            data_netData = json.decode(data["netData"])
+            if tolua and tolua.isnull and tolua.isnull(self) then return end
+            local okDec, data_netData = pcall(json.decode, data and data["netData"])
+            if not okDec or type(data_netData) ~= "table" then return end
 
             dump(data_netData, "---findRound---")
-            if data_netData.returnCode == "0" then
+            if tostring(data_netData.returnCode) == "0" then
                 --todo
                 local sData = data_netData.data
                 if sData ~= nil then
@@ -105,6 +107,7 @@ end
 function morra_score:initMorraScoreTable(data)
 	-- body
 	dump(data,"------------猜拳战绩----------------")
+	if not _w or tolua.isnull(_w["score_list"]) then return end
 	_w["score_list"]:removeAllChildren()
     if #data == 0 then
         _w["noscore_txt"]:setVisible(true)
@@ -119,7 +122,8 @@ function morra_score:initMorraScoreTable(data)
         itemLayout:removeFromParent()
         --dump(v["content"],"------------金币场战绩1----------------")
 
-    	local userinfo = json.decode(v["content"])
+    	local okMs, parsedMs = pcall(json.decode, v and v["content"])
+        local userinfo = (okMs and type(parsedMs) == "table") and parsedMs or {}
         local gameName = userinfo["gameName"]
         local roomNumb = userinfo["roomNumb"] 
     		userinfo = userinfo["userinfos"]

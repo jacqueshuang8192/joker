@@ -40,4 +40,9 @@ public final class OnlineUserProtocol extends SimpleChannelInboundHandler<ByteBu
         }
         AllocationProtocol.reply(ctx, cmd, data);
     }
+
+    @Override public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
+        org.slf4j.LoggerFactory.getLogger(OnlineUserProtocol.class).warn("在线用户协议处理失败", cause);
+        ctx.close();
+    }
 }

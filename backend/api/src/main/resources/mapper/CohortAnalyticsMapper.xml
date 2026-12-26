@@ -1,0 +1,161 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.mapper.CohortAnalyticsMapper">
+
+  <!-- 1. 注册队列滚存留存（走 idx_t_user_create_date + PK 关联 t_player，不碰任何订单财务表） -->
+  <select id="cohortRetention" resultType="java.util.LinkedHashMap">
+    SELECT cohort_day,
+           COUNT(*) AS new_users,
+           SUM(CASE WHEN agent_id IS NOT NULL AND agent_id &gt; 1 THEN 1 ELSE 0 END) AS agent_users,
+           SUM(CASE WHEN agent_id IS NULL OR agent_id &lt;= 1 THEN 1 ELSE 0 END) AS organic_users,
+           SUM(CASE WHEN retain_days &gt;= 1 THEN 1 ELSE 0 END) AS r1_cnt,
+           SUM(CASE WHEN retain_days &gt;= 3 THEN 1 ELSE 0 END) AS r3_cnt,
+           SUM(CASE WHEN retain_days &gt;= 7 THEN 1 ELSE 0 END) AS r7_cnt,
+           SUM(CASE WHEN retain_days &gt;= 14 THEN 1 ELSE 0 END) AS r14_cnt,
+           SUM(CASE WHEN retain_days &gt;= 30 THEN 1 ELSE 0 END) AS r30_cnt
+    FROM (
+      SELECT DATE_FORMAT(u.create_date, '%Y-%m-%d') AS cohort_day,
+             u.agent_id,
+             DATEDIFF(
+               DATE(GREATEST(COALESCE(u.last_login, u.create_date), COALESCE(p.LastLogonDate, u.create_date))),
+               DATE(u.create_date)
+             ) AS retain_days
+      FROM t_user u
+      LEFT JOIN t_player p ON p.player_id = u.userid
+      WHERE u.create_date &gt;= #{fromLocal}
+        AND u.create_date &lt; #{untilLocal}
+        AND COALESCE(u.is_robot, 0) = 0
+        <if test="channel == 'agent'">
+          AND u.agent_id IS NOT NULL AND u.agent_id &gt; 1
+        </if>
+        <if test="channel == 'organic'">
+          AND (u.agent_id IS NULL OR u.agent_id &lt;= 1)
+        </if>
+        <if test="agentId != null">
+          AND u.agent_id = #{agentId}
+        </if>
+    ) base
+    GROUP BY cohort_day
+    ORDER BY cohort_day DESC
+  </select>
+
+  <!-- 2. 代理引流 vs 自然注册留存对比（走 idx_t_user_create_date，按已满周期分母口径统计 R1/R7） -->
+  <select id="channelRetentionSummary" resultType="java.util.LinkedHashMap">
+    SELECT channel_type,
+           COUNT(*) AS new_users,
+           SUM(CASE WHEN age_days &gt;= 1 THEN 1 ELSE 0 END) AS r1_base,
+           SUM(CASE WHEN age_days &gt;= 1 AND retain_days &gt;= 1 THEN 1 ELSE 0 END) AS r1_cnt,
+           SUM(CASE WHEN age_days &gt;= 7 THEN 1 ELSE 0 END) AS r7_base,
+           SUM(CASE WHEN age_days &gt;= 7 AND retain_days &gt;= 7 THEN 1 ELSE 0 END) AS r7_cnt
+    FROM (
+      SELECT CASE WHEN u.agent_id IS NOT NULL AND u.agent_id &gt; 1 THEN 'agent' ELSE 'organic' END AS channel_type,
+             DATEDIFF(#{todayStr}, DATE(u.create_date)) AS age_days,
+             DATEDIFF(
+               DATE(GREATEST(COALESCE(u.last_login, u.create_date), COALESCE(p.LastLogonDate, u.create_date))),
+               DATE(u.create_date)
+             ) AS retain_days
+      FROM t_user u
+      LEFT JOIN t_player p ON p.player_id = u.userid
+      WHERE u.create_date &gt;= #{fromLocal}
+        AND u.create_date &lt; #{untilLocal}
+        AND COALESCE(u.is_robot, 0) = 0
+    ) ch
+    GROUP BY channel_type
+  </select>
+
+  <!-- 3. 队列付费转化与累计 LTV（仅当调用方持有 orders/ledger 权限时触发；双索引 UNION ALL） -->
+  <select id="cohortRevenue" resultType="java.util.LinkedHashMap">
+    SELECT cohort_day,
+           COUNT(*) AS total_payers,
+           SUM(CASE WHEN order_cnt &gt;= 2 THEN 1 ELSE 0 END) AS repeat_payers,
+           SUM(CASE WHEN first_day_off &lt;= 0 THEN 1 ELSE 0 END) AS d0_payers,
+           SUM(CASE WHEN first_day_off &lt;= 3 THEN 1 ELSE 0 END) AS d3_payers,
+           SUM(CASE WHEN first_day_off &lt;= 7 THEN 1 ELSE 0 END) AS d7_payers,
+           SUM(CASE WHEN first_day_off &lt;= 14 THEN 1 ELSE 0 END) AS d14_payers,
+           SUM(CASE WHEN first_day_off &lt;= 30 THEN 1 ELSE 0 END) AS d30_payers,
+           COALESCE(SUM(d0_amt), 0) AS d0_amt,
+           COALESCE(SUM(d3_amt), 0) AS d3_amt,
+           COALESCE(SUM(d7_amt), 0) AS d7_amt,
+           COALESCE(SUM(d14_amt), 0) AS d14_amt,
+           COALESCE(SUM(d30_amt), 0) AS d30_amt,
+           COALESCE(SUM(total_amt), 0) AS total_amt
+    FROM (
+      SELECT DATE_FORMAT(u.create_date, '%Y-%m-%d') AS cohort_day,
+             u.userid,
+             COUNT(*) AS order_cnt,
+             MIN(GREATEST(0, FLOOR((paid.eff_ts - #{fromSec}) / 86400) - DATEDIFF(DATE(u.create_date), #{fromDayStr}))) AS first_day_off,
+             SUM(CASE WHEN (FLOOR((paid.eff_ts - #{fromSec}) / 86400) - DATEDIFF(DATE(u.create_date), #{fromDayStr})) &lt;= 0 THEN paid.price ELSE 0 END) AS d0_amt,
+             SUM(CASE WHEN (FLOOR((paid.eff_ts - #{fromSec}) / 86400) - DATEDIFF(DATE(u.create_date), #{fromDayStr})) &lt;= 3 THEN paid.price ELSE 0 END) AS d3_amt,
+             SUM(CASE WHEN (FLOOR((paid.eff_ts - #{fromSec}) / 86400) - DATEDIFF(DATE(u.create_date), #{fromDayStr})) &lt;= 7 THEN paid.price ELSE 0 END) AS d7_amt,
+             SUM(CASE WHEN (FLOOR((paid.eff_ts - #{fromSec}) / 86400) - DATEDIFF(DATE(u.create_date), #{fromDayStr})) &lt;= 14 THEN paid.price ELSE 0 END) AS d14_amt,
+             SUM(CASE WHEN (FLOOR((paid.eff_ts - #{fromSec}) / 86400) - DATEDIFF(DATE(u.create_date), #{fromDayStr})) &lt;= 30 THEN paid.price ELSE 0 END) AS d30_amt,
+             SUM(paid.price) AS total_amt
+      FROM (
+        SELECT player_id, COALESCE(price, 0) AS price, callback_time AS eff_ts
+        FROM ims_tporders
+        WHERE ordersstatus = 1
+          AND callback_time &gt;= #{fromSec}
+          AND callback_time &lt; #{untilSec}
+        UNION ALL
+        SELECT player_id, COALESCE(price, 0) AS price, create_at AS eff_ts
+        FROM ims_tporders
+        WHERE ordersstatus = 1
+          AND (callback_time IS NULL OR callback_time &lt;= 0)
+          AND create_at &gt;= #{fromSec}
+          AND create_at &lt; #{untilSec}
+      ) paid
+      INNER JOIN t_user u ON u.userid = paid.player_id
+      WHERE u.create_date &gt;= #{fromLocal}
+        AND u.create_date &lt; #{untilLocal}
+        AND COALESCE(u.is_robot, 0) = 0
+        <if test="channel == 'agent'">
+          AND u.agent_id IS NOT NULL AND u.agent_id &gt; 1
+        </if>
+        <if test="channel == 'organic'">
+          AND (u.agent_id IS NULL OR u.agent_id &lt;= 1)
+        </if>
+        <if test="agentId != null">
+          AND u.agent_id = #{agentId}
+        </if>
+      GROUP BY cohort_day, u.userid
+    ) per_player
+    GROUP BY cohort_day
+  </select>
+
+  <!-- 4. 代理引流 vs 自然注册付费对比（仅 canRevenue=true 时调用，D7 指标严格限制 age_days >= 7 满周期队列） -->
+  <select id="channelRevenueSummary" resultType="java.util.LinkedHashMap">
+    SELECT channel_type,
+           COUNT(*) AS total_payers,
+           SUM(CASE WHEN age_days &gt;= 7 AND first_day_off &lt;= 7 THEN 1 ELSE 0 END) AS d7_payers,
+           COALESCE(SUM(CASE WHEN age_days &gt;= 7 THEN d7_amt ELSE 0 END), 0) AS d7_amt,
+           COALESCE(SUM(total_amt), 0) AS total_amt
+    FROM (
+      SELECT CASE WHEN u.agent_id IS NOT NULL AND u.agent_id &gt; 1 THEN 'agent' ELSE 'organic' END AS channel_type,
+             u.userid,
+             MAX(DATEDIFF(#{todayStr}, DATE(u.create_date))) AS age_days,
+             MIN(GREATEST(0, FLOOR((paid.eff_ts - #{fromSec}) / 86400) - DATEDIFF(DATE(u.create_date), #{fromDayStr}))) AS first_day_off,
+             SUM(CASE WHEN (FLOOR((paid.eff_ts - #{fromSec}) / 86400) - DATEDIFF(DATE(u.create_date), #{fromDayStr})) &lt;= 7 THEN paid.price ELSE 0 END) AS d7_amt,
+             SUM(paid.price) AS total_amt
+      FROM (
+        SELECT player_id, COALESCE(price, 0) AS price, callback_time AS eff_ts
+        FROM ims_tporders
+        WHERE ordersstatus = 1
+          AND callback_time &gt;= #{fromSec}
+          AND callback_time &lt; #{untilSec}
+        UNION ALL
+        SELECT player_id, COALESCE(price, 0) AS price, create_at AS eff_ts
+        FROM ims_tporders
+        WHERE ordersstatus = 1
+          AND (callback_time IS NULL OR callback_time &lt;= 0)
+          AND create_at &gt;= #{fromSec}
+          AND create_at &lt; #{untilSec}
+      ) paid
+      INNER JOIN t_user u ON u.userid = paid.player_id
+      WHERE u.create_date &gt;= #{fromLocal}
+        AND u.create_date &lt; #{untilLocal}
+        AND COALESCE(u.is_robot, 0) = 0
+      GROUP BY channel_type, u.userid
+    ) per_ch
+    GROUP BY channel_type
+  </select>
+</mapper>

@@ -1,0 +1,175 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.mapper.LiveRoomMonitorMapper">
+
+  <select id="listHundredRooms" resultType="java.util.LinkedHashMap">
+    SELECT tid, level_id, banker_seats, min_capital, max_rounds, area_limit, bet_seconds, round_id
+    FROM joker_hundred_room
+    ORDER BY level_id ASC, tid ASC
+  </select>
+
+  <!-- 严禁查询 cards 字段，防止未开奖百人局底牌泄露给后台人员 -->
+  <select id="listHundredRoundsByIds" resultType="java.util.LinkedHashMap">
+    SELECT id, tid, deadline, area_limit, bankers, closed_at, (receipt IS NOT NULL) AS has_receipt
+    FROM joker_hundred_round
+    WHERE id IN <foreach collection="roundIds" item="rid" open="(" separator="," close=")">#{rid}</foreach>
+  </select>
+
+  <select id="aggregateOpenHundredOrdersByArea" resultType="java.util.LinkedHashMap">
+    SELECT round_id,
+           area,
+           COUNT(*) AS order_count,
+           COUNT(DISTINCT uid) AS bettor_count,
+           COALESCE(SUM(chips), 0) AS total_chips
+    FROM joker_hundred_order
+    WHERE round_id IN <foreach collection="roundIds" item="rid" open="(" separator="," close=")">#{rid}</foreach>
+    GROUP BY round_id, area
+    ORDER BY round_id ASC, area ASC
+  </select>
+
+  <select id="aggregateOpenHundredTotals" resultType="java.util.LinkedHashMap">
+    SELECT round_id,
+           COUNT(DISTINCT uid) AS unique_bettors,
+           COUNT(*) AS order_count,
+           COALESCE(SUM(chips), 0) AS total_bet_chips
+    FROM joker_hundred_order
+    WHERE round_id IN <foreach collection="roundIds" item="rid" open="(" separator="," close=")">#{rid}</foreach>
+    GROUP BY round_id
+  </select>
+
+  <select id="aggregateOpenHundredHolds" resultType="java.util.LinkedHashMap">
+    SELECT round_id,
+           COUNT(*) AS hold_count,
+           COALESCE(SUM(before_chips), 0) AS hold_chips
+    FROM joker_douniu_side_hold
+    WHERE round_id IN <foreach collection="roundIds" item="rid" open="(" separator="," close=")">#{rid}</foreach>
+    GROUP BY round_id
+  </select>
+
+  <select id="listHundredBankerQueue" resultType="java.util.LinkedHashMap">
+    SELECT seq, tid, uid, served, retiring
+    FROM joker_hundred_banker
+    ORDER BY tid ASC, seq ASC
+    LIMIT 200
+  </select>
+
+  <!-- 走 ix_hundred_business_day(closed_at, tid) 统计近 24 小时百人场完局与真实对局数 -->
+  <select id="aggregateHundredClosed24h" resultType="java.util.LinkedHashMap">
+    SELECT r.tid,
+           COUNT(*) AS total_closed_24h,
+           SUM(CASE WHEN EXISTS (SELECT 1 FROM joker_hundred_order o WHERE o.round_id = r.id)
+                      OR (CASE WHEN JSON_VALID(r.receipt) THEN (
+                            JSON_TYPE(r.receipt) = 'ARRAY' AND (
+                              JSON_LENGTH(r.receipt) &gt; 1
+                              OR (JSON_LENGTH(r.receipt) = 1
+                                  AND COALESCE(JSON_EXTRACT(r.receipt, '$[0].uid'), 999999999) &lt;&gt; 999999999)))
+                          ELSE 0 END = 1)
+                    THEN 1 ELSE 0 END) AS real_rounds_24h,
+           MAX(r.closed_at) AS last_closed_at
+    FROM joker_hundred_round r
+    WHERE r.closed_at &gt;= #{from24hMs}
+      AND r.closed_at &lt; #{nowMs}
+      AND r.receipt IS NOT NULL
+    GROUP BY r.tid
+  </select>
+
+  <select id="aggregateHundredOrders24h" resultType="java.util.LinkedHashMap">
+    SELECT r.tid,
+           COUNT(DISTINCT o.uid) AS bettors_24h,
+           COUNT(*) AS orders_24h,
+           COALESCE(SUM(o.chips), 0) AS bet_chips_24h
+    FROM joker_hundred_round r
+    INNER JOIN joker_hundred_order o ON o.round_id = r.id
+    WHERE r.closed_at &gt;= #{from24hMs}
+      AND r.closed_at &lt; #{nowMs}
+    GROUP BY r.tid
+  </select>
+
+  <!-- 走 ix_friend_timeout(phase, changed_at) 统计活跃好友桌各阶段数量 -->
+  <select id="summarizeFriendPhases" resultType="java.util.LinkedHashMap">
+    SELECT phase,
+           COUNT(*) AS table_count,
+           SUM(CASE WHEN vote_until IS NOT NULL THEN 1 ELSE 0 END) AS voting_count
+    FROM joker_friend_table
+    WHERE phase IN ('WAITING', 'ACTIVE', 'INTERMISSION')
+    GROUP BY phase
+  </select>
+
+  <select id="listActiveFriendTables" resultType="java.util.LinkedHashMap">
+    SELECT t.code,
+           t.level,
+           t.owner_uid,
+           t.phase,
+           t.revision,
+           t.round_no,
+           t.round_limit,
+           t.vote_until,
+           t.created_ms,
+           CASE WHEN t.revision = 0
+                THEN TIMESTAMPADD(SECOND, UNIX_TIMESTAMP(t.changed_at), '1970-01-01')
+                ELSE t.changed_at END AS changed_utc
+    FROM joker_friend_table t
+    WHERE t.phase IN ('WAITING', 'ACTIVE', 'INTERMISSION')
+      AND (
+        (t.revision = 0 AND t.changed_at &gt;= CURRENT_TIMESTAMP(3) - INTERVAL 24 HOUR)
+        OR (t.revision &gt; 0 AND t.changed_at &gt;= UTC_TIMESTAMP(3) - INTERVAL 24 HOUR)
+      )
+      <if test="phase != null and phase != '' and phase != 'all'">
+        AND t.phase = #{phase}
+      </if>
+      <if test="level != null and level &gt; 0">
+        AND t.level = #{level}
+      </if>
+    ORDER BY changed_utc DESC, t.code DESC
+    LIMIT #{limit}
+  </select>
+
+  <select id="aggregateFriendSeats" resultType="java.util.LinkedHashMap">
+    SELECT code,
+           COUNT(*) AS seat_count,
+           SUM(CASE WHEN active_uid IS NOT NULL THEN 1 ELSE 0 END) AS active_seat_count,
+           SUM(CASE WHEN dissolve_yes = 1 THEN 1 ELSE 0 END) AS dissolve_yes_count
+    FROM joker_friend_seat
+    WHERE code IN <foreach collection="codes" item="c" open="(" separator="," close=")">#{c}</foreach>
+    GROUP BY code
+  </select>
+
+  <!-- 走 ix_activity_business_day(level, create_date) 获取近 48 小时未结束的牛牛牌局 -->
+  <select id="listActiveDouniuActivities" resultType="java.util.LinkedHashMap">
+    SELECT a.activity_id,
+           a.invite_code,
+           a.owner_id,
+           a.group_id,
+           a.status,
+           a.cards,
+           a.create_date,
+           a.start_date
+    FROM t_activity a
+    WHERE a.level = 302
+      AND a.create_date &gt;= #{since48hLocal}
+      AND a.status IN (0, 1)
+    ORDER BY a.create_date DESC, a.activity_id DESC
+    LIMIT #{limit}
+  </select>
+
+  <select id="listFreeGameActivityMeta" resultType="java.util.LinkedHashMap">
+    SELECT activity_id, coins, minutes, count, invite_code, level
+    FROM t_free_game_activity
+    WHERE activity_id IN <foreach collection="activityIds" item="aid" open="(" separator="," close=")">#{aid}</foreach>
+  </select>
+
+  <select id="aggregateDouniuRounds" resultType="java.util.LinkedHashMap">
+    SELECT activity_id,
+           COUNT(*) AS settled_rounds,
+           MAX(end_time) AS last_round_at
+    FROM t_free_game_round
+    WHERE activity_id IN <foreach collection="activityIds" item="aid" open="(" separator="," close=")">#{aid}</foreach>
+    GROUP BY activity_id
+  </select>
+
+  <select id="lookupUserNickNames" resultType="java.util.LinkedHashMap">
+    SELECT userid, nick_name
+    FROM t_user
+    WHERE userid IN <foreach collection="uids" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+  </select>
+</mapper>

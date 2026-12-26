@@ -147,7 +147,7 @@ function LayerShuffling:ctor(cardUint)
     self:initEvent()
 
 
-    bm.SchedulerPool:delayCall(function() self:removeScene() end,8)    --@Levan n秒后自动移除
+    bm.SchedulerPool:delayCall(function() if SCENENOW and SCENENOW["scene"] and not tolua.isnull(SCENENOW["scene"]) then self:removeScene() end end,8)    --@Levan n秒后自动移除
 end
 
 

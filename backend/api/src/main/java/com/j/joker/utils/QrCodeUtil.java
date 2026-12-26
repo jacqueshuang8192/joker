@@ -65,16 +65,18 @@ public class QrCodeUtil {
             int width = image.getWidth();
             int height = image.getHeight();
             if (!StringUtil.isEmpty(isLogo)) {
-                // 构建绘图对象
-                Graphics2D g = image.createGraphics();
-                // 读取Logo图片
-                //BufferedImage logo = ImageIO.read(logoFile);
-                BufferedImage logo = ImageIO.read(isLogo);
-                // 开始绘制logo图片
-                g.drawImage(logo, width * 2 / 5, height * 2 / 5, width * 2 / 10, height * 2 / 10, null);
-                g.dispose();
-                logo.flush();
-                isLogo.close();
+                try (InputStream logoStream = isLogo) {
+                    BufferedImage logo = ImageIO.read(logoStream);
+                    if (logo != null) {
+                        Graphics2D g = image.createGraphics();
+                        try {
+                            g.drawImage(logo, width * 2 / 5, height * 2 / 5, width * 2 / 10, height * 2 / 10, null);
+                        } finally {
+                            g.dispose();
+                            logo.flush();
+                        }
+                    }
+                }
             }
 
             // 自定义文本描述
@@ -114,21 +116,21 @@ public class QrCodeUtil {
             }
 
             image.flush();
-            //ImageIO.write(image, "png", codeFile);
             ByteArrayOutputStream bs = new ByteArrayOutputStream();
-            ImageOutputStream imOut = ImageIO.createImageOutputStream(bs);
-            ImageIO.write(image, "png", imOut);
-            InputStream is = new ByteArrayInputStream(bs.toByteArray());
+            try (ImageOutputStream imOut = ImageIO.createImageOutputStream(bs)) {
+                ImageIO.write(image, "png", imOut);
+            }
+            byte[] pngBytes = bs.toByteArray();
+            try (InputStream is = new ByteArrayInputStream(pngBytes)) {
+                long size = pngBytes.length;
 
-            Integer available = is.available();
-            Long size = available.longValue();
+                SimpleDateFormat sdf = new SimpleDateFormat("yyyyMMddHHmmss");
+                String fileName = sdf.format(new Date()) + "-" + userId;
 
-            SimpleDateFormat sdf = new SimpleDateFormat("yyyyMMddHHmmss");
-            String fileName = sdf.format(new Date())+"-" + userId;
+                OSSUtil.uploadObject2OSS(is, fileName + ".png", size, ConfigUtil.get("oss.bucketName.replay"), "clubInviteIcon/");
 
-            String md5key = OSSUtil.uploadObject2OSS(is,fileName+".png",size, ConfigUtil.get("oss.bucketName.replay"),"clubInviteIcon/");
-
-            playerQrCodeUrl = ConfigUtil.get("oss.domain") + "clubInviteIcon/" +fileName+".png";
+                playerQrCodeUrl = ConfigUtil.get("oss.domain") + "clubInviteIcon/" + fileName + ".png";
+            }
         } catch (Exception e) {
             e.printStackTrace();
         }finally {

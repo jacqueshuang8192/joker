@@ -108,7 +108,7 @@ function NiuNiuSendHandle:LoginRoom(tid,seatId,activityId,groupId)
 
     else
 
-        local info = json.decode(USER_INFO["user_info"])
+        local info = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(USER_INFO["user_info"])
               info.nickName = USER_INFO["nick"]
               USER_INFO["user_info"] = json.encode(info)
 

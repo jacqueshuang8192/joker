@@ -9,6 +9,8 @@ local playlistcacheState = 0
 local fangka_count_lb
 
 function Recommend:showView()
+    self:removeScene()
+    playlistcacheState = 0
     dump("加载成功")
   	local s
   	local path = RecommendCsb_filePath
@@ -97,10 +99,13 @@ function Recommend:showView()
             url = HttpAddr .. (PURE_JAVA_HALL and "/wallet/summary" or "/playerUser/getUserInfo4GameServer"),
             date = table,
             type_= "POST",
+            isshowfailTip = false,
+            onFailure = function() end,
             callBack = function(data)
-            local netData = json.decode(data["netData"]) 
+            local okNet, parsedNet = pcall(json.decode, data and data["netData"])
+            local netData = (okNet and type(parsedNet) == "table") and parsedNet or {}
             dump(netData,"----------用户数据----------")
-            if netData.returnCode == "0" then
+            if tostring(netData.returnCode) == "0" and type(netData.data) == "table" then
                 local data = netData.data  
                  
                 local receive_room_card = data.yaoqingRoomcards or 0
@@ -141,95 +146,53 @@ function Recommend:showView()
         getUserInfo()
 
         MyRecommender_bt:addTouchEventListener(function(sender,event) 
-
                 if  event == TOUCH_EVENT_ENDED then
                     btn_state("MyRecommender_bt")
-
-
-                    --查询是否已经绑定接口
-                  local table = {}
-                        table['userId'] = tonumber(USER_INFO["uid"])
-
-                        cct.createHttRq({
-                        url = HttpAddr .. (PURE_JAVA_HALL and "/wallet/summary" or "/playerUser/getUserInfo4GameServer"),
-                        date = table,
-                        type_= "POST",
-                        callBack = function(data)
-                        local netData = json.decode(data["netData"]) 
-                        dump(netData,"----------用户数据----------")
-                        if netData.returnCode == "0" then
-                            local data = netData.data  
-                             
-                            local receive_room_card = data.yaoqingRoomcards or 0
-
-                            if tolua.isnull(fangka_count_lb) then
-                                return
-                            end
-
-                            fangka_count_lb:setString(receive_room_card)
-                             
-                             if  data.promoterId then
-                               local  promoterId = data.promoterId
-                               local  promoterName = data.promoterName
-                               local  smallIcon = data.smallIcon
-
-                               nickname:setString(promoterName)
-                               uid:setString(promoterId)
-                               require("hall.view.headView.headView"):addView(head, -40, 30, 80, 80, smallIcon)
-
-                               has_not_binding:setVisible(false)
-                               bindingsuccess:setVisible(true)
-
-                             else
-
-                               has_not_binding:setVisible(true)
-                               bindingsuccess:setVisible(false)
-
-                             end
-                        end
-
-
-                        end
-                        })
+                    getUserInfo()
                 end
-
           end)
                  
 
+                local bindingBusy = false
                 binding_bt:addTouchEventListener(function(sender,event) 
 
                 if  event == TOUCH_EVENT_ENDED then
-                    
-                    --绑定接口
+                    if bindingBusy then return end
                     local table={}
                           table["userId"] = USER_INFO["uid"]
-                          table["promoterId"] = binding_input:getString() or ""
+                          table["promoterId"] = (binding_input:getString() or ""):match("^%s*(.-)%s*$")
 
                           if table["promoterId"] == "" then
                              require(CommonTips_filePath):showTips({type=3,title="提示",content="请输入推荐者ID！"})
                              return
                           end
 
+                        bindingBusy = true
                         cct.createHttRq({
                         url = HttpAddr .. "/userBindingPromoter",
                         date = table,
                         type_= "POST",
+                        isshowfailTip = false,
+                        onFailure = function()
+                            bindingBusy = false
+                            if not tolua.isnull(s) then
+                                require(CommonTips_filePath):showTips({type=3,title="提示",content="网络异常，请稍后重试"})
+                            end
+                        end,
                         callBack = function(data)
-                        local netData = json.decode(data["netData"])                   
+                        bindingBusy = false
+                        local okNet, parsedNet = pcall(json.decode, data and data["netData"])
+                        local netData = (okNet and type(parsedNet) == "table") and parsedNet or {}
                         dump(netData,"----绑定返回------")
-                            if netData.returnCode == "0" then
+                            if tostring(netData.returnCode) == "0" then
                                 require(CommonTips_filePath):showTips({type=3,title="提示",content="恭喜您绑定成功！您已成功获得房卡"})
-                                if not has_not_binding then
-                                   return
-                                end
-                                
                                 require(GameScene_filePath):queryRoomCardCount()
-
+                                if tolua.isnull(s) then return end
                                 has_not_binding:setVisible(false)
                                 bindingsuccess:setVisible(true)
-                                s:removeSelf()
+                                getUserInfo()
                             else
-                                require(CommonTips_filePath):showTips({type=3,title="提示",content="绑定失败！"})
+                                require(CommonTips_filePath):showTips({type=3,title="提示",content=netData.error or "绑定失败！"})
                             end
 
                         end
@@ -256,12 +219,15 @@ function Recommend:showView()
                     url = HttpAddr .. "/queryPromoterList",
                     date = table,
                     type_= "POST",
+                    isshowfailTip = false,
+                    onFailure = function() end,
                     callBack = function(data)
                     dump(data,"----我推荐的玩家列表返回------")
-                    local netData = json.decode(data["netData"])
-                        if netData and netData.returnCode == "0" then
+                    local okNet, parsedNet = pcall(json.decode, data and data["netData"])
+                    local netData = (okNet and type(parsedNet) == "table") and parsedNet or nil
+                        if netData and tostring(netData.returnCode) == "0" then
                             
-                            local data = netData.data
+                            local data = type(netData.data) == "table" and netData.data or nil
             
                             if tolua.isnull(playerlist_sv) or (not data) or next(data)==nil then
                                 return
@@ -270,10 +236,10 @@ function Recommend:showView()
                             txt_has_list:setVisible(false)
 
                             if #data>3 then
-                               playerlist_sv:setInnerContainerSize(cc.size(702,math.ceil(#data)/3*270+100))
+                               playerlist_sv:setInnerContainerSize(cc.size(702,math.max(270, (#data)*(player:getSize().height+5)+60)))
                             end
 
-                            for i,v in pairs(data) do
+                            for i,v in ipairs(data) do
                             local  player = player:clone()
 
                             if tolua.isnull(player) then 
@@ -323,11 +289,13 @@ function Recommend:showBinding_to_me_list(data,player,refresh)
             if  Receive_state == 0 then 
                 Receive_card_bt:loadTextures("hall/scene/res/"..resFolder.."/image/Recommend/yaoqingyouli_green_bt.png",nil,nil)
                 Receive_txt:setString("未领取")
+                local claiming = false
                 Receive_card_bt:addTouchEventListener(function(sender,event)          
 
                     if  event == TOUCH_EVENT_ENDED then
+                      if claiming then return end
+                      claiming = true
 
-                      --绑定接口
                       local table={}
                           table["userId"] = uid_txt
 
@@ -335,16 +303,23 @@ function Recommend:showBinding_to_me_list(data,player,refresh)
                           url = HttpAddr .. "/getRoomcard",
                           date = table,
                           type_= "POST",
+                          isshowfailTip = false,
+                          onFailure = function()
+                              claiming = false
+                              require(CommonTips_filePath):showTips({type=3,title="提示",content="网络异常，请稍后重试"})
+                          end,
                           callBack = function(data)
-                          local netData = json.decode(data["netData"])                   
+                          claiming = false
+                          local okNet, parsedNet = pcall(json.decode, data and data["netData"])
+                          local netData = (okNet and type(parsedNet) == "table") and parsedNet or {}
                           dump(netData,"----绑定返回------")
-                              if netData.returnCode == "0" then
+                              if tostring(netData.returnCode) == "0" then
                                   require(CommonTips_filePath):showTips({type=3,title="提示",content="成功获得房卡！再接再厉"})
                                   if tolua.isnull(Receive_card_bt) then 
                                       return
                                   end
                                    
-                                  local total = tonumber(netData.data.referralTotal)
+                                  local total = type(netData.data) == "table" and tonumber(netData.data.referralTotal) or nil
                                   if total and not tolua.isnull(fangka_count_lb) then
                                       fangka_count_lb:setString(tostring(total))
                                   elseif refresh then

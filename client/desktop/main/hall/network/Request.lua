@@ -1,3 +1,21 @@
+local function reqSafeDecode(raw)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, res = pcall(json.decode, raw)
+    if ok then return res end
+    return nil
+end
+
+local function reqSafeDecodeTable(raw)
+    local res = reqSafeDecode(raw)
+    if type(res) == "table" then return res end
+    return nil
+end
+
+local function isOkCode(rc)
+    return tonumber(rc) == 0
+end
+
 
 local Request = class("Request")
 
@@ -28,8 +46,11 @@ function Request:ctor()
         local interfaceName = parm.interfaceName or ""
         local date = parm.date or parm.data
         date = date or {}
-        date.XYToken = token
-        date.XYUid = USER_INFO.uid
+        local isHallUrl = not HttpAddr or HttpAddr == "" or (type(url) == "string" and url:sub(1, #HttpAddr) == HttpAddr)
+        if isHallUrl then
+            date.XYToken = token
+            date.XYUid = USER_INFO and USER_INFO.uid or nil
+        end
         local diamondGift = HttpAddr and url == HttpAddr .. "/playerXXX"
         local path = HttpAddr and url:sub(1,#HttpAddr)==HttpAddr and url:sub(#HttpAddr+1)
         local needsReceipt = diamondGift or path=="/goods/exchange" or path=="/gold/pickUpGold" or path=="/gold/save2repository" or path=="/fortune/giftRoomCard"
@@ -51,7 +72,15 @@ function Request:ctor()
             isshowfailTip = false
         end
 
-        if requestMsg and requestMsg ~= ""  then
+        local showedLoading = (type(requestMsg) == "string" and requestMsg ~= "")
+        local function clearLoading()
+            if showedLoading then
+                showedLoading = false
+                require(NetworkLoadingView_filePath):removeView(11)
+            end
+        end
+
+        if showedLoading then
             require(NetworkLoadingView_filePath):showLoading(requestMsg)
         end
 
@@ -65,6 +94,7 @@ function Request:ctor()
 
             --判断请求是否为失败 网络不好的情况下触发
             if event.name == "failed" then
+                clearLoading()
                 if parm.onFailure then parm.onFailure(); return end
 
                 require("hall.GameCommon"):landLoading(false)
@@ -98,7 +128,8 @@ function Request:ctor()
             --请求结束，根据请求码进行操作  请求成功了,后端报错,没有返回200的处理
             local code = request:getResponseStatusCode()
             if code ~= 200 then
-                if parm.onFailure then parm.onFailure(); return end
+                clearLoading()
+                if parm.onFailure then parm.onFailure(code); return end
                 -- 没有返回 200 响应代码
                 print(code, "-----ResponseStatusCode-----")
 
@@ -127,18 +158,20 @@ function Request:ctor()
 
             --重置重新请求计数
             requireNum = 0
+            clearLoading()
 
             --返回服务端返回内容
             local response = request:getResponseString()
             arg.net = event
             arg.netData = response
-            local jres = json.decode(response) or {}
+            local okJson, jres = pcall(json.decode, response)
+            jres = (okJson and type(jres) == "table") and jres or {}
             if tonumber(jres.returnCode) == 106 then--验证错误返回登录页
                 require(NetworkLoadingView_filePath):removeView(11)
                 require(LoginScene_filePath):show()
                 return
             end
-            callBack(arg)
+            if callBack then callBack(arg) end
             --request:release()
         end
 
@@ -262,7 +295,7 @@ function Request:ctor()
             local response = request:getResponseString()
             arg.net = event
             arg.netData = response
-            local jres = json.decode(response) or {}
+            local jres = reqSafeDecodeTable(response) or {}
             if tonumber(jres.returnCode) == 106 then--验证错误返回登录页
                 require(NetworkLoadingView_filePath):removeView(11)
                 require(LoginScene_filePath):show()
@@ -581,7 +614,7 @@ function Request:ctor()
             local response = request:getResponseString()
             arg.net = event
 
-            local data = json.decode(response)
+            local data = reqSafeDecodeTable(response)
             if data ~= nil then
 
                 hallUpdateRequireNum = 0
@@ -660,13 +693,16 @@ end
 function getIPCallback(result, response)
     if result == false then
     else
-        local startPos = string.find(response,"{")
-        local endPos = string.find(response,"}")
-        local jsonStr = string.sub(response,startPos,endPos)
-        local tb = json.decode(jsonStr)
+        if type(response) ~= "string" then return end
+        local startPos = string.find(response, "{", 1, true)
+        local endPos = string.find(response, "}", 1, true)
+        if not startPos or not endPos or endPos < startPos then return end
+        local jsonStr = string.sub(response, startPos, endPos)
+        local tb = reqSafeDecodeTable(jsonStr)
+        if not tb then return end
         --获取的ip地址
         local ip = tb.cip
-        USER_INFO["ip"] = ip
+        if ip and USER_INFO then USER_INFO["ip"] = ip end
         require(HallServer_filePath):CLIENT_COMMAND_USER_INFO()
         print(ip,"response8888")
         --获取归属地
@@ -733,7 +769,7 @@ function Request:userLogin(uid)
         callBack = function(data)
             print("=== 原始返回 ===")
             if self.bootstrapAttempt ~= attempt or token ~= loginToken or USER_INFO.uid ~= uid then return end
-            local responseData = json.decode(data.netData)
+            local responseData = reqSafeDecodeTable(data and data.netData)
 
             --登录失败,弹出登录界面
             if type(responseData) ~= "table" then
@@ -743,7 +779,7 @@ function Request:userLogin(uid)
                 return
             end
 
-            if responseData["returnCode"] == "0" then
+            if responseData and isOkCode(responseData["returnCode"]) then
 
                 local bootstrap = responseData.data
                 local pure = type(bootstrap) == "table" and bootstrap.pureJavaHall == true
@@ -869,12 +905,14 @@ function Request:getUserIP(idx)
         callBack = function(data)
             print("realmName ------------- ", data)
             local responseData = nil
-            if type(data.netData) ~= "table" then
-                responseData = json.decode(data.netData)
-            else
+            if type(data and data.netData) == "table" then
                 responseData = data.netData
+            elseif type(data and data.netData) == "string" then
+                local ok, decoded = pcall(json.decode, data.netData)
+                if ok and type(decoded) == "table" then
+                    responseData = decoded
+                end
             end
-            local responseData = json.decode(data.netData)
             print("realmName ------------- ", g_RequestMgr.RealmNameLst[idx])
             dump(responseData,"-----getUserIP  -----")
             if  responseData == nil then
@@ -922,7 +960,7 @@ function Request:getGameList()
             callBack = function(data)
                 local responseData = data.netData
                 if responseData then
-                    responseData = json.decode(responseData)
+                    responseData = reqSafeDecodeTable(responseData)
                     -- dump(responseData, "-----获取游戏列表返回1-----")
 
                     if responseData then
@@ -933,7 +971,7 @@ function Request:getGameList()
                         
                         local gameListdata = responseData["data"]
 
-                        if responseData.returnCode ~= "0" or type(gameListdata) ~= "table" then
+                        if not isOkCode(responseData.returnCode) or type(gameListdata) ~= "table" then
                             require(CommonTips_filePath):showTips({
                                 type = 1, title = "提示", content = "游戏列表加载失败，点击确定重试",
                                 callBackSingleSure = function() self:getGameList() end
@@ -1118,7 +1156,7 @@ function Request:getGameType()
         callBack = function(data)
             local responseData = data.netData
             if responseData then
-                local responseData = json.decode(responseData)
+                local responseData = reqSafeDecodeTable(responseData)
                 -- dump(responseData, "-----获取游戏分类列表返回123-----")
                 bm.gameList = {}
 
@@ -1257,7 +1295,7 @@ function Request:getGameTypeForVip()
         callBack = function(data)
             local responseData = data.netData
             if responseData then
-                local responseData = json.decode(responseData)
+                local responseData = reqSafeDecodeTable(responseData)
                 dump(responseData, "-----获取游戏分类列表返回-----")
 
                 bm.vipGameList = {}
@@ -1332,7 +1370,7 @@ function Request:getCreateGroupGameConfig()
         callBack = function(data)
             local responseData = data.netData
             if responseData then
-                responseData = json.decode(responseData)
+                responseData = reqSafeDecodeTable(responseData)
                 if responseData ~= nil then
 
                     local cacheData = responseData.data
@@ -1374,16 +1412,16 @@ function Request:getSelectGameConfig(params, handlerCallBack)
         callBack = function(data)
             local responseData = data.netData
             if responseData then
-                responseData = json.decode(responseData)
+                responseData = reqSafeDecodeTable(responseData)
                 if responseData ~= nil then
 
                     -- dump(responseData, "-----getCreateGroupGameConfigForGoldGame_responseData-----")
 
                     local cacheData = responseData.data
                     local returnCode = responseData.returnCode
-                    if  returnCode == "0" then
+                    if isOkCode(returnCode) then
                         local gameConfigData ={}
-                        gameConfigData.gameConfig = json.decode(cacheData[1].config)
+                        gameConfigData.gameConfig = type(cacheData) == "table" and cacheData[1] and reqSafeDecodeTable(cacheData[1].config) or {}
 
                         handlerCallBack(gameConfigData)
                         -- require(CreateGroup_filePath):setSingleGameView(gameConfigData)
@@ -1410,15 +1448,15 @@ function Request:getCreateGroupGameConfigForGoldGame(level, handlerCallBack)
         callBack = function(data)
             local responseData = data.netData
             if responseData then
-                responseData = json.decode(responseData)
+                responseData = reqSafeDecodeTable(responseData)
                 if responseData ~= nil then
                     
                     -- dump(responseData, "-----getCreateGroupGameConfigForGoldGame_responseData-----")
 
                     local cacheData = responseData.data
                     local returnCode = responseData.returnCode
-                    if  returnCode == "0" then
-                        local gameConfigData = json.decode(cacheData)
+                    if isOkCode(returnCode) then
+                        local gameConfigData = reqSafeDecodeTable(cacheData) or {}
                         handlerCallBack(gameConfigData)
                         -- require(CreateGroup_filePath):setSingleGameView(gameConfigData)
                     else
@@ -1432,15 +1470,15 @@ function Request:getCreateGroupGameConfigForGoldGame(level, handlerCallBack)
 end
 
 --上传应用信息
-function Request:upLoadAppMessage(type, msg)
+function Request:upLoadAppMessage(msgType, msg)
 
     print(msg, "-----upLoadAppMessage1-----")
 
     local params = {}
-    if USER_INFO["type"] == nil then
+    if msgType == nil then
         params["type"] = 1
     else
-        params["type"] = type
+        params["type"] = msgType
     end
 
     params["uid"] = USER_INFO["uid"]
@@ -1494,11 +1532,11 @@ function Request:getGameControl()
             local responseData = data.netData
             if responseData then
 
-                responseData = json.decode(responseData)
+                responseData = reqSafeDecodeTable(responseData)
                 dump(responseData, "-----情况返回-----")
 
                 local returnCode = responseData.returnCode
-                if returnCode == "0" then
+                if isOkCode(returnCode) then
 
                         local cacheData = responseData.data.testList or {}
                         if cacheData ~= nil and #cacheData > 0 then
@@ -1625,11 +1663,11 @@ function Request:giftRoomCardEveryDay()
             local responseData = data.netData
             if responseData then
 
-                responseData = json.decode(responseData)
+                responseData = reqSafeDecodeTable(responseData)
                 dump(responseData, "-----每日送卡返回-----")
 
                 local returnCode = responseData.returnCode
-                if returnCode == "0" then
+                if isOkCode(returnCode) then
 
                     local cardCount = responseData["data"].cardCount
                     local goldCount = responseData["data"].goldCount
@@ -1649,7 +1687,7 @@ function Request:giftRoomCardEveryDay()
                     --更新用户房卡数量
                     require(GameScene_filePath):queryRoomCardCount()
 
-                elseif returnCode == "2" or returnCode == "3" then
+                elseif tonumber(returnCode) == 2 or tonumber(returnCode) == 3 then
                     local data = {type = 1, title = "提示", content = "今天已领取，请明天再来~"}
                     require(CommonTips_filePath):showTips(data)
 
@@ -1696,11 +1734,11 @@ function Request:verifyByUid(verify)
             local responseData = data.netData
             if responseData then
                 
-                responseData = json.decode(responseData)
+                responseData = reqSafeDecodeTable(responseData)
                 dump(responseData, "-----校验返回-----")
 
                 local returnCode = responseData.returnCode
-                if returnCode == "0" then
+                if isOkCode(returnCode) then
 
                     isOpenControl = true
                     local data = {type = 1, title = "提示", content = "校验成功"}
@@ -1740,16 +1778,16 @@ function Request:getAdvertList()
                 local responseData = data.netData
                 if responseData then
 
-                    responseData = json.decode(responseData)
+                    responseData = reqSafeDecodeTable(responseData)
                     dump(responseData, "-----获取广告轮播图返回-----")
 
                     local returnCode = responseData.returnCode
-                    if returnCode == "0" then
+                    if isOkCode(returnCode) then
 
                         local cacheData = responseData.data
                         if cacheData ~= nil then
 
-                            cacheData = json.decode(cacheData)
+                            cacheData = reqSafeDecodeTable(cacheData) or {}
 
                             cacheAdvertList = cacheData
                             require(GameScene_filePath):showAdvert(cacheData)

@@ -17,7 +17,7 @@ local EVENTNAME = {
 function MenberInfoView:ctor(parentMain, parent, data, family_id, uid, roleType)
     self.parentMain = parentMain
     self.parent = parent
-    self.data = data
+    self.data = type(data) == "table" and data or {}
     self.roleType = roleType
     self.family_id = family_id
     self.uid = uid
@@ -53,8 +53,12 @@ function MenberInfoView:initUI( )
     root.txt_up_name:setString(data.upNickName or "无")
     root.txt_up_id:setString(data.upUserId or "无")
 
-	require("hall.GameCommon"):getUserHead(data.photoUrl, "", "", root.head, root.head:getWidth() , false, "", true)
+	require("hall.GameCommon"):getUserHead(data.photoUrl or "", "", "", root.head, root.head:getWidth() , false, "", true)
 
+    local isOwner = (self.parentMain and tonumber(self.parentMain.owerId) == tonumber(USER_INFO and USER_INFO.uid)) or self.roleType == 0
+    self.btn_give_master:setVisible(isOwner)
+    self.btn_guanli:setVisible(isOwner)
+    self.btn_del:setVisible(isOwner)
     self.btn_add:setVisible(familyType == familyType_jf)
     --local vwsize = self.btns:getContentSize()
     --local size = self.btn_add:getContentSize()
@@ -77,7 +81,8 @@ function MenberInfoView:initUI( )
 end
 
 function MenberInfoView:initEvent()
-    ReqMgr:addHandle("MenberInfoView", EVENTNAME)
+    self._reqKey = "MenberInfoView_" .. tostring(self)
+    ReqMgr:addHandle(self._reqKey, EVENTNAME)
     self.btn_add:onClick(handler(self, self.onClick_add))
     self.btn_give_master:onClick(handler(self, self.onClick_give_master))
     self.btn_del:onClick(handler(self, self.onClick_del))
@@ -90,6 +95,8 @@ function MenberInfoView:initEvent()
 end
 
 function MenberInfoView:onClick_guanli( event )
+    if self._submitting then return end
+    self._submitting = true
     local isManager = self.data.isManager
     if isManager == 1 then
         isManager = 0
@@ -123,12 +130,17 @@ function MenberInfoView:onClick_xianzhi( event )
         xianzhi = 0
     end
 	require(HallServer_filePath):CLIENT_DISABLE_USER_GAME(self.family_id, self.uid, xianzhi)
-    self.parent:InitGame()
+    if self.parent and not (tolua and tolua.isnull and tolua.isnull(self.parent)) and self.parent.InitGame then
+        self.parent:InitGame(self.parent.curPage, self.parent.searchUid)
+    end
     self:removeSelf()
 end
 
 function MenberInfoView:onClick_del( event )
     local function callFunc()
+        if tolua and tolua.isnull and tolua.isnull(self) then return end
+        if self._submitting then return end
+        self._submitting = true
         local data = {
             playerId = self.uid,
             owerId = USER_INFO.uid,
@@ -147,12 +159,16 @@ function MenberInfoView:onClick_fpyh( event )
 end
 
 function MenberInfoView:InvitePlayer(callData)
-
-    local number = callData.number
+    if tolua and tolua.isnull and tolua.isnull(self) then
+        return
+    end
+    if self._submitting then return end
+    local number = type(callData) == "table" and callData.number or nil
     if not number then
         viewMgr:showTip({text = "操作失败..."})
         return
     end
+    self._submitting = true
 
     local data = {
         playerId = self.uid,
@@ -164,37 +180,48 @@ function MenberInfoView:InvitePlayer(callData)
 end
 
 function MenberInfoView:toOther( event )
-    local netData = event.netData
-
-	local data = netData.data
-
-    if netData.returnCode == 0 then
+    self._submitting = false
+    if tolua and tolua.isnull and tolua.isnull(self) then
+        return
+    end
+    local netData = event and event.netData or {}
+    local data = type(netData.data) == "table" and netData.data or {}
+    if tonumber(netData.returnCode) == 0 then
         local root = self._csbNode.root
-        root.txt_up_name:setString(data.upNickName or "无")
-        root.txt_up_id:setString(data.upUserId or "无")
-        self.data.upNickName = data.upNickName
-        self.data.upUserId = data.upUserId
+        local upNick = data.upNickName or self.data.upNickName
+        local upId = data.upUserId or self.data.upUserId
+        root.txt_up_name:setString(upNick or "无")
+        root.txt_up_id:setString(upId or "无")
+        self.data.upNickName = upNick
+        self.data.upUserId = upId
         viewMgr:showTip({text = '调配成功'})
     else
-        -- 返回错误
-        if netData.error then
-            viewMgr:showTip({text = netData.error})
-        else
-            viewMgr:showTip({text = "分配失败..."})
-        end
+        viewMgr:showTip({text = netData.error or "分配失败..."})
     end
-
-    -- returnCode == 1
 end
 
 function MenberInfoView:onClick_add( event )
-    local ishehuoren = not (tonumber(self.parentMain.owerId) == tonumber(USER_INFO["uid"]))
+    local host = (self.parentMain and not (tolua and tolua.isnull and tolua.isnull(self.parentMain))) and self.parentMain or (SCENENOW and SCENENOW.scene)
+    if not host then return end
+    local ownerUid = (self.parentMain and not (tolua and tolua.isnull and tolua.isnull(self.parentMain)) and self.parentMain.owerId) or USER_INFO["uid"]
+    local ishehuoren = not (tonumber(ownerUid) == tonumber(USER_INFO["uid"]))
     local IntegralManagement = require("hall.familyCircle.IntegralManagement")
-    IntegralManagement.new(self.family_id, self.parentMain, USER_INFO["uid"], ishehuoren, self.uid):addTo(self.parentMain)
+    IntegralManagement.new(self.family_id, self.parentMain, ownerUid, ishehuoren, self.uid, self.roleType):addTo(host)
+end
+
+function MenberInfoView:onExit()
+    self._submitting = false
+    ReqMgr:delHandle(self._reqKey or "MenberInfoView", EVENTNAME)
+    if MenberInfoView.super and MenberInfoView.super.onExit then
+        MenberInfoView.super.onExit(self)
+    end
 end
 
 function MenberInfoView:onClick_give_master( event )
     local function callFunc()
+        if tolua and tolua.isnull and tolua.isnull(self) then return end
+        if self._submitting then return end
+        self._submitting = true
         local data = {
             assignor = self.uid,
             XYUid = USER_INFO.uid,
@@ -207,66 +234,63 @@ function MenberInfoView:onClick_give_master( event )
 end
 
 function MenberInfoView:TRANSFER_CLUB_OWNER(event)
-    local netData = event.netData
-	local param = event.param
-	local returnCode = netData.returnCode
-	local data = netData.data
-    local error = netData.error
-    if returnCode == 0 then
+    self._submitting = false
+    if tolua and tolua.isnull and tolua.isnull(self) then
+        return
+    end
+    local netData = event and event.netData or {}
+    if tonumber(netData.returnCode) == 0 then
         viewMgr:showTip({text = "转让成功！"})
-        if g_hallMainLayer then
+        if g_hallMainLayer and not (tolua and tolua.isnull and tolua.isnull(g_hallMainLayer)) then
             g_hallMainLayer:loadClub()
-            if g_hallMainLayer.familyMainlayer and tonumber(self.family_id) == tonumber(g_hallMainLayer.familyMainlayer.family_id) then
-                 g_hallMainLayer.familyMainlayer:removeSelf()
+            if g_hallMainLayer.familyMainlayer and not (tolua and tolua.isnull and tolua.isnull(g_hallMainLayer.familyMainlayer))
+                and tonumber(self.family_id) == tonumber(g_hallMainLayer.familyMainlayer.family_id) then
+                g_hallMainLayer.familyMainlayer:removeSelf()
             end
-         end
-        -- self.parent:removeSelf()
-        -- self.parentMain:InitGame(self.family_id)
+        end
     else
-        viewMgr:showTip({text = error})
+        viewMgr:showTip({text = netData.error or "操作失败"})
     end
 end
 
 function MenberInfoView:DELETE_PLAYER4_GROUPBY_OWER_ID(event)
-    local netData = event.netData
-	local param = event.param
-	local returnCode = netData.returnCode
-	local data = netData.data
-    local error = netData.error
-    if returnCode == 0 then
+    self._submitting = false
+    if tolua and tolua.isnull and tolua.isnull(self) then
+        return
+    end
+    local netData = event and event.netData or {}
+    if tonumber(netData.returnCode) == 0 then
         viewMgr:showTip({text = "删除成员成功！"})
-        self.parent:InitGame(self.parent.curPage, self.parent.searchUid)
+        if self.parent and not (tolua and tolua.isnull and tolua.isnull(self.parent)) and self.parent.InitGame then
+            self.parent:InitGame(self.parent.curPage, self.parent.searchUid)
+        end
         self:removeSelf()
-        if g_hallMainLayer then
+        if g_hallMainLayer and not (tolua and tolua.isnull and tolua.isnull(g_hallMainLayer)) then
             g_hallMainLayer:loadClub()
         end
     else
-        viewMgr:showTip({text = error})
+        viewMgr:showTip({text = netData.error or "操作失败"})
     end
 end
 
 function MenberInfoView:SET_CLUB_MANAGER_BY_OWNER(event)
-    local netData = event.netData
-	local param = event.param
-	local returnCode = netData.returnCode
-	local data = netData.data
-    local error = netData.error
-    if returnCode == 0 then
+    self._submitting = false
+    if tolua and tolua.isnull and tolua.isnull(self) then
+        return
+    end
+    local netData = event and event.netData or {}
+    if tonumber(netData.returnCode) == 0 then
         viewMgr:showTip({text = "操作成功！"})
-        self.parent:InitGame(self.parent.curPage, self.parent.searchUid)
+        if self.parent and not (tolua and tolua.isnull and tolua.isnull(self.parent)) and self.parent.InitGame then
+            self.parent:InitGame(self.parent.curPage, self.parent.searchUid)
+        end
         self:removeSelf()
-        if g_hallMainLayer then
+        if g_hallMainLayer and not (tolua and tolua.isnull and tolua.isnull(g_hallMainLayer)) then
             g_hallMainLayer:loadClub()
         end
     else
-        viewMgr:showTip({text = error})
+        viewMgr:showTip({text = netData.error or "操作失败"})
     end
 end
-
-function MenberInfoView:onExit()
-    ReqMgr:delHandle("MenberInfoView", EVENTNAME)
-end
-
-
 
 return MenberInfoView

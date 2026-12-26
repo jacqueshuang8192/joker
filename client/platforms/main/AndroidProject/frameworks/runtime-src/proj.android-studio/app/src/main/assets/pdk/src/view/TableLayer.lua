@@ -340,9 +340,14 @@ function TableLayer:sortForPlane( structCards )
                 table.insert(tmpResult1, result[k-2][2])
                 table.insert(tmpResult1, result[k-2][3])
 
-                table.remove(tempArr,k)
-                table.remove(tempArr,k-1)
-                table.remove(tempArr,k-2)
+                for _, r in ipairs({k, k - 1, k - 2}) do
+                    if #(result[r] or {}) > 3 then
+                        tempArr[r] = { result[r][4] }
+                    else
+                        tempArr[r] = nil
+                    end
+                end
+                break
             end
         end
 
@@ -374,8 +379,14 @@ function TableLayer:sortForPlane( structCards )
                 table.insert(tmpResult1, result[k-1][2])
                 table.insert(tmpResult1, result[k-1][3])
 
-                table.remove(tempArr,k)
-                table.remove(tempArr,k-1)
+                for _, r in ipairs({k, k - 1}) do
+                    if #(result[r] or {}) > 3 then
+                        tempArr[r] = { result[r][4] }
+                    else
+                        tempArr[r] = nil
+                    end
+                end
+                break
             end
         end
 
@@ -536,17 +547,21 @@ function TableLayer:ShowAuto()
 
 end
 
-function TableLayer:setWanfaDes(type)
-    local str = type == 1 and "16张玩法" or "15张玩法"
-    local data = json.decode(g_mainScene._gameConfingStr)
-    local canPick = string.split(data.canPick,",")
-    local baseChip = data.baseChip
-    for i,v in ipairs(canPick) do
+function TableLayer:setWanfaDes(wanfaType)
+    local str = wanfaType == 1 and "16张玩法" or "15张玩法"
+    local ok, data = pcall(json.decode, g_mainScene and g_mainScene._gameConfingStr)
+    if not ok or type(data) ~= "table" then
+        self.wanfaDes:setString(str)
+        return
+    end
+    local canPick = type(data.canPick) == "string" and string.split(data.canPick, ",") or {}
+    local baseChip = tonumber(data.baseChip) or 1
+    for i, v in ipairs(canPick) do
         if v == "16" then
-            baseChip  = baseChip * 0.5
+            baseChip = baseChip * 0.5
         end
     end
-    self.wanfaDes:setString(str..string.format("x%g倍", baseChip))
+    self.wanfaDes:setString(str .. string.format("x%g倍", baseChip))
 end
 
 function TableLayer:onExit()

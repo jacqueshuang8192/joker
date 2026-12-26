@@ -19,7 +19,6 @@ function Tip:ctor(params)
     self._text = params.text or ""
     self:_createText()
     self:_createBg()
-    self:_createAction()
     self:setCascadeOpacityEnabled(true)
 end
 

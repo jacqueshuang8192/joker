@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 require("framework.init")
 local hallHandle = require("hall.HallHandle")
 local ddzHandle = class("ddzHandle",hallHandle)
@@ -231,7 +242,7 @@ end
 function ddzHandle:SVR_LOGIN_ROOM_OK(pack)
     require(NetworkLoadingView_filePath):removeView(888)
     ----1dump1(pack, "SVR_LOGIN_ROOM_OK")
-    _G.TaiHeGuoZhaRoomInfo = json.decode(pack.Config)
+    _G.TaiHeGuoZhaRoomInfo = _w40SafeJsonDecode(pack.Config)
     if TaiHeGuoZhaRoomInfo["escrow_time"] == 0  then
         THGZ_IS_mAI = true
     else
@@ -448,7 +459,7 @@ function ddzHandle:SVR_RELOAD_ROOM(pack)
     dump(pack,"玩家重登，进入游戏 1009")
     local baseChip = pack.baseChip
     require(NetworkLoadingView_filePath):removeView(888)
-    _G.TaiHeGuoZhaRoomInfo = json.decode(pack.configStr)
+    _G.TaiHeGuoZhaRoomInfo = _w40SafeJsonDecode(pack.configStr)
     HEART_BEAT_TID = USER_INFO["tid"]
     GAME_STATE = pack.gameStatus
     isGoldGame = 1
@@ -652,7 +663,7 @@ function ddzHandle:SVR_READY_GAME(pack)
     local readyState = pack.readyState --1是准备，0是取消准备
 
     if playerType then
-        GamePlaneOperator:setReadyStatus(playerType, not readyState == 0)
+        GamePlaneOperator:setReadyStatus(playerType, readyState ~= 0)
     end
 
     USERS_READY_STATE[pack.uid] = readyState == 0 and 0 or 1
@@ -829,9 +840,14 @@ function ddzHandle:SVR_PLAY_CARD(pack) -- 0x1201
             local value, kind = Card:init(cards[1])
             CardPlaneOperator:popCard(value)
             ControlPlaneOperator:showControlButtons(4, true, 0, 1)
-            h=scheduler.performWithDelayGlobal(function()
+            self._delayHandles = self._delayHandles or {}
+            local _dh
+            _dh = scheduler.performWithDelayGlobal(function()
+                if self._delayHandles then self._delayHandles[_dh] = nil end
+                if not SCENENOW or not SCENENOW["scene"] or (tolua and tolua.isnull and tolua.isnull(SCENENOW["scene"])) then return end
                 CardPlaneOperator:reduceCard(pack.cards)
             end, 0.1)
+            if _dh then self._delayHandles[_dh] = true end
         else
             GamePlaneOperator:clearUserDesk(CARD_PLAYERTYPE_MY)
             CardPlaneOperator:clearOutCards(CARD_PLAYERTYPE_MY)
@@ -863,7 +879,11 @@ function ddzHandle:SVR_PLAY_CARD(pack) -- 0x1201
     if TaiHeGuoZhaRoomInfo["escrow_time"] ==0 then
 
         if seat == MY_SEAT_ID then
-            h=scheduler.performWithDelayGlobal(function()
+            self._delayHandles = self._delayHandles or {}
+            local _dh
+            _dh = scheduler.performWithDelayGlobal(function()
+                if self._delayHandles then self._delayHandles[_dh] = nil end
+                if not SCENENOW or not SCENENOW["scene"] or (tolua and tolua.isnull and tolua.isnull(SCENENOW["scene"])) then return end
                 CardPlaneOperator:reduceCard(pack.cards)
                 CardPlaneOperator:showOutCard(tm_table, seat)
                 if pack.cardcount >= 7 then
@@ -1058,13 +1078,36 @@ function ddzHandle:SERVER_BROADCAST_MORE_OPT(pack)
             self:proComposeMsg(subMsg)
         else
             self._nextComposeMsg = subMsg
+            if self.opt_proComposeMsg then
+                cc.Director:getInstance():getScheduler():unscheduleScriptEntry(self.opt_proComposeMsg)
+                self.opt_proComposeMsg = nil
+            end
             self.opt_proComposeMsg = cc.Director:getInstance():getScheduler():scheduleScriptFunc(handler(self, self.proComposeMsg), 0.5, false)
         end
     end
 end
 
+function ddzHandle:clearTimers()
+    if self.opt_proComposeMsg then
+        cc.Director:getInstance():getScheduler():unscheduleScriptEntry(self.opt_proComposeMsg)
+        self.opt_proComposeMsg = nil
+    end
+    if self._delayHandles then
+        for handle in pairs(self._delayHandles) do
+            pcall(scheduler.unscheduleGlobal, handle)
+        end
+        self._delayHandles = {}
+    end
+end
+
 function ddzHandle:proComposeMsg(subMsg)
+    if self.opt_proComposeMsg then
+        cc.Director:getInstance():getScheduler():unscheduleScriptEntry(self.opt_proComposeMsg)
+        self.opt_proComposeMsg = nil
+    end
+    if not SCENENOW or not SCENENOW["scene"] or (tolua and tolua.isnull and tolua.isnull(SCENENOW["scene"])) then return end
     subMsg = self._nextComposeMsg
+    if not subMsg then return end
 
     if subMsg.cmd == PROTOCOL.SVR_PLAY_CARD then --调出牌的方法
         self:SVR_PLAY_CARD(subMsg)
@@ -1076,11 +1119,6 @@ function ddzHandle:proComposeMsg(subMsg)
         if subMsg.otherMsg and subMsg.otherMsg.needChangeFen then
             self:SERVER_BROADCAST_USER_FEN(subMsg.otherMsg)
         end
-    end
-
-    if self.opt_proComposeMsg then
-        cc.Director:getInstance():getScheduler():unscheduleScriptEntry(self.opt_proComposeMsg)
-        self.opt_proComposeMsg = nil
     end
 end
 
@@ -1552,7 +1590,7 @@ function ddzHandle:SERVER_CMD_MESSAGE(pack)
         return
     end
 
-    local msg = json.decode(pack.msg)
+    local msg = _w40SafeJsonDecode(pack.msg)
     --dump1(msg, "-----NiuniuroomHandle 接收服务器返回的组局信息-----")
     if msg ~= nil then
         local msgType = msg.msgType
@@ -1640,7 +1678,7 @@ function ddzHandle:SERVER_CMD_FORWARD_MESSAGE(pack)
     local msgList = pack.msgList
     for k, v in pairs(msgList) do
         if v ~= nil and v ~= "" then
-            local msg = json.decode(v)
+            local msg = _w40SafeJsonDecode(v)
             if msg ~= nil and msg ~= "" then
                 if msg.uid ~= nil and msg.uid ~= "" then
                     if next(THGZ_SEAT_TABLE) ~= nil then

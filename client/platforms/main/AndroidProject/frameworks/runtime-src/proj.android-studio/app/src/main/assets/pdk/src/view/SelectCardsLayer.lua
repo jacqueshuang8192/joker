@@ -36,7 +36,7 @@ function SelectCardsLayer:ctor()
 end
 
 function SelectCardsLayer:showAllCards()
-    local data = json.decode(g_mainScene._gameConfingStr)
+    local data = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(g_mainScene._gameConfingStr)
     local cards = {}
     self.eachSize = 16
     if data.wanfa == 1 then

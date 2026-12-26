@@ -17,7 +17,7 @@ function M.readPublic(path,callback)
     xhr:open("GET", base .. "/public/" .. path)
     xhr.timeout = 8
     xhr:registerScriptHandler(function()
-        if xhr.readyState ~= 4 and xhr.status ~= 0 then return end
+        if xhr.readyState ~= nil and xhr.readyState ~= 4 then return end
         xhr:unregisterScriptHandler()
         local ok, flags = pcall(json.decode, xhr.response)
         callback(xhr.status == 200 and ok and type(flags) == "table" and flags or {})
@@ -52,8 +52,10 @@ function M.paymentEvent(event)
     if not text then return false end
     if SCENENOW and SCENENOW.scene and not tolua.isnull(SCENENOW.scene) then
         if event=="payRoomCardSuccess" then
-            require("hall.scene.market.AgentEnrollment").refreshOpen()
-            if USER_INFO and USER_INFO.uid and token then require(GameScene_filePath):queryRoomCardCount() end
+            pcall(function() require("hall.scene.market.AgentEnrollment").refreshOpen() end)
+            if USER_INFO and USER_INFO.uid and token and GameScene_filePath then
+                pcall(function() require(GameScene_filePath):queryRoomCardCount() end)
+            end
         end
         require("hall.tool.viewManager"):showTip({text=text})
     end

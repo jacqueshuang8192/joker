@@ -401,6 +401,9 @@ function GameCommon:getUrlPicture(url)
     end
     local strUrl = string.reverse(url)
     local nPos = string.find(strUrl,"/")
+    if nPos == nil then
+        return url
+    end
     local strPic = string.sub(strUrl,1,nPos-1)
     strPic = string.reverse(strPic)
     -- print("getUrlPicture:",strPic)
@@ -462,8 +465,7 @@ function GameCommon:setCirleHead(head, strIco, size, uid, sex, url, nick, disabl
     stencil:addChild(spStnecil)
 
     local content = nil
-    file,fileErr = io.open(strIco)
-    local fileexists = fs.exists(strIco)
+    local fileexists = (type(strIco) == "string" and strIco ~= "") and fs.exists(strIco) or false
     if fileexists then
         content = display.newSprite(strIco)
     else
@@ -490,7 +492,7 @@ function GameCommon:setCirleHead(head, strIco, size, uid, sex, url, nick, disabl
 
     clipnode:setPosition(head:getContentSize().width/2,head:getContentSize().height/2)
     head:addChild(clipnode)
-    head.clipnode = head.clipnode
+    head.clipnode = clipnode
     if head.setTexture ~= nil then
         head:setTexture("")
     end
@@ -515,7 +517,7 @@ function GameCommon:setCirleHead(head, strIco, size, uid, sex, url, nick, disabl
     layerTouch:setContentSize(cc.size(size,size))
     layerTouch:setPosition(size/2,size/2)
     head:addChild(layerTouch,9999999)
-    head.layerTouch = head.layerTouch
+    head.layerTouch = layerTouch
 end
 
 function GameCommon:setDefaultFangHead(head, strIco, size, uid, sex, url, nick)
@@ -646,7 +648,7 @@ function GameCommon:getUserHead(url, uid, sex, sp, size, isCircle, nick, disable
     local fileErr = nil
     local spHead = nil
     --链接空，载入默认头像 & 替换服务器上的图片
-    if url and url ~= "" and string.sub(url,1,string.len('XY::')) == 'XY::' then
+    if type(url) == 'string' and url ~= "" and string.sub(url,1,string.len('XY::')) == 'XY::' then
         self.httpHead = string.gsub(HttpAddr, '/hbiInterface', '');
         self.httpSuffix = string.gsub(url, 'XY::', '');
         url = self.httpHead .. self.httpSuffix
@@ -751,6 +753,7 @@ function GameCommon:getUserHead(url, uid, sex, sp, size, isCircle, nick, disable
                 local fi = request:saveResponseData(filename)
                 while (not fi) and times < 10 do
                     times = times + 1
+                    fi = request:saveResponseData(filename)
                 end
             -- end
             -- while (not request:saveResponseData(filename)) and times < 10 do
@@ -758,7 +761,7 @@ function GameCommon:getUserHead(url, uid, sex, sp, size, isCircle, nick, disable
             -- end
             local isOvertime = (times == 10) --是否超时
 
-            if sp.imgFullPath ~= filename then
+            if tolua.isnull(sp) or sp.imgFullPath ~= filename then
                 return
             end
 
@@ -904,8 +907,10 @@ function GameCommon:setPlayerHead(user_info,sp,size)
     local file = nil
     local fileErr = nil
     local spHead = nil
+    if not sp or tolua.isnull(sp) then
+        return
+    end
     --链接空，载入默认头像
-    sp:retain();
 
     local strHead = self:getUrlPicture(user_info["icon_url"])
     if strHead == nil or strHead == "" then
@@ -952,7 +957,7 @@ function GameCommon:setPlayerHead(user_info,sp,size)
                 return
             end
 
-            if sp.imgFullPath ~= filename then
+            if tolua.isnull(sp) or sp.imgFullPath ~= filename then
                 return
             end
 
@@ -1178,12 +1183,12 @@ function GameCommon:formatGoldSys(gold)
     else
         local goldStr = ""
 
-        local finalChipTxt = tostring(value/10000)
+        local finalChipTxt = tostring(gold/10000)
         if string.len(finalChipTxt) <= 4 then
-            goldStr = string.format("%.1f", finalChipTxt) .. "万"
+            goldStr = string.format("%.1f", tonumber(finalChipTxt) or 0) .. "万"
         else
             local endlength = string.find(finalChipTxt,"%.")
-            goldStr = string.sub(finalChipTxt,1,endlength-1) .. "万"
+            goldStr = (endlength and string.sub(finalChipTxt,1,endlength-1) or finalChipTxt) .. "万"
         end
 
         return goldStr
@@ -1234,6 +1239,7 @@ function GameCommon:formatNickToLaction(str,size)
                 return nick .. ".."
             end
         end
+        return nick
     end
 
 end
@@ -1283,6 +1289,7 @@ function GameCommon:formatNick(str,size)
             end
 
         end
+        return nick
     end
 
 end
@@ -1300,9 +1307,11 @@ function GameCommon:formatNick_1(str,size)
     local char_count = 0
     local pos = 1
     local lenInByte = #str
+    if lenInByte == 0 then
+        return ""
+    end
     local byte = string.byte(str, pos)
-    
-    if byte >= 240 then
+    if byte == nil or byte >= 240 then
         return str
     end
 
@@ -1338,6 +1347,7 @@ function GameCommon:formatNick_1(str,size)
         end
 
     end
+    return nick
 
 end
 
@@ -1743,6 +1753,5 @@ function GameCommon:getTextLength(str)
 
 end
 
-dump(GameCommon:getTextLength("明牌抢庄"),"testgetTextLength")
 
 return GameCommon

@@ -6,7 +6,9 @@ local isShow = false
 
 
 function MarketScene:showMarketScene()
-
+    if self.sene_ and not tolua.isnull(self.sene_) then
+        self.sene_:removeSelf()
+    end
 	 --获取界面
     isShow = true
     local MarketSceneCsb = cc.CSLoader:createNode(MarketCsb_filePath)
@@ -55,13 +57,13 @@ function MarketScene:showMarketScene()
         date= params,
         type_="POST",
         callBack = function(data)
-           
-            local data_netData = json.decode(data["netData"])
+            local okNet, parsedNet = pcall(json.decode, data and data["netData"])
+            local data_netData = (okNet and type(parsedNet) == "table") and parsedNet or {}
             dump(data_netData,"----dddmarekkd----")
             if not isShow or self.sene_ ~= MarketSceneCsb or tolua.isnull(MarketSceneCsb) then
                   return
                 end
-            if data_netData.returnCode == "0" then
+            if tostring(data_netData.returnCode) == "0" then
                 --todo
                 local sData = data_netData.data
                 if sData ~= nil and #sData > 0 then
@@ -100,7 +102,7 @@ function MarketScene:showMarketScene()
                 if request ~= lastHistoryRequest or not isShow or self.sene_ ~= MarketSceneCsb
                     or tolua.isnull(MarketSceneCsb) then return end
                 local parsed, result = pcall(json.decode, data and data.netData)
-                if parsed and type(result) == "table" and result.returnCode == "0" then
+                if parsed and type(result) == "table" and tostring(result.returnCode) == "0" then
                     self:intergra(type(result.data) == "table" and result.data or {})
                 else
                     require(CommonTips_filePath):showTips({type=3, content="读取兑换记录失败，请重试"})
@@ -170,11 +172,14 @@ function MarketScene:MarketPoint(histories)
 
          local sourcePanel = self.sene_
 
+         local exchanging = false
          prices:setTouchEnabled(true)
          prices:addTouchEventListener(
             function(sender,event)
                 --触摸结束
                 if event == TOUCH_EVENT_ENDED then
+                   if exchanging then return end
+                   exchanging = true
                    local params = {}
                    params["userId"] = USER_INFO["uid"]
                    params["goodsId"] = v["goodsId"]
@@ -183,15 +188,18 @@ function MarketScene:MarketPoint(histories)
                    url = HttpAddr .. "/goods/exchange",
                    date = params,
                    type_ = "POST",
+                   onUncertain = function() exchanging = false end,
+                   onFailure = not PURE_JAVA_HALL and function() exchanging = false end or nil,
                    callBack = function(data)
+                            exchanging = false
                             if not isShow or self.sene_ ~= sourcePanel or tolua.isnull(sourcePanel) then
                               return
                             end
-                           local data_netData = json.decode(data["netData"])  
-                           --积分的扣除
-                           local returnCode = data_netData["returnCode"] --兑换标记 0为成功兑换 1为不成功
-                           local errorjf = data_netData["error"] --不成功兑换结果
-                           local data_result= data_netData["data"]  --成功兑换结果
+                           local okEx, parsedEx = pcall(json.decode, data and data["netData"])
+                           local data_netData = (okEx and type(parsedEx) == "table") and parsedEx or {}
+                           local returnCode = tostring(data_netData["returnCode"] or "1")
+                           local errorjf = data_netData["error"]
+                           local data_result= data_netData["data"]
                   
                            self:Exchanger(returnCode,errorjf,data_result)
 
@@ -213,7 +221,8 @@ function MarketScene:refreshPoints()
     cct.createHttRq({url=HttpAddr .. (PURE_JAVA_HALL and "/wallet/summary" or "/roomCard/queryRoomCardCount"),
         date={userId=USER_INFO.uid}, type_="POST", callBack=function(reply)
             if not isShow or self.sene_ ~= panel or tolua.isnull(panel) then return end
-            local body = json.decode(reply.netData)
+            local okB, parsedB = pcall(json.decode, reply and reply.netData)
+            local body = okB and type(parsedB) == "table" and parsedB or nil
             local points = body and tonumber(body.returnCode) == 0 and body.data and tonumber(body.data.points)
             if points then panel:getChildByName("market_integral"):getChildByName("market_text"):setString(tostring(points)) end
         end})
@@ -245,7 +254,7 @@ function MarketScene:Exchanger(returnCode,errorjf,data_result)
     bg_changer:addTouchEventListener(touchButtonEvent) 
 
 
-        if returnCode == "0" then
+        if tostring(returnCode or "") == "0" then
             success:setVisible(true)
             code:setString(tostring(data_result or ""))
             self:refreshPoints()
@@ -292,27 +301,23 @@ function MarketScene:Exppain ()
         date = params,
         type_ ="POST",
         callBack = function(data)
-           
-           local data_netData = json.decode(data["netData"])
-
-            if data_netData.returnCode == "0" then
-
-                local sData = data_netData.data
-                if sData ~= nil and #sData > 0 then
-                    local histories = {}
-                    for k,v in ipairs(sData) do
-                      table.insert(histories, v)
-
-                      if k == 6 then
-
-                        break
-                      end
-
-
+            if tolua.isnull(ExppainCsb) then return end
+            local okNet, parsedNet = pcall(json.decode, data and data["netData"])
+            local data_netData = (okNet and type(parsedNet) == "table") and parsedNet or {}
+            if tostring(data_netData.returnCode) == "0" and type(data_netData.data) == "table" then
+                local lines = {}
+                for _, grp in ipairs(data_netData.data) do
+                    local items = type(grp) == "table" and (grp[1] and grp or {grp}) or {}
+                    for _, item in ipairs(items) do
+                        if type(item) == "table" and type(item.content) == "string" and item.content ~= "" then
+                            lines[#lines + 1] = item.content
+                        end
                     end
-                      
                 end
-            end              
+                if text and not tolua.isnull(text) and #lines > 0 then
+                    text:setString(table.concat(lines, "\n\n"))
+                end
+            end
         end
     })
 

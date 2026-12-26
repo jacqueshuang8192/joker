@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.mapper.PromotionFunnelMapper">
+
+  <!-- 1. 主键倒序有界扫描最近推广绑定记录，杜绝无索引 date 全表扫 -->
+  <select id="listRecentBindings" resultType="java.util.LinkedHashMap">
+    SELECT id, user_id, promoter_id, promoter_name, user_name, date, is_getRoomcard, yaoqing_roomcards
+    FROM (
+      SELECT id, user_id, promoter_id, promoter_name, user_name, date, is_getRoomcard, yaoqing_roomcards
+      FROM t_yaoqing_bangding
+      ORDER BY id DESC
+      LIMIT #{limit}
+    ) tail
+    WHERE tail.date &gt;= #{fromLocal}
+      AND tail.date &lt; #{untilLocal}
+    ORDER BY tail.id ASC
+  </select>
+
+  <!-- 2. 批量 PK 反查被邀请玩家状态、最后登录时间与 IP -->
+  <select id="lookupInviteeProfiles" resultType="java.util.LinkedHashMap">
+    SELECT u.userid AS uid,
+           COALESCE(u.nick_name, '') AS nick_name,
+           COALESCE(u.state, '1') AS state,
+           COALESCE(u.is_robot, 0) AS is_robot,
+           u.create_date,
+           u.last_login,
+           p.LastLogonDate AS last_logon_date,
+           COALESCE(NULLIF(TRIM(p.LastLogonIP), ''), NULLIF(TRIM(u.RegisterIP), '')) AS client_ip
+    FROM t_user u
+    LEFT JOIN t_player p ON p.player_id = u.userid
+    WHERE u.userid IN
+    <foreach collection="uids" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+  </select>
+
+  <!-- 3a. 好友桌参玩判定（命中 ix_friend_history(uid, level)） -->
+  <select id="lookupFriendPlayedUids" resultType="java.lang.Long">
+    SELECT DISTINCT uid
+    FROM joker_friend_seat
+    WHERE uid IN
+    <foreach collection="uids" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+  </select>
+
+  <!-- 3b. 百人场参玩判定（命中 ix_hundred_order_uid_round(uid, round_id)） -->
+  <select id="lookupHundredPlayedUids" resultType="java.lang.Long">
+    SELECT DISTINCT uid
+    FROM joker_hundred_order
+    WHERE uid IN
+    <foreach collection="uids" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+  </select>
+
+  <!-- 3c. 加入俱乐部判定（命中 idx_t_player_group_player_id(player_id)） -->
+  <select id="lookupClubJoinedUids" resultType="java.lang.Long">
+    SELECT DISTINCT player_id
+    FROM t_player_group
+    WHERE player_id IN
+    <foreach collection="uids" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+  </select>
+
+  <!-- 4. 窗口内已支付可见订单（严格仅 canRevenue=true 时调用，双索引 UNION ALL 命中 callback_time / create_at） -->
+  <select id="listWindowPaidOrders" resultType="java.util.LinkedHashMap">
+    SELECT paid.player_id AS uid,
+           COUNT(*) AS order_count,
+           COALESCE(SUM(paid.price), 0) AS total_yuan
+    FROM (
+      SELECT o.player_id, COALESCE(e.display_price, o.price, 0) AS price
+      FROM ims_tporders o
+      LEFT JOIN joker_ops_order_edit e ON e.order_id = o.orderid
+      WHERE o.ordersstatus = 1
+        AND o.callback_time &gt;= #{fromSec}
+        AND o.callback_time &lt; #{untilSec}
+        AND (e.hidden IS NULL OR e.hidden = 0)
+      UNION ALL
+      SELECT o.player_id, COALESCE(e.display_price, o.price, 0) AS price
+      FROM ims_tporders o
+      LEFT JOIN joker_ops_order_edit e ON e.order_id = o.orderid
+      WHERE o.ordersstatus = 1
+        AND (o.callback_time IS NULL OR o.callback_time &lt;= 0)
+        AND o.create_at &gt;= #{fromSec}
+        AND o.create_at &lt; #{untilSec}
+        AND (e.hidden IS NULL OR e.hidden = 0)
+    ) paid
+    GROUP BY paid.player_id
+  </select>
+
+  <!-- 5. 推广员名下受邀玩家分页下钻（命中 idx_yaoqing_promoter(promoter_id, id)） -->
+  <select id="listPromoterInvitees" resultType="java.util.LinkedHashMap">
+    SELECT id, user_id, promoter_id, promoter_name, user_name, date, is_getRoomcard, yaoqing_roomcards
+    FROM t_yaoqing_bangding
+    WHERE promoter_id = #{promoterId}
+    ORDER BY id DESC
+    LIMIT #{offset}, #{limit}
+  </select>
+
+  <!-- 6. 跨文章分享渠道访问排行（关联 joker_ops_article 主键） -->
+  <select id="listArticleChannels" resultType="java.util.LinkedHashMap">
+    SELECT c.token,
+           c.article_id,
+           COALESCE(a.title, '') AS article_title,
+           COALESCE(a.published, 0) AS published,
+           c.channel,
+           COALESCE(c.visits, 0) AS visits,
+           c.last_visited_at,
+           c.created_at
+    FROM joker_ops_article_channel c
+    INNER JOIN joker_ops_article a ON a.id = c.article_id
+    ORDER BY c.visits DESC, c.last_visited_at DESC, c.article_id DESC
+    LIMIT #{limit}
+  </select>
+
+  <!-- 7. 主键反查推广员昵称与状态 -->
+  <select id="lookupPromoterUsers" resultType="java.util.LinkedHashMap">
+    SELECT userid AS uid,
+           COALESCE(nick_name, '') AS nick_name,
+           COALESCE(state, '1') AS state,
+           COALESCE(agent_id, 0) AS agent_id
+    FROM t_user
+    WHERE userid IN
+    <foreach collection="uids" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+  </select>
+</mapper>

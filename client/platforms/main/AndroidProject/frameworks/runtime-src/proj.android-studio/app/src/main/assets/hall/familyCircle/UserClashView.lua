@@ -26,13 +26,14 @@ end
 
 function UserClashView:initEvent()
     self.item:hide()
-    ReqMgr:addHandle("UserClashView", EVENTNAME)
+    self._reqKey = "UserClashView_" .. tostring(self)
+    ReqMgr:addHandle(self._reqKey, EVENTNAME)
 
     self._btAddNewClash:onClick(handler(self, self.onUpdate))
 end
 
 function UserClashView:onExit()
-    ReqMgr:delHandle("UserClashView", EVENTNAME)
+    ReqMgr:delHandle(self._reqKey or "UserClashView", EVENTNAME)
 end
 
 function UserClashView:Sure2Del(event)
@@ -70,14 +71,12 @@ end
 
 
 function UserClashView:onClickBtnDelSuccess(event)
-
-    local netData = event.netData
-    local param = event.param
+    if tolua.isnull(self) then return end
+    local netData = event and event.netData or {}
     local returnCode = netData.returnCode
-    local data = netData.data
     local error = netData.error
-    if not (returnCode == 0) then
-        viewMgr:showTip({text = error})
+    if tonumber(returnCode) ~= 0 then
+        viewMgr:showTip({text = error or "删除失败，请重试"})
         return
     end
 
@@ -111,15 +110,13 @@ function UserClashView:InitGame()
 end
 
 function UserClashView:QUERY_JOIN_GAME_LIMIT(event)
-
-    local netData = event.netData
-    local param = event.param
+    if tolua.isnull(self) then return end
+    local netData = event and event.netData or {}
     local returnCode = netData.returnCode
     local data = netData.data
     local error = netData.error
-    dump(netData,'xxxxxxxjklfdafdfd')
-    if not (returnCode == 0) then
-        viewMgr:showTip({text = error})
+    if tonumber(returnCode) ~= 0 then
+        viewMgr:showTip({text = error or "查询限制组失败"})
         return
     end
 
@@ -139,11 +136,13 @@ function UserClashView:initClashData(allData)
         index = index + 1
 
         for i = 0, 10 do
-            local itemUser = self.item:getChildByName("itemUsers_" .. i)
-            itemUser:getChildByName('_imgSmallIcon'):loadTexture("")
-            itemUser:getChildByName('_txtNickName'):setString("")
-            itemUser:getChildByName('_txtUid'):setString("")
-            itemUser:show()
+            local itemUser = item:getChildByName("itemUsers_" .. i)
+            if itemUser then
+                itemUser:getChildByName('_imgSmallIcon'):loadTexture("")
+                itemUser:getChildByName('_txtNickName'):setString("")
+                itemUser:getChildByName('_txtUid'):setString("")
+                itemUser:hide()
+            end
         end
 
         for index,value in ipairs(data or {}) do
@@ -152,10 +151,12 @@ function UserClashView:initClashData(allData)
                 break
             end
             local itemUser = item:getChildByName("itemUsers_" .. (index-1))
-            require("hall.GameCommon"):getUserHead(value.smallIcon, nil, nil, itemUser:getChildByName('_imgSmallIcon'), 65)
-            itemUser:getChildByName('_txtNickName'):setString(value.nickName)
-            itemUser:getChildByName('_txtUid'):setString(value.uid)
-            itemUser:show()
+            if itemUser and type(value) == "table" then
+                require("hall.GameCommon"):getUserHead(value.smallIcon, nil, nil, itemUser:getChildByName('_imgSmallIcon'), 65)
+                itemUser:getChildByName('_txtNickName'):setString(tostring(value.nickName or ""))
+                itemUser:getChildByName('_txtUid'):setString(tostring(value.uid or ""))
+                itemUser:show()
+            end
         end
         item.btnDel.key = k
         item.btnDel:onClick(handler(self, self.Sure2Del))
@@ -180,7 +181,7 @@ function UserClashView:reloadData(data)
     if not data then return end
     self.dataList = data
     dump("yyyyyyyyyyyyyyy")
-    self.clashList:reloadData()
+    if self.clashList and not tolua.isnull(self.clashList) then self.clashList:reloadData() end
 end
 
 function UserClashView:onClickBtnReturn(...)

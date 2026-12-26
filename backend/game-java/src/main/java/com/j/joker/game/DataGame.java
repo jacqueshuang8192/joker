@@ -24,15 +24,31 @@ import org.slf4j.LoggerFactory;
 /** 每种配置玩法使用独立实例，数据服务按接收顺序串行处理钱包命令。 */
 final class DataGame implements AutoCloseable {
     record Player(long money, int exp, int score, int wins, int losses, int chips) {
-        Player delta(int moneyDiff, int expDiff, int scoreDiff, int winsDiff, int lossesDiff, int chipDiff) {
-            return new Player(Math.max(0, money + moneyDiff), Math.max(0, exp + expDiff),
-                    Math.max(0, score + scoreDiff), Math.max(0, wins + winsDiff),
-                    Math.max(0, losses + lossesDiff), Math.max(0, chips + chipDiff));
+        private static int clampAddInt(int base, int diff) {
+            return (int) Math.clamp((long) base + diff, 0L, Integer.MAX_VALUE);
+        }
+        private static long clampAddLong(long base, long diff) {
+            if (diff > 0 && base > Long.MAX_VALUE - diff) return Long.MAX_VALUE;
+            return Math.max(0L, base + diff);
+        }
+        Player delta(long moneyDiff, int expDiff, int scoreDiff, int winsDiff, int lossesDiff, int chipDiff) {
+            return new Player(clampAddLong(money, moneyDiff), clampAddInt(exp, expDiff),
+                    clampAddInt(score, scoreDiff), clampAddInt(wins, winsDiff),
+                    clampAddInt(losses, lossesDiff), clampAddInt(chips, chipDiff));
         }
         Player balance(long amount, int chipCount) { return new Player(amount, exp, score, wins, losses, chipCount); }
     }
 
-    final Map<Integer, Player> players = new HashMap<>();
+    private static final int MAX_CACHED_PLAYERS = 100_000;
+    private static <K, V> Map<K, V> lruMap() {
+        return new java.util.LinkedHashMap<>(1024, 0.75f, true) {
+            @Override protected boolean removeEldestEntry(Map.Entry<K, V> eldest) {
+                return size() > MAX_CACHED_PLAYERS;
+            }
+        };
+    }
+
+    final Map<Integer, Player> players = lruMap();
     private final GameSettings.Database database;
     final HundredLedger hundred;
     final RoundLedger rounds;
@@ -41,7 +57,7 @@ final class DataGame implements AutoCloseable {
     private final Forwarder update;
     // 沿用旧协议：后续兑换转发余额时，仍携带上一局的金币和积分变化量。
     private record Delta(long money, int score) {}
-    private final Map<Integer, Delta> deltas = new HashMap<>();
+    private final Map<Integer, Delta> deltas = lruMap();
 
     DataGame(Element section, boolean pureJava) throws SQLException {
         if (!"0".equals(section.getAttribute("ServerType"))) throw new IllegalArgumentException("Unsupported ServerType");
@@ -134,11 +150,25 @@ final class DataGame implements AutoCloseable {
     Player find(Jedis redis, int uid) throws SQLException {
         Player p = players.get(uid);
         if (p != null) return p;
+        if (balances != null) {
+            try (var db = database.connect()) {
+                p = balances.read(db, uid, false);
+            }
+            if (p == null) return null;
+            players.put(uid, p);
+            return p;
+        }
         var fields = redis.hmget("MEMDATA_" + uid, "MONEY", "EXP", "SCORE", "WIN", "LOST", "CHIPS");
         if (!fields.contains(null)) {
-            p = new Player(Long.parseLong(fields.get(0)), Integer.parseInt(fields.get(1)), Integer.parseInt(fields.get(2)),
-                    Integer.parseInt(fields.get(3)), Integer.parseInt(fields.get(4)), Integer.parseInt(fields.get(5)));
-        } else {
+            try {
+                p = new Player(Long.parseLong(fields.get(0)), Integer.parseInt(fields.get(1)), Integer.parseInt(fields.get(2)),
+                        Integer.parseInt(fields.get(3)), Integer.parseInt(fields.get(4)), Integer.parseInt(fields.get(5)));
+            } catch (NumberFormatException corrupt) {
+                LoggerFactory.getLogger(DataGame.class).warn("Malformed MEMDATA cache for uid {}, falling back to DB", uid, corrupt);
+                p = null;
+            }
+        }
+        if (p == null) {
             String table = "bullfight_gameinfo" + Math.floorMod(uid, database.shards);
             var account = select(table, "money", "exp", "score", "wintimes", "losetimes", "chip").where(field("mid").eq(uid));
             try (var db = database.connect(); var stmt = GameSql.prepare(db, account)) {
@@ -161,7 +191,7 @@ final class DataGame implements AutoCloseable {
         } else {
             if (purchase != null) activity(uid, purchase.activity(), purchase.present(), purchase.bring());
             String key = "MEMDATA_" + uid;
-            if (moneyOnly) redis.hset(key, "MONEY", Long.toString(p.money));
+            if (moneyOnly && redis.exists(key)) redis.hset(key, "MONEY", Long.toString(p.money));
             else redis.hset(key, Map.of("MONEY", Long.toString(p.money), "EXP", Integer.toString(p.exp),
                     "SCORE", Integer.toString(p.score), "WIN", Integer.toString(p.wins),
                     "LOST", Integer.toString(p.losses), "CHIPS", Integer.toString(p.chips)));
@@ -214,16 +244,23 @@ final class DataGame implements AutoCloseable {
 
         void send(DataPacket packet) {
             if (!enabled()) return;
-            try {
-                if (socket == null) {
-                    socket = new Socket();
-                    socket.connect(address, 1500);
-                    socket.setTcpNoDelay(true);
+            byte[] payload = packet.bytes();
+            for (int attempt = 0; attempt < 2; attempt++) {
+                try {
+                    if (socket == null || socket.isClosed()) {
+                        socket = new Socket();
+                        socket.connect(address, 1500);
+                        socket.setSoTimeout(2000);
+                        socket.setTcpNoDelay(true);
+                    }
+                    socket.getOutputStream().write(payload);
+                    return;
+                } catch (IOException ex) {
+                    close();
+                    if (attempt == 1) {
+                        LoggerFactory.getLogger(DataGame.class).warn("Data notification to {} failed after retry", address, ex);
+                    }
                 }
-                socket.getOutputStream().write(packet.bytes());
-            } catch (IOException ex) {
-                close();
-                LoggerFactory.getLogger(DataGame.class).warn("Data notification to {} failed", address, ex);
             }
         }
         public void close() {
@@ -233,5 +270,5 @@ final class DataGame implements AutoCloseable {
             }
         }
     }
-    public void close() { log.close(); update.close(); }
+    public void close() { log.close(); update.close(); database.close(); }
 }

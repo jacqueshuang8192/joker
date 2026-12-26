@@ -33,8 +33,12 @@ public final class VerifyHongzhong {
         if (!(packet.get("players") instanceof List<?> players) || players.size() != number(packet.get("userCount"))
                 || players.size() < 2 || players.size() > 4) throw new IllegalArgumentException("参局人数不符");
         int winners = 0;
+        var seenUids = new java.util.HashSet<Integer>();
         for (Object item : players) {
             if (!(item instanceof Map<?,?> player)) throw new IllegalArgumentException("玩家记录无效");
+            if (player.containsKey("uid") && !seenUids.add(number(player.get("uid")))) {
+                throw new IllegalArgumentException("玩家记录包含重复账号: " + player.get("uid"));
+            }
             int flag = number(player.get("ifhu"));
             if (flag == 0) continue;
             if (flag != 1) throw new IllegalArgumentException("胡牌标识无效");
@@ -42,6 +46,9 @@ public final class VerifyHongzhong {
             int type = number(content.get("hutype"));
             if (type != (result == 1 ? 2 : 1)) throw new IllegalArgumentException("自摸或点炮的标记不符");
             int finalTile = number(only(content.get(type == 2 ? "zimo" : "pinghu")).get("huCard"));
+            if (type == 1 && useRed && finalTile == HongzhongHand.RED) {
+                throw new IllegalArgumentException("红中麻将不得以打出的红中点炮胡牌");
+            }
             var concealed = tiles(player, "remainCards", "remainCardsCount");
             var melds = new ArrayList<HongzhongHand.Meld>();
             for (int tile : tiles(player, "pCards", "pCount")) melds.add(new HongzhongHand.Meld(tile, 3));

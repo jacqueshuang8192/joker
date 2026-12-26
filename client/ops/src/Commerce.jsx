@@ -1,19 +1,38 @@
-import { Reconciliation, DailyReports } from "./Finance";
-import React, { useState, useSyncExternalStore } from "react";
+import {
+  AgentLeaderboard,
+  AgentSettlements,
+  DailyReports,
+  Reconciliation,
+  RevenueSummary,
+} from "./Finance";
+import VipChurnRadar from "./VipChurnRadar";
+import AgentTree from "./AgentTree";
+import PaymentFunnel from "./PaymentFunnel";
+import EconomyBalance from "./EconomyBalance";
+import CohortMatrix from "./CohortMatrix";
+import GameRiskCenter from "./GameRiskCenter";
+import PromotionFunnel from "./PromotionFunnel";
+import ReconSettlementSla from "./ReconSettlementSla";
+import RoomOwnerRebateCenter from "./RoomOwnerRebateCenter";
+import AgentNetworkHealth from "./AgentNetworkHealth";
+import React, { useEffect, useState, useSyncExternalStore } from "react";
 import {
   Action,
   Button,
+  CopyButton,
+  Field,
   Glyph,
   Load,
   Message,
   Panel,
+  SummaryStrip,
   Table,
   labels as columnNames,
   recordValue,
   useLoad,
   useTask,
 } from "./ui";
-import { request } from "./api";
+import { query, request } from "./api";
 import { confirmAction, notify } from "./feedback";
 import {
   allowed,
@@ -29,6 +48,8 @@ import {
   uidField,
 } from "./controls";
 import { CardReviews, receiptText } from "./CardReviews";
+import { PlayerProfile } from "./PlayerProfile";
+import { ClubOverview, RoomLookup, Tickets } from "./ServiceDesk";
 import { ContentEditor } from "./Content";
 import ArticleChannels, { articleUrl } from "./ArticleChannels";
 
@@ -95,7 +116,11 @@ function OrderRecords(props) {
                   {otherFields.map((key) => (
                     <React.Fragment key={key}>
                       <dt>{labels?.[key] ?? columnNames[key] ?? key}</dt>
-                      <dd>{recordValue(key, row[key])}</dd>
+                      <dd>
+                        {props.renderers?.[key]
+                          ? props.renderers[key](row[key], row)
+                          : recordValue(key, row[key])}
+                      </dd>
                     </React.Fragment>
                   ))}
                 </dl>
@@ -111,11 +136,110 @@ function OrderRecords(props) {
   );
 }
 
-export function Orders({ identity }) {
+const beijingOffsetDay = (daysAgo = 0) =>
+  new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(
+    Date.now() - daysAgo * 86400000,
+  );
+const beijingToday = () => beijingOffsetDay(0);
+
+function OrderSummaryBar({ currentKey, status, day, refresh }) {
+  const path = React.useMemo(
+    () =>
+      query("workbench/orders/summary", {
+        key: currentKey || undefined,
+        status,
+        day: day || undefined,
+      }),
+    [currentKey, status, day],
+  );
+  const state = useLoad(path);
+  useEffect(() => {
+    if (refresh > 0) state.reload();
+  }, [refresh]);
+  const d = state.data;
+  if (!d) return null;
+  const fmt = (val) =>
+    "¥ " +
+    Number(val || 0).toLocaleString("zh-CN", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+  return (
+    <SummaryStrip
+      label="当前筛选订单实时汇总"
+      items={[
+        {
+          key: "total",
+          label: "匹配订单数",
+          value: Number(d.totalCount) || 0,
+          tone: "info",
+        },
+        {
+          key: "paid",
+          label: "已付款笔数",
+          value: Number(d.paidCount) || 0,
+          tone: "good",
+        },
+        {
+          key: "orig",
+          label: "已付原始总额",
+          value: fmt(d.paidOriginalAmount),
+          tone: "good",
+        },
+        {
+          key: "disp",
+          label: "已付展示总额",
+          value: fmt(d.paidDisplayAmount),
+          tone:
+            d.paidDisplayAmount !== d.paidOriginalAmount ? "warn" : "muted",
+        },
+        {
+          key: "pending",
+          label: "待付款笔数",
+          value: Number(d.pendingCount) || 0,
+          tone: Number(d.pendingCount) > 0 ? "warn" : "muted",
+        },
+      ]}
+    />
+  );
+}
+
+export function Orders({ identity, navigate, initialFilter }) {
   const [edit, setEdit] = useState(null),
+    [inspectUid, setInspectUid] = useState(null),
     [refresh, setRefresh] = useState(0),
-    [notice, setNotice] = useState("");
+    [orderStatus, setOrderStatus] = useState(() => initialFilter?.status || "all"),
+    [orderDay, setOrderDay] = useState(() =>
+      initialFilter?.day || (initialFilter?.today ? beijingToday() : ""),
+    );
+  const prevInitialRef = React.useRef(initialFilter);
+  useEffect(() => {
+    if (prevInitialRef.current === initialFilter) return;
+    prevInitialRef.current = initialFilter;
+    setOrderStatus(initialFilter?.status || "all");
+    setOrderDay(
+      initialFilter?.day || (initialFilter?.today ? beijingToday() : ""),
+    );
+  }, [initialFilter]);
   const canWrite = allowed(identity, "orderWrite");
+  const canViewPlayers = allowed(identity, "players");
+  const roomLookup = allowed(identity, "rooms") ? RoomLookup : undefined;
+  const productsState = useLoad(
+    edit?.action === "create" && canWrite ? "workbench/orders/products" : null,
+  );
+  const activeProductOptions = React.useMemo(() => {
+    if (!Array.isArray(productsState.data) || !productsState.data.length)
+      return null;
+    return Object.fromEntries(
+      productsState.data.map((p) => {
+        const id = p.goodsid ?? p.record_id;
+        return [
+          String(id),
+          `${p.goodsname} · ¥${p.goodsprice}（数量 ${p.cardnum}，#${id}）`,
+        ];
+      }),
+    );
+  }, [productsState.data]);
   function finish() {
     setEdit(null);
     setRefresh((v) => v + 1);
@@ -133,7 +257,74 @@ export function Orders({ identity }) {
         }}
         kind="orders"
         placeholder="订单号、订单编号或玩家 UID"
+        initialKey={initialFilter?.key || ""}
+        navSeq={initialFilter?._navSeq}
         refresh={refresh}
+        params={{
+          status: orderStatus,
+          day: orderDay || undefined,
+        }}
+        summary={(currentKey) => (
+          <OrderSummaryBar
+            currentKey={currentKey}
+            status={orderStatus}
+            day={orderDay}
+            refresh={refresh}
+          />
+        )}
+        filters={
+          <>
+            <Field label="支付状态">
+              <select
+                value={orderStatus}
+                onChange={(e) => setOrderStatus(e.target.value)}
+              >
+                <option value="all">全部状态</option>
+                <option value="paid">已付款</option>
+                <option value="pending">待付款</option>
+              </select>
+            </Field>
+            <Field label="营业日期">
+              <input
+                type="date"
+                value={orderDay}
+                max={beijingToday()}
+                onChange={(e) => setOrderDay(e.target.value)}
+              />
+            </Field>
+            <div className="op-inline">
+              <Action onClick={() => setOrderDay(beijingToday())}>今日</Action>
+              <Action onClick={() => setOrderDay(beijingOffsetDay(1))}>昨日</Action>
+              {orderDay && <Action onClick={() => setOrderDay("")}>全部日期</Action>}
+            </div>
+            {(orderStatus !== "all" || orderDay) && (
+              <Action
+                onClick={() => {
+                  setOrderStatus("all");
+                  setOrderDay("");
+                }}
+              >
+                清除条件
+              </Action>
+            )}
+          </>
+        }
+        renderers={{
+          order_no: (val) => (
+            <span className="op-inline">
+              <span className="record-value">{val || "—"}</span>
+              {val && <CopyButton text={String(val)} compact label="复制订单号" />}
+            </span>
+          ),
+          player_id: (val) =>
+            canViewPlayers && val ? (
+              <Action onClick={() => setInspectUid(val)} title="打开玩家服务档案">
+                {val}
+              </Action>
+            ) : (
+              <span className="record-value">{val ?? "—"}</span>
+            ),
+        }}
         columns={[
           "order_no",
           "ordersstatus",
@@ -146,13 +337,29 @@ export function Orders({ identity }) {
           "note",
           "orderid",
         ]}
-        extra={
-          canWrite && (
-            <Button theme="solid" onClick={() => setEdit({ action: "create" })}>
-              添加订单
-            </Button>
-          )
-        }
+        extra={(currentKey) => (
+          <div className="op-inline">
+            <a
+              className="op-link"
+              href={query("workbench/orders.csv", {
+                key: currentKey || undefined,
+                status: orderStatus !== "all" ? orderStatus : undefined,
+                day: orderDay || undefined,
+              })}
+              download
+            >
+              导出订单（CSV）
+            </a>
+            {canWrite && (
+              <Button
+                theme="solid"
+                onClick={() => setEdit({ action: "create" })}
+              >
+                添加订单
+              </Button>
+            )}
+          </div>
+        )}
         action={
           canWrite
             ? (r) => (
@@ -160,7 +367,10 @@ export function Orders({ identity }) {
                   <Action onClick={() => setEdit({ action: "edit", row: r })}>
                     更正
                   </Action>
-                  <Action onClick={() => setEdit({ action: "delete", row: r })}>
+                  <Action
+                    danger
+                    onClick={() => setEdit({ action: "delete", row: r })}
+                  >
                     删除
                   </Action>
                 </div>
@@ -168,7 +378,22 @@ export function Orders({ identity }) {
             : undefined
         }
       />
-      <Message value={notice && { text: notice }} />
+      {inspectUid && canViewPlayers && (
+        <Dialog
+          wide
+          title={"玩家服务档案 · UID " + inspectUid}
+          onClose={() => setInspectUid(null)}
+        >
+          <PlayerProfile
+            uid={inspectUid}
+            identity={identity}
+            RoomLookup={roomLookup}
+            Tickets={Tickets}
+            ClubOverview={ClubOverview}
+            navigate={navigate}
+          />
+        </Dialog>
+      )}
       {edit && (
         <Dialog
           title={
@@ -193,7 +418,13 @@ export function Orders({ identity }) {
               edit.action === "create"
                 ? [
                     uidField,
-                    numberField("goodsId", "在售商品编号"),
+                    activeProductOptions
+                      ? {
+                          name: "goodsId",
+                          label: "选择在售商品",
+                          options: activeProductOptions,
+                        }
+                      : numberField("goodsId", "在售商品编号"),
                     numberField("quantity", "购买数量", 1, 1000),
                     noteField("note"),
                   ]
@@ -212,12 +443,25 @@ export function Orders({ identity }) {
                   ? "创建待付订单"
                   : "保存更正"
             }
+            danger={edit.action === "delete"}
+            confirmDanger={edit.action === "delete"}
+            confirmTitle={edit.action === "delete" ? "隐藏订单展示记录" : undefined}
+            confirmText={
+              edit.action === "delete"
+                ? "确认从订单展示列表隐藏单号 " + (edit.row?.order_no || edit.row?.orderid) + "？财务原始账本与返佣不受影响。"
+                : undefined
+            }
             onSave={(d) =>
               edit.action === "create"
                 ? checkedRequest(
                     identity.username,
                     "workbench/orders/create",
-                    d,
+                    {
+                      ...d,
+                      uid: Number(d.uid),
+                      goodsId: Number(d.goodsId),
+                      quantity: Number(d.quantity),
+                    },
                   )
                 : request("workbench/orders/" + edit.action, {
                     id: edit.row.orderid,
@@ -269,6 +513,7 @@ function IssueForm({ kind, identity, onDone }) {
           identity.username,
         );
         onDone();
+        window.dispatchEvent(new Event("joker:support-updated"));
         form.reset();
         return receiptText(receipt);
       }}
@@ -299,11 +544,27 @@ export function Issue({ identity }) {
     </div>
   );
 }
-export function Agents() {
-  const [tab, setTab] = useState("agents"),
+const agentStatusLabels = {
+  "0": "待审核",
+  "1": "正常",
+  "-1": "已停用",
+};
+
+export function Agents({ identity, navigate, initialTab, initialKey = "", navSeq }) {
+  const [tab, setTab] = useState(() =>
+    initialTab && ["agents", "applications", "health", "rates"].includes(initialTab)
+      ? initialTab
+      : "agents",
+  ),
+    [agentStatus, setAgentStatus] = useState("all"),
     [edit, setEdit] = useState(null),
-    [tick, setTick] = useState(0),
-    [notice, setNotice] = useState("");
+    [treeAgentId, setTreeAgentId] = useState(null),
+    [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (initialTab && ["agents", "applications", "health", "rates"].includes(initialTab)) {
+      setTab(initialTab);
+    }
+  }, [initialTab, navSeq]);
   const rates = useLoad(tab === "rates" ? "workbench/commissions" : null),
     sync = useTask();
   function finish(message) {
@@ -317,12 +578,20 @@ export function Agents() {
         items={{
           agents: "代理列表",
           applications: "待审申请",
+          health: "留存衰减与分佣效率",
           rates: "三级分佣",
         }}
         value={tab}
         onChange={setTab}
       />
-      {tab === "rates" ? (
+      {tab === "health" ? (
+        <AgentNetworkHealth
+          mode="ops"
+          identity={identity}
+          navigate={navigate}
+          onOpenTree={(id) => setTreeAgentId(Number(id))}
+        />
+      ) : tab === "rates" ? (
         <Panel
           title="房卡分佣比例"
           hint="按房卡订单金额计算。三级比例之和最高为 100%。"
@@ -330,6 +599,7 @@ export function Agents() {
           <Load state={rates}>
             {(v) => (
               <Form
+                key={JSON.stringify(v)}
                 fields={[
                   numberField("first", "直属代理（%）", 0, 100),
                   numberField("second", "二级代理（%）", 0, 100),
@@ -340,7 +610,8 @@ export function Agents() {
                   if (+d.first + +d.second + +d.third > 100)
                     throw Error("三级比例之和不能超过 100%。");
                   await request("workbench/commissions", d);
-                  return "三级分佣已保存。";
+                  rates.reload();
+                  notify("三级分佣已保存。");
                 }}
               />
             )}
@@ -350,16 +621,104 @@ export function Agents() {
         <Report
           kind={tab}
           key={tab}
+          initialKey={tab === "agents" ? initialKey : ""}
+          navSeq={navSeq}
           title={tab === "agents" ? "代理列表" : "待审代理申请"}
           refresh={tick}
+          params={
+            tab === "agents" && agentStatus !== "all"
+              ? { status: agentStatus }
+              : undefined
+          }
+          filters={
+            tab === "agents" ? (
+              <>
+                <Field label="代理状态">
+                  <select
+                    value={agentStatus}
+                    onChange={(e) => setAgentStatus(e.target.value)}
+                  >
+                    <option value="all">全部状态</option>
+                    <option value="active">正常</option>
+                    <option value="pending">待审核</option>
+                    <option value="disabled">已停用</option>
+                  </select>
+                </Field>
+                {agentStatus !== "all" && (
+                  <Action onClick={() => setAgentStatus("all")}>
+                    清除状态
+                  </Action>
+                )}
+              </>
+            ) : undefined
+          }
+          columns={
+            tab === "agents"
+              ? [
+                  "id",
+                  "username",
+                  "userid",
+                  "parentid",
+                  "status_label",
+                  "cardcount",
+                  "discount_label",
+                  "available_commission_yuan",
+                  "total_commission_yuan",
+                  "settled_commission_yuan",
+                  "addtime",
+                ]
+              : ["id", "username", "userid", "status_label", "parentid", "addtime"]
+          }
+          labels={{
+            status_label: "代理状态",
+            discount_label: "购卡折扣",
+            available_commission_yuan: "可结算分佣（元）",
+            total_commission_yuan: "累计总分佣（元）",
+            settled_commission_yuan: "已结算/冻结（元）",
+          }}
+          format={(r) => {
+            const fallbackCents =
+              (Number(r.commission_cardA) || 0) +
+              (Number(r.commission_cardB) || 0) +
+              (Number(r.commission_cardC) || 0);
+            const totalCents =
+              r.total_commission_cents != null
+                ? Number(r.total_commission_cents) || 0
+                : fallbackCents;
+            const settledCents = Number(r.settled_commission_cents) || 0;
+            const availableCents =
+              r.available_commission_cents != null
+                ? Number(r.available_commission_cents) || 0
+                : Math.max(0, totalCents - settledCents);
+            const disc = Number(r.discount) || 100;
+            return {
+              ...r,
+              status_label: agentStatusLabels[String(r.status)] ?? String(r.status ?? ""),
+              discount_label: disc > 0 && disc < 100 ? `${disc}%` : "标准价",
+              available_commission_yuan: (availableCents / 100).toFixed(2),
+              total_commission_yuan: (totalCents / 100).toFixed(2),
+              settled_commission_yuan: (settledCents / 100).toFixed(2),
+            };
+          }}
           placeholder={
             tab === "agents"
               ? "代理编号、账号、上级编号或玩家 UID"
               : "代理编号或玩家 UID"
           }
           extra={
-            tab === "agents" && (
+            tab === "agents" &&
+            ((currentKey) => (
               <div className="op-inline">
+                <a
+                  className="op-link"
+                  href={query("workbench/agents.csv", {
+                    key: currentKey || undefined,
+                    status: agentStatus !== "all" ? agentStatus : undefined,
+                  })}
+                  download
+                >
+                  导出代理（CSV）
+                </a>
                 <Action
                   disabled={sync.busy}
                   onClick={async () => {
@@ -380,27 +739,75 @@ export function Agents() {
                 </Action>
                 <Button
                   theme="solid"
-                  onClick={() => setEdit({ newAgent: true })}
+                  onClick={() => setEdit({ mode: "newAgent" })}
                 >
                   登记代理
                 </Button>
               </div>
-            )
+            ))
           }
           action={
             tab === "applications"
-              ? (r) => <Action onClick={() => setEdit({ row: r })}>审核</Action>
-              : undefined
+              ? (r) => (
+                  <Action onClick={() => setEdit({ mode: "review", row: r })}>
+                    审核
+                  </Action>
+                )
+              : (r) =>
+                  Number(r.id) > 1 && (
+                    <div className="op-inline">
+                      {Number(r.status) === 0 ? (
+                        <Action onClick={() => setEdit({ mode: "review", row: r })}>
+                          审核
+                        </Action>
+                      ) : (
+                        <Action
+                          danger={Number(r.status) === 1}
+                          onClick={() => setEdit({ mode: "state", row: r })}
+                        >
+                          {Number(r.status) === 1 ? "停用" : "启用"}
+                        </Action>
+                      )}
+                      <Action onClick={() => setEdit({ mode: "resetPwd", row: r })}>
+                        重置密码
+                      </Action>
+                      <Action onClick={() => setTreeAgentId(Number(r.id))}>
+                        团队架构
+                      </Action>
+                    </div>
+                  )
           }
         />
       )}
-      <Message value={sync.message || (notice && { text: notice })} />
+      <Message value={sync.message} />
+      {treeAgentId && (
+        <Dialog
+          wide
+          title={`代理伞下三级拓扑 · 代理 #${treeAgentId}`}
+          onClose={() => setTreeAgentId(null)}
+        >
+          <AgentTree
+            mode="ops"
+            agentId={treeAgentId}
+            onSelectAgent={setTreeAgentId}
+          />
+        </Dialog>
+      )}
       {edit && (
         <Dialog
-          title={edit.newAgent ? "登记代理" : "审核代理 " + edit.row.username}
+          title={
+            edit.mode === "newAgent"
+              ? "登记代理"
+              : edit.mode === "state"
+                ? (Number(edit.row.status) === 1 ? "停用代理账号 · " : "启用代理账号 · ") +
+                  edit.row.username
+                : edit.mode === "resetPwd"
+                  ? "重置代理登录密码 · " + edit.row.username
+                  : "审核代理 " + edit.row.username
+          }
           onClose={() => setEdit(null)}
         >
-          {edit.newAgent ? (
+          {edit.mode === "newAgent" ? (
             <Form
               fields={[
                 uidField,
@@ -411,10 +818,11 @@ export function Agents() {
                 },
                 {
                   name: "password",
-                  label: "代理密码（6 至 64 位）",
+                  label: "代理密码（8 至 64 位）",
                   type: "password",
                   autocomplete: "new-password",
-                  pattern: ".{6,64}",
+                  minLength: 8,
+                  maxLength: 64,
                 },
                 {
                   name: "phone",
@@ -427,6 +835,49 @@ export function Agents() {
               submit="登记代理"
               onSave={(v) => request("workbench/agents/add", v)}
               onDone={() => finish("代理登记已完成。")}
+            />
+          ) : edit.mode === "state" ? (
+            <Form
+              fields={[noteField("reason", "操作原因")]}
+              close={() => setEdit(null)}
+              danger={Number(edit.row.status) === 1}
+              submit={Number(edit.row.status) === 1 ? "确认停用" : "确认启用"}
+              onSave={(d) =>
+                request("workbench/agents/" + edit.row.id + "/state", {
+                  enabled: Number(edit.row.status) !== 1,
+                  reason: d.reason,
+                })
+              }
+              onDone={() =>
+                finish(
+                  Number(edit.row.status) === 1
+                    ? "代理账号已停用并撤销在线会话。"
+                    : "代理账号已恢复启用。",
+                )
+              }
+            />
+          ) : edit.mode === "resetPwd" ? (
+            <Form
+              fields={[
+                {
+                  name: "password",
+                  label: "新登录密码（8 至 64 位）",
+                  type: "password",
+                  autocomplete: "new-password",
+                  minLength: 8,
+                  maxLength: 64,
+                },
+                noteField("reason", "重置原因"),
+              ]}
+              close={() => setEdit(null)}
+              submit="确认重置密码"
+              onSave={(d) =>
+                request("workbench/agents/" + edit.row.id + "/reset-password", {
+                  password: d.password,
+                  reason: d.reason,
+                })
+              }
+              onDone={() => finish("代理登录密码已重置，旧会话已自动下线。")}
             />
           ) : (
             <Form
@@ -447,7 +898,10 @@ export function Agents() {
                   reason: d.reason,
                 })
               }
-              onDone={() => finish("审核决定已保存。")}
+              onDone={() => {
+                window.dispatchEvent(new Event("joker:support-updated"));
+                finish("审核决定已保存。");
+              }}
             />
           )}
         </Dialog>
@@ -521,33 +975,125 @@ function PromotionArticles({ canEdit }) {
   );
 }
 
-export function Promotion({ identity }) {
-  return (
-    <SelectView items={{ promoters: "推广绑定", articles: "推广文章" }}>
-      {(kind) => kind === "promoters" ? (
-        <Report kind="promoters" title="推广员与会员" placeholder="玩家或推广员 UID" />
-      ) : (
-        <PromotionArticles canEdit={allowed(identity, "content")} />
-      )}
-    </SelectView>
-  );
-}
-export function Ledger({ identity }) {
-  const writable = identity?.permissions?.includes("financeWrite");
+export function Promotion({
+  identity,
+  navigate,
+  initialTab,
+  navSeq,
+  RoomLookup,
+  Tickets,
+  ClubOverview,
+}) {
   return (
     <SelectView
+      initialView={initialTab}
+      navSeq={navSeq}
       items={{
-        ledger: "按单查询",
-        rebates: "房卡返利",
-        agentReports: "代理经营日报",
-        recon: "渠道对账",
+        funnel: "增长归因与漏斗",
+        promoters: "推广绑定明细",
+        articles: "推广文章",
       }}
     >
       {(kind) =>
-        kind === "ledger" ? (
+        kind === "funnel" ? (
+          <PromotionFunnel
+            identity={identity}
+            navigate={navigate}
+            RoomLookup={RoomLookup}
+            Tickets={Tickets}
+            ClubOverview={ClubOverview}
+          />
+        ) : kind === "promoters" ? (
+          <Report kind="promoters" title="推广员与会员" placeholder="玩家或推广员 UID" />
+        ) : (
+          <PromotionArticles canEdit={allowed(identity, "content")} />
+        )
+      }
+    </SelectView>
+  );
+}
+export function Ledger({ identity, initialTab, navSeq, navigate }) {
+  const writable = identity?.permissions?.includes("financeWrite");
+  return (
+    <SelectView
+      initialView={initialTab}
+      navSeq={navSeq}
+      items={{
+        summary: "营收汇总",
+        economy: "虚拟经济产消",
+        gameRisk: "牌局盈亏与洗分",
+        funnel: "支付转化与掉单",
+        cohorts: "留存与 LTV 队列",
+        leaderboard: "代理排行与漏斗",
+        agentHealth: "代理留存与分佣",
+        vipChurn: "VIP 流失预警",
+        ledger: "按单查询",
+        settlements: "分佣结算审批",
+        rebates: "房卡返利",
+        agentReports: "代理经营日报",
+        recon: "渠道对账",
+        reconSla: "对账与库存周转",
+        rebateYield: "房主返利与筹码",
+      }}
+    >
+      {(kind) =>
+        kind === "summary" ? (
+          <RevenueSummary identity={identity} navigate={navigate} />
+        ) : kind === "reconSla" ? (
+          <ReconSettlementSla identity={identity} navigate={navigate} />
+        ) : kind === "rebateYield" ? (
+          <RoomOwnerRebateCenter
+            identity={identity}
+            navigate={navigate}
+            RoomLookup={RoomLookup}
+            Tickets={Tickets}
+            ClubOverview={ClubOverview}
+          />
+        ) : kind === "economy" ? (
+          <EconomyBalance
+            identity={identity}
+            navigate={navigate}
+            RoomLookup={RoomLookup}
+            Tickets={Tickets}
+            ClubOverview={ClubOverview}
+          />
+        ) : kind === "gameRisk" ? (
+          <GameRiskCenter
+            identity={identity}
+            navigate={navigate}
+            RoomLookup={RoomLookup}
+            Tickets={Tickets}
+            ClubOverview={ClubOverview}
+          />
+        ) : kind === "cohorts" ? (
+          <CohortMatrix identity={identity} />
+        ) : kind === "funnel" ? (
+          <PaymentFunnel
+            identity={identity}
+            navigate={navigate}
+            RoomLookup={RoomLookup}
+            Tickets={Tickets}
+            ClubOverview={ClubOverview}
+          />
+        ) : kind === "leaderboard" ? (
+          <AgentLeaderboard />
+        ) : kind === "agentHealth" ? (
+          <AgentNetworkHealth mode="ops" identity={identity} navigate={navigate} />
+        ) : kind === "vipChurn" ? (
+          <VipChurnRadar
+            identity={identity}
+            navigate={navigate}
+            RoomLookup={RoomLookup}
+            Tickets={Tickets}
+            ClubOverview={ClubOverview}
+          />
+        ) : kind === "settlements" ? (
+          <AgentSettlements writable={writable} />
+        ) : kind === "ledger" ? (
           <FixedQuery
             title="查询账务流水"
             path="ledger"
+            exportPath="ledger.csv"
             format={(row) => {
               const out = { ...row };
               if ("roomcard_num" in row && "to_user_id" in row) {
@@ -560,7 +1106,10 @@ export function Ledger({ identity }) {
                   ] ?? "待核实";
               }
               if ("wanted" in row && "accepted" in row) {
-                out.accepted = Number(row.accepted) === 1 ? "已到账" : "未执行";
+                out.accepted =
+                  row.accepted === true || Number(row.accepted) === 1
+                    ? "已到账"
+                    : "未执行";
               }
               return out;
             }}
@@ -570,16 +1119,20 @@ export function Ledger({ identity }) {
                 label: "账务类型",
                 options: {
                   payments: "充值订单",
-                  chips: "筹码兑换",
+                  chips: "筹码购买",
+                  chipRedemptions: "筹码兑回金币",
+                  vault: "保险柜存取与收益提取",
                   roomOwnerRebates: "房主返利",
                   gifts: "资产互赠（房卡/金币）",
                   redemptions: "积分商城兑换",
+                  hundredOrders: "百人场下注流水",
+                  douniuSettlements: "牛牛单局资金回执",
                   club: "俱乐部收费",
                 },
               },
               {
                 name: "key",
-                label: "订单号、兑换码、UID、俱乐部或活动编号",
+                label: "订单号、请求号、局号、兑换码、UID 或俱乐部编号",
                 maxLength: 100,
               },
             ]}

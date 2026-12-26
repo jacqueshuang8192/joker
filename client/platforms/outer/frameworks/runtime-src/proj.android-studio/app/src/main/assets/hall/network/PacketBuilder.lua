@@ -55,20 +55,20 @@ local function writeData(buf, dtype, val, fmt,arrayLen)
     elseif dtype == TYPE.LONG then
         val = tonumber(val) or 0
         local low = val % 2^32
-        local high = val / 2^32
+        local high = math.floor(val / 2^32)
         buf:writeInt(high)
         buf:writeUInt(low)
     elseif dtype == TYPE.ULONG then
         val = tonumber(val) or 0
         local low = val % 2^32
-        local high = val / 2^32
-        buf:writeInt(high)
+        local high = math.floor(val / 2^32)
+        buf:writeUInt(high)
         buf:writeUInt(low)
     elseif dtype == TYPE.STRING then
         if not isEntry then
             --print("write data string:"..val)
         end
-        val = tostring(val) or ""
+        val = (val ~= nil) and tostring(val) or ""
         buf:writeInt(#val + 1)
         buf:writeStringBytes(val)
         buf:writeByte(0)
@@ -97,13 +97,13 @@ local function writeData(buf, dtype, val, fmt,arrayLen)
                     buf:writeUInt(len)
                 elseif fmt.lengthType == TYPE.LONG then
                     local low = len % 2^32
-                    local high = len / 2^32
+                    local high = math.floor(len / 2^32)
                     buf:writeInt(high)
                     buf:writeUInt(low)
                 elseif fmt.lengthType == TYPE.ULONG then
                     local low = len % 2^32
-                    local high = len / 2^32
-                    buf:writeInt(high)
+                    local high = math.floor(len / 2^32)
+                    buf:writeUInt(high)
                     buf:writeUInt(low)
                 end
             else

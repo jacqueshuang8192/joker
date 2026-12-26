@@ -8,6 +8,7 @@ import java.nio.file.*;
 import java.security.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.*;
 
 /** MySQL 自带客户端负责跨版本表结构、二进制列、字符集和 INSERT 的转义；后台不会执行用户提供的 SQL。 */
@@ -77,9 +78,26 @@ final class MaintenanceMysql {
         return command.start();
     }
 
-    private static void check(Process child, String stage) throws IOException {
+    private static final long PROCESS_TIMEOUT_MS = TimeUnit.MINUTES.toMillis(5);
+
+    /** 启动独立看门狗虚拟线程，在子进程阻塞于 transferTo / readNBytes 阶段时按超时强杀子进程并解除管道阻塞。 */
+    private static Thread startWatchdog(Process child, AtomicBoolean timedOut) {
+        return Thread.startVirtualThread(
+                () -> {
+                    try {
+                        Thread.sleep(PROCESS_TIMEOUT_MS);
+                        if (child.isAlive()) {
+                            timedOut.set(true);
+                            child.destroyForcibly();
+                        }
+                    } catch (InterruptedException ignored) {
+                    }
+                });
+    }
+
+    private static void check(Process child, String stage, AtomicBoolean timedOut) throws IOException {
         try {
-            if (!child.waitFor(5, TimeUnit.MINUTES)) {
+            if (!child.waitFor(5, TimeUnit.MINUTES) || timedOut.get()) {
                 child.destroyForcibly();
                 throw new IOException(stage + "等待超时");
             }
@@ -103,6 +121,8 @@ final class MaintenanceMysql {
 
     private String inspect(String resource) throws IOException {
         Process process = start("mysql", List.of("--batch", "--skip-column-names", "--raw"));
+        AtomicBoolean timedOut = new AtomicBoolean(false);
+        Thread watchdog = startWatchdog(process, timedOut);
         try {
             try (var sql = MaintenanceMysql.class.getResourceAsStream("/maintenance/" + resource);
                     var input = process.getOutputStream()) {
@@ -113,10 +133,15 @@ final class MaintenanceMysql {
             try (var output = process.getInputStream()) {
                 result = output.readNBytes(4 * 1024 * 1024 + 1);
             }
+            if (timedOut.get()) throw new IOException("读取数据库信息等待超时");
             if (result.length > 4 * 1024 * 1024) throw new IOException("库结构清单过大");
-            check(process, "读取数据库信息");
+            check(process, "读取数据库信息", timedOut);
             return new String(result, StandardCharsets.UTF_8);
+        } catch (IOException ex) {
+            if (timedOut.get()) throw new IOException("读取数据库信息等待超时", ex);
+            throw ex;
         } finally {
+            watchdog.interrupt();
             if (process.isAlive()) process.destroyForcibly();
         }
     }
@@ -153,6 +178,8 @@ final class MaintenanceMysql {
                                 "--routines",
                                 "--events",
                                 "--triggers"));
+        AtomicBoolean timedOut = new AtomicBoolean(false);
+        Thread watchdog = startWatchdog(process, timedOut);
         var sha = digest();
         try {
             process.getOutputStream().close();
@@ -164,9 +191,14 @@ final class MaintenanceMysql {
                                     65536)) {
                 source.transferTo(zipped);
             }
-            check(process, "备份数据库");
+            if (timedOut.get()) throw new IOException("备份数据库等待超时");
+            check(process, "备份数据库", timedOut);
             return HexFormat.of().formatHex(sha.digest());
+        } catch (IOException ex) {
+            if (timedOut.get()) throw new IOException("备份数据库等待超时", ex);
+            throw ex;
         } finally {
+            watchdog.interrupt();
             if (process.isAlive()) process.destroyForcibly();
         }
     }
@@ -176,6 +208,8 @@ final class MaintenanceMysql {
                 start(
                         "mysql",
                         List.of("--binary-mode", "--local-infile=0", "--max-allowed-packet=1G"));
+        AtomicBoolean timedOut = new AtomicBoolean(false);
+        Thread watchdog = startWatchdog(process, timedOut);
         try {
             Thread.startVirtualThread(
                     () -> {
@@ -188,8 +222,13 @@ final class MaintenanceMysql {
                     var client = process.getOutputStream()) {
                 sql.transferTo(client);
             }
-            check(process, "还原数据库");
+            if (timedOut.get()) throw new IOException("还原数据库等待超时");
+            check(process, "还原数据库", timedOut);
+        } catch (IOException ex) {
+            if (timedOut.get()) throw new IOException("还原数据库等待超时", ex);
+            throw ex;
         } finally {
+            watchdog.interrupt();
             if (process.isAlive()) process.destroyForcibly();
         }
     }

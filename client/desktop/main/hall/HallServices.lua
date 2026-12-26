@@ -64,7 +64,7 @@ function M.awards(parent, ui)
             callBack=function(reply)
                 busy=false
                 if not alive then return end
-                local ok,res=pcall(json.decode,reply.netData)
+                local ok,res=pcall(json.decode,reply and reply.netData)
                 if not ok or type(res)~="table" then
                     message:setString("回执读取失败，请刷新")
                 elseif tostring(res.returnCode)~="0" then
@@ -86,13 +86,14 @@ function M.awards(parent, ui)
 
     render=function(data)
         content:removeAllChildren()
-        if #data.pools==0 then ui.label(content,"当前没有开放报名的活动",460,225,23) end
-        for i,pool in ipairs(data.pools) do
+        local pools = (type(data)=="table" and type(data.pools)=="table") and data.pools or {}
+        if #pools==0 then ui.label(content,"当前没有开放报名的活动",460,225,23) end
+        for i,pool in ipairs(pools) do
             local y=345-(i-1)*78
-            local title=ui.label(content,pool.title,12,y,24,ui.gold)
+            local title=ui.label(content,tostring(pool.title or "赛事活动"),12,y,24,ui.gold)
             title:setAnchorPoint(cc.p(0,0.5))
             title:setContentSize(cc.size(630,32))
-            local detail=ui.label(content,"玩法 "..pool.gameId.."    截止 "..pool.endsAt,12,y-30,18)
+            local detail=ui.label(content,"玩法 "..tostring(pool.gameId or "-").."    截止 "..tostring(pool.endsAt or "待定"),12,y-30,18)
             detail:setAnchorPoint(cc.p(0,0.5))
             if tonumber(pool.enrolled)==1 then
                 ui.label(content,"已报名",820,y-10,21)
@@ -108,8 +109,8 @@ function M.awards(parent, ui)
         end
         local page=#cursors
         if page>1 then ui.button(content,"上一页",110,38,300,28,function() refresh(cursors[page-1],page-1) end) end
-        if data.hasMore then
-            ui.button(content,"下一页",110,38,620,28,function() refresh(data.pools[#data.pools].poolId,page+1) end)
+        if type(data)=="table" and data.hasMore and #pools>0 and pools[#pools].poolId then
+            ui.button(content,"下一页",110,38,620,28,function() refresh(pools[#pools].poolId,page+1) end)
         end
     end
     ui.button(stage,"刷新",100,42,717,505,function() refresh(cursors[#cursors],#cursors) end)

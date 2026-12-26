@@ -77,7 +77,7 @@ function BiJiUtils:collectPlayerData(data)
     end
 
     if  data.otherInfo then
-        updateUserInfoData["city"] = json.decode(data.otherInfo)["city"]
+        updateUserInfoData["city"] = ((function(s) local ok, t = pcall(json.decode, s); return ok and type(t) == "table" and t["city"] or "" end)(data.otherInfo))
     end
 
     updateUserInfoData["nickName"] = userInfo["nickName"]

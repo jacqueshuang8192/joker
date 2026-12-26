@@ -34,6 +34,7 @@ public final class RunFastRound implements FriendRound {
                 if (card == 0x33) turn = i % seats;
             }
         }
+        if (first >= seats) throw new IllegalArgumentException("先手座位越界: " + first);
         if (first >= 0) turn = first;
         if (aces != 3 || twos != 1) throw new IllegalArgumentException("跑得快牌堆有误");
     }
@@ -63,10 +64,10 @@ public final class RunFastRound implements FriendRound {
     private boolean legal(List<Integer> cards) {
         var all = hands.get(turn);
         boolean last = cards.size() == all.size();
-        var play = RunFastPlay.classify(cards, last);
+        var play = RunFastPlay.classify(cards, last, previous);
         if (play == null || !play.beats(previous, last)) return false;
         if (!last) {
-            var finish = RunFastPlay.classify(all, true);
+            var finish = RunFastPlay.classify(all, true, previous);
             if (finish != null && finish.beats(previous, true)) return false;
         }
         return play.kind() != RunFastPlay.Kind.SINGLE || hands.get((turn+1)%seats).size() != 1 ||
@@ -75,8 +76,10 @@ public final class RunFastRound implements FriendRound {
 
     /** 查找可跟的第一手，先检查整手；按张数跳过无关的组合。 */
     public Move automatic(int seat) {
+        if (winner >= 0) throw new IllegalStateException("本局已结束");
         if(floatSeat>=0) return new Move(seat,"float0",List.of());
-        var hand = hands.get(turn);
+        if (seat != turn) throw new IllegalArgumentException("尚未轮到此玩家");
+        var hand = hands.get(seat);
         if (legal(hand)) return new Move(seat,"play",hand);
         for (int size = 1; size < hand.size(); size++) {
             if (previous != null && size != previous.size() && size != 4) continue;
@@ -111,10 +114,12 @@ public final class RunFastRound implements FriendRound {
         }
         if (winner >= 0 || turn != m.seat()) throw new IllegalStateException("尚未轮到此玩家");
         if (m.action().equals("auto")) {
+            if (!m.cards().isEmpty()) throw new IllegalArgumentException("托管操作无需选牌");
             apply(automatic(turn));
             return;
         }
         if (m.action().equals("pass")) {
+            if (!m.cards().isEmpty()) throw new IllegalArgumentException("过牌无需选牌");
             if (previous == null || !automatic(turn).action().equals("pass")) throw new IllegalArgumentException("有牌可出，不能过牌");
             turn = (turn+1)%seats;
             if (turn == leader) {
@@ -128,7 +133,7 @@ public final class RunFastRound implements FriendRound {
         var hand = hands.get(turn);
         if (!m.action().equals("play") || cards.isEmpty() || new HashSet<>(cards).size() != cards.size() ||
                 !hand.containsAll(cards) || !legal(cards)) throw new IllegalArgumentException("所选牌不符合本桌出牌规则");
-        previous = RunFastPlay.classify(cards, cards.size() == hand.size());
+        previous = RunFastPlay.classify(cards, cards.size() == hand.size(), previous);
         lead = cards;
         leader = turn;
         hand.removeAll(cards);

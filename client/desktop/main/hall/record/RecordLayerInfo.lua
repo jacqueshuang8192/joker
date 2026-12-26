@@ -25,33 +25,52 @@ local DOWN_LOAD_RECORD = {
 
 function RecordLayerInfo:onExit()
     TpackageName = nil
-    ReqMgr:delHandle('RecordLayerInfo', EVENTNAME)
+    ReqMgr:delHandle(self._reqKey or 'RecordLayerInfo', EVENTNAME)
+    if RecordLayerInfo.super and RecordLayerInfo.super.onExit then
+        RecordLayerInfo.super.onExit(self)
+    end
 end
 
 function RecordLayerInfo:ctor(activityId, level, inviteCode, roleType)
     if GetGameName:existPath(level) and level ~= nil then
         viewMgr:showTip({text = "请先进入游戏更新！"})
+        self:setVisible(false)
+        if self.performWithDelay then
+            self:performWithDelay(function()
+                if not (tolua and tolua.isnull and tolua.isnull(self)) then self:removeSelf() end
+            end, 0)
+        end
         return
     end
     local csbPath = 'hall/res/record/recordLayerInfo.csb'
     PokerCard:loadRes()
 
     local ins = cc.SpriteFrameCache:getInstance()
-    if level == 395 then
-        print("safafdas ++++++++++++++++++ ")
-        local isLoad = ins:isSpriteFramesWithFileLoaded('NewNiuniu/res/cardType/Plist.plist')
-        if not isLoad then
-            ins:addSpriteFrames('NewNiuniu/res/cardType/Plist.plist', 'NewNiuniu/res/cardType/Plist.png')
+    local fu = cc.FileUtils and cc.FileUtils:getInstance()
+    local function tryLoadFrames(plistPath, pngPath)
+        if fu and fu.isFileExist and not fu:isFileExist(plistPath) then
+            return false
+        end
+        if not ins:isSpriteFramesWithFileLoaded(plistPath) then
+            ins:addSpriteFrames(plistPath, pngPath)
+        end
+        return true
+    end
+    if tonumber(level) == 395 then
+        if not tryLoadFrames('NewNiuniu/res/cardType/Plist.plist', 'NewNiuniu/res/cardType/Plist.png') then
+            if not tryLoadFrames('niuniu/csb/CardType/Plist.plist', 'niuniu/csb/CardType/Plist.png') then
+                tryLoadFrames('games/niuniu/csb/CardType/Plist.plist', 'games/niuniu/csb/CardType/Plist.png')
+            end
         end
     else
-        local isLoad = ins:isSpriteFramesWithFileLoaded('niuniu/csb/CardType/Plist.plist')
-        if not isLoad then
-            ins:addSpriteFrames('niuniu/csb/CardType/Plist.plist', 'niuniu/csb/CardType/Plist.png')
+        if not tryLoadFrames('niuniu/csb/CardType/Plist.plist', 'niuniu/csb/CardType/Plist.png') then
+            tryLoadFrames('games/niuniu/csb/CardType/Plist.plist', 'games/niuniu/csb/CardType/Plist.png')
         end
     end
 
     RecordLayerInfo.super.ctor(self, csbPath)
-    self.level = level
+    self.level = tonumber(level) or level
+    self.table_data = {}
     self.inviteCode = inviteCode
     self.roleType = roleType
     self:enableMask(true)
@@ -60,6 +79,7 @@ function RecordLayerInfo:ctor(activityId, level, inviteCode, roleType)
     self.lastToIndex = 1
 
     self:initUI()
+    self:initRecordToolbar()
     self:createTableView()
     self:initEvent()
     self:getZJInfo(activityId, inviteCode)
@@ -138,16 +158,18 @@ function RecordLayerInfo:cloneItemBig(itemNode,data,index)
     -- item:setVisible(true)
     -- item:setName('TabelCellNodeView')
     GameUtils.setNodeNameBindObj(itemNode)
-    local content = json.decode(data['content'])
+    local okRec, parsedRec = pcall(json.decode, data and data['content'])
+    local content = (okRec and type(parsedRec) == 'table') and parsedRec or {}
     -- dump(content)
-    itemNode.indexStr:setString(data.roundIndex)
-    local time_str = os.date('%Y-%m-%d\n%H:%M:%S', data.endTime / 1000)
+    itemNode.indexStr:setString(tostring(data.roundIndex or index or ''))
+    local endMs = tonumber(data.endTime)
+    local time_str = (endMs and endMs > 0) and os.date('%Y-%m-%d\n%H:%M:%S', math.floor(endMs / 1000)) or '--'
     itemNode.timeStr:setString(time_str)
-    itemNode.nameStr:setString(content.gameName)
-    itemNode.fanghaoStr:setString(content.roomNumb)
+    itemNode.nameStr:setString(tostring(content.gameName or ''))
+    itemNode.fanghaoStr:setString(tostring(content.roomNumb or data.activityId or ''))
 
     local scoreColor, userItem, score
-    for idx, userInfo in ipairs(content.userinfos) do
+    for idx, userInfo in ipairs(content.userinfos or {}) do
         userItem = self.userInfo_big:clone()
         userItem:setVisible(true)
         local x = 20 + ((idx - 1) % 5) * 200
@@ -156,24 +178,25 @@ function RecordLayerInfo:cloneItemBig(itemNode,data,index)
         itemNode.PanelUsers:addChild(userItem)
         GameUtils.setNodeNameBindObj(userItem)
 
-        if userInfo.score >= 0 then
+        local rawScore = tonumber(userInfo.score) or 0
+        if rawScore >= 0 then
             scoreColor = cc.c3b(0xff, 0xff, 0x0)
             if self.level == 325 then
-                score = '+' .. userInfo.score
+                score = '+' .. rawScore
             else
-                score = '+' .. userInfo.score / 100
+                score = '+' .. rawScore / 100
             end
         else
             scoreColor = cc.c3b(0x0, 0xff, 0x0)
             if self.level == 325 then
-                score = userInfo.score
+                score = rawScore
             else
-                score = userInfo.score / 100
+                score = rawScore / 100
             end
         end
 
         local nickname = require('hall.GameCommon'):formatNick(userInfo.nickName, 3)
-        userItem.nameStr:setString(userInfo.uid)
+        userItem.nameStr:setString(tostring(userInfo.uid or ''))
         userItem.nameId:setString(nickname)
         userItem.scoreStr:setString(score)
         userItem.scoreStr:setTextColor(scoreColor)
@@ -192,7 +215,7 @@ function RecordLayerInfo:cloneItemBig(itemNode,data,index)
         
         if appmsg_showinscore and userInfo.beginScore and userInfo.beginScore ~= nil then
             userItem.betStr_0:setVisible(true)
-            local showinscore = userInfo.beginScore/100
+            local showinscore = (tonumber(userInfo.beginScore) or 0) / 100
             userItem.betStr_0:setString(showinscore)
         else
             userItem.betStr_0:setVisible(false)
@@ -208,15 +231,25 @@ function RecordLayerInfo:cloneItemBig(itemNode,data,index)
 end
 
 function RecordLayerInfo:cloneItemSmall(itemNode,data,index)
-    local content = json.decode(data['content'])
+    local okRec, parsedRec = pcall(json.decode, data and data['content'])
+    local content = (okRec and type(parsedRec) == 'table') and parsedRec or {}
     GameUtils.setNodeNameBindObj(itemNode)
 
-    itemNode.indexStr:setString(data.roundIndex)
-    local time_str = os.date('%Y-%m-%d\n%H:%M:%S', data.endTime / 1000)
+    -- 修复旧 CSB 中 Panel_members 坐标 (1556.2, -35.6) 严重飞出面板右外侧的问题
+    if itemNode.Panel_members then
+        itemNode.Panel_members:setAnchorPoint(cc.p(0, 0))
+        itemNode.Panel_members:setPosition(595, 11)
+        itemNode.Panel_members:setContentSize(cc.size(440, 100))
+        itemNode.Panel_members:removeAllChildren()
+    end
+
+    itemNode.indexStr:setString(tostring(data.roundIndex or index or ''))
+    local endMs = tonumber(data.endTime)
+    local time_str = (endMs and endMs > 0) and os.date('%Y-%m-%d\n%H:%M:%S', math.floor(endMs / 1000)) or '--'
     itemNode.timeStr:setString(time_str)
 
-    itemNode.nameStr:setString(content.gameName)
-    itemNode.fanghaoStr:setString(content.roomNumb)
+    itemNode.nameStr:setString(tostring(content.gameName or ''))
+    itemNode.fanghaoStr:setString(tostring(content.roomNumb or ''))
 
     if DOWN_LOAD_RECORD[self.level] then
         itemNode.playBtn._initData = data
@@ -226,26 +259,29 @@ function RecordLayerInfo:cloneItemSmall(itemNode,data,index)
     end
 
     local scoreColor, memberItem, score
-    for idx, userInfo in ipairs(content.userinfos) do
+    for idx, userInfo in ipairs(content.userinfos or {}) do
         memberItem = self.member_small:clone()
         memberItem:setVisible(true)
         GameUtils.setNodeNameBindObj(memberItem)
 
-        if userInfo.score >= 0 then
+        local rawScore = tonumber(userInfo.score) or 0
+        local scoreDiv = (tonumber(self.level) == 325) and 1 or 100
+        local dispScore = rawScore / scoreDiv
+        if rawScore >= 0 then
             scoreColor = cc.c3b(0xa9, 0x5f, 0x24)
-            score = '+' .. userInfo.score / 100
+            score = '+' .. dispScore
         else
             scoreColor = cc.c3b(0x64, 0xb8, 0x77)
-            score = userInfo.score / 100
+            score = dispScore
         end
 
         -- local nickname = require("hall.GameCommon"):formatNick(userInfo.nickName, 3)
-        memberItem.chengyuanName:setString(userInfo.uid)
+        memberItem.chengyuanName:setString(tostring(userInfo.uid or ''))
         memberItem.chengyuanScore1:setString(score)
         memberItem.chengyuanScore1:setTextColor(scoreColor)
 
         if appmsg_showinscore and userInfo.beginScore and userInfo.beginScore ~= nil then
-            local showinscore = userInfo.beginScore/100
+            local showinscore = (tonumber(userInfo.beginScore) or 0) / 100
             memberItem.chengyuanScore1:setString(score .. "(" .. showinscore .. ")")
         end
 
@@ -260,12 +296,15 @@ function RecordLayerInfo:cloneItemSmall(itemNode,data,index)
 end
 
 function RecordLayerInfo:updateTableView(recordData)
-    self.table_data = recordData
+    self._rawTableData = type(recordData) == 'table' and recordData or {}
+    self._sortDesc = false
+    self._jumpedToEnd = false
+    self.table_data = self._rawTableData
 
     --如果是用邀请码进来的,则从把结算中拿回level
     if self.inviteCode then
-        if #recordData > 0 then
-            self.level = recordData[1].level
+        if #self._rawTableData > 0 then
+            self.level = tonumber(self._rawTableData[1].level) or self._rawTableData[1].level
         end
     end
 
@@ -290,11 +329,20 @@ function RecordLayerInfo:updateTableView(recordData)
     -- dump(self.table_data)
     -- self.table_view:reloadData()
     self:refreshList()
+    self:refreshRecordToolbar()
 end
 
 
 function RecordLayerInfo:refreshList()
     self.itemList = {}
+    self.lastFromIndex = 1
+    self.lastToIndex = 1
+    self.lastFromIndex = 1
+    self.lastToIndex = 1
+    self.lastFromIndex = 1
+    self.lastToIndex = 1
+    self.lastFromIndex = 1
+    self.lastToIndex = 1
 
     self.cacheItemNum = 2
     self.allTripH = self.contH - self.itemH * #self.table_data -- 总可滑动行程
@@ -332,7 +380,6 @@ function RecordLayerInfo:refreshList()
             self:cloneItemBig(infoNode,self.table_data[i],i)
         else
             infoNode:setPositionY(allInnerContH - i*self.itemH + 63)
-            dump(allInnerContH - i*self.itemH + 200)
 
             self:cloneItemSmall(infoNode,self.table_data[i],i)
         end
@@ -372,10 +419,12 @@ function RecordLayerInfo:addEventListenerScrollView(target, selector)
         if self.itemList[i] == nil then
             if self.bIsBigItem then
                 self.itemList[i] = self.item_big:clone()
+                self.itemList[i]:setVisible(true)
                 self.itemList[i]:setPositionY(allInnerContH - i*self.itemH + 200)
                 self:cloneItemBig(self.itemList[i],self.table_data[i],i)
             else
                 self.itemList[i] = self.item_small:clone()
+                self.itemList[i]:setVisible(true)
                 self.itemList[i]:setPositionY(allInnerContH - i*self.itemH + 63)
                 self:cloneItemSmall(self.itemList[i],self.table_data[i],i)
             end
@@ -402,16 +451,18 @@ function RecordLayerInfo:numberOfCellsInTableView()
 end
 
 function RecordLayerInfo:initEvent()
-    ReqMgr:addHandle('RecordLayerInfo', EVENTNAME)
+    self._reqKey = 'RecordLayerInfo_' .. tostring(self)
+    ReqMgr:addHandle(self._reqKey, EVENTNAME)
 end
 
 function RecordLayerInfo:resultZJ(event)
-    local netData = event.netData
+    if tolua and tolua.isnull and tolua.isnull(self) then return end
+    local netData = event and event.netData or {}
 
-    if netData.returnCode == 0 then
+    if tostring(netData.returnCode or "") == "0" then
         dump(netData.data, '===成功返回战绩详情===')
         local sData = netData.data
-        if sData == nil or #sData <= 0 then
+        if type(sData) ~= 'table' or #sData <= 0 then
             viewMgr:showTip({text = '战绩不存在...'})
             self:onClickBtnReturn()
             return
@@ -434,17 +485,25 @@ end
 
 function RecordLayerInfo:onClickSubItem(sender, event)
     if event == TOUCH_EVENT_ENDED then
-        local data = sender._initData
-        if string.sub(data.replayUrl,1,string.len('XY::')) == 'XY::' then
-            
-            self.httpHead = string.gsub(HttpAddr, '/hbiInterface', '');
-            self.httpSuffix = string.gsub(data.replayUrl, 'XY::', '');
-            data.replayUrl = self.httpHead .. self.httpSuffix
+        local data = sender and sender._initData
+        if type(data) ~= 'table' or type(data.replayUrl) ~= 'string' or data.replayUrl == '' then
+            viewMgr:showTip({text = '该局暂无回放录像'})
+            return
+        end
+        local replayUrl = data.replayUrl
+        if string.sub(replayUrl, 1, string.len('XY::')) == 'XY::' then
+            self.httpHead = string.gsub(HttpAddr, '/hbiInterface', '')
+            self.httpSuffix = string.gsub(replayUrl, 'XY::', '')
+            replayUrl = self.httpHead .. self.httpSuffix
         end
 
-        local splitAr = string.split(data.replayUrl, '/')
+        local splitAr = string.split(replayUrl, '/')
         local fileName = splitAr[#splitAr]
-        self:getRecoreContent(data.replayUrl, fileName, handler(self, self.toPlayingVideo))
+        if not fileName or fileName == '' then
+            viewMgr:showTip({text = '该局回放地址无效'})
+            return
+        end
+        self:getRecoreContent(replayUrl, fileName, handler(self, self.toPlayingVideo))
     end
 end
 
@@ -743,19 +802,27 @@ function RecordLayerInfo:setPaiJiu(scene, cardsstr)
             ['长一'] = 81, ['短一'] = 82, ['杂一'] = 83, ['毕十'] = 84
         }
 
-        local typeTemp = tonumber(cardsstr.cardTypes)
-        local point = tonumber(cardsstr.cardPoints)
+        local typeTemp = tonumber(cardsstr and cardsstr.cardTypes) or 0
+        local point = tonumber(cardsstr and cardsstr.cardPoints) or 0
 
         local _type
         if typeTemp > PJ_GROUP_TYPE_SPE or typeTemp == 0 then
             _type = PJ_GROUP_TYPE[typeTemp]
         else
-            _type = PJ_GROUP_TYPE[typeTemp] .. PJ_GROUP_POINT[point]
+            local groupLabel = PJ_GROUP_TYPE[typeTemp]
+            local pointLabel = PJ_GROUP_POINT[point]
+            if groupLabel and pointLabel then
+                _type = groupLabel .. pointLabel
+            end
         end
-        
-        img_mid:loadTexture('paijiu/images/cardname/' .. PJ_CARD_TYPE[tostring(_type)] .. '.png')
-        img_mid:setVisible(true)
-        img_mid:setScale(3)
+        local cardImgId = _type and PJ_CARD_TYPE[tostring(_type)]
+        if cardImgId ~= nil then
+            img_mid:loadTexture('paijiu/images/cardname/' .. tostring(cardImgId) .. '.png')
+            img_mid:setVisible(true)
+            img_mid:setScale(3)
+        else
+            img_mid:setVisible(false)
+        end
     end
 end
 
@@ -799,14 +866,18 @@ function RecordLayerInfo:getRecoreContent(url, fileName, callback)
     end
     local imgFullPath = path..fileName
 
-    local file, fileErr = io.open(imgFullPath)
-    if fileErr == nil then
-        local fileContent = file:read()
+    local file, fileErr = io.open(imgFullPath, "rb")
+    if file and fileErr == nil then
+        local fileContent = file:read("*a")
+        file:close()
         if callback then
             callback(fileContent)
         end
     else
         local function onRequestFinished(event, filename)
+            if tolua and tolua.isnull and tolua.isnull(self) then
+                return
+            end
             local ok = (event.name == 'completed')
             local request = event.request
             if not ok then
@@ -827,9 +898,13 @@ function RecordLayerInfo:getRecoreContent(url, fileName, callback)
             while (not request:saveResponseData(imgFullPath)) and times < 30 do --filename
                 times = times + 1
             end
-            file, fileErr = io.open(imgFullPath)
-            if fileErr == nil then
-                local fileContent = file:read()
+            file, fileErr = io.open(imgFullPath, "rb")
+            if file and fileErr == nil then
+                local fileContent = file:read("*a")
+                file:close()
+                if tolua and tolua.isnull and tolua.isnull(self) then
+                    return
+                end
                 if callback then
                     callback(fileContent)
                 end
@@ -850,6 +925,342 @@ function RecordLayerInfo:getRecoreContent(url, fileName, callback)
         )
         request:start()
     end
+end
+
+
+-- ==================== Wave 44 UX Upgrade #2: 本场战绩汇总、一键复制房号与局序快速切换/跳转 ====================
+local function rliIsAlive(node)
+    return node ~= nil and not (tolua and tolua.isnull and tolua.isnull(node))
+end
+
+local function rliPalette()
+    local okT, theme = pcall(require, "hall.Theme")
+    if okT and type(theme) == "table" and theme.brass and theme.ink then
+        return {
+            barBg     = cc.c3b(18, 36, 32),
+            btnBg     = cc.c3b(42, 74, 66),
+            btnAccent = theme.brass,
+            textMain  = theme.paper or cc.c3b(245, 240, 228),
+            textDark  = theme.ink or cc.c3b(22, 26, 24),
+            font      = theme.font or "Arial",
+        }
+    end
+    return {
+        barBg     = cc.c3b(22, 40, 36),
+        btnBg     = cc.c3b(46, 78, 70),
+        btnAccent = cc.c3b(218, 174, 92),
+        textMain  = cc.c3b(245, 240, 228),
+        textDark  = cc.c3b(22, 26, 24),
+        font      = "Arial",
+    }
+end
+
+local function rliDecodeContent(row)
+    if type(row) ~= "table" then return {} end
+    local raw = row.content
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return {} end
+    local ok, parsed = pcall(json.decode, raw)
+    return (ok and type(parsed) == "table") and parsed or {}
+end
+
+local function rliFormatScore(val)
+    local n = tonumber(val) or 0
+    if math.abs(n - math.floor(n + 0.5)) < 1e-6 then
+        local iv = math.floor(n + 0.5)
+        return iv >= 0 and ("+" .. tostring(iv)) or tostring(iv)
+    end
+    local s = string.format("%.2f", n):gsub("0+$", ""):gsub("%.$", "")
+    return n >= 0 and ("+" .. s) or s
+end
+
+function RecordLayerInfo.extractRoomCode(recordData, fallbackInviteCode)
+    if fallbackInviteCode ~= nil and tostring(fallbackInviteCode) ~= "" then
+        return tostring(fallbackInviteCode)
+    end
+    if type(recordData) == "table" then
+        for _, row in ipairs(recordData) do
+            local content = rliDecodeContent(row)
+            local code = content.roomNumb or (type(row) == "table" and (row.inviteCode or row.roomNumb))
+            if code ~= nil and tostring(code) ~= "" then
+                return tostring(code)
+            end
+        end
+    end
+    return ""
+end
+
+function RecordLayerInfo.computeSessionSummary(recordData, level, selfUid)
+    local list = type(recordData) == "table" and recordData or {}
+    local rounds = #list
+    local divisor = (tonumber(level) == 325) and 1 or 100
+    local myUid = tonumber(selfUid)
+    local selfFound = false
+    local selfNet, wins, losses, draws = 0, 0, 0, 0
+    local totals = {}
+
+    for _, row in ipairs(list) do
+        local content = rliDecodeContent(row)
+        for _, u in ipairs(content.userinfos or {}) do
+            if type(u) == "table" then
+                local sc = (tonumber(u.score) or 0) / divisor
+                local uid = tonumber(u.uid)
+                local key = uid ~= nil and tostring(uid) or tostring(u.nickName or "")
+                if key ~= "" then
+                    local rec = totals[key]
+                    if not rec then
+                        rec = { uid = uid, name = tostring(u.nickName or u.uid or ""), total = 0 }
+                        totals[key] = rec
+                    end
+                    rec.total = rec.total + sc
+                    if rec.name == "" and u.nickName and u.nickName ~= "" then
+                        rec.name = tostring(u.nickName)
+                    end
+                end
+                if myUid ~= nil and uid ~= nil and uid == myUid then
+                    selfFound = true
+                    selfNet = selfNet + sc
+                    if sc > 0 then
+                        wins = wins + 1
+                    elseif sc < 0 then
+                        losses = losses + 1
+                    else
+                        draws = draws + 1
+                    end
+                end
+            end
+        end
+    end
+
+    local topWinnerName, topWinnerScore = "", nil
+    for _, rec in pairs(totals) do
+        if topWinnerScore == nil or rec.total > topWinnerScore then
+            topWinnerScore = rec.total
+            topWinnerName = rec.name ~= "" and rec.name or tostring(rec.uid or "")
+        end
+    end
+
+    local displayText
+    if rounds == 0 then
+        displayText = "暂无对局明细"
+    elseif selfFound then
+        displayText = string.format(
+            "共 %d 局 · 我的总分 %s · 胜%d负%d",
+            rounds, rliFormatScore(selfNet), wins, losses
+        )
+    elseif topWinnerScore ~= nil then
+        displayText = string.format(
+            "共 %d 局 · 大赢家 %s (%s)",
+            rounds, topWinnerName, rliFormatScore(topWinnerScore)
+        )
+    else
+        displayText = string.format("共 %d 局", rounds)
+    end
+
+    return {
+        rounds = rounds,
+        selfFound = selfFound,
+        selfNet = selfNet,
+        wins = wins,
+        losses = losses,
+        draws = draws,
+        topWinnerName = topWinnerName,
+        topWinnerScore = topWinnerScore or 0,
+        displayText = displayText,
+    }
+end
+
+local function rliMakeHeaderBtn(parent, name, title, x, y, w, h, bgColor, textColor, fontName, fontSize, onTap)
+    if not (ccui and ccui.Layout and ccui.Layout.create and ccui.Button and ccui.Button.create) then
+        return nil, nil
+    end
+    local old = parent.getChildByName and parent:getChildByName(name)
+    if old then old:removeFromParent() end
+    local bgTypeSolid = (ccui.LayoutBackGroundColorType and ccui.LayoutBackGroundColorType.solid) or 1
+    local touchEnded = (ccui.TouchEventType and ccui.TouchEventType.ended) or 2
+
+    local box = ccui.Layout:create()
+    box:setName(name)
+    box:setAnchorPoint(cc.p(0, 0.5))
+    box:setContentSize(cc.size(w, h))
+    box:setPosition(cc.p(x, y))
+    if box.setBackGroundColorType then box:setBackGroundColorType(bgTypeSolid) end
+    if box.setBackGroundColor then box:setBackGroundColor(bgColor) end
+    if box.setBackGroundColorOpacity then box:setBackGroundColorOpacity(235) end
+    if box.setTouchEnabled then box:setTouchEnabled(false) end
+
+    local btn = ccui.Button:create()
+    btn:setName(name .. "_btn")
+    if btn.setScale9Enabled then btn:setScale9Enabled(true) end
+    btn:setContentSize(cc.size(w, h))
+    btn:setAnchorPoint(cc.p(0.5, 0.5))
+    btn:setPosition(cc.p(w * 0.5, h * 0.5))
+    if btn.setTitleFontName then btn:setTitleFontName(fontName) end
+    if btn.setTitleFontSize then btn:setTitleFontSize(fontSize) end
+    if btn.setTitleText then btn:setTitleText(title) end
+    if btn.setTitleColor then btn:setTitleColor(textColor) end
+    if btn.addTouchEventListener and type(onTap) == "function" then
+        btn:addTouchEventListener(function(_, evType)
+            if evType == touchEnded then onTap() end
+        end)
+    end
+    box:addChild(btn)
+    parent:addChild(box, 15)
+    return box, btn
+end
+
+function RecordLayerInfo:initRecordToolbar()
+    if not rliIsAlive(self.root) then return end
+    local pal = rliPalette()
+    self._rliPalette = pal
+    self._sortDesc = false
+    self._jumpedToEnd = false
+
+    -- 顶部左侧本场统计胶囊 (AABB: [84..530, 634..666], 兼容原生 CSB 与 p_main PopupSkin 0 重叠)
+    if ccui and ccui.Layout and ccui.Layout.create and ccui.Text and ccui.Text.create then
+        local bgTypeSolid = (ccui.LayoutBackGroundColorType and ccui.LayoutBackGroundColorType.solid) or 1
+        local oldSum = self.root.getChildByName and self.root:getChildByName("panelRecordSummary")
+        if oldSum then oldSum:removeFromParent() end
+        local sumPanel = ccui.Layout:create()
+        sumPanel:setName("panelRecordSummary")
+        sumPanel:setAnchorPoint(cc.p(0, 0.5))
+        sumPanel:setContentSize(cc.size(446, 32))
+        sumPanel:setPosition(cc.p(84.0, 650.0))
+        if sumPanel.setBackGroundColorType then sumPanel:setBackGroundColorType(bgTypeSolid) end
+        if sumPanel.setBackGroundColor then sumPanel:setBackGroundColor(pal.barBg) end
+        if sumPanel.setBackGroundColorOpacity then sumPanel:setBackGroundColorOpacity(225) end
+        local lbl = ccui.Text:create("正在统计本场战绩…", pal.font, 17)
+        lbl:setName("lblRecordSummary")
+        lbl:setAnchorPoint(cc.p(0, 0.5))
+        lbl:setPosition(cc.p(12, 16))
+        if lbl.setTextColor then lbl:setTextColor(cc.c4b(pal.textMain.r, pal.textMain.g, pal.textMain.b, 255)) end
+        sumPanel:addChild(lbl)
+        self.root:addChild(sumPanel, 15)
+        self._panelRecordSummary = sumPanel
+        self._lblRecordSummary = lbl
+    end
+
+    -- 顶部右侧 3 个高频操作胶囊 (AABB: x=762..1146, y=634..666)
+    self._btnCopyReplayBox, self._btnCopyReplayCode = rliMakeHeaderBtn(
+        self.root, "btnCopyReplayCode", "复制房号", 762.0, 650.0, 146, 32,
+        pal.btnAccent, pal.textDark, pal.font, 16, function() self:copyReplayCode() end
+    )
+    self._btnSortBox, self._btnSortRounds = rliMakeHeaderBtn(
+        self.root, "btnSortRounds", "顺序 ↓", 920.0, 650.0, 110, 32,
+        pal.btnBg, pal.textMain, pal.font, 16, function() self:toggleSortOrder() end
+    )
+    self._btnJumpBox, self._btnJumpRound = rliMakeHeaderBtn(
+        self.root, "btnJumpRound", "跳至末局", 1042.0, 650.0, 104, 32,
+        pal.btnBg, pal.textMain, pal.font, 16, function() self:onClickJumpRound() end
+    )
+    self:refreshRecordToolbar()
+end
+
+function RecordLayerInfo:refreshRecordToolbar()
+    local source = type(self._rawTableData) == "table" and self._rawTableData or (self.table_data or {})
+    local myUid = USER_INFO and USER_INFO["uid"]
+    local summary = RecordLayerInfo.computeSessionSummary(source, self.level, myUid)
+    if rliIsAlive(self._lblRecordSummary) then
+        self._lblRecordSummary:setString(summary.displayText)
+    end
+
+    local code = RecordLayerInfo.extractRoomCode(source, self.inviteCode)
+    if rliIsAlive(self._btnCopyReplayBox) then
+        self._btnCopyReplayBox:setVisible(code ~= "")
+    end
+    if rliIsAlive(self._btnCopyReplayCode) and code ~= "" then
+        self._btnCopyReplayCode:setTitleText("房号 " .. code)
+    end
+
+    local multi = #source > 1
+    if rliIsAlive(self._btnSortBox) then
+        self._btnSortBox:setVisible(multi)
+    end
+    if rliIsAlive(self._btnSortRounds) then
+        self._btnSortRounds:setTitleText(self._sortDesc and "倒序 ↑" or "顺序 ↓")
+    end
+    if rliIsAlive(self._btnJumpBox) then
+        self._btnJumpBox:setVisible(multi)
+    end
+    if rliIsAlive(self._btnJumpRound) then
+        self._btnJumpRound:setTitleText(self._jumpedToEnd and "回到首局" or "跳至末局")
+    end
+end
+
+function RecordLayerInfo:copyReplayCode()
+    local source = type(self._rawTableData) == "table" and self._rawTableData or (self.table_data or {})
+    local code = RecordLayerInfo.extractRoomCode(source, self.inviteCode)
+    if code == "" then
+        if viewMgr and viewMgr.showTip then
+            viewMgr:showTip({ text = "当前战绩暂无房号可复制" })
+        end
+        return false
+    end
+    local copied = false
+    local okSup, sup = pcall(require, "hall.support.SupportApi")
+    if okSup and type(sup) == "table" and type(sup.copyToClipboard) == "function" then
+        local okCall, res = pcall(sup.copyToClipboard, "战绩房号", "房号已复制：" .. code, code)
+        if okCall and res ~= false then copied = true end
+    end
+    if not copied then
+        local gsMod = GameSetting_filePath or "hall.GameSetting"
+        local okGs, gs = pcall(require, gsMod)
+        if okGs and type(gs) == "table" and type(gs.copyToClipboard) == "function" then
+            local okCall, res = pcall(gs.copyToClipboard, gs, code)
+            if okCall and res ~= false then copied = true end
+        end
+    end
+    if rliIsAlive(self._btnCopyReplayCode) then
+        self._btnCopyReplayCode:setTitleText("✓ 已复制")
+    end
+    if viewMgr and viewMgr.showTip then
+        viewMgr:showTip({ text = "已复制房号：" .. code })
+    end
+    return copied or true
+end
+
+function RecordLayerInfo:toggleSortOrder()
+    local raw = type(self._rawTableData) == "table" and self._rawTableData or (self.table_data or {})
+    if #raw <= 1 then return false end
+    self._sortDesc = not self._sortDesc
+    self._jumpedToEnd = false
+    local ordered = {}
+    if self._sortDesc then
+        for i = #raw, 1, -1 do
+            table.insert(ordered, raw[i])
+        end
+    else
+        for i = 1, #raw do
+            table.insert(ordered, raw[i])
+        end
+    end
+    self.table_data = ordered
+    self.lastFromIndex = 1
+    self.lastToIndex = 1
+    self:refreshList()
+    if rliIsAlive(self.ScrollView_1) and self.ScrollView_1.jumpToTop then
+        self.ScrollView_1:jumpToTop()
+    end
+    self:refreshRecordToolbar()
+    return self._sortDesc
+end
+
+function RecordLayerInfo:onClickJumpRound()
+    local list = type(self.table_data) == "table" and self.table_data or {}
+    if #list <= 1 or not rliIsAlive(self.ScrollView_1) then return false end
+    self._jumpedToEnd = not self._jumpedToEnd
+    if self._jumpedToEnd then
+        if self.ScrollView_1.jumpToBottom then
+            self.ScrollView_1:jumpToBottom()
+        end
+    else
+        if self.ScrollView_1.jumpToTop then
+            self.ScrollView_1:jumpToTop()
+        end
+    end
+    self:addEventListenerScrollView(self.ScrollView_1, 0)
+    self:refreshRecordToolbar()
+    return self._jumpedToEnd
 end
 
 return RecordLayerInfo

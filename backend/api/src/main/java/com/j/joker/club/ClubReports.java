@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.j.joker.mapper.ClubManagementMapper;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.*;
 
 final class ClubReports {
@@ -65,17 +66,25 @@ final class ClubReports {
             var row = result.getResultObject();
             JsonNode seats;
             try {
-                seats = JSON.readTree(row.content()).required("userinfos");
+                JsonNode root = JSON.readTree(row.content());
+                seats = root == null ? null : root.get("userinfos");
+                if (seats == null || !seats.isArray()) return;
             } catch (Exception invalid) {
-                throw new IllegalStateException("俱乐部结算回执缺少玩家明细", invalid);
+                org.slf4j.LoggerFactory.getLogger(ClubReports.class)
+                        .warn("跳过损坏的俱乐部结算回执 {}: {}", row.roundId(), invalid.getMessage());
+                return;
             }
             long high = 0;
-            for (var seat : seats)
-                high = Math.max(high, seat.required("score").longValue());
             for (var seat : seats) {
-                int uid = seat.required("uid").intValue();
-                if (!roster.canRead(uid)) continue;
-                long points = seat.required("score").longValue();
+                if (seat != null && seat.hasNonNull("score")) {
+                    high = Math.max(high, seat.get("score").asLong(0L));
+                }
+            }
+            for (var seat : seats) {
+                if (seat == null || !seat.hasNonNull("uid") || !seat.hasNonNull("score")) continue;
+                int uid = seat.get("uid").asInt(0);
+                if (uid <= 0 || !roster.canRead(uid)) continue;
+                long points = seat.get("score").asLong(0L);
                 boolean win = points > 0 && points == high;
                 scores.computeIfAbsent(uid, k -> new Score()).play(points, win);
                 var day = days.computeIfAbsent(row.date(), k -> new Day());
@@ -92,7 +101,9 @@ final class ClubReports {
             if (roster.canRead(receiver))
                 scores.computeIfAbsent(receiver, k -> new Score()).income += row.amount();
         });
-        queries.debits(roster.club(), start, end, completeOnly, result -> {
+        long startSec = start.atZone(ZoneId.of("Asia/Shanghai")).toEpochSecond();
+        long endSec = end.atZone(ZoneId.of("Asia/Shanghai")).toEpochSecond();
+        queries.debits(roster.club(), startSec, endSec, completeOnly, result -> {
             var row = result.getResultObject();
             int uid = row.uid();
             if (roster.canRead(uid))

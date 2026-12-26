@@ -1,3 +1,11 @@
+local function vipSafeDecode(raw)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw)
+    if ok and type(parsed) == "table" then return parsed end
+    return nil
+end
+
 local Scene = class("Scene")
 
 --当前界面
@@ -296,7 +304,7 @@ function Scene:CreateScene()
 
                         for k1,v1 in pairs(gameList) do
 
-                            local content = json.decode(v1.content)
+                            local content = vipSafeDecode(v1 and v1.content) or {}
 
                             if lastCreateGameLevel == content.level then
 
@@ -1127,7 +1135,7 @@ function Scene:showSecondGameList(gameConfig)
 
                                 end
 
-                                local content = json.decode(v.content)
+                                local content = vipSafeDecode(v and v.content) or {}
 
                                 --标记选中
                                 tab_ItemLayer_bg_iv:loadTexture(CreateGroup_TabItemBg_s_filePath)
@@ -1169,7 +1177,7 @@ function Scene:showSecondGameList(gameConfig)
                             return
                         end
 
-                        local content = json.decode(v.content)
+                        local content = vipSafeDecode(v and v.content) or {}
 
                         if content == nil then
                             return
@@ -1293,7 +1301,7 @@ function Scene:showSecondGameList(gameConfig)
 
                                 end
 
-                                local content = json.decode(v.content)
+                                local content = vipSafeDecode(v and v.content) or {}
 
                                 --标记选中
                                 tab_ItemLayer_bg_iv:loadTexture(CreateGroup_TabItemBg_s_filePath)
@@ -1335,7 +1343,7 @@ function Scene:showSecondGameList(gameConfig)
                             return
                         end
 
-                        local content = json.decode(v.content)
+                        local content = vipSafeDecode(v and v.content) or {}
 
                         if content == nil then
                             return
@@ -1466,7 +1474,7 @@ function Scene:showSecondGameList(gameConfig)
 
                         end
 
-                        local content = json.decode(v.content)
+                        local content = vipSafeDecode(v and v.content) or {}
 
                         --标记选中
                         tab_ItemLayer_bg_iv:loadTexture(CreateGroup_TabItemBg_s_filePath)
@@ -1508,7 +1516,7 @@ function Scene:showSecondGameList(gameConfig)
                     return
                 end
 
-                local content = json.decode(v.content)
+                local content = vipSafeDecode(v and v.content) or {}
 
                 if content == nil then
                     return
@@ -1555,7 +1563,7 @@ function Scene:getMemoryGameConfig(level)
     local level = level or parameter["level"]
 
     --本地保存的当前选中游戏的记忆配（根据level区别储存）
-    local rememberGameConfig = json.decode(cc.UserDefault:getInstance():getStringForKey("rememberGameConfig"..level,""))
+    local rememberGameConfig = vipSafeDecode(cc.UserDefault:getInstance():getStringForKey("rememberGameConfig"..tostring(level or ""),""))
 
     if rememberGameConfig and next(rememberGameConfig)~=nil then 
 

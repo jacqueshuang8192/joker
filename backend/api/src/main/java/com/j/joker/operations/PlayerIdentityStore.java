@@ -121,6 +121,47 @@ public class PlayerIdentityStore {
         return legacy != null && !legacy.isBlank();
     }
 
+    /**
+     * 运营客服解除玩家微信绑定（同步清除 joker_wechat_account 关联与 t_user.wechat 旧字段）。
+     * 调用方需在同一事务中持有行锁并记录审计日志。
+     */
+    public boolean unbindWechat(long uid) {
+        var userRows = db.rows(select("t_user", "userid", "wechat").where(field("userid").eq(uid)).forUpdate());
+        if (userRows.isEmpty()) return false;
+        String legacy = userRows.getFirst().getString("wechat");
+        boolean hadLegacy = legacy != null && !legacy.isBlank();
+        var boundRows = db.rows(select(WECHAT, "app_id", "open_id").where(field("uid").eq(uid)).forUpdate());
+        boolean hadModern = !boundRows.isEmpty();
+        if (hadModern) {
+            db.update(WECHAT, new Row().setRaw("uid", "NULL"), field("uid").eq(uid));
+        }
+        if (hadLegacy) {
+            db.update("t_user", Row.of("wechat", ""), field("userid").eq(uid));
+        }
+        if (hadModern || hadLegacy) {
+            Runnable evict = () -> {
+                var cache = com.j.joker.cache.CacheManager.getCache();
+                try {
+                    if (cache != null) cache.del(com.j.joker.constants.Constants.PLAYER_ + uid);
+                } finally {
+                    com.j.joker.cache.CacheManager.releaseCache(cache);
+                }
+            };
+            if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+                org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                        new org.springframework.transaction.support.TransactionSynchronization() {
+                            @Override
+                            public void afterCommit() {
+                                evict.run();
+                            }
+                        });
+            } else {
+                evict.run();
+            }
+        }
+        return hadModern || hadLegacy;
+    }
+
     void createRelayFlow(
             String flowId,
             String state,

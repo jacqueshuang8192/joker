@@ -2,7 +2,7 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
 <mapper namespace="com.j.joker.mapper.TPlayerGroupMapper">
     <update id="updatePoingCount">
-        update t_player_group SET  point_count = point_count +#{coins} WHERE group_id = #{groupId} and player_id = #{playerId} and point_count >= -#{coins}
+        update t_player_group SET point_count = COALESCE(point_count, 0) + #{coins} WHERE group_id = #{groupId} and player_id = #{playerId} and COALESCE(point_count, 0) >= -#{coins}
     </update>
     <delete id="deleteByPlayerIdAndGroupId">
         DELETE
@@ -110,7 +110,7 @@
         </if>
         <if test="dateStr != null">
             AND
-                create_time like '${dateStr}%'
+                create_time like CONCAT(#{dateStr}, '%')
         </if>
     </select>
 
@@ -136,7 +136,7 @@
             and player_type = #{roleType}
         </if>
         <if test="startIndex != null">
-            limit ${startIndex},${pageSize}
+            limit #{startIndex},#{pageSize}
         </if>
     </select>
 
@@ -154,7 +154,7 @@
             and player_id = #{searchId}
         </if>
         <if test="startIndex != null">
-            limit ${startIndex},${pageSize}
+            limit #{startIndex},#{pageSize}
         </if>
     </select>
     <select id="selectMySonListCount" resultType="java.lang.Integer">
@@ -180,7 +180,7 @@
         from t_player_group
         where group_id = #{groupId}
         order by point_count desc
-        limit ${startIndex},${pageSize}
+        limit #{startIndex},#{pageSize}
     </select>
     <select id="getClubPointRankingCount" resultType="java.lang.Integer">
         select
@@ -223,31 +223,30 @@
         update
             t_player_group
         SET
-            xiaohao_count = xiaohao_count + ${xiaohaoCount},
-            dayingjia_count = dayingjia_count + ${dayingjiaCount},
-            repository_point = repository_point + ${xiaohaoCount},
-            xiaohao_today = xiaohao_today + ${xiaohaoCount}
+            xiaohao_count = COALESCE(xiaohao_count, 0) + #{xiaohaoCount},
+            dayingjia_count = COALESCE(dayingjia_count, 0) + #{dayingjiaCount},
+            repository_point = COALESCE(repository_point, 0) + #{xiaohaoCount},
+            xiaohao_today = COALESCE(xiaohao_today, 0) + #{xiaohaoCount}
          WHERE
             group_id=#{groupId}
         AND
             player_id=#{playerId}
     </update>
     <update id="updateTixianCount">
-        update t_player_group SET tixian_count = tixian_count + ${tixianCount},repository_point = repository_point - ${tixianCount}
-        WHERE group_id = ${groupId} and player_id = ${playerId} and (repository_point >= ${tixianCount})
+        update t_player_group SET tixian_count = COALESCE(tixian_count, 0) + #{tixianCount},repository_point = COALESCE(repository_point, 0) - #{tixianCount}
+        WHERE group_id = #{groupId} and player_id = #{playerId} and (COALESCE(repository_point, 0) >= #{tixianCount})
     </update>
     <update id="updateUpPlayerId">
         update t_player_group set up_player_id = #{owerId}
-            where  group_id = ${groupId} and up_player_id = ${playerId}
+            where  group_id = #{groupId} and up_player_id = #{playerId}
     </update>
     <update id="updateMyUpPlayerId">
         update t_player_group set up_player_id = #{myUpUid}
-            where  group_id = ${groupId} and player_id = ${myUid}
+            where  group_id = #{groupId} and player_id = #{myUid}
     </update>
     <update id="updatePoint2Repository">
         update t_player_group set
---             point_count = point_count - ${savePoint},
-            repository_point = repository_point +  ${savePoint}
+            repository_point = COALESCE(repository_point, 0) + #{savePoint}
         where group_id = #{groupId} and  player_id= #{playerId}
     </update>
     <update id="updateYesterday20">
@@ -261,12 +260,12 @@
     </update>
     <update id="updateDayingjiaCount">
         update t_player_group set
-            dayingjia_count_today = dayingjia_count_today + ${dayingjiaCount}
+            dayingjia_count_today = COALESCE(dayingjia_count_today, 0) + #{dayingjiaCount}
         where group_id = #{groupId} and  player_id= #{plaeyrId}
     </update>
     <update id="updateplayCountToday">
         update t_player_group set
-            play_count_today = play_count_today +  ${playCount}
+            play_count_today = COALESCE(play_count_today, 0) + #{playCount}
         where group_id = #{groupId} and  player_id= #{plaeyrId}
     </update>
     <update id="updateTeamPlayCount">
@@ -283,7 +282,7 @@
         where group_id = #{groupId} and  player_id= #{playerId}
     </update>
     <update id="updateClubPoingCount">
-        update t_player_group SET  point_count = ${point} WHERE group_id = #{clubId} and player_id = #{uid}
+        update t_player_group SET point_count = #{point} WHERE group_id = #{clubId} and player_id = #{uid}
     </update>
     <update id="updateRepositoryPoint">
         update t_player_group

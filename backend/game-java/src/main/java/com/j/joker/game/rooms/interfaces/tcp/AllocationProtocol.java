@@ -43,13 +43,19 @@ public final class AllocationProtocol extends SimpleChannelInboundHandler<ByteBu
                 int result;
                 try {
                     result = allocation.create(readRoom(in));
-                } catch (IllegalArgumentException | IndexOutOfBoundsException invalid) {
+                } catch (IllegalArgumentException | ArithmeticException | IndexOutOfBoundsException invalid) {
                     result = -99;
                 }
                 reply(ctx, 0x360, new BinaryWriter().i32(0).i32(Math.min(0, result)).i32(0).i32(Math.max(0, result)));
             }
-            case 0x155 -> reply(ctx, 0x361, new BinaryWriter().i32(0).i32(allocation.dissolve(in.i32())));
-            case 0x120a -> reply(ctx, command, new BinaryWriter().i32(allocation.release(in.i32(), in.i32())));
+            case 0x155 -> {
+                if (in.remaining() != 4) { ctx.close(); return; }
+                reply(ctx, 0x361, new BinaryWriter().i32(0).i32(allocation.dissolve(in.i32())));
+            }
+            case 0x120a -> {
+                if (in.remaining() != 8) { ctx.close(); return; }
+                reply(ctx, command, new BinaryWriter().i32(allocation.release(in.i32(), in.i32())));
+            }
             default -> ctx.close();
         }
     }

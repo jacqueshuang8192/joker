@@ -77,7 +77,8 @@ function ShowOperator:removeWaitingCard()
 	if D3_WAIT_OPRATE_CARD and D3_WAIT_OPRATE_CARD:getParent() then
 		--todo
 
-		for i,v in ipairs(D3_HIGHLIGHT_OUT_CARDS) do
+		for i = #D3_HIGHLIGHT_OUT_CARDS, 1, -1 do
+		    local v = D3_HIGHLIGHT_OUT_CARDS[i]
 			if v == D3_WAIT_OPRATE_CARD then
 				--todo
 				table.remove(D3_HIGHLIGHT_OUT_CARDS, i)
@@ -301,7 +302,8 @@ function ShowOperator:control(playerType, plane, progCards, controlType, removeC
 	if D3_WAIT_OPRATE_CARD and D3_WAIT_OPRATE_CARD:getParent() then
 		--todo
 		print("======g==2222222222222=====")
-		for i,v in ipairs(D3_HIGHLIGHT_OUT_CARDS) do
+		for i = #D3_HIGHLIGHT_OUT_CARDS, 1, -1 do
+		    local v = D3_HIGHLIGHT_OUT_CARDS[i]
 			if v == D3_WAIT_OPRATE_CARD then
 				--todo
 				table.remove(D3_HIGHLIGHT_OUT_CARDS, i)

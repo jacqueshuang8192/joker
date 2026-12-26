@@ -36,7 +36,9 @@ def parse_args(root):
                 raise ValueError("[" + section + "] needs an address reachable from another container")
         if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]*", args.network):
             raise ValueError("invalid Docker network name")
-        if not re.fullmatch(r"[A-Za-z0-9_-]+", settings["mysql"]["database"]):
+        db_name = settings["mysql"]["database"]
+        if (not re.fullmatch(r"[a-zA-Z0-9_]+", db_name)
+                or db_name.lower() in {"mysql", "sys", "information_schema", "performance_schema"}):
             raise ValueError("invalid MySQL database name")
         if not settings["mysql"]["user"] or not settings["mysql"]["password"]:
             raise ValueError("fill in [mysql] user and password")
@@ -87,7 +89,17 @@ def write_runtime_configs(root, runtime, values, redis):
         replacements = values
         if output.suffix == ".xml":
             replacements = {k: escape(v, {'"': "&quot;", "'": "&apos;"}) for k, v in values.items()}
-        elif output.suffix in (".properties", ".conf"):
+        elif output.suffix == ".properties":
+            replacements = {
+                k: (v.replace("\\", "\\\\")
+                     .replace(" ", "\\ ")
+                     .replace("#", "\\#")
+                     .replace("!", "\\!")
+                     .replace("=", "\\=")
+                     .replace(":", "\\:"))
+                for k, v in values.items()
+            }
+        elif output.suffix == ".conf":
             replacements = {k: v.replace(chr(92), chr(92) * 2) for k, v in values.items()}
         output.write_text(re.sub(r"@([A-Z_]+)@", lambda m: replacements[m[1]], source.read_text()))
         # Compose bind-mounts each file into a container running as uid 10001.
@@ -101,7 +113,11 @@ def write_runtime_configs(root, runtime, values, redis):
 
 def write_environment(env, args):
     env.write_text("IMAGE_PREFIX={}\nIMAGE_TAG={}\nADVERTISE_IP={}\nPANEL_NETWORK={}\n"
-                   "API_BIND=127.0.0.1\nAPI_PORT=8080\nGAME_BIND={}\n".format(
+                   "API_BIND=127.0.0.1\nAPI_PORT=8080\nGAME_BIND={}\n"
+                   "# 运营后台岗位密码（至少 12 位，留空停用对应岗位）\n"
+                   "JOKER_OPS_ADMIN_PASSWORD=\n"
+                   "JOKER_OPS_SUPPORT_PASSWORD=\n"
+                   "JOKER_OPS_FINANCE_PASSWORD=\n".format(
                        args.image_prefix, args.tag, args.advertise_ip, args.network, args.game_bind))
 
 

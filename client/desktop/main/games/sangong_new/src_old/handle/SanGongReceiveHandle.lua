@@ -255,7 +255,7 @@ function SanGongReceiveHandle:SVR_LOGIN_ROOM(pack)
     SanGongScene:initGameView()
 
     GamePlaneOperator:initPlayerPlane(TOTAL_PLAYERNUM) --TOTAL_PLAYERNUM
-    local gameConfigTable = json.decode(gameConfig)
+    local gameConfigTable = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(gameConfig)
 
 
     if g_isWatch == 0 then
@@ -1249,7 +1249,7 @@ function SanGongReceiveHandle:SERVER_CMD_MESSAGE(pack)
         return
     end
 
-    local msg = json.decode(pack.msg)
+    local msg = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(pack.msg)
     dump(msg, '-----SERVER_CMD_MESSAGE 表情-----')
     if msg ~= nil then
         local msgType = msg.msgType
@@ -2166,6 +2166,17 @@ function SanGongReceiveHandle:SERVER_COMMAND_GAMERESULT_RECORD(pack)
         CardsRoundRecord:setHandler(handler(SanGongSendHandle, SanGongSendHandle.CLI_COMMAND_GAMERESULT_RECORD))
         local zidx = ViewBase:getZOrderByChilds(SanGongPanel)
         CardsRoundRecord:addTo(SanGongPanel, zidx)
+    end
+end
+
+function SanGongReceiveHandle:clearTimers()
+    if self.chupai_cuopai then
+        SCHEDULER.unscheduleGlobal(self.chupai_cuopai)
+        self.chupai_cuopai = nil
+    end
+    if CHECK_SCHEDULER_GLOBAL then
+        SCHEDULER.unscheduleGlobal(CHECK_SCHEDULER_GLOBAL)
+        CHECK_SCHEDULER_GLOBAL = nil
     end
 end
 

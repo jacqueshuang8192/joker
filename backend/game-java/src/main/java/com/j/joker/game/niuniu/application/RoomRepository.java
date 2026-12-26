@@ -25,4 +25,10 @@ public interface RoomRepository {
     void leave(int tid, int activity, long uid);
     void finish(DouniuService.End end, Set<Long> admitted);
     void endSent(DouniuService.End end);
+
+    /** 读取玩家当前在 Redis USER_GAME_STATUS 中记录的房间路由（用于识别无活桌的残留路由）。 */
+    default com.j.joker.game.rooms.domain.RoomAssignment currentRoute(long uid) { return null; }
+
+    /** 记录实际参与牌局结算的真人玩家，供纯 Java / 混合模式下 AA 制房间关桌扣房卡。 */
+    default void recordParticipants(int activity, List<Long> humanUids) {}
 }

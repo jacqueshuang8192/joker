@@ -19,13 +19,17 @@ local USEFUL_MSG =
 function PHZMainLayer:ctor(data, level, roleType)
     self.roleType = roleType
     self.level = level
-	self.data = json.decode(data) or {}
-	if not self.data.frame then
-		return
-	end
-	self.diPaiCards = {}
+    local ok, decoded = true, data
+    if type(data) ~= "table" then
+        ok, decoded = pcall(json.decode, data)
+    end
+    self.data = (ok and type(decoded) == "table") and decoded or {}
+    self:setNodeEventEnabled(true)
+    if not self.data.frame then
+        return
+    end
+    self.diPaiCards = {}
     PHZMainLayer.super.ctor(self, data, USEFUL_MSG, level, true)
-	self:setNodeEventEnabled(true)
     self.cardConfig_ = CardConfig:new()
 	self:initUI()
 	self:setData()
@@ -87,7 +91,7 @@ function PHZMainLayer:onClickDiPai( )
 	if #self.diPaiCards >= 1 then
 		local startIdx = self.m_mainLayer.phz_remainCard.txt_dicardnum:getString()
 		startIdx = string.gsub(startIdx,"剩余底牌:","")
-		startIdx = tonumber(startIdx)
+		startIdx = tonumber(startIdx) or 0
 		local endIdx = #self.diPaiCards
 		startIdx = endIdx - startIdx
 		local len = endIdx - startIdx
@@ -119,13 +123,15 @@ function PHZMainLayer:setDiPaiCards(cards)
         rowIdx = rowIdx == 0 and row or rowIdx
         local colIdx = math.ceil(idx/ row)
         local cardData = self.cardConfig_:getCardInfoByid(card)
-        local cardNode = ccui.ImageView:create(cardData.CardIconB..".png", 1)
-        local x = oriX + (rowIdx - 1) * intevalWidth
-        local y = oriY - (colIdx - 1) * intevalHeight
-        cardNode:setPosition(cc.p(x, y))
-        cardNode:setScale(scale)
-        cards_vw:addChild(cardNode)
-        cardNode.card = card
+        if cardData and cardData.CardIconB then
+            local cardNode = ccui.ImageView:create(cardData.CardIconB..".png", 1)
+            local x = oriX + (rowIdx - 1) * intevalWidth
+            local y = oriY - (colIdx - 1) * intevalHeight
+            cardNode:setPosition(cc.p(x, y))
+            cardNode:setScale(scale)
+            cards_vw:addChild(cardNode)
+            cardNode.card = card
+        end
 	end
 end
 
@@ -184,23 +190,34 @@ function PHZMainLayer:setData()
 	end
 	local seat_id = 2
 	local selfUserInfo
-	self.diPaiCards = string.split(data.diPai,",") or {}
-	for idx,card in ipairs(self.diPaiCards) do
-		self.diPaiCards[idx] = tonumber(card)
+	self.diPaiCards = {}
+	if type(data.diPai) == "string" and data.diPai ~= "" then
+		for _, card in ipairs(string.split(data.diPai, ",") or {}) do
+			if tonumber(card) then
+				table.insert(self.diPaiCards, tonumber(card))
+			end
+		end
 	end
 	self:setDicardNum( #self.diPaiCards )
-	self:getSelfSeatId( data.userinfos )
-	for idx,userInfo in ipairs(data.userinfos) do
+	local userinfos = type(data.userinfos) == "table" and data.userinfos or {}
+	self:getSelfSeatId( userinfos )
+	for idx,userInfo in ipairs(userinfos) do
 		local itemdata = userInfo
 		local settlement = tab[userInfo.uid] or {}
 		itemdata.score = settlement.turnBlc or 0
 		local viewId = g_342.user_views[itemdata.uid]
-		local cards = string.split(userInfo.cards,",")
-		for idx,card in ipairs(cards) do
-			cards[idx] = tonumber(card)
+		local cards = {}
+		if type(userInfo.cards) == "string" and userInfo.cards ~= "" then
+			for _, card in ipairs(string.split(userInfo.cards, ",") or {}) do
+				if tonumber(card) then
+					table.insert(cards, tonumber(card))
+				end
+			end
 		end
-		self.CardLayer1:setCurHandCard(cards, viewId)
-		self.players[viewId]:setData(itemdata)
+		if viewId and self.players[viewId] then
+			self.CardLayer1:setCurHandCard(cards, viewId)
+			self.players[viewId]:setData(itemdata)
+		end
 		if userInfo.uid == USER_INFO.uid then
 			selfUserInfo = userInfo
 		end

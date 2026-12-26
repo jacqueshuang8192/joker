@@ -126,6 +126,20 @@ public final class NiuNiuTable {
     private Pot pot = new Pot(0, 0, 0, 0, 0, 0);
     public Pot pot() { return pot; }
     public int potPoints() { return cfg.gongNiu() ? pot.points() : cfg.guodi(); }
+    private long pendingDownFee(Player player) {
+        if (player == null || player.uid() != pot.owner() || cfg.clubFee().downRate() <= 0) return 0L;
+        return Math.min(player.chips(), Math.max(0L, bankerProfit) * cfg.clubFee().downRate() / 100);
+    }
+
+    private long chipsAfterDownFee(Player player) {
+        return Math.max(0L, player.chips() - pendingDownFee(player));
+    }
+
+    private boolean canFundPot() {
+        return players().stream().anyMatch(p -> Math.max(0L, chipsAfterDownFee(p) - openingCost(p)) / 100 >= cfg.openingPot())
+                || (byUid(pot.owner()) != null && pot.points() > 0);
+    }
+
     public int bankerOptions() {
         if (!cfg.gongNiu() || banker == null) return 0;
         int base = cfg.openingPot();
@@ -134,7 +148,7 @@ public final class NiuNiuTable {
         boolean raise = cfg.linkBankPattern() == 1 && pot.raises() < cfg.upBankTimes()
                 && banker.chips() / 100 >= ((long)base << (pot.raises() + 1));
         int mask = (pot.tenure() >= 4 || 10L * pot.points() < base ? 1 : 0) | (low ? 0 : 2) | (raise ? 4 : 0);
-        boolean replacement = players().stream().anyMatch(p -> p.chips()/100 >= base);
+        boolean replacement = players().stream().anyMatch(p -> chipsAfterDownFee(p) / 100 >= base);
         if (!replacement && pot.points() > 0) return 2;
         return forced || mask == 0 ? 1 : mask;
     }
@@ -146,6 +160,7 @@ public final class NiuNiuTable {
         cancelTimer();
         Player chosen = banker;
         if (action == 1) {
+            // 选新锅底庄家前先按扣除下庄费后的实有筹码判定资格，再由 openPot 结算旧任期并开新锅。
             chosen = nextPotBanker();
             openPot(chosen);
         } else if (action == 4) {
@@ -156,7 +171,7 @@ public final class NiuNiuTable {
     }
 
     private Player nextPotBanker() {
-        return players().stream().filter(p -> p.chips() / 100 >= cfg.openingPot())
+        return players().stream().filter(p -> chipsAfterDownFee(p) / 100 >= cfg.openingPot())
                 .min(Comparator.comparingInt(p -> Math.floorMod(p.seatId() - lastBankerSeat - 1, cfg.maxSeatCount())))
                 .orElseThrow(() -> new IllegalStateException("无玩家可承担锅底"));
     }
@@ -204,25 +219,63 @@ public final class NiuNiuTable {
         return p;
     }
 
+    public synchronized void moveSeat(long uid, int seatId) {
+        if (seatId < 0 || seatId >= Math.min(MAX_SEATS, cfg.maxSeatCount())) {
+            throw new IllegalArgumentException("非法座位: " + seatId);
+        }
+        if (inRound()) throw new IllegalStateException("对局中不能更换座位");
+        Player p = byUid(uid);
+        if (p == null) throw new IllegalStateException("玩家不在座: " + uid);
+        if (p.seatId() == seatId) return;
+        if (seats.containsKey(seatId)) {
+            throw new IllegalStateException("座位已被占用: " + seatId);
+        }
+        seats.remove(p.seatId());
+        p.setSeatId(seatId);
+        seats.put(seatId, p);
+        fire(l -> l.onSeatChange(this, p));
+    }
+
     public synchronized void leaveDisconnected(Player player) {
+        leaveDisconnected(player, true);
+    }
+
+    public synchronized void leaveDisconnected(Player player, boolean autoStart) {
         if (inRound()) return;
         if (player.pushLimit() > 0) returningPush.put(player.uid(), player.pushLimit());
-        standUp(player.uid());
+        standUp(player.uid(), autoStart);
     }
 
     public synchronized void standUp(long uid) {
+        standUp(uid, true);
+    }
+
+    public synchronized void standUp(long uid, boolean autoStart) {
         Player p = byUid(uid);
         if (inRound()) return;
-        // 空闲阶段重启后牌座尚未重建，原庄家仍可退桌并结清任期。
-        if (cfg.clubFee().downRate() > 0 && uid == pot.owner()) {
-            endTenure();
+        // 锅底原庄家离座时无论是否配置下庄抽水都必须清零旧锅归属，防止重坐误继旧锅。
+        if (uid == pot.owner()) {
+            if (cfg.clubFee().downRate() > 0) endTenure();
+            else bankerProfit = 0;
             pot = new Pot(0, 0, pot.number(), 0, 0, 0);
         }
         if (p != null) {
             seats.remove(p.seatId());
             if (banker == p) banker = null;
             fire(l -> l.onSeatChange(this, p));
+            if (autoStart) {
+                tryStartIfAllReady();
+            }
         }
+    }
+
+    public synchronized boolean tryStartIfAllReady() {
+        if ((state == GameState.WAIT_READY || state == GameState.RESET_TABLE)
+                && allReady() && (!cfg.gongNiu() || canFundPot())) {
+            beginRound();
+            return true;
+        }
+        return false;
     }
 
     public boolean inRound() {
@@ -280,7 +333,7 @@ public final class NiuNiuTable {
         if (p.ready() == ready) return;
         p.setReady(ready);
         fire(l -> l.onReady(this, p));
-        if (ready && allReady()) {
+        if (ready && allReady() && (!cfg.gongNiu() || canFundPot())) {
             beginRound();
         }
     }
@@ -321,7 +374,7 @@ public final class NiuNiuTable {
         if (inRound() || state == GameState.STOP_GAME || seats.size() < 2) {
             return;
         }
-        if (cfg.gongNiu() && players().stream().noneMatch(p -> (p.chips() - openingCost(p)) / 100 >= cfg.openingPot())
+        if (cfg.gongNiu() && players().stream().noneMatch(p -> Math.max(0L, chipsAfterDownFee(p) - openingCost(p)) / 100 >= cfg.openingPot())
                 && (byUid(pot.owner()) == null || pot.points() <= 0))
             throw new IllegalStateException("本桌筹码不足以开锅");
         banker = null;
@@ -367,7 +420,7 @@ public final class NiuNiuTable {
 
     private void continuePot() {
         banker = byUid(pot.owner());
-        if (banker != null && pot.points() <= 0 && players().stream().noneMatch(p -> p.chips()/100 >= cfg.openingPot()))
+        if (banker != null && pot.points() <= 0 && players().stream().noneMatch(p -> chipsAfterDownFee(p) / 100 >= cfg.openingPot()))
             throw new IllegalStateException("筹码不足以开新锅");
         if (banker == null) {
             Player next = nextPotBanker();
@@ -659,7 +712,7 @@ public final class NiuNiuTable {
         lastSide = result.side();
         if (cfg.subGameType() == GameConfig.SubGameType.NIU_NIU_BANKER) {
             Player winner = seats.values().stream().max((a, b) -> CardLogic.compare(a.hand(), b.hand(), cfg)).orElseThrow();
-            if (winner.hand().type().id() >= CardType.NIU_NIU.id()) niuBankerSeat = winner.seatId();
+            if (winner.hand().type().strength() >= CardType.NIU_NIU.strength()) niuBankerSeat = winner.seatId();
         }
         if (cfg.gongNiu()) pot = new Pot(pot.owner(), Math.max(0, Math.toIntExact(pot.points() + (result.bankerDelta() + result.entries().stream().filter(Settlement.Entry::banker).findFirst().orElseThrow().commission()
                         - (result.side() == null ? 0 : result.side().delta(banker.uid()))) / 100)),
@@ -688,6 +741,9 @@ public final class NiuNiuTable {
                 fire(l -> l.onGrab(this, p, p.grabTimes()));
             }
         }
+        if (state == GameState.GRAB_DEALER && allActedGrab()) {
+            finishGrab();
+        }
     }
 
     public synchronized void autoPlayBotsBet() {
@@ -703,6 +759,9 @@ public final class NiuNiuTable {
                 betDecided.add(p.uid());
                 fire(l -> l.onBet(this, p, p.betTimes()));
             }
+        }
+        if (state == GameState.CALL_TIMES && allActedBet()) {
+            openAndSettle();
         }
     }
 

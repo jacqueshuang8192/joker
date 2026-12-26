@@ -32,17 +32,12 @@ public class InviteCodeGen {
         try {
             cache = CacheManager.getCache();
             String key = INVITE_CODE_KEY;
-            if (lock()) {
-                try {
+            try (RedisLock lock = new RedisLock(key)) {
+                if (lock.lock(1000 * 5)) {
                     if (cache.llen(key) < 1000) {
                         generateCode(cache);
                     }
-                    
                     return cache.lpop(key);
-                } catch (Exception e) {
-                    throw e;
-                } finally {
-                    unlock();
                 }
             }
             throw new InfServerException(Constants.RETURN_CODE_FAIL, "获取邀请码失败！");
@@ -67,12 +62,16 @@ public class InviteCodeGen {
             config.setV(next.toString());
             configMapper.updateSelective(config);
         }
-        for (int i = 0; i < 9999; i++) {
-            String str = String.format("%0"+4+"d", i);
-            str = index + str;
-            
-                cache.rpush(INVITE_CODE_KEY, str);
-            
+        List<String> batch = new ArrayList<>(500);
+        for (int i = 0; i <= 9999; i++) {
+            batch.add(index + String.format("%04d", i));
+            if (batch.size() >= 500) {
+                cache.rpush(INVITE_CODE_KEY, batch.toArray(new String[0]));
+                batch.clear();
+            }
+        }
+        if (!batch.isEmpty()) {
+            cache.rpush(INVITE_CODE_KEY, batch.toArray(new String[0]));
         }
     }
 
@@ -130,15 +129,4 @@ public class InviteCodeGen {
 //        System.out.println(count);
     }
 
-    private boolean lock() {
-        String key = INVITE_CODE_KEY;
-        RedisLock lock = new RedisLock(key);
-        return lock.lock(1000 * 5); // 等待超时时间5秒
-    }
-
-    private void unlock() {
-        String key = INVITE_CODE_KEY;
-        RedisLock lock = new RedisLock(key);
-        lock.unlock();
-    }
 }

@@ -48,7 +48,7 @@ function TotalCell:initItem(obj, info, isBigWin)
 end
 
 function TotalCell:getUnformatPic(url)
-    if url == nil or url == "" then return nil end
+    if type(url) ~= "string" or url == "" then return nil end
     local strUrl = string.reverse(url)
     local nPos = string.find(strUrl,"/")
     if nPos == nil then
@@ -83,7 +83,7 @@ end
 
 function TotalCell:initSubItem(obj, v, idx)
     obj:getChildByName("subIdx"):setString(string.format("第%d局", idx))
-    obj:getChildByName("subScore"):setString(tonumber(v/100 or "0"))--/100
+    obj:getChildByName("subScore"):setString((tonumber(v) or 0) / 100)--/100
     local btnRecord = obj:getChildByName("subScore")
     btnRecord._clickIdx = idx
     btnRecord:addTouchEventListener(handler(self, self.playingVideo))

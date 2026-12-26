@@ -578,8 +578,17 @@ function GamePlaneOperator:removeMatchCardView()
 end
 
 function GamePlaneOperator:onExit()
-	scheduler.unscheduleGlobal(self.readyCountDowmHandler)
-	self.readyCountDowmHandler = nil
+    if self.readyCountDowmHandler then
+        scheduler.unscheduleGlobal(self.readyCountDowmHandler)
+        self.readyCountDowmHandler = nil
+    end
+    if self.delayHandler then
+        scheduler.unscheduleGlobal(self.delayHandler)
+        self.delayHandler = nil
+    end
+    if TablePlaneOperator and TablePlaneOperator.unscheduleGlobal then
+        TablePlaneOperator:unscheduleGlobal()
+    end
 end
 
 return  GamePlaneOperator

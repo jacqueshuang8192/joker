@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 
 -- --加载麻将设置类（麻将公共方法类）
 -- require("majiang.setting_help")
@@ -331,7 +342,7 @@ function XPLPMJReceiveHandle:SERVER_CMD_MESSAGE(pack)
         return
     end
 
-    local msg = json.decode(pack.msg)
+    local msg = _w40SafeJsonDecode(pack.msg)
     dump(msg, "-----NiuniuroomHandle 接收服务器返回的组局信息-----")
     if msg ~= nil then
         local msgType = msg.msgType
@@ -434,7 +445,7 @@ function XPLPMJReceiveHandle:SERVER_CMD_FORWARD_MESSAGE(pack)
 
     for k,v in pairs(msgList) do
     	if v ~= nil and v ~= "" then
-    		local msg = json.decode(v)
+    		local msg = _w40SafeJsonDecode(v)
             if msg ~= nil then
                 if msg.uid ~= nil then
                     if XPLPMJ_SEAT_TABLE and next(XPLPMJ_SEAT_TABLE)~=nil then
@@ -916,7 +927,7 @@ function XPLPMJReceiveHandle:SVR_LOGIN_ROOM(pack)
 
     is_End = false
     USER_INFO['configData']=pack["gameConfigJson"]
-	local gameConfigtbl = json.decode(pack["gameConfigJson"])
+	local gameConfigtbl = _w40SafeJsonDecode(pack["gameConfigJson"])
     isGoldGame = pack.isGoldGame
     dump(pack, "------------ 1007 -----------")
     USER_INFO["activity_id"] = pack.activityId
@@ -1077,7 +1088,7 @@ function XPLPMJReceiveHandle:collectPlayerData(data)
 	userInfo.otherInfo = data.otherInfoJson
 
     -- 城市
-    local otherInfo = json.decode(data.otherInfoJson)
+    local otherInfo = _w40SafeJsonDecode(data.otherInfoJson)
     
 	if otherInfo.ip then
 		userInfo.ip = otherInfo.ip
@@ -1138,7 +1149,7 @@ function XPLPMJReceiveHandle:SVR_REGET_ROOM(pack)
 	dump(pack, "-----1107 重连房间成功-----")
 	G_game.laiziCount = pack.laiziCount
     is_End = false
-	local gameConfigtbl = json.decode(pack["gameConfigJson"])
+	local gameConfigtbl = _w40SafeJsonDecode(pack["gameConfigJson"])
 	XPLPMJ_GROUP_ENDING_DATA = nil
 
 	SCENENOW['scene']:removeChildByName("loading")

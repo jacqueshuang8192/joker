@@ -19,10 +19,10 @@ public interface GoldMapper {
 
     public Integer isAgent(@Param("playerId") Long playerId);
 
-    public void updateAuthIdCard(@Param("playerId") Long playerId,
-                                 @Param("name") String name,
-                                 @Param("idCardNo") String idCardNo,
-                                 @Param("phone") String phone);
+    public int updateAuthIdCard(@Param("playerId") Long playerId,
+                                @Param("name") String name,
+                                @Param("idCardNo") String idCardNo,
+                                @Param("phone") String phone);
 
     public void complaint2Admin(@Param("playerId") Long playerId,
                                 @Param("game") String game,
@@ -41,10 +41,10 @@ public interface GoldMapper {
 
     public String getGameConfigByLevel(@Param("level") Integer level);
 
-    public void updateMoneyRepository(@Param("l") long l,
-                                          @Param("playerId") Long playerId,
-                                          @Param("count") Long count,
-                                          @Param("type") Long type);
+    public int updateMoneyRepository(@Param("l") long l,
+                                     @Param("playerId") Long playerId,
+                                     @Param("count") Long count,
+                                     @Param("type") Long type);
 
     public void insertIntoReposity(@Param("playerId") Long playerId,
                                    @Param("count") Long count,

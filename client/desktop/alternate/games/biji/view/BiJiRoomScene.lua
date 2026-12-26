@@ -11,6 +11,7 @@ end)
 function BiJiRoomScene:ctor()
     --print("BiJiRoomScene:ctor() ----------------", debug.traceback())
     BIJI_GAME_SCENE = cc.CSLoader:createNode(TpackageName.."/res/layout/roomScene.csb"):addTo(self)
+    self._bijiCsbNode = BIJI_GAME_SCENE
     
     BIJI_GAME_SCENE:setScale(SCREEN_WIDTH/DESIGN_SCREEN_WIDTH,SCREEN_HEIGHT/DESIGN_SCREEN_HEIGHT)
 
@@ -204,7 +205,7 @@ function BiJiRoomScene:onTouchEvent(sender, event)
             --               local responseData = data.netData
             --               responseData = json.decode(responseData)
             --               local returnCode = responseData.returnCode
-            --               if returnCode == "0" then
+            --               if tostring(returnCode or "") == "0" then
             --                   local data = tonumber(responseData.data)
             --                   if data == 1 then
             --                       require("hall.GameTips"):showTips("提示", "tohall", 1, "你正在房间中，是否返回大厅？")
@@ -545,18 +546,19 @@ end
 
 function BiJiRoomScene:modifyConfig()
     local file, msg = io.open("BIJI/gameConfig.txt")
-    local s = file:read("*all")
-    dump(s,"modifyConfig")
-    local gameConfig = json.decode(s)
-    gameConfig["level"] = 42
-    gameConfig["gameId"] = 42
-
-    local news = json.encode(gameConfig)
+    if not file then return end
+    local s = file:read('*all')
     file:close()
-
+    local gameConfig = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(s)
+    if type(gameConfig) ~= 'table' then return end
+    gameConfig['level'] = 42
+    gameConfig['gameId'] = 42
+    local news = json.encode(gameConfig)
     local newfile = io.open("D:/work/hellouniverse/gameClient/trunk/BIJI/gameConfig1.txt","w")
-    newfile:write(news)
-    newfile:close()
+    if newfile then
+        newfile:write(news)
+        newfile:close()
+    end
 end
 
 
@@ -628,10 +630,10 @@ function BiJiRoomScene:disbandGroup()
         },
         type_= "POST",
         callBack = function(data)
-            local responseData = data.netData
-            responseData = json.decode(responseData)
+            local okDec, responseData = pcall(json.decode, data and data.netData)
+            if not okDec or type(responseData) ~= "table" then return end
             local returnCode = responseData.returnCode
-            if returnCode == "0" then
+            if tostring(returnCode) == "0" then
                 local data = tonumber(responseData.data)
                 dump(data, "-----检查当前组局状态-----")
                 if data == 1 then
@@ -923,6 +925,23 @@ function BiJiRoomScene:getDeviceInfo()
     end
     local device_info_plane = scenes:getChildByName("device_info_plane")
     require("hall.util.GameMenu"):getDeviceInfo(device_info_plane)
+end
+
+function BiJiRoomScene:onExit()
+    if controlPlaneOperator and controlPlaneOperator.clearTimer then
+        pcall(function() controlPlaneOperator:clearTimer() end)
+    end
+    if CHECK_SCHEDULER_GLOBAL then
+        local okS, sched = pcall(require, "framework.scheduler")
+        if okS and sched and sched.unscheduleGlobal then
+            pcall(sched.unscheduleGlobal, CHECK_SCHEDULER_GLOBAL)
+        end
+        CHECK_SCHEDULER_GLOBAL = nil
+    end
+    if BIJI_GAME_SCENE == self._bijiCsbNode or BIJI_GAME_SCENE == self then
+        BIJI_GAME_SCENE = nil
+    end
+    self._bijiCsbNode = nil
 end
 
 return BiJiRoomScene

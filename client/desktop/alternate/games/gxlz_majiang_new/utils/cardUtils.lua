@@ -6,7 +6,7 @@ function CardUtils:insertCardsByUid(uid, newCard)
 	--todo
 	local cards = GXLZMJData:getCards(uid)
 	
-	self:insertCardsByUid(cards, newCard)
+	self:insertCards(cards, newCard)
 end
 
 function CardUtils:insertCards(cards, newCard)
@@ -14,22 +14,19 @@ function CardUtils:insertCards(cards, newCard)
 		--todo
 		local newValue = newCard
 
-		local insertIndex = 1;
-		local j = table.getn(cards)
-		for i = 1, j do
-			local index = math.floor((i + j) / 2)
-
-			--dump(index, "cards test")
-
-			if cards[index] < newValue then
-				--todo
-				i = index + 1
-				insertIndex = i
-			elseif cards[index] > newValue then
-				j = index - 1
-				insertIndex = j
+		local low = 1
+		local high = #cards
+		local insertIndex = high + 1
+		while low <= high do
+			local mid = math.floor((low + high) / 2)
+			if cards[mid] < newValue then
+				low = mid + 1
+				insertIndex = low
+			elseif cards[mid] > newValue then
+				high = mid - 1
+				insertIndex = mid
 			else
-				insertIndex = index + 1
+				insertIndex = mid + 1
 				break
 			end
 		end

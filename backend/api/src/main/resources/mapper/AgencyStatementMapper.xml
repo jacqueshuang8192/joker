@@ -1,0 +1,154 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.mapper.AgencyStatementMapper">
+
+  <!-- 1. 三分支分别命中 idx_agentid_create_time / idx_parentid_create_time / idx_grandparentid_create_time -->
+  <select id="sumTierTotals" resultType="java.util.LinkedHashMap">
+    SELECT 'L1' AS tier_code,
+           COUNT(*) AS tx_count,
+           COALESCE(SUM(GREATEST(COALESCE(agentincome, 0), 0)), 0) AS income_cents,
+           COALESCE(SUM(GREATEST(COALESCE(money, 0), 0)), 0) AS order_money_cents
+    FROM ims_tpcard
+    WHERE agentid = #{agentId}
+      <if test="fromLocal != null">AND create_time &gt;= #{fromLocal}</if>
+      <if test="untilLocal != null">AND create_time &lt; #{untilLocal}</if>
+    UNION ALL
+    SELECT 'L2' AS tier_code,
+           COUNT(*) AS tx_count,
+           COALESCE(SUM(GREATEST(COALESCE(parentincome, 0), 0)), 0) AS income_cents,
+           COALESCE(SUM(GREATEST(COALESCE(money, 0), 0)), 0) AS order_money_cents
+    FROM ims_tpcard
+    WHERE parentid = #{agentId}
+      <if test="fromLocal != null">AND create_time &gt;= #{fromLocal}</if>
+      <if test="untilLocal != null">AND create_time &lt; #{untilLocal}</if>
+    UNION ALL
+    SELECT 'L3' AS tier_code,
+           COUNT(*) AS tx_count,
+           COALESCE(SUM(GREATEST(COALESCE(grandparentincome, 0), 0)), 0) AS income_cents,
+           COALESCE(SUM(GREATEST(COALESCE(money, 0), 0)), 0) AS order_money_cents
+    FROM ims_tpcard
+    WHERE grandparentid = #{agentId}
+      <if test="fromLocal != null">AND create_time &gt;= #{fromLocal}</if>
+      <if test="untilLocal != null">AND create_time &lt; #{untilLocal}</if>
+  </select>
+
+  <!-- 2. 结算单按类型与状态汇总（走 ix_agent_settlement_agent_time） -->
+  <select id="sumSettlementBreakdown" resultType="java.util.LinkedHashMap">
+    SELECT settle_kind,
+           state,
+           COUNT(*) AS cnt,
+           COALESCE(SUM(amount_cents), 0) AS cents,
+           COALESCE(SUM(cards_granted), 0) AS cards
+    FROM joker_agent_settlement
+    WHERE agent_id = #{agentId}
+    GROUP BY settle_kind, state
+  </select>
+
+  <!-- 3. 代理本人分佣逐笔对账明细（严禁返回上下级 ID、他级收益或平台留存） -->
+  <select id="listStatementRows" resultType="java.util.LinkedHashMap">
+    SELECT id,
+           userid,
+           money,
+           joker_order_id,
+           create_time,
+           tier_code,
+           income_cents
+    FROM (
+      <if test="tier == 'all' or tier == 'L1'">
+        SELECT id, userid, money, joker_order_id, create_time,
+               'L1' AS tier_code,
+               GREATEST(COALESCE(agentincome, 0), 0) AS income_cents
+        FROM ims_tpcard
+        WHERE agentid = #{agentId}
+          AND create_time &gt;= #{fromLocal}
+          AND create_time &lt; #{untilLocal}
+          <choose>
+            <when test="numKey != null and orderIdFilter != null">
+              AND (id = #{numKey} OR userid = #{numKey} OR joker_order_id = #{numKey} OR joker_order_id = #{orderIdFilter})
+            </when>
+            <when test="numKey != null">
+              AND (id = #{numKey} OR userid = #{numKey} OR joker_order_id = #{numKey})
+            </when>
+            <when test="orderIdFilter != null">
+              AND joker_order_id = #{orderIdFilter}
+            </when>
+          </choose>
+      </if>
+      <if test="tier == 'all'">UNION ALL</if>
+      <if test="tier == 'all' or tier == 'L2'">
+        SELECT id, userid, money, joker_order_id, create_time,
+               'L2' AS tier_code,
+               GREATEST(COALESCE(parentincome, 0), 0) AS income_cents
+        FROM ims_tpcard
+        WHERE parentid = #{agentId}
+          AND create_time &gt;= #{fromLocal}
+          AND create_time &lt; #{untilLocal}
+          <choose>
+            <when test="numKey != null and orderIdFilter != null">
+              AND (id = #{numKey} OR userid = #{numKey} OR joker_order_id = #{numKey} OR joker_order_id = #{orderIdFilter})
+            </when>
+            <when test="numKey != null">
+              AND (id = #{numKey} OR userid = #{numKey} OR joker_order_id = #{numKey})
+            </when>
+            <when test="orderIdFilter != null">
+              AND joker_order_id = #{orderIdFilter}
+            </when>
+          </choose>
+      </if>
+      <if test="tier == 'all'">UNION ALL</if>
+      <if test="tier == 'all' or tier == 'L3'">
+        SELECT id, userid, money, joker_order_id, create_time,
+               'L3' AS tier_code,
+               GREATEST(COALESCE(grandparentincome, 0), 0) AS income_cents
+        FROM ims_tpcard
+        WHERE grandparentid = #{agentId}
+          AND create_time &gt;= #{fromLocal}
+          AND create_time &lt; #{untilLocal}
+          <choose>
+            <when test="numKey != null and orderIdFilter != null">
+              AND (id = #{numKey} OR userid = #{numKey} OR joker_order_id = #{numKey} OR joker_order_id = #{orderIdFilter})
+            </when>
+            <when test="numKey != null">
+              AND (id = #{numKey} OR userid = #{numKey} OR joker_order_id = #{numKey})
+            </when>
+            <when test="orderIdFilter != null">
+              AND joker_order_id = #{orderIdFilter}
+            </when>
+          </choose>
+      </if>
+    ) combined
+    ORDER BY create_time DESC, id DESC
+    LIMIT #{offset}, #{limit}
+  </select>
+
+  <!-- 4. 严格限定当前代理名下正常状态非机器人付费会员的沉默候选集（双索引 UNION ALL） -->
+  <select id="findAgentSilentMembers" resultType="java.util.LinkedHashMap">
+    SELECT o.player_id AS uid,
+           COUNT(*) AS order_count,
+           COALESCE(SUM(o.price), 0) AS lifetime_paid,
+           MAX(o.paid_ts) AS last_paid_sec
+    FROM (
+      SELECT player_id, COALESCE(price, 0) AS price, callback_time AS paid_ts
+      FROM ims_tporders
+      WHERE ordersstatus = 1
+        AND callback_time &gt;= #{lookbackFromSec}
+        AND callback_time &lt; #{untilSec}
+      UNION ALL
+      SELECT player_id, COALESCE(price, 0) AS price, create_at AS paid_ts
+      FROM ims_tporders
+      WHERE ordersstatus = 1
+        AND (callback_time IS NULL OR callback_time &lt;= 0)
+        AND create_at &gt;= #{lookbackFromSec}
+        AND create_at &lt; #{untilSec}
+    ) o
+    INNER JOIN t_user u ON u.userid = o.player_id
+    WHERE u.agent_id = #{agentId}
+      AND COALESCE(u.is_robot, 0) = 0
+      AND COALESCE(u.state, '1') != '0'
+    GROUP BY o.player_id
+    HAVING COALESCE(SUM(o.price), 0) &gt;= #{minPaidYuan}
+       AND MAX(o.paid_ts) &lt; #{cutoffSec}
+    ORDER BY lifetime_paid DESC, last_paid_sec ASC
+    LIMIT #{candidateLimit}
+  </select>
+</mapper>

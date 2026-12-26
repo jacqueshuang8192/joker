@@ -13,6 +13,7 @@ local function paragraph(parent,text,font,size,color)
 end
 
 function ShareLayer:ctor(data)
+    data = type(data) == "table" and data or {}
     self:setName("shareLayer")
     self.data = data
     local screen = cc.Director:getInstance():getOpenGLView():getDesignResolutionSize()

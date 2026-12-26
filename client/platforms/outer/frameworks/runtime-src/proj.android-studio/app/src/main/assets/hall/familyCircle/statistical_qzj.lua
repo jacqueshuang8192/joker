@@ -158,8 +158,8 @@ function statistical_qzj:initUI()
 end
 
 
-function statistical_qzj:newEditBox(node, maxLength, string)
-    string = string or node:getString()
+function statistical_qzj:newEditBox(node, maxLength, placeholder)
+    placeholder = placeholder or node:getString()
     maxLength = maxLength or 2
 
     local params = {
@@ -169,7 +169,7 @@ function statistical_qzj:newEditBox(node, maxLength, string)
         fontColor = node:getTextColor(),
         maxLength = maxLength,
         inputMode = cc.EDITBOX_INPUT_MODE_NUMERIC,
-        -- placeHolder = string,
+        -- placeHolder = placeholder,
     }
     local editBox = ccs.newEditBox(params)
     node:getParent():addChild(editBox)
@@ -211,7 +211,8 @@ end
 
 
 function statistical_qzj:initEvent()
-    ReqMgr:addHandle("statistical_qzj", EVENTNAME)
+    self._reqKey = "statistical_qzj_" .. tostring(self)
+    ReqMgr:addHandle(self._reqKey, EVENTNAME)
     self.btnClose:onClick(handler(self, self.onClickBtnClose), true)
 
     self.cytjBtn:onClick(handler(self, self.onClickcytjBtn), true)
@@ -293,10 +294,10 @@ function statistical_qzj:addEventListenerScrollView(target, selector)
             infoNode:getChildByName("info"):getChildByName("Text_2"):setString(strName)
 
             infoNode:getChildByName("info"):getChildByName("Text_3"):setString(info.uid)
-            infoNode:getChildByName("info"):getChildByName("Text_4"):setString(string.format("%.2f", info.changePoint/100))
+            infoNode:getChildByName("info"):getChildByName("Text_4"):setString(string.format("%.2f", (tonumber(info.changePoint) or 0)/100))
             infoNode:getChildByName("info"):getChildByName("Text_5"):setString(info.playCount)
             infoNode:getChildByName("info"):getChildByName("Text_6"):setString(info.dyjCount)
-            infoNode:getChildByName("info"):getChildByName("Text_7"):setString(string.format("%.2f", info.profitCount/100))
+            infoNode:getChildByName("info"):getChildByName("Text_7"):setString(string.format("%.2f", (tonumber(info.profitCount) or 0)/100))
             infoNode:getChildByName("info"):getChildByName("Text_8"):setString(info.profitTimes)
 
         end
@@ -370,16 +371,19 @@ function statistical_qzj:reqAllInfo()
     data["XYUid"] = USER_INFO["uid"]
     -- data["resultDate"] = self.dateText:getString()
     data["interfaceType"] = "J"
-    if self.family_id and tonumber(self.family_id) > 0 then
+    local fid = tonumber(self.family_id)
+    if fid and fid > 0 then
         data["groupId"] = self.family_id
     end
     local _hour1 = self.showtime1:getString()
     local _hour2 = self.showtime2:getString()
-    if tonumber(_hour1) < 10 then
-        _hour1 = "0" .. _hour1
+    local h1 = tonumber(_hour1) or 0
+    if h1 < 10 then
+        _hour1 = "0" .. tostring(h1)
     end
-    if tonumber(_hour2) < 10 then
-        _hour2 = "0" .. _hour2
+    local h2 = tonumber(_hour2) or 0
+    if h2 < 10 then
+        _hour2 = "0" .. tostring(h2)
     end
     data["startTime"] = self.btnDateTxt1:getString() .. " " ..  _hour1
     data["endTime"] = self.btnDateTxt2:getString() .. " " .. _hour2
@@ -396,7 +400,8 @@ end
 
 function statistical_qzj:resultAllInfo(event)
     local netData = event.netData
-    if netData.returnCode ~= 0 then
+    if tolua.isnull(self) then return end
+    if tonumber(netData and netData.returnCode) ~= 0 then
         viewMgr:showTip({text = netData.error or "查询失败"})
         return
     end
@@ -415,11 +420,7 @@ function statistical_qzj:resultAllInfo(event)
     self:resultInfo()
 
     table.sort( self.rightListShowInfo, function(a, b)
-        -- if self.sortUp == true then
-            return a.changePoint > b.changePoint
-        -- else
-        --     return a.changePoint > b.changePoint
-        -- end
+        return (tonumber(a and a.changePoint) or 0) > (tonumber(b and b.changePoint) or 0)
     end)
 
     for index, value in ipairs(self.rightListShowInfo) do
@@ -449,6 +450,7 @@ function statistical_qzj:resetBtnState( btns,btn )
 end
 
 function statistical_qzj:resultInfo( event )
+    if tolua and tolua.isnull and tolua.isnull(self) then return end
     self.leftListInfo:setVisible(false)
     for i, info in ipairs(self.leftListV:getChildren()) do
         if i ~= 1 then
@@ -622,7 +624,7 @@ end
 
 
 function statistical_qzj:onClickBtnClose()
-    ReqMgr:delHandle("statistical_qzj", EVENTNAME)
+    ReqMgr:delHandle(self._reqKey or "statistical_qzj", EVENTNAME)
     self:removeSelf()
 end
 
@@ -778,6 +780,7 @@ function statistical_qzj:sortRightListShowInfo(index,up)
                 return a.profitTimes < b.profitTimes
             end
         end
+        return (tonumber(a.uid) or 0) < (tonumber(b.uid) or 0)
     end)
 
     if index == 1 then
@@ -818,27 +821,27 @@ function statistical_qzj:updateRightListInfo(sinfo)
         infoNode:getChildByName("info"):getChildByName("Text_2"):setString(strName)
 
         infoNode:getChildByName("info"):getChildByName("Text_3"):setString(info.uid)
-        infoNode:getChildByName("info"):getChildByName("Text_4"):setString( string.format("%.2f", info.changePoint/100))
+        infoNode:getChildByName("info"):getChildByName("Text_4"):setString( string.format("%.2f", (tonumber(info.changePoint) or 0)/100))
         infoNode:getChildByName("info"):getChildByName("Text_5"):setString(info.playCount)
         infoNode:getChildByName("info"):getChildByName("Text_6"):setString(info.dyjCount)
-        infoNode:getChildByName("info"):getChildByName("Text_7"):setString(  string.format("%.2f", info.profitCount/100))
+        infoNode:getChildByName("info"):getChildByName("Text_7"):setString(  string.format("%.2f", (tonumber(info.profitCount) or 0)/100))
         infoNode:getChildByName("info"):getChildByName("Text_8"):setString(info.profitTimes)
-        allScore = allScore + info.changePoint/100
-        allGameNum = allGameNum + info.playCount
-        allWin = allWin + info.dyjCount
-        allSendFace = allSendFace + info.profitCount/100
-        allSendSNum = allSendSNum + info.profitTimes
+        allScore = allScore + (tonumber(info.changePoint) or 0)/100
+        allGameNum = allGameNum + (tonumber(info.playCount) or 0)
+        allWin = allWin + (tonumber(info.dyjCount) or 0)
+        allSendFace = allSendFace + (tonumber(info.profitCount) or 0)/100
+        allSendSNum = allSendSNum + (tonumber(info.profitTimes) or 0)
     else
         self.itemList = {}
 
         for i, info in ipairs(self.rightListShowInfo) do
             allNum = allNum + 1
             -- self:setRecordInfo(infoNode,info)
-            allScore = allScore + info.changePoint/100
-            allGameNum = allGameNum + info.playCount
-            allWin = allWin + info.dyjCount
-            allSendFace = allSendFace + info.profitCount/100
-            allSendSNum = allSendSNum + info.profitTimes
+            allScore = allScore + (tonumber(info.changePoint) or 0)/100
+            allGameNum = allGameNum + (tonumber(info.playCount) or 0)
+            allWin = allWin + (tonumber(info.dyjCount) or 0)
+            allSendFace = allSendFace + (tonumber(info.profitCount) or 0)/100
+            allSendSNum = allSendSNum + (tonumber(info.profitTimes) or 0)
         end
 
 
@@ -881,10 +884,10 @@ function statistical_qzj:updateRightListInfo(sinfo)
             infoNode:getChildByName("info"):getChildByName("Text_2"):setString(strName)
 
             infoNode:getChildByName("info"):getChildByName("Text_3"):setString(info.uid)
-            infoNode:getChildByName("info"):getChildByName("Text_4"):setString(string.format("%.2f", info.changePoint/100))
+            infoNode:getChildByName("info"):getChildByName("Text_4"):setString(string.format("%.2f", (tonumber(info.changePoint) or 0)/100))
             infoNode:getChildByName("info"):getChildByName("Text_5"):setString(info.playCount)
             infoNode:getChildByName("info"):getChildByName("Text_6"):setString(info.dyjCount)
-            infoNode:getChildByName("info"):getChildByName("Text_7"):setString(string.format("%.2f", info.profitCount/100))
+            infoNode:getChildByName("info"):getChildByName("Text_7"):setString(string.format("%.2f", (tonumber(info.profitCount) or 0)/100))
             infoNode:getChildByName("info"):getChildByName("Text_8"):setString(info.profitTimes)
         end
         self.roleListV:setInnerContainerSize(cc.size(934,allInnerContH))
@@ -1011,5 +1014,9 @@ end
 --         self:resultInfo()
 --     end
 -- end
+
+function statistical_qzj:onExit()
+    ReqMgr:delHandle(self._reqKey or "statistical_qzj", EVENTNAME)
+end
 
 return statistical_qzj

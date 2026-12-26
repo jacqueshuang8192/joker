@@ -242,7 +242,7 @@ function ShiSanZhangRoomScene:onTouchEvent(sender, event)
             --               local responseData = data.netData
             --               responseData = json.decode(responseData)
             --               local returnCode = responseData.returnCode
-            --               if returnCode == "0" then
+            --               if tostring(returnCode or "") == "0" then
             --                   local data = tonumber(responseData.data)
             --                   if data == 1 then
             --                       require("hall.GameTips"):showTips("提示", "tohall", 1, "你正在房间中，是否返回大厅？")
@@ -554,10 +554,10 @@ function ShiSanZhangRoomScene:disbandGroup()
         },
         type_= "POST",
         callBack = function(data)
-            local responseData = data.netData
-            responseData = json.decode(responseData)
+            local okDec, responseData = pcall(json.decode, data and data.netData)
+            if not okDec or type(responseData) ~= "table" then return end
             local returnCode = responseData.returnCode
-            if returnCode == "0" then
+            if tostring(returnCode) == "0" then
                 local data = tonumber(responseData.data)
                 dump(data, "-----检查当前组局状态-----")
                 if data == 1 then

@@ -27,7 +27,8 @@ function PointSetViewSpe:initUI()
 end
 
 function PointSetViewSpe:initEvent()
-    ReqMgr:addHandle("PointSetViewSpe", EVENTNAME)
+    self._reqKey = "PointSetViewSpe_" .. tostring(self)
+    ReqMgr:addHandle(self._reqKey, EVENTNAME)
   
     self.btnClose:onClick(handler(self, self.onClickBtnClose), true)
     self.btn_sure:onClick(handler(self, self.onClickSure), true)
@@ -38,7 +39,7 @@ function PointSetViewSpe:onClickSure( )
     --词典格式 configId-自己抽取-是否默认 例如 (2-1-0,3-4-1,5-5-0)
     dump(self.data, 'xjkfldafda')
     for k,data in pairs(self.data) do
-        local configId = data.configId or "0"
+        local configId = data.configId or k or "0"
         local myFixedProfit = data.myFixedProfit or "0"
         local isDefault = data.isDefault or "0"
         local superFixedProfit = data.superFixedProfit or "0"
@@ -61,10 +62,10 @@ function PointSetViewSpe:UPDATE_MY_SON_CONFIG_DIST(event )
     local returnCode = netData.returnCode
     local data = netData.data
     local error = netData.error
-    if netData.returnCode == 0 and self then
+    if tonumber(netData.returnCode) == 0 and not (tolua and tolua.isnull and tolua.isnull(self)) then
         viewMgr:showTip({text = "操作成功！"})
     else
-        viewMgr:showTip({text = error})
+        viewMgr:showTip({text = error or "保存失败"})
     end
 end
 
@@ -92,7 +93,8 @@ end
 function PointSetViewSpe:initGameDataDraw()
     local gameNameList = {}
     local firstBtn = nil
-    for k, value in pairs(self.parents.gameConfigList) do
+    local configListMap = (self.parents and type(self.parents.gameConfigList) == "table") and self.parents.gameConfigList or {}
+    for k, value in pairs(configListMap) do
         for k2, v2 in pairs(value) do
             if next(v2) then
                 --只添加某个游戏或者是所有的游戏
@@ -110,7 +112,7 @@ function PointSetViewSpe:initGameDataDraw()
             end
         end
     end
-    for k, value in pairs(self.parents.gameConfigList) do
+    for k, value in pairs(configListMap) do
         if gameNameList[k] then
             local btn_1 = self.btn_1:clone()
             btn_1:show()
@@ -155,6 +157,7 @@ function PointSetViewSpe:labelLayout(list)
                 item.id = k2
                 local name = require("hall.GameCommon"):formatNick(v2.name or " ")
                 self.data[k2] = self.data[k2] or {}
+                self.data[k2].configId = self.data[k2].configId or k2
                 self.data[k2].myFixedProfit = self.data[k2].myFixedProfit or 0
                 self.data[k2].myFixedMaxProfit = self.data[k2].myFixedMaxProfit or 0
                 self.data[k2].superFixedProfit = self.data[k2].superFixedProfit or 0
@@ -179,7 +182,7 @@ function PointSetViewSpe:labelLayout(list)
                     item.txt_remain_point:setString("剩:全部")
                     item.txt_remain_point_spe:setString("超额剩:全部")
                 else
-                    item.txt_remain_point:setString("剩".. (myFixedMaxProfit - myFixedProfit))
+                    item.txt_remain_point:setString((tonumber(data.myFixedMaxProfit) or 0) >= 2147483647 and "剩:不限" or ("剩".. (myFixedMaxProfit - myFixedProfit)))
                     item.txt_remain_point_spe:setString('超额剩' .. (superFixedMaxProfit - superFixedProfit))
                 end
                 if isDefault == 1 then
@@ -200,8 +203,11 @@ end
 
 function PointSetViewSpe:onClickDefault( event )
     local target = event.target
-    local id = target:getParent().id
-    local data = self.data[id] or {}
+    if not target then return end
+    local id = target.id or (target:getParent() and target:getParent().id)
+    if id == nil then return end
+    self.data[id] = self.data[id] or { configId = id }
+    local data = self.data[id]
     local isDefault = data.isDefault or 1
     if isDefault == 1 then
         isDefault = 0
@@ -213,7 +219,7 @@ function PointSetViewSpe:onClickDefault( event )
     else
         target.txt_default:setString("非默认")
     end
-    self.data[target.id].isDefault = isDefault
+    self.data[id].isDefault = isDefault
 end
 
 function PointSetViewSpe:newEditBox(node, handle, maxLength, string)
@@ -294,12 +300,13 @@ function PointSetViewSpe:onEditBox( strEventName,sender )
     elseif strEventName == "ended" then--当编辑框失去焦点并且键盘消失的时候被调用
         local text = sender:getText()
         text = tonumber(text) or 0
+        if text < 0 then text = 0 end
         if math.floor(text) < text then
             text = string.format("%.2f", text)
         end
         local id = sender:getParent().id
         local myFixedTatolProfit = self.data[id].myFixedTatolProfit or 0
-        local textNum = tonumber(text) * 100
+        local textNum = math.floor((tonumber(text) or 0) * 100 + 0.5)
 
         if self.roleType == 0 then
             self.data[id].myFixedProfit = textNum
@@ -314,7 +321,7 @@ function PointSetViewSpe:onEditBox( strEventName,sender )
                 sender:getParent().txt_remain_point:setString("剩".. myFixedProfit)
             else
                 text = 0
-                local sum = myFixedTatolProfit / 100 - text
+                self.data[id].myFixedProfit = 0
                 sender:getParent().txt_remain_point:setString("剩".. myFixedTatolProfit / 100 )
             end
         end
@@ -336,13 +343,14 @@ function PointSetViewSpe:onEditBox2( strEventName,sender )
     elseif strEventName == "ended" then--当编辑框失去焦点并且键盘消失的时候被调用
         local text = sender:getText()
         text = tonumber(text) or 0
+        if text < 0 then text = 0 end
         if math.floor(text) < text then
             text = string.format("%.2f", text)
         end
         local id = sender:getParent().id
         local superFixedMaxProfit = self.data[id].superFixedMaxProfit or 0
         local superFixedProfit = self.data[id].superFixedProfit or 0
-        local textNum = tonumber(text) * 100
+        local textNum = math.floor((tonumber(text) or 0) * 100 + 0.5)
 
         if self.roleType == 0 then
             self.data[id].superFixedProfit = textNum
@@ -357,6 +365,7 @@ function PointSetViewSpe:onEditBox2( strEventName,sender )
                 sender:getParent().txt_remain_point_spe:setString('超额剩' .. myFixedProfit)
             else
                 text = 0
+                self.data[id].superFixedProfit = 0
                 sender:getParent().txt_remain_point_spe:setString("超额剩".. superFixedMaxProfit / 100)
             end
         end
@@ -371,7 +380,7 @@ function PointSetViewSpe:onEditBox2( strEventName,sender )
 end
 
 function PointSetViewSpe:onExit()
-    ReqMgr:delHandle("PointSetViewSpe", EVENTNAME)
+    ReqMgr:delHandle(self._reqKey or "PointSetViewSpe", EVENTNAME)
 end
 
 return PointSetViewSpe

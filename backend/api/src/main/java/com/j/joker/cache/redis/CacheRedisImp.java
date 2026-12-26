@@ -310,5 +310,21 @@ public class CacheRedisImp implements ICache {
 		return jedis.setex(key, seconds,value);
 	}
 
+	private static final String DEL_IF_EQUALS_LUA =
+			"if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end";
+
+	@Override
+	public boolean setNxEx(String key, String value, int seconds) {
+		String res = jedis.set(key, value, redis.clients.jedis.params.SetParams.setParams().nx().ex(seconds));
+		return "OK".equals(res);
+	}
+
+	@Override
+	public boolean delIfEquals(String key, String expectedValue) {
+		if (expectedValue == null) return false;
+		Object res = jedis.eval(DEL_IF_EQUALS_LUA, java.util.List.of(key), java.util.List.of(expectedValue));
+		return res instanceof Long n && n > 0;
+	}
+
 
 }

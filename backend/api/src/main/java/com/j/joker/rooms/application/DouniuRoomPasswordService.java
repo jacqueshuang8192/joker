@@ -31,6 +31,9 @@ public class DouniuRoomPasswordService {
     }
 
     public void unlock(long uid, String token, long activity, String password) throws InfServerException {
+        if (uid <= 0 || activity <= 0 || token == null || token.isBlank()) {
+            throw failure("请先从大厅进入这张桌子");
+        }
         RoomPin pin = pin(password);
         long attempts = unlocks.attempt(uid, token, activity);
         if (attempts == 0) throw failure("请先从大厅进入这张桌子");

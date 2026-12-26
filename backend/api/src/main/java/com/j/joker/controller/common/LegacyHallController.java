@@ -114,7 +114,8 @@ public class LegacyHallController {
         return ok(db.list(QueryWrapper.create()
                 .select(field("user_id").as("userId"), field("user_name").as("userName"),
                         field("is_getRoomcard").as("isGetRoomcards"), field("date"))
-                .from("t_yaoqing_bangding").where(field("promoter_id").eq(uid)).orderBy(field("id").desc())));
+                .from("t_yaoqing_bangding").where(field("promoter_id").eq(uid))
+                .orderBy(field("id").desc()).limit(500)));
     }
     @PostMapping("/queryPlayerWaiWeiHistory")
     public Response outside(@RequestParam("XYUid") int uid,@RequestParam(defaultValue="1") int currentPage,@RequestParam(defaultValue="30") int pageSize){

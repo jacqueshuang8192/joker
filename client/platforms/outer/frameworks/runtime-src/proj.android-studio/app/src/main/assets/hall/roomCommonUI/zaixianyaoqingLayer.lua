@@ -49,10 +49,9 @@ function ZaiXianYaoQingLayer:onClickBtnYaoQing()
 --显示列表动画
 	self.inviionNode:setVisible(true)
 	local LieBiaobg=self.inviionNode.invitionLstBg
-	local xy=LieBiaobg:getPosition()
-	local y=LieBiaobg:getPositionY()
-	LieBiaobg:setPosition(cc.p(-280,y))
-	LieBiaobg:runAction(cc.MoveTo:create(0.5 , xy))
+	local x, y = LieBiaobg:getPosition()
+	LieBiaobg:setPosition(cc.p(-280, y))
+	LieBiaobg:runAction(cc.MoveTo:create(0.5, cc.p(x, y)))
 
 end
 
@@ -119,7 +118,8 @@ function ZaiXianYaoQingLayer:ShowNewPage()
 		end
 		--注册按钮监听
 			UserPanel:getChildByName("btnYQ"):addTouchEventListener(function( sender, event )
-				dump("in in in in in in ")
+				if event ~= TOUCH_EVENT_ENDED then return end
+				if not self.UserInfoTable[i] then return end
 				local uid = self.UserInfoTable[i].uid
 				local club_id = tonumber(USER_INFO["family_id"])
 	local tid = USER_INFO.tid
@@ -213,17 +213,24 @@ function ZaiXianYaoQingLayer:onClickBtnYiJianAll()
 	HallServer:CLINET_CMD_ENET_GAME(uid,club_id,tid,activityId,level,nickName,portrait,GameConfig)
 		end
 	end
-	self.btnYiJianAll:setVisible(false)
+	if self.btnYiJianAll and not tolua.isnull(self.btnYiJianAll) then
+		self.btnYiJianAll:setVisible(false)
 		self.btnYiJianAll:performWithDelay(function()
-		self.btnYiJianAll:setVisible(true)
-	end,30)
+			if self.btnYiJianAll and not tolua.isnull(self.btnYiJianAll) then
+				self.btnYiJianAll:setVisible(true)
+			end
+		end, 30)
+	end
 end
 
-function  ZaiXianYaoQingLayer:HideBtnYaoqing(btn)
+function ZaiXianYaoQingLayer:HideBtnYaoqing(btn)
+	if not btn or tolua.isnull(btn) then return end
 	btn:setVisible(false)
 	btn:performWithDelay(function()
-		btn:setVisible(true)
-	end,30)
+		if btn and not tolua.isnull(btn) then
+			btn:setVisible(true)
+		end
+	end, 30)
 end
 
 return ZaiXianYaoQingLayer

@@ -44,6 +44,7 @@ function M:showScene()
         root:addChild(node, 3)
         return node
     end
+    local copyPromo = button("copyMyPromoId","复制推广ID",600)
     local reload = button("reloadAgent","刷新资格",840)
     local more = button("moreAgentGoods","下一页",1080)
     local epoch, busy, enrolled, products, page = 0, false, false, {}, 1
@@ -112,7 +113,17 @@ function M:showScene()
         request("/playerAgentStatus",{},function(status)
             if type(status)~="table" then caption:setString("资格读取失败，请刷新"); return end
             enrolled=status.eligible==true or status.registered==true
-            if status.registered==true then caption:setString("已完成代理登记"); return end
+            if status.registered==true then
+                local summary = "已完成代理登记"
+                if type(status.loginName)=="string" and status.loginName~="" then
+                    summary = summary .. " · 账号：" .. status.loginName
+                end
+                if tonumber(status.boundPlayers)~=nil then
+                    summary = summary .. " · 已绑定玩家 " .. tostring(tonumber(status.boundPlayers)) .. " 人"
+                end
+                caption:setString(summary)
+                return
+            end
             if status.eligible==true then
                 caption:setString("已获得资格，请登记代理账号")
                 form:setVisible(true)
@@ -126,13 +137,27 @@ function M:showScene()
                         if tonumber(item.categoryType)==3 and tonumber(item.goodsId) and tonumber(item.price)
                             and tonumber(item.amount) then products[#products+1]=item end
                     end
-                    table.sort(products,function(a,b) return tonumber(a.price)<tonumber(b.price) end)
+                    table.sort(products,function(a,b) return (tonumber(a and a.price) or 0)<(tonumber(b and b.price) or 0) end)
                     page=1
                     drawProducts()
                 end)
             end)
         end)
     end
+    copyPromo:addClickEventListener(function()
+        if not current.alive() then return end
+        local promoId = tostring(USER_INFO and USER_INFO.uid or "")
+        if promoId == "" then return end
+        local copied = false
+        local okSup, supApi = pcall(require, "hall.support.SupportApi")
+        if okSup and supApi and supApi.copyToClipboard then
+            copied = supApi.copyToClipboard("我的推广ID", "推广ID已复制：" .. promoId, promoId)
+        end
+        if not copied and GameSetting_filePath then
+            pcall(function() require(GameSetting_filePath):copyToClipboard(promoId); copied = true end)
+        end
+        caption:setString(copied and ("已复制我的推广ID：" .. promoId) or ("我的推广ID：" .. promoId .. "（请告知好友绑定）"))
+    end)
     more:addClickEventListener(function()
         if #products>3 then page=page%math.ceil(#products/3)+1; drawProducts() end
     end)

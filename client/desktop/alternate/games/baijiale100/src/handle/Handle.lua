@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 require("framework.init")
 --加载大厅请求处理
 local hallHandle = require("hall.HallHandle")
@@ -170,7 +181,7 @@ function Handle:SVR_LOGIN_ROOM_OK(pack)
     USER_INFO.family_id = pack.clubId
 
     require(NetworkLoadingView_filePath):removeView(888)
-    pack.roomConfigStr = json.decode(pack.roomConfigStr)
+    pack.roomConfigStr = _w40SafeJsonDecode(pack.roomConfigStr)
     g_101.gameConfig = pack.roomConfigStr
     g_101.OwnerID = pack.OwnerID
     self.GameSceneView:setRoomId( pack.inviteCode )
@@ -223,7 +234,7 @@ function Handle:SVR_RELOAD_ROOM(pack)
     g_101.OwnerID = pack.OwnerID
     g_101.gameStatus = pack.gameStatus
     self.GameSceneView:clearData()
-    pack.roomConfigStr = json.decode(pack.roomConfigStr)
+    pack.roomConfigStr = _w40SafeJsonDecode(pack.roomConfigStr)
     g_101.gameConfig = pack.roomConfigStr
     self.GameSceneView:setRoomId( pack.inviteCode )
     for k,v in ipairs(pack.playerList) do
@@ -455,7 +466,7 @@ function Handle:SERVER_CMD_MESSAGE(pack)
     if bm.isInGame == false then
         return
     end
-    local msg = json.decode(pack.msg)
+    local msg = _w40SafeJsonDecode(pack.msg)
     if msg ~= nil then
         local msgType = msg.msgType
         local uid = msg.uid

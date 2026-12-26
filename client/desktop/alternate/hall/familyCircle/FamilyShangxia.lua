@@ -108,13 +108,24 @@ function FamilyShangxia:onClickBtnNum0(sender, event)
 end
 
 function FamilyShangxia:onClickBtnFinish(sender, event)
-    print("===onClickBtnFinish==点击完成=====")
-    print("===onClickBtnFinish==点击完成=====")
-    local sum_score = tonumber(table.concat(self.saveEnterNum))*100
-    print(self.family_id , self.userId , self.flag , sum_score)
-	FamilyData:ChangeStrength(self.family_id , self.userId , self.flag , sum_score ,self.ownerId, handler(self , self.ReFushData))
-    self:setVisible(false)
-
+    if self.submitting then
+        return
+    end
+    local raw = table.concat(self.saveEnterNum or {})
+    local entered = tonumber(raw)
+    if not entered or entered <= 0 then
+        if viewMgr and viewMgr.showTip then
+            viewMgr:showTip({text = "请输入有效积分数值"})
+        end
+        return
+    end
+    self.submitting = true
+    local sum_score = entered * 100
+    FamilyData:ChangeStrength(self.family_id, self.userId, self.flag, sum_score, USER_INFO.uid, handler(self, self.ReFushData), function()
+        if not (tolua and tolua.isnull and tolua.isnull(self)) then
+            self.submitting = false
+        end
+    end)
 end
 
 --changed by zzy 2019-7-9
@@ -151,8 +162,14 @@ end
 -- end
 
 function FamilyShangxia:ReFushData()
-    self.parents:InitGame(self.family_id)
-    self:removeSelf() 
+    self.submitting = false
+    if tolua and tolua.isnull and tolua.isnull(self) then
+        return
+    end
+    if self.parents and not (tolua and tolua.isnull and tolua.isnull(self.parents)) and self.parents.InitGame then
+        self.parents:InitGame(self.family_id)
+    end
+    self:removeSelf()
 end
 
 function FamilyShangxia:onClickBtnDelete(sender, event)

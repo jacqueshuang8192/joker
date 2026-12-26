@@ -419,7 +419,8 @@ function UserInfoPlaneOperator:getUserHeadLight(url,uid,sex,head,headSize,isCirc
 
     local url_str = self:getUrlPicture(url)
     local imgFullPath = device.writablePath .. url_str
-    file,fileErr = io.open(imgFullPath)
+    local file, fileErr = io.open(imgFullPath, "rb")
+    if file then file:close() end
     dump(url_str,"头像图片是否打开成功")
 
     if  fileErr == nil then
@@ -432,7 +433,7 @@ function UserInfoPlaneOperator:getUserHeadLight(url,uid,sex,head,headSize,isCirc
             -- end
 
             head:loadTexture(imgFullPath)
-            head:setContentSize(cc.size(size,size))
+            head:setContentSize(cc.size(headSize, headSize))
             head:setTouchEnabled(true)
             head:addTouchEventListener(function(sender,event)
 
@@ -446,6 +447,7 @@ function UserInfoPlaneOperator:getUserHeadLight(url,uid,sex,head,headSize,isCirc
     else
 
         local function onRequestFinished(event,filename)
+            if not head or (tolua and tolua.isnull and tolua.isnull(head)) then return end
             -- body    
             local ok = (event.name == "completed")
             print("onRequestFinished")
@@ -456,7 +458,7 @@ function UserInfoPlaneOperator:getUserHeadLight(url,uid,sex,head,headSize,isCirc
                 return
             end
 
-            local code = request:getReheadonseStatusCode()
+            local code = request:getResponseStatusCode()
             if code ~= 200 then
                 -- 请求结束，但没有返回 200 响应代码
                 print(code)
@@ -464,13 +466,13 @@ function UserInfoPlaneOperator:getUserHeadLight(url,uid,sex,head,headSize,isCirc
             end
 
             -- 请求成功，显示服务端返回的内容
-            local reheadonse = request:getReheadonseString()
+            local reheadonse = request:getResponseString()
             print(reheadonse)
 
             --保存下载数据到本地文件，如果不成功，重试3次。
             local times = 1
             print("savedata:"..filename)
-            while (not request:saveReheadonseData(filename)) and times < 3 do
+            while (not request:saveResponseData(filename)) and times < 3 do
                 times = times + 1
             end
             local isOvertime = (times == 3) --是否超时
@@ -487,7 +489,7 @@ function UserInfoPlaneOperator:getUserHeadLight(url,uid,sex,head,headSize,isCirc
                 end
 
                 head:loadTexture(imgFullPath)
-                head:setContentSize(cc.size(size,size))
+                head:setContentSize(cc.size(headSize, headSize))
                 head:setTouchEnabled(true)
                 head:addTouchEventListener(function(sender,event)
 
@@ -559,29 +561,30 @@ function UserInfoPlaneOperator:setCirleHead(head, strIco, size, uid, sex, url, n
     local stencil = cc.Node:create()
     clipnode:setStencil(stencil)
 
-    local headStnecil = diheadlay.newheadrite(Stnecil_filePath)
+    local headStnecil = display.newSprite(Stnecil_filePath)
     headStnecil:setScale(size/headStnecil:getContentSize().width)
     stencil:addChild(headStnecil)
 
     local content
-    file,fileErr = io.open(strIco)
+    local file, fileErr = io.open(strIco, "rb")
     if fileErr == nil then
-        local x = file:seek("end")
+        local x = file and file:seek("end") or 0
+        if file then file:close() end
         if x > 0 then
 
             if x > 4000000 then
-                content = diheadlay.newheadrite(DefaultHead_filePath)
+                content = display.newSprite(DefaultHead_filePath)
             else
-                content = diheadlay.newheadrite(strIco)
+                content = display.newSprite(strIco)
             end
 
         else
-            content = diheadlay.newheadrite(DefaultHead_filePath)
+            content = display.newSprite(DefaultHead_filePath)
         end
     else
-        content = diheadlay.newheadrite(DefaultHead_filePath)
+        content = display.newSprite(DefaultHead_filePath)
     end
-    -- local content = diheadlay.newheadrite(strIco)
+    -- local content = display.newSprite(strIco)
     content:setScaleX(size/content:getContentSize().width)
     content:setScaleY(size/content:getContentSize().height)
     clipnode:addChild(content)

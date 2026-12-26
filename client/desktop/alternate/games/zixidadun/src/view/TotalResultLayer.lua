@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 --[[
 * author:   zwm
 * date:     2020-05-28
@@ -71,7 +82,7 @@ function TotalResultLayer:showResult(data)
 end
 
 function TotalResultLayer:SetConfigAndTime()
-    local data = json.decode(g_mainScene._gameConfingStr)
+    local data = _w40SafeJsonDecode(g_mainScene._gameConfingStr)
     local conf_str=data.round.."局 "..data.maxSeatCount.."人 "
     local canPickStr= string.split(data.canpick, ",")
     dump(data,"data----SetConfigAndTime")
@@ -153,7 +164,7 @@ dump(info,"-----info---")
         obj:getChildByName("BitmapFontLabel_4"):setString(AllScore_str)
     end
 
-    local data = json.decode(g_mainScene._gameConfingStr)
+    local data = _w40SafeJsonDecode(g_mainScene._gameConfingStr)
     obj:getChildByName("text_db"):setString("底分:"..info.chips/data.baseChip.." x 倍率:"..data.baseChip)
     --obj:getChildByName("text_round"):setString(info.)
 

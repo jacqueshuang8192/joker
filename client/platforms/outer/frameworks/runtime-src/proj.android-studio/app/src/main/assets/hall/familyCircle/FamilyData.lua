@@ -59,8 +59,7 @@ function FamilyData:GetMessage(callFunc, tag)
         status = typ
     }
     local function callback(returnCode , data)
-        if returnCode == 0 then
-           -- dump (data , "----GetMessage-----")
+        if tonumber(returnCode) == 0 and callFunc then
            callFunc(data)
         end
     end
@@ -71,7 +70,7 @@ function FamilyData:GetMemberData(callFunc , clubId)
 
     local data = { groupId = clubId }
     local function callback(returnCode, data)
-        if returnCode == 0 then
+        if tonumber(returnCode) == 0 and callFunc then
             callFunc(data)
         end
     end
@@ -82,25 +81,23 @@ function FamilyData:GetPlayerData(callFunc , clubId, userId)
     local data= {groupId = clubId,playerId = userId}
     local function callback(returnCode, datav)
         dump(datav,"datytytav")
-        if 0 == tonumber(returnCode) then
+        if 0 == tonumber(returnCode) and callFunc then
             callFunc(datav)
         end
     end
     clubSendData:requestClubRecord(data, callback)
 end
 
-function FamilyData:ChangeStrength(family_id , userId , flag , sum_score ,_myowener, CallFunc)
-    local data = { playerId = USER_INFO["uid"]}
+function FamilyData:ChangeStrength(family_id , userId , flag , sum_score ,_myowener, CallFunc, FailFunc)
     local myowener = _myowener
-    local function callback(returnCode, data)
-        dump(data,"======增加减少体力打印==77777777777====")
-        -- local returnCode = tonumber(json.decode(data.netData).returnCode)
-        print(returnCode)
-        if 0 == returnCode then
+    local function callback(returnCode, data, errMsg)
+        if 0 == tonumber(returnCode) then
             CommonTips:showTips(FamilyUntils:SetCommTipLabel("添加成功!"))
             if CallFunc then CallFunc() end
         else
-            CommonTips:showTips(FamilyUntils:SetCommTipLabel(data))
+            local msg = (type(errMsg) == "string" and errMsg ~= "") and errMsg or (type(data) == "string" and data ~= "" and data) or "操作失败"
+            if FailFunc then FailFunc(msg) end
+            CommonTips:showTips(FamilyUntils:SetCommTipLabel(msg))
         end
     end
     clubSendData:requestChangeClubScore(family_id , myowener , userId , flag , sum_score , callback)
@@ -110,15 +107,18 @@ function FamilyData:ChangeLimitScore(family_id , strength_limit)
     local data = { playerId = USER_INFO["uid"]}
     local myowener = 0
     local function callback(returnCode, data)
-        if 0 == returnCode then
-           for k,v in pairs(data) do
-                v = json.decode(v)
-                if tonumber(family_id) == tonumber(k) then
+        if tonumber(returnCode) == 0 then
+           for k,v in pairs(type(data) == "table" and data or {}) do
+                if type(v) == "string" then
+                    local okV, parsedV = pcall(json.decode, v)
+                    v = (okV and type(parsedV) == "table") and parsedV or {}
+                end
+                if type(v) == "table" and tonumber(family_id) == tonumber(k) then
                     myowener = v.owerId
                 end
             end
             local function Func(Code , data)
-                if 0 == Code then 
+                if tonumber(Code) == 0 then 
                     CommonTips:showTips(FamilyUntils:SetCommTipLabel("修改成功!"))
                 end 
             end
@@ -141,10 +141,14 @@ function FamilyData:ChangePump(family_id, ownerId , chouType ,winType,chouValue,
     --changed by zzy 2019-7-10
     local data = { playerId = USER_INFO["uid"]}
     local myowener = ownerId
-    local function callback(returnCode, data)
-        if 0 == returnCode then
-            tempNode:removeFromParent()
+    local function callback(returnCode, data, err)
+        if 0 == tonumber(returnCode) then
+            if tempNode and not (tolua and tolua.isnull and tolua.isnull(tempNode)) then
+                tempNode:removeFromParent()
+            end
             CommonTips:showTips(FamilyUntils:SetCommTipLabel("修改成功!"))
+        elseif viewMgr and viewMgr.showTip then
+            viewMgr:showTip({text = tostring(err or "修改失败")})
         end
     end
 
@@ -192,7 +196,7 @@ function FamilyData:GetFamilyId()
     return self.family_id
 end
 
-function FamilyData:SetPlayerTakeData(parameter_data , family_id ,type,_index,gameType,length, CallFunc)
+function FamilyData:SetPlayerTakeData(parameter_data , family_id ,configType,_index,gameType,length, CallFunc)
    
 
     -- dump(data)
@@ -205,11 +209,11 @@ function FamilyData:SetPlayerTakeData(parameter_data , family_id ,type,_index,ga
                 level =  parameter_data["level"],
          }
         local function callback(returnCode, data)
-            if returnCode == 0 then
+            if tonumber(returnCode) == 0 then
                 dump(data,"创建新的房间")
                 CommonTips:showTips(FamilyUntils:SetCommTipLabel("创建房间成功!"))
 
-                CallFunc("createRoom",data)
+                if type(CallFunc) == "function" then CallFunc("createRoom",data) end
             end
         end
 
@@ -224,10 +228,10 @@ function FamilyData:SetPlayerTakeData(parameter_data , family_id ,type,_index,ga
                 config = json.encode(parameter_data) or "",
          }
         local function callback(returnCode, data)
-            if returnCode == 0 then
+            if tonumber(returnCode) == 0 then
                 dump(data,"创建新的玩法")
                 CommonTips:showTips(FamilyUntils:SetCommTipLabel("创建玩法成功!"))
-                CallFunc("create",data)
+                if type(CallFunc) == "function" then CallFunc("create",data) end
             end
         end
         clubSendData:addGameConfig(data, callback)
@@ -243,9 +247,9 @@ function FamilyData:delGameConfig(family_id,configId,CallFunc)
 
     }
     local function callback(returnCode, data)
-        if returnCode == 0 then
+        if tonumber(returnCode) == 0 then
             CommonTips:showTips(FamilyUntils:SetCommTipLabel("删除成功!"))
-            CallFunc("del")
+            if type(CallFunc) == "function" then CallFunc("del") end
         end
     end
 
@@ -263,10 +267,10 @@ function FamilyData:updateGameConfig(parameter_data , family_id ,configId, CallF
 
     }
     local function callback(returnCode, data)
-        if returnCode == 0 then
+        if tonumber(returnCode) == 0 then
             dump(data,"新 修改玩法")
             CommonTips:showTips(FamilyUntils:SetCommTipLabel("修改成功!"))
-            CallFunc("update")
+            if type(CallFunc) == "function" then CallFunc("update") end
         end
     end
 
@@ -322,8 +326,8 @@ function FamilyData:RequestDeleteWF(tempFamilyID , UserID , tempIndex ,  callFun
     local function callback(returnCode, data)
         print("删除玩法返回！！！")
         -- dump(data)
-        if 0 == returnCode then           
-            callFunc(data)
+        if tonumber(returnCode) == 0 then           
+            if type(callFunc) == "function" then callFunc(data) end
         else
             print("玩法删除失败！")
         end
@@ -334,8 +338,8 @@ end
 function FamilyData:GetClubUserInfo(uid , callFunc , nick_name)
     local data= {userId = uid}
     local function callback(returnCode, data)
-        if 0 == returnCode then           
-            callFunc(data , nick_name)
+        if tonumber(returnCode) == 0 then           
+            if type(callFunc) == "function" then callFunc(data , nick_name) end
         end
     end
     clubSendData:GetClubUserInfo(data, callback)
@@ -344,8 +348,8 @@ end
 function FamilyData:GetClubNoticeInfo(group_id , uid , notice_word , callFunc)
     local data = {groupId = group_id , ownerId = uid , notice = notice_word}
     local function callback(returnCode, data)
-        if 0 == returnCode then           
-            callFunc(data)
+        if tonumber(returnCode) == 0 then           
+            if type(callFunc) == "function" then callFunc(data) end
         end
     end
     clubSendData:GetClubNoticeInfo(data, callback)
@@ -355,20 +359,20 @@ end
 function FamilyData:ShowClubNoticeWord(group_id , uid , callFunc)
     local data = {groupId = group_id , playerId = uid}
     local function callback(returnCode, data)
-        if 0 == returnCode then           
-            callFunc(data)
+        if tonumber(returnCode) == 0 then           
+            if type(callFunc) == "function" then callFunc(data) end
         end
     end
     clubSendData:ShowClubNoticeWord(data, callback)
 end
 
 function FamilyData:RequestSelectMemberListBydayingjia(group_id, uid, page, page_num, callFunc, param)
-    local data = {groupId = group_id , playerId = uid, pageSize = page, pageSize = page_num}
+    local data = {groupId = group_id , playerId = uid, currentPage = page, pageSize = page_num}
     local function callback(returnCode, datav, error, param)
-        if 0 == returnCode then           
-            callFunc(datav, param)
+        if 0 == tonumber(returnCode) then           
+            if type(callFunc) == "function" then callFunc(datav, param) end
         else
-            viewMgr:showTip({text = "错误代码："..error})
+            viewMgr:showTip({text = tostring(error or "请求失败")})
         end
     end
     clubSendData:RequestSelectMemberListBydayingjia(data, callback, param)
@@ -387,8 +391,8 @@ function FamilyData:AddHhr(add_id , back_add , family_id , bonus_data ,  callFun
         print("=====添加合伙人CallBack=====")
         print("=====添加合伙人CallBack=====")
         print("=====添加合伙人CallBack=====",returnCode)
-        if 0 == returnCode then           
-            callFunc(data)
+        if tonumber(returnCode) == 0 then           
+            if type(callFunc) == "function" then callFunc(data) end
         else
             CommonTips:showTips(FamilyUntils:SetCommTipLabel("添加合伙人失败！！！"))
         end
@@ -405,7 +409,7 @@ function FamilyData:RequestCludScore(groupId, callFunc)
     dump(data,"RequestCludScore")
     local function callback(returnCode, data)
         if 0 == tonumber(returnCode) then
-            callFunc(data)
+            if type(callFunc) == "function" then callFunc(data) end
         end
     end
     clubSendData:RequestCludScore(data, callback)

@@ -7,13 +7,15 @@
             如果没这两个节点这不会适配。
 --]]
 
+local NewViewBaseLayer = require("hall.NewViewBaseLayer")
 local FamilySettingLayer = class("FamilySettingLayer", NewViewBaseLayer)
 local EVENTNAME = {
 	UPDATE_GROUP_CONFIG = "/updateGroupConfig",
 }
 
 function FamilySettingLayer:ctor(config, family_id, parent)
-    ReqMgr:addHandle("FamilySettingLayer", EVENTNAME)
+    self._reqKey = "FamilySettingLayer_" .. tostring(self)
+    ReqMgr:addHandle(self._reqKey, EVENTNAME)
     local csbPath = "hall/res/setting/FamilySettingLayer.csb"
     FamilySettingLayer.super.ctor(self, csbPath)
     self.parent = parent
@@ -48,16 +50,16 @@ function FamilySettingLayer:setData( )
 	-- "exchange_status":0, //赠送积分
 	-- "is_agree":0, //是否同意 1 : 要盟主同意才可以加入 0 : 可以直接加入
     -- "club_status":1 //打烊  1 : 正常运营 0:打烊
-    local config = self.config
-    local show_ranking = (config.show_ranking or 1) == 1 
-    local show_member = (config.show_member or 1) == 1 
-    local show_record = (config.show_record or 1) == 1 
-    local is_chat = (config.is_chat or 1) == 1 
-    local exchange_status = (config.exchange_status or 1) == 1 
-    local is_agree = (config.is_agree or 1) == 1 
-    local club_status = (config.club_status or 1) == 1 
-    local auto_exit_club = (config.auto_exit_club or 1) == 1
-    local show_table = (config.show_table or 0)
+    local config = self.config or {}
+    local show_ranking = tonumber(config.show_ranking or 1) == 1 
+    local show_member = tonumber(config.show_member or 1) == 1 
+    local show_record = tonumber(config.show_record or 1) == 1 
+    local is_chat = tonumber(config.is_chat or 1) == 1 
+    local exchange_status = tonumber(config.exchange_status or 1) == 1 
+    local is_agree = tonumber(config.is_agree or 1) == 1 
+    local club_status = tonumber(config.club_status or 1) == 1 
+    local auto_exit_club = tonumber(config.auto_exit_club or 1) == 1
+    local show_table = tonumber(config.show_table or 0) or 0
     local datas = {
         {
             desc = "成员能否显示排名",
@@ -195,6 +197,9 @@ function FamilySettingLayer:newTextField(node, maxLength, string, index1)
             end
             sender:setText(num)
             node:setString(num)
+            if index1 then
+                self.datas[index1].is = num
+            end
         elseif event == ccui.TextFiledEventType.delete_backward then
              --删除
              local num = tonumber(sender:getString()) or 0
@@ -204,6 +209,9 @@ function FamilySettingLayer:newTextField(node, maxLength, string, index1)
             end
             sender:setText(num)
             node:setString(num)
+            if index1 then
+                self.datas[index1].is = num
+            end
         end
     end)
 end
@@ -251,6 +259,8 @@ function FamilySettingLayer:initItem(item, data, idx)
 end
 
 function FamilySettingLayer:onClickSure(event)
+    if self._saving then return end
+    self._saving = true
     dump(self.datas)
      -- 1 : 显示 0 : 不显示
      local data = {
@@ -258,40 +268,44 @@ function FamilySettingLayer:onClickSure(event)
         groupId = self.family_id ,
     }
     dump(self.config,"--------111111")
+    self.config = type(self.config) == "table" and self.config or {}
     local config = {}
     for idx,value in ipairs(self.datas) do
         if value.name == "show_table" then
             data[value.name] = value.is
             config[value.name] = value.is
-            self.config[value.name] = value.is
         else
             data[value.name] = value.selected == true and 1 or 0
             config[value.name] = value.selected == true and 1 or 0
-            self.config[value.name] = value.selected == true and 1 or 0
         end
-
     end
     ReqMgr:request(EVENTNAME.UPDATE_GROUP_CONFIG, data, handler(self , self.UPDATE_GROUP_CONFIG), config)
 
 end
 
 function FamilySettingLayer:UPDATE_GROUP_CONFIG(event )
-    local netData = event.netData
-    local param = event.param
-    local returnCode = netData.returnCode
+    self._saving = false
+    if tolua and tolua.isnull and tolua.isnull(self) then return end
+    local netData = event.netData or {}
+    local param = type(event.param) == "table" and event.param or {}
+    local returnCode = tonumber(netData.returnCode)
     local data = netData.data
     local error = netData.error
     if returnCode == 0 then
-        viewMgr:showTip({text = data})
-        dump(self.config,"--------222222")
-        self.parent.config = self.config
-        if g_hallMainLayer then
+        self.config = type(self.config) == "table" and self.config or {}
+        for k, v in pairs(param) do
+            self.config[k] = v
+        end
+        viewMgr:showTip({text = (type(data) == "string" and data ~= "") and data or "保存成功"})
+        if self.parent and not (tolua and tolua.isnull and tolua.isnull(self.parent)) then
+            self.parent.config = self.config
+        end
+        if g_hallMainLayer and not (tolua and tolua.isnull and tolua.isnull(g_hallMainLayer)) and g_hallMainLayer.loadClub then
             g_hallMainLayer:loadClub()
         end
     else
-        viewMgr:showTip({text = error})
+        viewMgr:showTip({text = tostring(error or "保存失败")})
     end
-    dump(data)
 end
 
 function FamilySettingLayer:onClickBtnClose(event)
@@ -299,7 +313,7 @@ function FamilySettingLayer:onClickBtnClose(event)
 end
 
 function FamilySettingLayer:onExit()
-    ReqMgr:delHandle("FamilySettingLayer", EVENTNAME)
+    ReqMgr:delHandle(self._reqKey or "FamilySettingLayer", EVENTNAME)
 end
 
 return FamilySettingLayer

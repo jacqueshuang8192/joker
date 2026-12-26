@@ -17,9 +17,12 @@ public class scheduleRestInfo {
 
     @Scheduled(cron="0 0 0 * * ?")
     public void RestClubSTTInfo() {
-
-        List<TGroupPlayer> all = groupPlayerMapper.selectAllClub();
         RedisUtil3 ru = RedisUtil3.getRu();
+        // 多实例部署时仅由抢到跨节点锁的实例执行零点统计轮转，防止后执行实例误删刚轮转的昨日数据
+        if (!ru.tryLock("LOCK_MIDNIGHT_REST_CLUB_STT", 300)) {
+            return;
+        }
+        List<TGroupPlayer> all = groupPlayerMapper.selectAllClub();
         if (all != null) {
 
             for (TGroupPlayer tgp : all) {

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.mapper.CrashDiagnosticsMapper">
+
+  <!-- 1. 主键倒序有界尾扫最近客户端上报日志，杜绝对无二级索引的 t_game_message 全表扫 -->
+  <select id="listRecentMessages" resultType="java.util.LinkedHashMap">
+    SELECT id, uid, level, type, msg, date
+    FROM t_game_message
+    ORDER BY id DESC
+    LIMIT #{limit}
+  </select>
+
+  <!-- 2. 按唯一索引 uq_case_source(source_kind, source_id) 批量反查已关联工单 -->
+  <select id="lookupCasesByGameMessageIds" resultType="java.util.LinkedHashMap">
+    SELECT source_id, id, state, assignee
+    FROM joker_ops_case
+    WHERE source_kind = 'game_message'
+      AND source_id IN
+      <foreach collection="sourceIds" item="sid" open="(" separator="," close=")">#{sid}</foreach>
+  </select>
+
+  <!-- 3. 主键批量补齐受影响样本玩家昵称与封禁态（仅调用方具备 players 权限时执行） -->
+  <select id="lookupUsersByIds" resultType="java.util.LinkedHashMap">
+    SELECT userid AS uid,
+           COALESCE(nick_name, '') AS nick_name,
+           COALESCE(state, '1') AS state
+    FROM t_user
+    WHERE userid IN
+    <foreach collection="uids" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+  </select>
+</mapper>

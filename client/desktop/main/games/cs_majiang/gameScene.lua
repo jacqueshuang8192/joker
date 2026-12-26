@@ -501,7 +501,7 @@ function CSMJScene:disbandGroup()
             -- local responseData = data.netData
             -- responseData = json.decode(responseData)
             -- local returnCode = responseData.returnCode
-            -- if returnCode == "0" then
+            -- if tostring(returnCode or "") == "0" then
                 -- local data = tonumber(responseData.data)
                 -- -- dump(data, "-----检查当前组局状态-----")
                 -- if data == 1 then
@@ -526,10 +526,10 @@ function CSMJScene:disbandGroup()
             -- else     
             -- end
 			local responseData = data.netData
-            responseData = json.decode(responseData)
+            responseData = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(responseData)
             local returnCode = responseData.returnCode
 			print('-----returnCode---',returnCode)
-            if returnCode == "0" then
+            if tostring(returnCode or "") == "0" then
                 local data = tonumber(responseData.data)
                 dump(data, "检查当前组局状态")
                 if data == 1 then
@@ -743,7 +743,7 @@ end
 
 function CSMJScene:set_game_config(game_config,fenchang)
     GAME_CONFIG_TABLE = nil 
-    local game_config = json.decode(game_config)
+    local game_config = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(game_config)
     local niao = game_config["niao"]
     local zhuang = game_config["zhuang"]
     local zhuaniao = game_config["zhuaniao"]

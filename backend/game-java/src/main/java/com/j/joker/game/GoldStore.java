@@ -53,6 +53,7 @@ final class GoldStore implements AutoCloseable {
             }
         } catch (Exception error) {
             timer.shutdownNow();
+            games.values().forEach(Game::close);
             redis.close();
             throw error;
         }
@@ -66,26 +67,84 @@ final class GoldStore implements AutoCloseable {
         return games.get(game).pending.offer(update);
     }
 
+    private static final int MAX_ITEM_RETRIES = 6;
+    private static final String PENDING_CACHE_MSG = "等待玩家余额缓存补记";
+
     private static final class Game extends GameSettings.Database {
         final BlockingQueue<Update> pending = new ArrayBlockingQueue<>(32768);
+        // 单线程定时器专用的延后/重试队列，避免 pending 满载时 offer 返回 false 静默丢弃余额更新，并用 deferredPlayers 去重防止无界增长
+        final java.util.Deque<Update> deferred = new java.util.ArrayDeque<>();
+        final java.util.Set<Integer> deferredPlayers = new java.util.HashSet<>();
+        final Map<Update, Integer> failures = new HashMap<>();
 
         Game(Element db) {
             super(db);
         }
+
+        void deferLast(Update u) {
+            if (u instanceof Player p) {
+                if (!deferredPlayers.add(p.uid())) return;
+            }
+            deferred.addLast(u);
+        }
+
+        void deferFirst(Update u) {
+            if (u instanceof Player p) {
+                if (!deferredPlayers.add(p.uid())) return;
+            }
+            deferred.addFirst(u);
+        }
+
+        Update pollNext() {
+            if (!deferred.isEmpty()) {
+                Update u = deferred.pollFirst();
+                if (u instanceof Player p) deferredPlayers.remove(p.uid());
+                return u;
+            }
+            return pending.poll();
+        }
     }
 
     private void flush(Game game) {
-        int count = game.pending.size();
+        int count = game.deferred.size() + game.pending.size();
         if (count == 0) return;
         try (var db = game.connect()) {
             for (int i = 0; i < count; i++) {
-                Update next = game.pending.element();
-                switch (next) {
-                    case Player p -> updatePlayer(db, game.shards, p.uid());
-                    case Chips c -> updateChips(db, c);
+                Update next = game.pollNext();
+                if (next == null) break;
+                try {
+                    switch (next) {
+                        case Player p -> updatePlayer(db, game.shards, p.uid());
+                        case Chips c -> updateChips(db, c);
+                    }
+                    game.failures.remove(next);
+                } catch (Exception itemError) {
+                    if (!db.isValid(1)) {
+                        if (!(next instanceof Player p) || game.deferredPlayers.add(p.uid())) {
+                            game.deferred.addFirst(next);
+                        }
+                        throw itemError;
+                    }
+                    boolean deferOnly = itemError instanceof SQLException
+                            && PENDING_CACHE_MSG.equals(itemError.getMessage());
+                    if (deferOnly) {
+                        // 有未补记的整局账本时将本条推入私有延后队尾（按 uid 去重），不阻塞其他玩家回写且永不因满队列丢失。
+                        if (!(next instanceof Player p) || game.deferredPlayers.add(p.uid())) {
+                            game.deferred.addLast(next);
+                        }
+                        continue;
+                    }
+                    int attempts = game.failures.merge(next, 1, Integer::sum);
+                    if (attempts < MAX_ITEM_RETRIES) {
+                        LOG.warn("Gold update deferred (attempt {}/{}): {}", attempts, MAX_ITEM_RETRIES, next, itemError);
+                        if (!(next instanceof Player p) || game.deferredPlayers.add(p.uid())) {
+                            game.deferred.addLast(next);
+                        }
+                    } else {
+                        game.failures.remove(next);
+                        LOG.error("Dropping poison gold update after {} failed attempts: {}", attempts, next, itemError);
+                    }
                 }
-                // All statements assign absolute values and can be replayed after a lost response.
-                game.pending.remove();
             }
         } catch (Exception e) {
             LOG.warn("Gold update failed; pending writes will be retried", e);
@@ -96,16 +155,27 @@ final class GoldStore implements AutoCloseable {
         // 先锁玩家行再读缓存，避免延迟的旧快照覆盖 data 新提交的整局余额。
         String table = "bullfight_gameinfo" + Math.floorMod(uid, shards);
         db.setAutoCommit(false);
+        Throwable primary = null;
         try (var lock = prepare(db, select(table, "mid").where(field("mid").eq(uid)).forUpdate())) {
             try (var rows = lock.executeQuery()) {
                 if (rows.next()) writeCachedPlayer(db, table, uid);
             }
             db.commit();
-        } catch (Exception ex) {
-            db.rollback();
+        } catch (Throwable ex) {
+            primary = ex;
+            try {
+                db.rollback();
+            } catch (Throwable rb) {
+                ex.addSuppressed(rb);
+            }
             throw ex;
         } finally {
-            db.setAutoCommit(true);
+            try {
+                db.setAutoCommit(true);
+            } catch (Throwable ac) {
+                if (primary != null) primary.addSuppressed(ac);
+                else LOG.warn("Failed to restore autoCommit on gold DB connection", ac);
+            }
         }
     }
 
@@ -149,13 +219,17 @@ final class GoldStore implements AutoCloseable {
         timer.shutdown();
         try {
             if (!timer.awaitTermination(30, TimeUnit.SECONDS)) {
-                LOG.warn("Timed out waiting for the gold writer to stop");
+                LOG.warn("Timed out waiting for the gold writer to stop; forcing shutdown");
+                timer.shutdownNow();
+                timer.awaitTermination(5, TimeUnit.SECONDS);
                 return;
             }
             games.values().forEach(this::flush);
         } catch (InterruptedException e) {
+            timer.shutdownNow();
             Thread.currentThread().interrupt();
         } finally {
+            games.values().forEach(Game::close);
             redis.close();
         }
     }

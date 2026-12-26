@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 
 
 local MainNet  = class("MainNet")
@@ -24,7 +35,15 @@ end
 
 
 --连接上
+function MainNet:stopSchedule()
+    if self._handle then
+        scheduler.unscheduleGlobal(self._handle)
+        self._handle = nil
+    end
+end
+
 function MainNet:handleSchdule()
+    self:stopSchedule()
     self._handle = scheduler.scheduleGlobal(function()
         local p = self._socket:recv()
 
@@ -32,7 +51,7 @@ function MainNet:handleSchdule()
              local pac  = Packet.new()
 
              pac._cmd   = tonumber(p[1])
-             pac._val   = json.decode(p[3])
+             pac._val   = _w40SafeJsonDecode(p[3])
              if  pac._val then
                 self:handle(pac)
              end
@@ -78,7 +97,7 @@ function MainNet:handle(packet)
             USER_INFO["seat"] = table["seat"]
             display_scene("ddz.PlayCardScene",1)
 
-            table["other"] = json.decode(table["other"])
+            table["other"] = _w40SafeJsonDecode(table["other"])
             SCENENOW["scene"]:drawOther(table["other"],table["seat"]);
             SCENENOW["scene"]:displayMine()
         end

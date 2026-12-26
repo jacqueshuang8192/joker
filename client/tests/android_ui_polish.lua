@@ -313,7 +313,7 @@ local function findByName(node, target)
 end
 setting:setUserInfo()
 local card = assert(setting.root:getChildByName("qiangyunAccountCard"))
-assert(findText(card, "阿满") and findText(card, "版本 1.2.13"))
+assert(findText(card, "阿满") and findText(card, "版本 1.2.14"))
 assert(assert(findByName(card, "btnAccountSecurity")).titleText == "配置用户名")
 USER_INFO.hasUsername, USER_INFO.username, USER_INFO.wechatBound = true, "aman001", false
 setting:setUserInfo()
@@ -1333,6 +1333,3886 @@ assert(findNamed(supModal, "btnClose")).click()
 assert(supportHost:getChildByName("hallSupportCenter") == nil, "HallSupport modal should close cleanly")
 assert(next(scheduledTimers) == nil, "closing HallSupport must unschedule chat polling timer")
 print("Customer service online chat, FAQ, ticket submission and ticket detail checks passed")
+end)()
+
+-- 22. 验证本轮新增玩家体验闭环：UTF-8 安全截断、大厅内修改密码并静默续签 Token、保险柜全部填入与 onUncertain 解锁、商城兑换单跳客服核销、玩法说明补全
+;(function()
+local supApi = require("hall.support.SupportApi")
+local utfSample = "强运客服中心工单结算核销测试"
+local cut = supApi.truncateUtf8(utfSample, 6)
+assert(cut == "强运客服中心…", "truncateUtf8 must slice on exact UTF-8 codepoint boundaries: got " .. tostring(cut))
+assert(supApi.truncateUtf8("短标题", 6) == "短标题")
+
+-- 大厅账号安全中心「修改密码」-> 校验新旧密码 -> 换发恢复码 -> 静默续签 token
+xhrQueue = {}
+json = {encode = function(v) return v end, decode = function(v) return v end}
+cc.XMLHttpRequest = {
+    new = function()
+        return {
+            open = function(self, m, u) self.method, self.url = m, u end,
+            setRequestHeader = noop,
+            registerScriptHandler = function(self, cb) self.cb = cb end,
+            unregisterScriptHandler = function(self) self.cb = nil end,
+            send = function(self, body) self.body = body; xhrQueue[#xhrQueue + 1] = self end,
+        }
+    end,
+}
+USER_INFO = {uid = 88, token = "old-hall-token", nick = "player88", username = "player88", hasUsername = true, wechatBound = true}
+token = "old-hall-token"
+local pwdHost = makeNode("cc.Scene", "pwdHost")
+local AccountSecurityView = require("hall.login.AccountSecurityView")
+AccountSecurityView.openChangePassword(pwdHost, "player88")
+local pwdSheet = assert(pwdHost:getChildByName("changePasswordSheet"))
+local edits = {}
+local function collectEdits(n)
+    if n.kind == "ccui.EditBox" then edits[#edits + 1] = n end
+    for _, c in ipairs(n.children or {}) do collectEdits(c) end
+end
+collectEdits(pwdSheet)
+assert(#edits == 3, "changePasswordSheet must have old/new/confirm password EditBoxes")
+edits[1]:setText("OldPass123")
+edits[2]:setText("NewPass456")
+edits[3]:setText("NewPass456")
+local confirmBtn = assert(findText(pwdSheet, "确认修改密码")).parent
+confirmBtn.touch(confirmBtn, ccui.TouchEventType.ended)
+assert(#xhrQueue == 1 and xhrQueue[1].url:find("/playerUser/username/changePassword", 1, true))
+local chgReq = table.remove(xhrQueue, 1)
+chgReq.readyState, chgReq.status = 4, 200
+chgReq.response = {returnCode = "0", data = {recoveryCode = "AABBCCDDEEFF00112233445566778899"}}
+chgReq.cb()
+-- 自动发起静默重登刷新大厅 token
+assert(#xhrQueue == 1 and xhrQueue[1].url:find("/playerUser/username/login", 1, true))
+local reloginReq = table.remove(xhrQueue, 1)
+reloginReq.readyState, reloginReq.status = 4, 200
+reloginReq.response = {returnCode = "0", data = {userId = 88, token = "fresh-hall-token", username = "player88", hasUsername = true}}
+reloginReq.cb()
+assert(token == "fresh-hall-token" and USER_INFO.token == "fresh-hall-token", "hall token must silently refresh after password change")
+local pwdReceipt = assert(pwdHost:getChildByName("usernameReceiptSheet"))
+assert(findText(pwdReceipt, "密码已更新，请保存新恢复码") and findText(pwdReceipt, "AABB-CCDD-EEFF-0011"))
+
+-- 保险柜「全部」快捷填入与 WalletRequests onUncertain 解除 submitting 锁
+local sbReqs = {}
+package.loaded["hall.WalletRequests"] = nil
+local WalletRequests = require("hall.WalletRequests")
+PURE_JAVA_HALL = true
+GameScene_filePath = "hall.gameScene"
+SafeBoxSceneCsb_filePath = "safebox.csb"
+package.loaded[GameScene_filePath] = {
+    queryRoomCardCount = function()
+        cct.createHttRq({
+            url = HttpAddr .. "/wallet/summary",
+            date = {},
+            callBack = function(res)
+                if type(res.netData) == "table" and type(res.netData.data) == "table" then
+                    USER_INFO.gold = res.netData.data.gold
+                    USER_INFO.repositoryMony = res.netData.data.repositoryMony
+                end
+            end,
+        })
+    end,
+}
+cct = {createHttRq = WalletRequests.wrap(function(r) sbReqs[#sbReqs + 1] = r end)}
+Node.runAction = noop
+Node.gotoFrameAndPlay = noop
+local sbCsb = makeNode("cc.Layer", "SafeboxLayer")
+sbCsb:addChild(makeNode("ccui.Layout", "Panel_1"))
+local sbRootLy = makeNode("ccui.Layout", "root_ly")
+local sbBg = makeNode("ccui.ImageView", "config_bg"); sbBg:setContentSize({width = 920, height = 560})
+local sbGoldTt = makeNode("ccui.Text", "gold_tt", "0")
+local sbSaveLy = makeNode("ccui.Layout", "save_ly"); sbSaveLy:addChild(makeNode("ccui.ImageView", "Image_3"))
+local sbOutLy = makeNode("ccui.Layout", "out_ly"); sbOutLy:addChild(makeNode("ccui.ImageView", "Image_3"))
+local sbInput = makeNode("ccui.Text", "gold_tf", ""); sbInput:setPosition(0, 120); sbInput:setContentSize({width = 280, height = 46})
+sbRootLy:addChild(sbBg); sbRootLy:addChild(sbGoldTt); sbRootLy:addChild(sbSaveLy); sbRootLy:addChild(sbOutLy); sbRootLy:addChild(sbInput)
+for i = 0, 9 do sbRootLy:addChild(makeNode("ccui.Button", "btn_" .. tostring(i))) end
+sbRootLy:addChild(makeNode("ccui.Button", "btn_submit"))
+sbRootLy:addChild(makeNode("ccui.Button", "btn_del"))
+local sbSure = makeNode("ccui.Button", "sure_bt")
+sbRootLy:addChild(sbSure)
+sbRootLy:addChild(makeNode("ccui.Button", "cancel_bt"))
+sbCsb:addChild(sbRootLy)
+cc.CSLoader = {
+    createNode = function() return sbCsb end,
+    createTimeline = function() return makeNode("timeline") end,
+}
+SCENENOW = {scene = makeNode("cc.Scene", "sbStage")}
+USER_INFO = {uid = 88, gold = 3600, repositoryMony = 9800}
+local SafeboxScene = require("hall.scene.safebox.safeboxScene")
+SafeboxScene:showScene()
+assert(sbGoldTt.text == "9,800", "Safebox must format exact vault gold with comma grouping: got " .. tostring(sbGoldTt.text))
+-- 切换至「取出」(state = 1) 后点「全部」，验证填入完整保险柜余额 9800
+sbOutLy.touch(sbOutLy, TOUCH_EVENT_ENDED)
+local btnAll = assert(findByName(sbCsb, "btnSafeboxAll"), "Safebox must render All quick-fill button")
+btnAll.touch(btnAll, TOUCH_EVENT_ENDED)
+assert(sbInput.text == "9800", "Take mode All button must fill exact vault balance 9800, got " .. tostring(sbInput.text))
+sbSure.touch(sbSure, TOUCH_EVENT_ENDED)
+local pickReq = sbReqs[#sbReqs]
+assert(pickReq.url == HttpAddr .. "/gold/save2repository" and pickReq.date.type == 1 and SafeboxScene.submitting == true)
+-- 模拟网络超时触发 WalletRequests 待确认弹窗，onUncertain 必须立即释放 SafeboxScene.submitting
+pickReq.onFailure()
+assert(SafeboxScene.submitting == false, "onUncertain must unlock SafeboxScene.submitting so player is not stuck")
+
+-- 玩法说明补齐验证：百人龙虎(101)、百家乐(9103)、溆浦老牌(391) 均能渲染非简略完整规则
+local renderedDocs = {}
+package.loaded["hall.PopupReader"] = {
+    tab = noop,
+    render = function(_, sections) renderedDocs[#renderedDocs + 1] = sections[1] end,
+}
+package.loaded["hall.util.CocosUtil"] = {
+    pairsByKeys = function(_, tbl)
+        local keys = {}
+        for k in pairs(tbl) do keys[#keys + 1] = k end
+        table.sort(keys)
+        local i = 0
+        return function()
+            i = i + 1
+            if keys[i] then return keys[i], tbl[keys[i]] end
+        end
+    end,
+}
+NewViewBaseLayer = {ctor = noop}
+local InstructionLayer = require("hall.playerInstruction.PlayerInstructionLayer")
+local inst = setmetatable({
+    gameListView = makeNode("ccui.ListView", "gameListView"),
+    contentListView = makeNode("ccui.ListView", "contentListView"),
+    btn_item = (function()
+        local b = makeNode("ccui.Button", "btn_item")
+        b:addChild(makeNode("ccui.Text", "anbtntext"))
+        b.clone = function()
+            local cp = makeNode("ccui.Button", "btn_item")
+            cp:addChild(makeNode("ccui.Text", "anbtntext"))
+            return cp
+        end
+        return b
+    end)(),
+    enableMask = noop, setClickMaskClose = noop,
+}, InstructionLayer)
+inst:loadAllGameLst()
+for _, gid in ipairs({101, 9103, 391, 392}) do
+    renderedDocs = {}
+    inst:showInstructionByGameID(gid)
+    assert(#renderedDocs == 1 and type(renderedDocs[1].body) == "string" and #renderedDocs[1].body > 120,
+        "Instruction for game " .. tostring(gid) .. " must have complete non-stub rules")
+end
+print("UTF-8 truncation, hall password change + token refresh, Safebox All/onUncertain and full game instructions passed")
+end)()
+
+-- 23. 验证本轮联盟崩溃修复、第三方请求凭证隔离、房主提取/返利明细与推广ID复制闭环
+;(function()
+-- 23.1 Request.lua: 仅向大厅 HttpAddr 注入 XYToken/XYUid，绝不向第三方域名泄露玩家会话凭证
+local sentHttp = {}
+package.loaded[cc and cc.PACKAGE_NAME and (cc.PACKAGE_NAME .. ".scheduler") or "framework.scheduler"] = {}
+cc.PACKAGE_NAME = "framework"
+package.loaded["framework.scheduler"] = {}
+package.loaded["hall.WalletRequests"] = {wrap = function(fn) return fn end}
+NetworkLoadingView_filePath = "hall.NetworkLoadingView"
+package.loaded[NetworkLoadingView_filePath] = {showLoading = noop, removeView = noop}
+LoginScene_filePath = "hall.LoginScene"
+package.loaded[LoginScene_filePath] = {show = noop}
+HallServer_filePath = "hall.HallServer"
+local syncedIpCount = 0
+package.loaded[HallServer_filePath] = {CLIENT_COMMAND_USER_INFO = function() syncedIpCount = syncedIpCount + 1 end}
+HttpAddr = "https://game.example/hbiInterface"
+token = "secret-player-token"
+USER_INFO = {uid = 10086, owerIncome = 500, goldCount = 1200}
+cct = {
+    httpReq = function(req) sentHttp[#sentHttp + 1] = req end,
+}
+local RequestCls = require("hall.network.Request")
+RequestCls.new()
+cct.createHttRq({url = HttpAddr .. "/wallet/summary", date = {foo = "bar"}})
+assert(sentHttp[#sentHttp].data.XYToken == "secret-player-token" and sentHttp[#sentHttp].data.XYUid == 10086,
+    "hall API requests must carry XYToken and XYUid")
+cct.createHttRq({url = "https://api.map.baidu.com/reverse_geocoding/v3/", date = {ak = "demo"}})
+assert(sentHttp[#sentHttp].data.XYToken == nil and sentHttp[#sentHttp].data.XYUid == nil,
+    "third-party requests must NEVER leak XYToken or XYUid")
+-- getIPCallback 面对畸形 HTML / 截断响应不崩溃，合法 JSON 正常提取 cip
+getIPCallback(true, "<html>502 Bad Gateway</html>")
+getIPCallback(true, "var returnCitySN = {broken-json};")
+assert(USER_INFO.ip == nil)
+json = {
+    encode = function(v) return v end,
+    decode = function(v)
+        if type(v) == "string" and v:find('"cip"', 1, true) then return {cip = "203.0.113.88"} end
+        if type(v) == "table" then return v end
+        error("invalid json")
+    end,
+}
+getIPCallback(true, 'var returnCitySN = {"cip": "203.0.113.88", "cname": "CHINA"};')
+assert(USER_INFO.ip == "203.0.113.88" and syncedIpCount == 1)
+
+-- 23.2 FamilyLimit.lua: 去除 /selectCluConfigCostPattern 尾部空格并对 nil 数值字段安全兜底
+local limitReqs = {}
+cct.createHttRq = function(r) limitReqs[#limitReqs + 1] = r end
+package.loaded["hall.familyCircle.FamilyData"] = {
+    GetGameLimitData = function() return 0 end,
+    ChangeStrength = function(_, _, _, _, _, _, okCb) if okCb then okCb() end end,
+}
+CHECKBOX_STATE_EVENT_SELECTED = 0
+local FamilyLimit = require("hall.familyCircle.FamilyLimit")
+local fl = setmetatable({
+    family_id = 77,
+    btnSure = makeNode("ccui.Button", "btnSure"),
+    strength_txt = makeNode("ccui.Text", "strength_txt"),
+    pump_txt = makeNode("ccui.Text", "pump_txt"),
+    win_txt = makeNode("ccui.Text", "win_txt"),
+    bigwin_txt = makeNode("ccui.Text", "bigwin_txt"),
+    fixed_txt = makeNode("ccui.Text", "fixed_txt"),
+    checkBoxWin = makeNode("ccui.CheckBox", "checkBoxWin"),
+    checkBoxBigWin = makeNode("ccui.CheckBox", "checkBoxBigWin"),
+    checkBoxFixed = makeNode("ccui.CheckBox", "checkBoxFixed"),
+}, FamilyLimit)
+fl:getLimitInfo()
+assert(limitReqs[#limitReqs].url == HttpAddr .. "/selectCluConfigCostPattern",
+    "FamilyLimit URL must not contain trailing whitespace: got " .. tostring(limitReqs[#limitReqs].url))
+limitReqs[#limitReqs].callBack({netData = {returnCode = 0, data = {cost_pattern = 1, updateCostCount = 0}}})
+assert(fl.strength_txt.text == "0.0" or fl.strength_txt.text == "0", "nil strengthLimit should default safely to 0")
+assert(fl.btnSure.visible == true)
+
+-- 23.3 FamilyShangxia.lua: 空输入点击完成不崩溃、不隐藏弹窗
+local lastTip = nil
+viewMgr = {showTip = function(_, t) lastTip = t and t.text end}
+local FamilyShangxia = require("hall.familyCircle.FamilyShangxia")
+local sxRefreshed = 0
+local sx = setmetatable({
+    saveEnterNum = {},
+    family_id = 77, userId = 200, flag = 1, ownerId = 10086,
+    parents = {InitGame = function() sxRefreshed = sxRefreshed + 1 end},
+    visible = true,
+}, FamilyShangxia)
+sx:onClickBtnFinish()
+assert(lastTip == "请输入有效积分数值" and sx.visible == true and sxRefreshed == 0,
+    "empty score input must show validation toast without crashing or hiding dialog")
+sx.saveEnterNum = {"5", "0"}
+sx:onClickBtnFinish()
+assert(sxRefreshed == 1)
+
+-- 23.4 Safe.lua: 管理员(roleType=1)面板可见，且 setData_2 重复刷新不累加重复记录
+local safeHandles = {}
+ReqMgr = {
+    addHandle = function(_, k) safeHandles[k] = true end,
+    delHandle = function(_, k) safeHandles[k] = nil end,
+    request = noop,
+}
+GameUtils = {setNodeNameBindObj = function(node)
+    for _, c in ipairs(node.children or {}) do node[c.name] = c end
+end}
+local Safe = require("hall.familyCircle.Safe")
+local function makeSafeRowProto()
+    local proto = makeNode("ccui.Layout", "item")
+    proto.clone = function()
+        local cp = makeNode("ccui.Layout", "item")
+        cp:addChild(makeNode("ccui.Text", "id"))
+        cp:addChild(makeNode("ccui.Text", "time"))
+        cp:addChild(makeNode("ccui.Text", "score"))
+        cp:addChild(makeNode("ccui.Text", "Text_19_1"))
+        return cp
+    end
+    return proto
+end
+local safeMgr = setmetatable({
+    roleType = 1, family_id = 77, pageCount = 1, _pageIdx = 1,
+    txt_1 = makeNode("ccui.Text"), txt_2 = makeNode("ccui.Text"), txt_3 = makeNode("ccui.Text"),
+    txt_4 = makeNode("ccui.Text"), txt_5 = makeNode("ccui.Text"), txt_6 = makeNode("ccui.Text"),
+    txt_7 = makeNode("ccui.Text"), txt_8 = makeNode("ccui.Text"), txt_9 = makeNode("ccui.Text"),
+    txt_10 = makeNode("ccui.Text"), txt_11 = makeNode("ccui.Text"), txt_12 = makeNode("ccui.Text"),
+    txt_13 = makeNode("ccui.Text"), txt_14 = makeNode("ccui.Text"), txt_15 = makeNode("ccui.Text"),
+    txt_page = makeNode("ccui.Text"),
+    PageView = {removeAllPages = noop, setCurrentPageIndex = noop, getCurrentPageIndex = function() return 0 end},
+    ListView_1 = makeNode("ccui.ListView", "ListView_1"),
+    ListView_2 = makeNode("ccui.ListView", "ListView_2"),
+    item = makeSafeRowProto(),
+    vpnl_1 = makeNode("ccui.Layout", "vpnl_1"),
+    vpnl_2 = makeNode("ccui.Layout", "vpnl_2"),
+    vpnl_3 = makeNode("ccui.Layout", "vpnl_3"),
+    parent = {updateUserScore = noop},
+}, Safe)
+safeMgr:initUi()
+assert(safeMgr.vpnl_3.visible == true and not safeMgr.vpnl_1.visible and not safeMgr.vpnl_2.visible,
+    "club manager (roleType=1) must see personal safe panel vpnl_3")
+local historyPayload = {
+    netData = {
+        returnCode = 0,
+        data = {
+            repositoryPoint = 2500,
+            list = {{playerId = 10086, point = 500, type = 1, createTime = 1700000000000}},
+        },
+    },
+}
+safeMgr:handleRepositoryHandleHistory(historyPayload)
+safeMgr:handleRepositoryHandleHistory(historyPayload)
+assert(#safeMgr.ListView_2.children == 1 and tostring(safeMgr.txt_13.text) == "25" or tostring(safeMgr.txt_13.text) == "25.0",
+    "Safe:setData_2 must clear ListView_2 before repopulating rows")
+
+-- 23.5 IntegralManagement.lua: 无头像账号不被隐藏、合伙人/管理员显示上下分按钮且按当前操作人 UID 签名
+local imReqs = {}
+ReqMgr.request = function(_, path, data) imReqs[#imReqs + 1] = {path = path, data = data} end
+package.loaded["hall.GameCommon"] = {
+    formatNick = function(_, s) return tostring(s or "") end,
+    getUserHead = noop,
+    playEffectSound = noop,
+}
+package.loaded["hall.util.CocosUtil"].Bind = function(_, fn, selfObj, arg1)
+    return function() return fn(selfObj, arg1) end
+end
+crypto = {md5 = function(s) return "md5:" .. s end}
+USER_INFO = {uid = 20002} -- 当前登录的是管理员/合伙人，而非盟主 10001
+local IntegralManagement = require("hall.familyCircle.IntegralManagement")
+local imProto = makeNode("ccui.Layout", "item")
+imProto.clone = function()
+    local row = makeNode("ccui.Layout", "item")
+    for _, nm in ipairs({"Id", "txt_name", "sign", "total_score", "game_numbers", "btn_increasean", "btn_reduce", "headImg"}) do
+        row:addChild(makeNode("ccui.Text", nm))
+    end
+    return row
+end
+local im = setmetatable({
+    family_id = 88, owerId = 10001, ishehuoren = true, roleType = 2, isManager = false,
+    curPage = 1, page_num = 6, tatolPage = 1,
+    r_text = makeNode("ccui.Text", "r_text"),
+    ttf_gamenumber = makeNode("ccui.Text", "ttf_gamenumber"),
+    ListView = makeNode("ccui.ListView", "ListView"),
+    item = imProto,
+    parent = {updateUserScore = noop, RequestCludScore = noop},
+}, IntegralManagement)
+im:RefushMemberList({
+    param = {page = 1},
+    netData = {
+        returnCode = 0,
+        data = {
+            count = 1,
+            myRoleType = 2,
+            -- photoUrl 和 changciCount 均为 nil（用户名注册玩家典型数据）
+            list = {{userId = 30003, nickName = "纯账号玩家", pointCount = 1200, repositoryPoint = 300}},
+        },
+    },
+})
+assert(#im.ListView.children == 1, "username-registered member with nil photoUrl/changciCount must NOT be hidden")
+local renderedRow = im.ListView.children[1]
+assert(renderedRow:getChildByName("btn_increasean").visible == true, "partner/manager must see +/- score buttons")
+im:addNumberCallback({number = 15, type = 1, userId = 30003})
+local coinCall = assert(imReqs[#imReqs])
+assert(coinCall.path == "/cluCoinsHandle" and coinCall.data.ownerId == 20002,
+    "cluCoinsHandle must use current operator USER_INFO.uid (XYUid) for ownerId & signature")
+assert(coinCall.data.sign == "md5:addCoins88_20002&30003type11500",
+    "unexpected cluCoinsHandle signature: " .. tostring(coinCall.data.sign))
+
+-- 23.6 FamilyPartner & FamilyParnterProfit: 实例级 ReqMgr 句柄互不覆盖、昨日大赢家不被个人局数覆盖
+os.now = function() return 1700000000 end
+local activeHandles = {}
+ReqMgr.addHandle = function(_, key, tbl) activeHandles[key] = tbl end
+ReqMgr.delHandle = function(_, key) activeHandles[key] = nil end
+local FamilyPartner = require("hall.familyCircle.FamilyPartner")
+local p1 = setmetatable({
+    r_page = makeNode("ccui.Button"), l_page = makeNode("ccui.Button"),
+    search = makeNode("ccui.Button"), btnSure = makeNode("ccui.Button"),
+    btns = {btn_hhr = makeNode("ccui.Button"), btn_xswj = makeNode("ccui.Button"), btn_rzxq = makeNode("ccui.Button"), hide = noop},
+    root = makeNode("ccui.Layout"),
+}, FamilyPartner)
+local p2 = setmetatable({
+    r_page = makeNode("ccui.Button"), l_page = makeNode("ccui.Button"),
+    search = makeNode("ccui.Button"), btnSure = makeNode("ccui.Button"),
+    btns = {btn_hhr = makeNode("ccui.Button"), btn_xswj = makeNode("ccui.Button"), btn_rzxq = makeNode("ccui.Button"), hide = noop},
+    root = makeNode("ccui.Layout"),
+}, FamilyPartner)
+p1:initEvent(); p2:initEvent()
+assert(p1._reqKey ~= p2._reqKey and activeHandles[p1._reqKey] and activeHandles[p2._reqKey],
+    "nested FamilyPartner layers must register distinct ReqMgr keys")
+p2:onExit()
+assert(activeHandles[p1._reqKey] ~= nil, "closing child FamilyPartner must NOT delete parent FamilyPartner ReqMgr handle")
+
+local FamilyParnterProfit = require("hall.familyCircle.FamilyParnterProfit")
+activeHandles["FamilyMember"] = {keep = true}
+local fpp = setmetatable({}, FamilyParnterProfit)
+fpp:initEvent()
+assert(fpp._reqKey and activeHandles[fpp._reqKey], "FamilyParnterProfit must actively register its ReqMgr handle")
+fpp:onExit()
+assert(activeHandles["FamilyMember"] ~= nil, "closing FamilyParnterProfit must NOT delete FamilyMember handle")
+
+-- 23.7 getmoneyScene 提取与返利明细子视图切换 (/gold/getPickUpGoldList)
+local gmReqs = {}
+cct.createHttRq = function(r) gmReqs[#gmReqs + 1] = r end
+GetMoneySceneCsb_filePath = "getmoney.csb"
+DateCellScene_filePath = "datecell.csb"
+DateCellBlank_filePath = "blank.png"
+BillCellScene_filePath = "billcell.csb"
+NumberUtil_filePath = "hall.NumberUtil"
+package.loaded[NumberUtil_filePath] = {toWan = function(_, n) return tostring(n) end}
+local function buildGetMoneyNode(csbPath)
+    if csbPath == DateCellScene_filePath then
+        local dc = makeNode("cc.Node", "DateCell")
+        local r = makeNode("ccui.Layout", "root_ly"); r:addChild(makeNode("ccui.Text", "name_tt"))
+        dc:addChild(r)
+        return dc
+    elseif csbPath == BillCellScene_filePath then
+        local bc = makeNode("cc.Node", "BillCell")
+        local r = makeNode("ccui.Layout", "root_ly")
+        r:addChild(makeNode("ccui.Text", "time_tt"))
+        r:addChild(makeNode("ccui.Text", "gold_tt"))
+        bc:addChild(r)
+        return bc
+    end
+    local root = makeNode("cc.Layer", "getmoneyScene")
+    root:addChild(makeNode("ccui.Layout", "Panel_1"))
+    local rl = makeNode("ccui.Layout", "root_ly")
+    local bg = makeNode("ccui.ImageView", "Image_1"); bg:setContentSize({width = 960, height = 580})
+    rl:addChild(bg)
+    rl:addChild(makeNode("ccui.Button", "getmoney_bt"))
+    rl:addChild(makeNode("ccui.Button", "bill_bt"))
+    local gmLy = makeNode("ccui.Layout", "getmoney_ly")
+    for _, nm in ipairs({"gold_tt_0", "gold_tt", "gold_tf", "btn_submit", "btn_del", "all_bt"}) do
+        gmLy:addChild(makeNode("ccui.Button", nm))
+    end
+    for i = 0, 9 do gmLy:addChild(makeNode("ccui.Button", "btn_" .. i)) end
+    rl:addChild(gmLy)
+    local bLy = makeNode("ccui.Layout", "bill_ly")
+    local yBt = makeNode("ccui.Button", "year_bt")
+    yBt:addChild(makeNode("ccui.Text", "year_tt"))
+    local yLy = makeNode("ccui.Layout", "year_ly"); local ySv = makeNode("ccui.ScrollView", "year_sv"); ySv:addChild(makeNode("ccui.Layout", "content_ly")); yLy:addChild(ySv); yBt:addChild(yLy)
+    local mBt = makeNode("ccui.Button", "month_bt")
+    mBt:addChild(makeNode("ccui.Text", "month_tt"))
+    local mLy = makeNode("ccui.Layout", "month_ly"); local mSv = makeNode("ccui.ScrollView", "month_sv"); mSv:addChild(makeNode("ccui.Layout", "content_ly")); mLy:addChild(mSv); mBt:addChild(mLy)
+    bLy:addChild(yBt); bLy:addChild(mBt)
+    bLy:addChild(makeNode("ccui.Button", "search_bt"))
+    local bSv = makeNode("ccui.ScrollView", "bill_sv"); bSv:addChild(makeNode("ccui.Layout", "content_ly"))
+    bLy:addChild(bSv)
+    bLy:addChild(makeNode("ccui.Text", "totalincome_tt"))
+    rl:addChild(bLy)
+    local sure = makeNode("ccui.Button", "sure_bt"); sure:addChild(makeNode("ccui.Text", "name_tt"))
+    rl:addChild(sure); rl:addChild(makeNode("ccui.Button", "cancel_bt"))
+    root:addChild(rl)
+    return root
+end
+cc.CSLoader = {
+    createNode = function(_, p) return buildGetMoneyNode(p) end,
+    createTimeline = function() return makeNode("timeline") end,
+}
+SCENENOW = {scene = makeNode("cc.Scene", "gmStage")}
+USER_INFO = {uid = 10086, goldCount = 800, owerIncome = 260}
+local getmoneyScene = require("hall.scene.getmoney.getmoneyScene")
+getmoneyScene:showScene()
+local gmNode = assert(SCENENOW.scene:getChildByName("getmoneyScene"))
+local btnDetail = assert(findByName(gmNode, "btnBillDetail"), "getmoneyScene must render detail toggle button")
+btnDetail.click()
+local detailCall = assert(gmReqs[#gmReqs])
+assert(detailCall.url == HttpAddr .. "/gold/getPickUpGoldList")
+detailCall.callBack({
+    netData = {
+        returnCode = "0",
+        data = {
+            withdrawals = {{id = 1, gold_count = 120, create_time = "2026-12-25 18:00:00"}},
+            rebates = {{request_id = "r1", uid = 30009, rebate_activity = 9901, rebate_gold = 45, rebate_time = "2026-12-25 19:30:00"}},
+        },
+    },
+})
+assert(findText(gmNode, "提取 1 笔 / 返利 1 笔"), "detail view must summarize withdrawal and rebate counts")
+assert(findText(gmNode, "+45") and findText(gmNode, "提取 120"), "detail view must render both rebate credits and withdrawals")
+print("Third-party credential isolation, club crash fixes and rebate detail view checks passed")
+
+-- 24. 验证回放慢放倍率、积分空值防护、赠送防自转与浮点取整、百人桌真实庄家昵称及跨局过期未确认单自动清理
+local playedSpeeds = {}
+package.loaded["hall.record.RecordOptLayer"] = nil
+local RecordOptLayer = require("hall.record.RecordOptLayer")
+local optLayer = setmetatable({
+    _curSpeed = 3,
+    speedDes = makeNode("ccui.Text", "speedDes"),
+    btnPlayer = makeNode("ccui.Button", "btnPlayer"),
+    btnStop = makeNode("ccui.Button", "btnStop"),
+    RecordBaseLayer = {
+        playUserOptVideo = function(_, sp) playedSpeeds[#playedSpeeds + 1] = sp end,
+        stopUserOpt = noop,
+    },
+}, {__index = RecordOptLayer})
+optLayer:onClickBtnSlow()
+optLayer:onClickBtnSlow()
+assert(math.abs(playedSpeeds[1] - 0.5) < 1e-6 and math.abs(playedSpeeds[2] - (1 / 3)) < 1e-6,
+    "RecordOptLayer slow playback must pass numeric 1/2 and 1/3 instead of nil")
+
+-- SelfScoreRecord 空 coins 不崩溃
+package.loaded["hall.familyCircle.SelfScoreRecord"] = nil
+local SelfScoreRecord = require("hall.familyCircle.SelfScoreRecord")
+local mockRecordNode = {
+    desc = makeNode("ccui.Text", "desc"),
+    time = makeNode("ccui.Text", "time"),
+    txt_handType = makeNode("ccui.Text", "txt_handType"),
+    score = makeNode("ccui.Text", "score"),
+}
+USER_INFO = {uid = 10086}
+package.loaded["hall.GameCommon"] = {formatNick = function(_, s) return tostring(s or "") end}
+SelfScoreRecord.initCellInfo({}, mockRecordNode, {coins = nil, ownerId = 10086, playerId = 20002, createTime = 1700000000000, type = 1, useType = 1}, 1)
+assert(mockRecordNode.score.text == "-0" or mockRecordNode.score.text == "-0.0",
+    "SelfScoreRecord nil coins must safely format as 0 without string division crash: " .. tostring(mockRecordNode.score.text))
+
+-- GiveScoreView 禁止给自己转分并对 19.99 精确四舍五入为 1999 分
+local giveTips, giveSent = {}, nil
+viewMgr = {showTip = function(_, t) giveTips[#giveTips + 1] = t and t.text or "" end}
+ReqMgr = {
+    addHandle = noop,
+    delHandle = noop,
+    request = function(_, path, body) giveSent = {path = path, body = body} end,
+}
+package.loaded["hall.familyCircle.GiveScoreView"] = nil
+local GiveScoreView = require("hall.familyCircle.GiveScoreView")
+local fakeGive = {
+    family_id = 77,
+    txtID = {getString = function() return "10086" end},
+    txtScore = {getString = function() return "10" end},
+}
+GiveScoreView.onCLickSure(fakeGive)
+assert(giveSent == nil and giveTips[#giveTips] == "不可以给自己赠送积分", "GiveScoreView must block self-transfer")
+fakeGive.txtID = {getString = function() return "20088" end}
+fakeGive.txtScore = {getString = function() return "19.99" end}
+GiveScoreView.onCLickSure(fakeGive)
+assert(giveSent and giveSent.body.coins == 1999 and giveSent.body.playerId == 20088, "GiveScoreView must round 19.99*100 to exact integer 1999")
+
+-- HundredTable 显示真实庄家昵称并自动清理跨局过期缓存注单（保留同局断线恢复单）
+local htReqs = {}
+cct.createHttRq = function(r) htReqs[#htReqs + 1] = r end
+prefsData["hundredOrder.10086." .. (101 * 65536 + 1)] = {round = "stale-round-1", area = 1, chips = 100, requestId = "req-stale"}
+json.decode = function(v) return v end
+package.loaded["hall.HundredTable"] = nil
+local HundredTable = require("hall.HundredTable")
+local htParent = makeNode("cc.Layer", "htHost")
+local htUi = {
+    rail = {r = 20, g = 20, b = 20},
+    gold = {r = 240, g = 200, b = 120},
+    stageHeader = noop,
+    box = function(p, w, h, x, y) local n = makeNode("ccui.Layout", "box"); n.registerScriptHandler = noop; n:setContentSize({width = w, height = h}); n:setPosition(x, y); p:addChild(n); return n end,
+    label = function(p, t, x, y) local n = makeNode("ccui.Text", "lbl"); n:setString(tostring(t or "")); n:setPosition(x, y); p:addChild(n); return n end,
+    button = function(p, t, w, h, x, y, fn) local b = makeNode("ccui.Button", t); b:setTitleText(t); b:setPosition(x, y); b:addClickEventListener(fn); p:addChild(b); return b end,
+    faces = function() return "♠K ♦8" end,
+}
+HundredTable.open(htParent, 101, 1, htUi)
+local stateReq = assert(htReqs[#htReqs])
+stateReq.callBack({
+    netData = {
+        returnCode = "0",
+        data = {
+            phase = "OPEN",
+            round = "active-round-2",
+            chips = 50000,
+            minimum = 10000,
+            bankers = {{uid = 30012, nickName = "雀神阿杰"}},
+            queue = {30015},
+            totals = {0, 0, 0},
+            own = {0, 0, 0},
+        },
+    },
+})
+local htRoot = assert(htParent:getChildByName("hundredTable"))
+assert(findText(htRoot, "雀神阿杰"), "HundredTable must render active banker nickName when provided")
+assert(not findText(htRoot, "确认上笔订单"), "HundredTable must clear stale cached order from older round")
+print("Replay slow-motion, nil-coin guard, self-transfer guard and hundred-table banker nickName checks passed")
+end)()
+
+-- 25. 验证 C++ XMLHttpRequest 中间态 (readyState 1/2/3 + status 0) 保护、g_hallMainLayer 未挂载期摘要接收、WalletRequests 5xx 保留幂等单、ChipPurchase 购兑记录与 bqMarketScene 整数分类兼容
+;(function()
+local stepXhrs = {}
+cc.XMLHttpRequest = {
+    new = function()
+        return {
+            open = function(self, m, u) self.method, self.url = m, u end,
+            setRequestHeader = noop,
+            registerScriptHandler = function(self, cb) self.cb = cb end,
+            unregisterScriptHandler = function(self) self.cb = nil end,
+            send = function(self, body) self.body = body; stepXhrs[#stepXhrs + 1] = self end,
+        }
+    end,
+}
+json.encode = function(v) return v end
+json.decode = function(v) return v end
+HttpAddr = "https://game.example/hbiInterface"
+USER_INFO = {uid = 10086, token = "tok-25", gold = 8000, chips = 1500}
+token = "tok-25"
+
+-- 25.1 SupportApi: readyState 1/2/3 且 status == 0 时绝不提前注销回调，且 g_hallMainLayer 未挂载父节点时仍正常接收摘要
+local unmountedHall = makeNode("cc.Layer", "HallMainLayer")
+g_hallMainLayer = unmountedHall
+local supApi = require("hall.support.SupportApi")
+local gotSummary = nil
+supApi.sendRequest(unmountedHall, "GET", "/support/summary", nil, function(data)
+    gotSummary = data
+end)
+local x1 = assert(stepXhrs[#stepXhrs])
+for _, rs in ipairs({1, 2, 3}) do
+    x1.readyState, x1.status = rs, 0
+    assert(x1.cb, "XHR handler must remain registered before readyState 4")
+    x1.cb()
+end
+assert(x1.cb ~= nil and gotSummary == nil, "intermediate readyStates must not fire callback or unregister")
+x1.readyState, x1.status = 4, 200
+x1.response = {returnCode = "0", data = {totalUnread = 5}}
+x1.cb()
+assert(gotSummary and gotSummary.totalUnread == 5 and x1.cb == nil, "readyState 4 must deliver data to unmounted g_hallMainLayer and unregister")
+
+-- 25.2 WalletRequests: HTTP 200 但业务 returnCode == "503" 时触发 uncertain 并保留本地持久化 requestId
+package.loaded["hall.WalletRequests"] = nil
+local WalletRequests = require("hall.WalletRequests")
+PURE_JAVA_HALL = true
+local wSent = {}
+local uncertainCount = 0
+local wrappedSend = WalletRequests.wrap(function(r) wSent[#wSent + 1] = r end)
+local giftReq = {
+    url = HttpAddr .. "/fortune/giftRoomCard",
+    date = {toUserId = 20099, roomCard = 3},
+    onUncertain = function() uncertainCount = uncertainCount + 1 end,
+    onFailure = noop,
+}
+wrappedSend(giftReq)
+local firstId = assert(wSent[#wSent].date.requestId)
+wSent[#wSent].callBack({netData = {returnCode = "503", error = "服务繁忙"}})
+assert(uncertainCount == 1, "5xx returnCode must invoke uncertain handler")
+wrappedSend(giftReq)
+assert(wSent[#wSent].date.requestId == firstId, "retry after 503 must reuse identical persisted requestId")
+wSent[#wSent].callBack({netData = {returnCode = "0", data = {}}})
+wrappedSend(giftReq)
+assert(wSent[#wSent].date.requestId ~= firstId, "completed 0 returnCode must clear persisted requestId for subsequent distinct transfers")
+
+-- 25.3 ChipPurchase: 点击「购兑记录」按需请求 /wallet/chipRecords 并展示购买与兑回流水
+local cpReqs = {}
+cct = {createHttRq = function(r) cpReqs[#cpReqs + 1] = r end}
+package.loaded["hall.ChipPurchase"] = nil
+local ChipPurchase = require("hall.ChipPurchase")
+local cpHost = makeNode("cc.Layer", "cpHost")
+local cpUi = {
+    rail = {r = 20, g = 20, b = 20},
+    felt = {r = 30, g = 50, b = 45},
+    gold = {r = 220, g = 185, b = 120},
+    theme = require("hall.Theme"),
+    stageHeader = noop,
+    box = function(p, w, h, x, y) local n = makeNode("ccui.Layout", "box"); n.registerScriptHandler = noop; n:setContentSize({width = w, height = h}); n:setPosition(x, y); p:addChild(n); return n end,
+    label = function(p, t, x, y) local n = makeNode("ccui.Text", "lbl"); n:setString(tostring(t or "")); n:setPosition(x, y); p:addChild(n); return n end,
+    button = function(p, t, w, h, x, y, fn) local b = makeNode("ccui.Button", t); b:setTitleText(t); b:setPosition(x, y); b:addClickEventListener(fn); p:addChild(b); return b end,
+}
+ChipPurchase.open(cpHost, cpUi)
+assert(#cpReqs == 0, "ChipPurchase.open must not auto-fire HTTP requests on initial open")
+local cpRoot = assert(cpHost:getChildByName("chipPurchase"))
+local recBtn = assert(findByName(cpRoot, "购兑记录"))
+recBtn.click()
+assert(#cpReqs == 1 and cpReqs[1].url == HttpAddr .. "/wallet/chipRecords")
+cpReqs[1].callBack({
+    netData = {
+        returnCode = "0",
+        data = {
+            purchases = {{wanted = 1000, fee_gold = 200, accepted = 1, rebate_time = "2026-12-25 20:10:00"}},
+            redemptions = {{redeemed_chips = 600, gold_credited = 600, accepted = 1, created_at = "2026-12-25 21:05:00"}},
+        },
+    },
+})
+assert(findText(cpRoot, "12-25 20:10  +1000筹码  费200金")
+    and findText(cpRoot, "12-25 21:05  兑600筹码 → +600金"),
+    "ChipPurchase records view must render purchase and redemption entries")
+
+-- 25.4 bqMarketScene: openShop 不因 removeAllChildren 返回 nil 崩溃，且兼容整数 categoryType (0=房卡, 1=钻石) 与精确价格格式化
+local mktReqs = {}
+cct.createHttRq = function(r) mktReqs[#mktReqs + 1] = r end
+NumberUtil_filePath = "hall.NumberUtil"
+package.loaded[NumberUtil_filePath] = {toWan = function(_, n) return tostring(n) end}
+local function makeMarketCsb(path)
+    if path:find("buycardLayer_new", 1, true) then
+        local layer = makeNode("cc.Node", "buycardLayer")
+        local content = makeNode("ccui.Layout", "content_ly")
+        content.removeFromParent = function(self) self.parent = nil; return self end
+        content.addTo = function(self, p) p:addChild(self); return self end
+        content:addChild(makeNode("ccui.Text", "goodName_tt"))
+        content:addChild(makeNode("ccui.ImageView", "bg_iv"))
+        local disc = makeNode("ccui.Layout", "discount_ly"); disc:addChild(makeNode("ccui.Text", "discount_tt"))
+        content:addChild(disc)
+        local buyLy = makeNode("ccui.Layout", "buy_ly"); buyLy:addChild(makeNode("ccui.Text", "goodPrice_tt"))
+        content:addChild(buyLy)
+        layer:addChild(content)
+        return layer
+    end
+    local root = makeNode("cc.Node", "bqMarket")
+    root.addTo = function(self, p) p:addChild(self); return self end
+    local menu = makeNode("ccui.Layout", "menu_lv")
+    menu:addChild(makeNode("ccui.Button", "buy_gold_bt"))
+    menu:addChild(makeNode("ccui.Button", "buy_card_bt"))
+    root:addChild(menu)
+    local cars = makeNode("ccui.ListView", "my_cars_plane")
+    cars.removeAllChildren = function(self) self.children = {}; return nil end
+    cars.pushBackCustomItem = function(self, item) self:addChild(item) end
+    root:addChild(cars)
+    local gp = makeNode("ccui.Layout", "goods_list_plane")
+    gp.clone = function() return makeNode("ccui.Layout", "goods_row") end
+    root:addChild(gp)
+    root:addChild(makeNode("ccui.Button", "close_bt"))
+    return root
+end
+cc.CSLoader = {createNode = function(_, p) return makeMarketCsb(p) end}
+SCENENOW = {scene = makeNode("cc.Scene", "mktStage")}
+shieldRecharging, onlyHasRoomCardMode, onlyHasGoldMode = false, false, false
+package.loaded["hall.scene.market.bqMarketScene"] = nil
+local bqMarket = require("hall.scene.market.bqMarketScene")
+bqMarket:openShop(1)
+assert(bqMarket.my_cars_plane ~= nil, "bqMarket.my_cars_plane must hold node reference, not nil return of removeAllChildren")
+assert(#mktReqs == 1 and mktReqs[1].url == HttpAddr .. "/goods/queryGoodsList")
+mktReqs[1].callBack({
+    netData = {
+        returnCode = "0",
+        data = {
+            list = {
+                {goodsId = 101, categoryType = 0, name = "24", amount = 24, price = 1990},
+                {goodsId = 102, categoryType = 1, name = "5000", amount = 5000, price = 5000},
+            },
+        },
+    },
+})
+assert(findText(SCENENOW.scene, "24张") and findText(SCENENOW.scene, "19.9元"),
+    "bqMarketScene must render integer categoryType=0 room card goods and clean 19.9元 price")
+print("XHR intermediate readyState guard, WalletRequests 5xx retention, ChipPurchase records and bqMarketScene checks passed")
+end)()
+
+-- 26. 验证大联盟 table_info 双形态解析、分成比例「不限」与默认切换防护、提取收益 32 位上限与网络不确定态解锁
+;(function()
+-- 26.1 FamilyMainLayer:getGameNum 同时兼容已解码 table 与原始 JSON 字符串 table_info
+json.decode = function(v)
+    if type(v) == "string" then
+        local seats = v:match('"maxSeatCount"%s*:%s*(%d+)')
+        if seats then return {maxSeatCount = tonumber(seats)} end
+    end
+    return v
+end
+package.loaded["hall.familyCircle.FamilyMainLayer"] = nil
+local FamilyMainLayer = require("hall.familyCircle.FamilyMainLayer")
+local seatsFromTable = FamilyMainLayer:getGameNum({
+    flag = 2,
+    config = {level = 302, table_info = {maxSeatCount = 6}},
+})
+local seatsFromJson = FamilyMainLayer:getGameNum({
+    flag = 2,
+    config = {level = 302, table_info = '{"maxSeatCount":8}'},
+})
+assert(seatsFromTable == 6 and seatsFromJson == 8,
+    "FamilyMainLayer:getGameNum must handle both table and JSON string table_info")
+
+-- 26.2 PointSetView:onClickDefault 正确切换默认/非默认，且 myFixedMaxProfit == 2147483647 显示「剩余可分  不限」
+PURE_JAVA_HALL = true
+GameUtils = GameUtils or {}
+GameUtils.setNodeNameBindObj = function(root)
+    local function bind(n)
+        for _, ch in ipairs(n.children or {}) do
+            if ch.name and ch.name ~= "" then root[ch.name] = ch end
+            bind(ch)
+        end
+    end
+    bind(root)
+end
+ccs = ccs or {}
+ccs.newEditBox = function()
+    local eb = makeNode("ccui.EditBox", "eb")
+    eb.setText = function(self, s) self.text = tostring(s or "") end
+    eb.getText = function(self) return self.text or "" end
+    eb.setLocalZOrder = noop
+    eb.registerScriptEditBoxHandler = noop
+    return eb
+end
+package.loaded["hall.familyCircle.PointSetView"] = nil
+local PointSetView = require("hall.familyCircle.PointSetView")
+local function makePointItem()
+    local item = makeNode("ccui.Layout", "item")
+    item.clone = makePointItem
+    item.show = noop
+    local tName = makeNode("ccui.Text", "txt_name"); item:addChild(tName)
+    local tPoint = makeNode("ccui.Text", "txt_point"); tPoint.setSwallowTouches = noop; tPoint.getTextColor = function() return {r = 255, g = 255, b = 255} end; item:addChild(tPoint)
+    local tRem = makeNode("ccui.Text", "txt_remain_point"); item:addChild(tRem)
+    local btnDef = makeNode("ccui.Button", "btn_default")
+    local tDef = makeNode("ccui.Text", "txt_default")
+    btnDef.txt_default = tDef
+    btnDef:addChild(tDef)
+    btnDef.onClick = function(self, fn) self._onClick = fn end
+    item:addChild(btnDef)
+    return item
+end
+local psvList = makeNode("ccui.ListView", "ListView_1")
+psvList.removeAllItems = function(self) self.children = {} end
+psvList.pushBackCustomItem = function(self, it) self:addChild(it) end
+local fakePsv = setmetatable({
+    ListView_1 = psvList,
+    item = makePointItem(),
+    data = {
+        [88] = {configId = 88, myFixedProfit = 150, myFixedMaxProfit = 2147483647, isDefault = 1},
+    },
+}, {__index = PointSetView})
+fakePsv:labelLayout({[88] = {name = "经典六人牛牛"}})
+assert(#psvList.children == 1, "PointSetView:labelLayout must render matched config row")
+local renderedRow = psvList.children[1]
+assert(renderedRow.txt_remain_point.text == "剩余可分  不限",
+    "PointSetView must display '剩余可分  不限' for owner 2147483647 cap, got: " .. tostring(renderedRow.txt_remain_point.text))
+assert(renderedRow.btn_default.txt_default.text == "默认")
+fakePsv:onClickDefault({target = renderedRow.btn_default})
+assert(fakePsv.data[88].isDefault == 0 and renderedRow.btn_default.txt_default.text == "非默认",
+    "PointSetView:onClickDefault must toggle isDefault 1 -> 0")
+fakePsv:onClickDefault({target = renderedRow.btn_default})
+assert(fakePsv.data[88].isDefault == 1 and renderedRow.btn_default.txt_default.text == "默认",
+    "PointSetView:onClickDefault must toggle isDefault 0 -> 1")
+
+-- 26.3 getmoneyScene:pickUpGold 拦截 >2147483647 溢出输入，且在 WalletRequests 不确定态下解锁 submitting 并弹出待确认框
+local pickupTips = {}
+CommonTips_filePath = "hall.CommonTips_26"
+package.loaded[CommonTips_filePath] = {
+    showTips = function(_, opts) pickupTips[#pickupTips + 1] = opts end,
+}
+package.loaded["hall.WalletRequests"] = nil
+local WalletRequests = require("hall.WalletRequests")
+local rawHttpSent = {}
+cct = {createHttRq = WalletRequests.wrap(function(r) rawHttpSent[#rawHttpSent + 1] = r end)}
+local getmoneyScene = require("hall.scene.getmoney.getmoneyScene")
+getmoneyScene.submitting = false
+getmoneyScene:pickUpGold(10086, "2147483648")
+assert(#rawHttpSent == 0 and getmoneyScene.submitting == false,
+    "getmoneyScene:pickUpGold must block > 2147483647 before sending HTTP request")
+getmoneyScene:pickUpGold(10086, "1500")
+assert(#rawHttpSent == 1 and getmoneyScene.submitting == true,
+    "getmoneyScene:pickUpGold must lock submitting while request is in flight")
+-- 模拟网络超时/503 不确定态：应触发 onUncertain 解锁 submitting，且不因 onFailure 吞掉 WalletRequests 的「交易结果待确认」弹窗
+rawHttpSent[1].callBack({netData = {returnCode = "503", error = "网关超时"}})
+assert(getmoneyScene.submitting == false,
+    "getmoneyScene:pickUpGold must unlock submitting via onUncertain on 503/timeout")
+assert(pickupTips[#pickupTips] and pickupTips[#pickupTips].title == "交易结果待确认",
+    "getmoneyScene:pickUpGold must preserve WalletRequests idempotent retry prompt in PURE_JAVA_HALL mode")
+print("Club table_info dual-format, PointSetView cap/default toggle, and getmoneyScene uncertain-state unlock checks passed")
+end)()
+
+-- 27. 验证 RequestMgr + IntegralManagement 联盟清分幂等确认弹窗、CommonTips 四参兼容、statistical_cytj 滚动与大厅外邀请弹窗防崩
+;(function()
+PURE_JAVA_HALL = true
+HttpAddr = "https://game.example/hbiInterface"
+USER_INFO = {uid = 10086, token = "tok-27"}
+token = "tok-27"
+
+-- 27.1 CommonTips:showTips 兼容旧版 4 参数调用 ("提示", "", 3, "内容")，不因字符串索引崩溃
+local toast27 = {}
+viewMgr = {showTip = function(_, t) toast27[#toast27 + 1] = t and t.text or "" end}
+package.loaded["hall.tips.CommonTips"] = nil
+local CommonTips = require("hall.tips.CommonTips")
+CommonTips:showTips("提示", "", 3, "四参旧版提示文案")
+assert(toast27[#toast27] == "四参旧版提示文案",
+    "CommonTips:showTips must forward legacy 4-arg type=3 calls to viewMgr:showTip")
+
+-- 27.2 RequestMgr + WalletRequests + IntegralManagement:cleanRepository:
+-- 19.99 精确舍入为 1999，且 503 不确定态下不吞掉 WalletRequests 的「交易结果待确认」弹窗并解锁 submitting
+local modalTips27 = {}
+CommonTips_filePath = "hall.CommonTips_27"
+package.loaded[CommonTips_filePath] = {
+    showTips = function(_, opts) modalTips27[#modalTips27 + 1] = opts end,
+}
+NetworkLoadingView_filePath = "hall.NetLoading_27"
+package.loaded[NetworkLoadingView_filePath] = {
+    showLoading = noop,
+    removeView = noop,
+}
+package.loaded["hall.WalletRequests"] = nil
+package.loaded["hall.RequestMgr"] = nil
+local WalletRequests = require("hall.WalletRequests")
+local sent27 = {}
+cct = {createHttRq = WalletRequests.wrap(function(r) sent27[#sent27 + 1] = r end)}
+cc = setmetatable({
+    UserDefault = cc.UserDefault,
+    CSLoader = cc.CSLoader,
+    Director = cc.Director,
+    size = cc.size,
+    p = cc.p,
+    c3b = cc.c3b,
+    c4b = cc.c4b,
+}, {
+    __call = function(_, target)
+        local listeners = {}
+        return {
+            addComponent = function()
+                return {
+                    exportMethods = function()
+                        target.addEventListener = function(_, name, fn)
+                            listeners[name] = listeners[name] or {}
+                            local h = {name = name, fn = fn}
+                            table.insert(listeners[name], h)
+                            return h
+                        end
+                        target.removeEventListener = function(_, h)
+                            if h and listeners[h.name] then
+                                for idx, item in ipairs(listeners[h.name]) do
+                                    if item == h then table.remove(listeners[h.name], idx); break end
+                                end
+                            end
+                        end
+                        target.dispatchEvent = function(_, ev)
+                            for _, item in ipairs(listeners[ev.name] or {}) do
+                                item.fn(ev)
+                            end
+                        end
+                    end,
+                }
+            end,
+        }
+    end,
+})
+ReqMgr = require("hall.RequestMgr").new()
+package.loaded["hall.familyCircle.IntegralManagement"] = nil
+local IntegralManagement = require("hall.familyCircle.IntegralManagement")
+local fakeIm = setmetatable({
+    family_id = 501,
+    curPage = 1,
+    submitting = false,
+}, {__index = IntegralManagement})
+fakeIm:initEvent()
+fakeIm:cleanRepository({userId = 20077, number = "19.99"})
+assert(#sent27 == 1 and sent27[1].date.opeCount == 1999 and fakeIm.submitting == true,
+    "IntegralManagement:cleanRepository must round '19.99' to 1999 and lock submitting")
+local cleanReqId = assert(sent27[1].date.requestId)
+-- 返回预解码 table 形态的 503：WalletRequests 必须识别 table、触发 uncertain 弹窗，且 IntegralManagement 解锁 submitting
+sent27[1].callBack({netData = {returnCode = 503, error = "服务繁忙"}})
+assert(fakeIm.submitting == false,
+    "IntegralManagement must unlock submitting when WalletRequests enters uncertain state")
+assert(modalTips27[#modalTips27] and modalTips27[#modalTips27].title == "交易结果待确认",
+    "RequestMgr must not swallow WalletRequests '交易结果待确认' prompt on /cleanClubPlayerStorePoint")
+fakeIm:cleanRepository({userId = 20077, number = "19.99"})
+assert(sent27[#sent27].date.requestId == cleanReqId,
+    "Retry of /cleanClubPlayerStorePoint must reuse persisted requestId")
+
+-- 27.3 statistical_cytj: >=20 名成员滚动时不因缺少第 3 参数 index 崩溃，且 isManager=1 正确渲染为「管理员」
+package.loaded["hall.familyCircle.statistical_cytj"] = nil
+local statistical_cytj = require("hall.familyCircle.statistical_cytj")
+package.loaded["hall.GameCommon"] = {
+    getUserHead = noop,
+    formatNick = function(_, s) return tostring(s or "") end,
+}
+local function makeCytjRow()
+    local r = makeNode("ccui.Layout", "info")
+    r:setContentSize({width = 1208, height = 90})
+    r.clone = makeCytjRow
+    r:addChild(makeNode("ccui.Text", "Text_3_0"))
+    r:addChild(makeNode("ccui.ImageView", "headImg"))
+    r:addChild(makeNode("ccui.Text", "Text_2"))
+    r:addChild(makeNode("ccui.Text", "Text_3"))
+    r:addChild(makeNode("ccui.Text", "Text_4"))
+    r:addChild(makeNode("ccui.Text", "Text_6"))
+    return r
+end
+local cytjSv = makeNode("ccui.ScrollView", "ScrollView_1")
+cytjSv:setContentSize({width = 1208, height = 470})
+local scrollY = 0
+cytjSv.getInnerContainerPosition = function() return {x = 0, y = scrollY} end
+cytjSv.setInnerContainerSize = noop
+local row0 = makeCytjRow()
+cytjSv:addChild(row0)
+local members25 = {}
+for i = 1, 25 do
+    members25[i] = {uid = 30000 + i, nickName = "成员" .. i, roleType = 3, isManager = (i == 23 and 1 or 0), gongXianCount = i * 100}
+end
+local fakeCytj = setmetatable({
+    ScrollView_1 = cytjSv,
+    roleInfoPanel = row0,
+    infoList = members25,
+    itemList = {},
+    lastFromIndex = 1,
+    lastToIndex = 20,
+}, {__index = statistical_cytj})
+fakeCytj:refreshList()
+scrollY = -200 -- 模拟向下滚动加载第 21..25 项
+fakeCytj:addEventListenerScrollView()
+assert(fakeCytj.itemList[23] ~= nil, "statistical_cytj scroll must instantiate item 23 without index crash")
+assert(findByName(fakeCytj.itemList[23], "Text_4").text == "管理员",
+    "statistical_cytj must render isManager=1 member as '管理员'")
+
+-- 27.4 TheInvitationLayer:SetInfo 在大厅主界面（familyMainlayer 未打开）且 data.config 为 table 时不崩溃
+SCENENOW = {scene = makeNode("cc.Scene", "mainHallWithoutClub")}
+package.loaded["hall.familyCircle.TheInvitationLayer"] = nil
+local TheInvitationLayer = require("hall.familyCircle.TheInvitationLayer")
+local fakeInv = setmetatable({
+    ImageHead = makeNode("ccui.ImageView", "ImageHead"),
+    TextName = makeNode("ccui.Text", "TextName"),
+    textId = makeNode("ccui.Text", "textId"),
+    TextMessage = makeNode("ccui.Text", "TextMessage"),
+    TextConfig = makeNode("ccui.Text", "TextConfig"),
+}, {__index = TheInvitationLayer})
+fakeInv.ImageHead:setContentSize({width = 64, height = 64})
+fakeInv:SetInfo({
+    uid = 40001,
+    nickName = "邀请好友",
+    level = 302,
+    tid = 19791873,
+    activityId = 8801,
+    inviteCode = "654321",
+    config = {id = 12, clubName = "神兽大联盟"},
+})
+assert(fakeInv.RoomInfo and fakeInv.RoomInfo.config.groupName == "神兽大联盟",
+    "TheInvitationLayer:SetInfo must safely build RoomInfo outside FamilyMainLayer")
+print("WalletRequests/RequestMgr cleanRepository prompt, CommonTips 4-arg shim, statistical_cytj scroll and hall invitation checks passed")
+end)()
+
+-- 28. Wave 33 俱乐部子视图、抽水设置、名片空值、实名整数码、个人资料防崩与回放分辨率恢复回归
+do
+local tips28 = {}
+viewMgr = {showTip = function(_, p) tips28[#tips28 + 1] = p and p.text end}
+
+-- 28.1 FamilyPartner:updateClubThresholdValue 已定义且正确处理非 0 错误提示
+package.loaded["hall.familyCircle.FamilyPartner"] = nil
+local FamilyPartner = require("hall.familyCircle.FamilyPartner")
+assert(type(FamilyPartner.updateClubThresholdValue) == "function",
+    "FamilyPartner:updateClubThresholdValue must be defined")
+local fp = setmetatable({}, {__index = FamilyPartner})
+fp:updateClubThresholdValue({netData = {returnCode = 1, error = "无权修改预警分"}})
+assert(tips28[#tips28] == "无权修改预警分", "FamilyPartner:updateClubThresholdValue must surface backend error")
+
+-- 28.2 ParticipationScore: 持久保存抽水模式(百分比=2)与抽水对象(所有赢家=0)、无 fasle 拼写错误、8 参顺序对齐 clubSendData
+local patternArgs = nil
+package.loaded["hall.view.clubView.clubSendData"] = {
+    requestUpdateMinCoins = noop,
+    requestUpdatePattern = function(_, ...) patternArgs = {...} end,
+}
+package.loaded["hall.GameTips"] = {showTips = noop}
+package.loaded["hall.view.clubView.ParticipationScore"] = nil
+local ParticipationScore = require("hall.view.clubView.ParticipationScore")
+USER_INFO = {uid = 7001}
+local ps = setmetatable({
+    club_Id = 88,
+    myowener = 7001,
+    integralNumMode = 1,
+    costUserType = 1,
+    buttonOneText = makeNode("ccui.Text", "buttonOneText"),
+    buttonTwoText = makeNode("ccui.Text", "buttonTwoText"),
+    Text_16 = makeNode("ccui.TextField", "Text_16"),
+    Text_17 = makeNode("ccui.TextField", "Text_17"),
+    Text_6 = makeNode("ccui.Text", "Text_6"),
+    gou1 = makeNode("ccui.ImageView", "gou1"),
+    gou2 = makeNode("ccui.ImageView", "gou2"),
+    closeMake1 = noop,
+    closeMake2 = noop,
+    removeSelf = noop,
+}, {__index = ParticipationScore})
+ps.Text_17:setString("15")
+local function tapPs(name)
+    local btn = makeNode("ccui.Button", name)
+    ps:OnTouchEvent(btn, TOUCH_EVENT_ENDED)
+end
+tapPs("zuoxia")
+tapPs("youxia")
+tapPs("xuanzhong1")
+assert(ps.gou1.visible == true and ps.gou2.visible == false, "xuanzhong1 must set gou2 visible=false (not nil fasle)")
+tapPs("xuanzhong2")
+assert(ps.gou2.visible == true and ps.gou1.visible == false, "xuanzhong2 must set gou1 visible=false (not nil fasle)")
+tapPs("queDing")
+assert(patternArgs and patternArgs[1] == 88 and patternArgs[2] == 7001
+    and patternArgs[3] == 2 and patternArgs[4] == 0 and patternArgs[5] == 15
+    and type(patternArgs[8]) == "function",
+    "ParticipationScore must keep integralNumMode=2, costUserType=0 and pass 8 args to requestUpdatePattern")
+
+-- 28.3 BusinessCard_2: 空微信/QQ/闲聊字段正确回显「未填写」并隐藏复制按钮
+package.loaded["hall.BusinessCard.BusinessCard_2"] = nil
+local BusinessCard_2 = require("hall.BusinessCard.BusinessCard_2")
+local bc2 = setmetatable({
+    haed = makeNode("ccui.ImageView", "haed"),
+    urlTxt = makeNode("ccui.Text", "urlTxt"),
+    codeTxt = makeNode("ccui.Text", "codeTxt"),
+    weixin = makeNode("ccui.Text", "weixin"),
+    qq = makeNode("ccui.Text", "qq"),
+    xianliao = makeNode("ccui.Text", "xianliao"),
+    lianmeng_txt = makeNode("ccui.Text", "lianmeng_txt"),
+    weixinBtn = makeNode("ccui.Button", "weixinBtn"),
+    qqBtn = makeNode("ccui.Button", "qqBtn"),
+    xianliaoBtn = makeNode("ccui.Button", "xianliaoBtn"),
+    groupName = "测试联盟",
+    owerUrl = nil,
+}, {__index = BusinessCard_2})
+bc2.haed.getSize = function() return {width = 64, height = 64} end
+bc2:GET_MY_ID_CARD({netData = {returnCode = 0, data = {domain = "https://example.test", upIdCard = {inviteCode = "999", wxchat = "", qq = "12345", xianliao = ""}}}})
+assert(bc2.weixin.text == "未填写" and bc2.weixinBtn.visible == false, "BusinessCard_2 must hide empty wx copy button and show 未填写")
+assert(bc2.qq.text == "12345" and bc2.qqBtn.visible == true, "BusinessCard_2 must show non-empty qq copy button")
+assert(bc2.xianliao.text == "未填写" and bc2.xianliaoBtn.visible == false, "BusinessCard_2 must hide empty xianliao copy button")
+
+-- 28.4 namecheckScene: 后端返回整型 returnCode = 0 时判定实名成功并自动关闭弹窗
+local ncReq, ncTip, ncRemoved = nil, nil, false
+cct = {createHttRq = function(r) ncReq = r end}
+CommonTips_filePath = "test.NCCommonTips"
+package.loaded[CommonTips_filePath] = {showTips = function(_, _, _, _, msg) ncTip = msg end}
+local ncLayer = makeNode("cc.Layer", "namecheckScene")
+ncLayer.removeSelf = function(self) ncRemoved = true; self:removeFromParent() end
+SCENENOW = {scene = makeNode("cc.Scene", "ncStage")}
+SCENENOW.scene:addChild(ncLayer)
+package.loaded["hall.scene.namecheck.namecheckScene"] = nil
+local namecheckScene = require("hall.scene.namecheck.namecheckScene")
+namecheckScene:authIdCard(7001, "张三", "110101199001011234", "13800138000")
+assert(ncReq ~= nil, "namecheckScene must issue /gold/authIdCard")
+local origJson28 = json
+json = {
+    encode = function(v) return v end,
+    decode = function(v)
+        if type(v) == "table" then return v end
+        if type(v) == "string" and v == '{"returnCode":0}' then return {returnCode = 0} end
+        error("bad json")
+    end,
+}
+ncReq.callBack({netData = '{"returnCode":0}'})
+json = origJson28
+assert(ncTip == "身份资料已登记" and ncRemoved == true,
+    "namecheckScene must accept numeric returnCode 0 and close dialog")
+
+-- 28.5 userInfoView: SettingLayer 挂载为 userInfoView（无 root_ly）时 updataGold 不崩溃，非 table 参数安全返回
+package.loaded["hall.view.userInfoView.userInfoView"] = nil
+local userInfoView = require("hall.view.userInfoView.userInfoView")
+local fakeSetting = makeNode("cc.Layer", "userInfoView")
+SCENENOW = {scene = makeNode("cc.Scene", "uiStage")}
+SCENENOW.scene:addChild(fakeSetting)
+userInfoView:updataGold()
+userInfoView:upDateUserInfo(7001, "not-a-table")
+userInfoView:upDateUserInfo(7001, {nickName = "合规昵称"})
+
+-- 28.6 WanFaSettingLayer: nil 列表不崩溃，数字 gameLimits 与字符串节点名正确匹配
+import = import or require
+package.loaded["hall.familyCircle.WanFaSettingLayer"] = nil
+local WanFaSettingLayer = require("hall.familyCircle.WanFaSettingLayer")
+local wfChild = makeNode("ccui.Layout", "302")
+local wfCheck = makeNode("ccui.ImageView", "Image_check")
+wfChild:addChild(wfCheck)
+local wfLayer = setmetatable({childs = {wfChild}}, {__index = WanFaSettingLayer})
+wfLayer:refreshUI(nil)
+assert(wfCheck.visible == false, "WanFaSettingLayer:refreshUI(nil) must clear check without crashing")
+wfLayer:refreshUI({302})
+assert(wfCheck.visible == true, "WanFaSettingLayer:refreshUI({302}) must match string child name '302'")
+
+-- 28.7 XPLPVideoScene: 零高度防除零且 onExit 恢复原设计分辨率
+local restoredDesign = nil
+cc.Director = {getInstance = function()
+    return {getOpenGLView = function()
+        return {
+            setDesignResolutionSize = function(_, w, h, p) restoredDesign = {w = w, h = h, p = p} end,
+            getDesignResolutionSize = function() return {width = 1280, height = 720} end,
+        }
+    end}
+end}
+cc.ResolutionPolicy = {SHOW_ALL = 1}
+package.loaded["hall.record.RecordBaseScene"] = {onExit = noop}
+package.loaded["hall.record.xplp_recode.VoiceUtils"] = {}
+package.loaded["hall.record.xplp_recode.Card"] = {}
+package.loaded["hall.record.xplp_recode.XPLPGameVideoScene"] = nil
+local XPLPVideoScene = require("hall.record.xplp_recode.XPLPGameVideoScene")
+CONFIG_WIN_WIDTH, CONFIG_WIN_HEIGHT, CONFIG_DESIGN_WIDTH, CONFIG_DESIGN_HEIGHT = 1280, 0, 1280, 720
+assert(XPLPVideoScene:_getScaleParam2() == 1 and XPLPVideoScene:_getScaleParam() == 1,
+    "XPLPVideoScene scale helpers must guard zero dimensions")
+local xplpInst = setmetatable({_origDesignSize = {width = 1280, height = 720}, _origResolutionPolicy = 1}, {__index = XPLPVideoScene})
+xplpInst:onExit()
+assert(restoredDesign and restoredDesign.w == 1280 and restoredDesign.h == 720,
+    "XPLPVideoScene:onExit must restore original design resolution size")
+
+print("Wave 33 club subviews, ParticipationScore, BusinessCard_2, namecheckScene, userInfoView, WanFaSettingLayer and XPLPVideoScene checks passed")
+end
+
+-- ==================== 29. Wave 34 跨端客户端崩溃、定时器泄漏、在线客服与 Lua 5.5 回归校验 ====================
+do
+    -- 29.1 DisbandLayer: callBackSure 回调、定时器 clearState 正确释放（非 tolua.isnull(number)）、10 人房间坐标不越界
+    local unscheduled = {}
+    local origDirector29 = cc.Director
+    cc.Director = {
+        getInstance = function()
+            return {
+                getScheduler = function()
+                    return {
+                        scheduleScriptFunc = function() return 4242 end,
+                        unscheduleScriptEntry = function(_, id) unscheduled[#unscheduled + 1] = id end,
+                    }
+                end,
+                getWinSize = function() return {width = 1280, height = 720} end,
+            }
+        end
+    }
+    package.loaded["hall.ViewBaseLayer"] = {ctor = noop}
+    package.loaded["hall.tips.DisbandLayer"] = nil
+    local DisbandLayer = require("hall.tips.DisbandLayer")
+    local sureCalled = 0
+    local secTxt = makeNode("ccui.Text", "secondTxt")
+    secTxt.getString = function() return "0" end
+    local disbandInst = setmetatable({
+        secondTxt = secTxt,
+        secondSchedulerID = 4242,
+        userData = {callBackSure = function() sureCalled = sureCalled + 1 end},
+    }, {__index = DisbandLayer})
+    disbandInst:schedulerCallBack()
+    assert(sureCalled == 1, "DisbandLayer timeout must invoke userData.callBackSure (not typo CallBackSure)")
+    assert(disbandInst.secondSchedulerID == nil and unscheduled[1] == 4242,
+        "DisbandLayer timeout must unschedule numeric scheduler ID without tolua.isnull(number)")
+
+    -- 10 人房间 setAllUserInfo 不因 USER_POS[9..10] 为 nil 崩溃
+    local u1 = makeNode("ccui.Layout", "user1")
+    u1.clone = function()
+        local c = makeNode("ccui.Layout", "userClone")
+        c:addChild(makeNode("ccui.ImageView", "headImg"))
+        c:addChild(makeNode("ccui.Text", "userName"))
+        c:addChild(makeNode("ccui.Text", "stateTxt"))
+        return c
+    end
+    u1:addChild(makeNode("ccui.ImageView", "headImg"))
+    u1:addChild(makeNode("ccui.Text", "userName"))
+    u1:addChild(makeNode("ccui.Text", "stateTxt"))
+    local disband10 = setmetatable({
+        user1 = u1,
+        content = makeNode("ccui.Layout", "content"),
+        btnReject = makeNode("ccui.Button", "btnReject"),
+        btnAgree = makeNode("ccui.Button", "btnAgree"),
+    }, {__index = DisbandLayer})
+    local tenUsers = {}
+    for i = 1, 10 do tenUsers[i] = {userId = 1000 + i, userName = "P" .. i, state = 2, userUrl = ""} end
+    disband10:setAllUserInfo(tenUsers)
+    assert(disband10.user10 ~= nil, "DisbandLayer must support 10-player rooms without nil USER_POS crash")
+
+    -- 29.2 CommonTips: 回调内销毁自身（切场景）后不崩溃
+    package.loaded["hall.NewViewBaseLayer"] = {}
+    package.loaded["hall.tips.CommonTips"] = nil
+    local CommonTips = require("hall.tips.CommonTips")
+    local origTolua29 = tolua
+    local removedTip = false
+    tolua = {isnull = function(obj) return obj and obj._freed == true end}
+    local tipInst
+    tipInst = setmetatable({
+        _freed = false,
+        data = {callBackSure = function() tipInst._freed = true end},
+        removeSelf = function() removedTip = true end,
+    }, {__index = CommonTips})
+    tipInst:onClickBtnSure()
+    assert(removedTip == false, "CommonTips must skip removeSelf when callback already freed the node")
+
+    -- 29.3 RoomCommonPDKLayer: onExit 清理 10 秒时钟定时器与全局引用
+    package.loaded["hall.roomCommonUI.RoomCommonPDKLayer"] = nil
+    local RoomCommonPDKLayer = require("hall.roomCommonUI.RoomCommonPDKLayer")
+    local pdkInst = setmetatable({clock_key = 7777}, {__index = RoomCommonPDKLayer})
+    g_roomCommonLayer = pdkInst
+    pdkInst:onExit()
+    assert(pdkInst.clock_key == nil and g_roomCommonLayer == nil and unscheduled[#unscheduled] == 7777,
+        "RoomCommonPDKLayer:onExit must release 10s clock scheduler and global reference")
+
+    -- 29.4 SupportApi.setText: 节点销毁后调用不崩溃
+    cc.rect = cc.rect or function(x, y, w, h) return {x = x, y = y, width = w, height = h} end
+    package.loaded["hall.support.SupportApi"] = nil
+    local SupportApi = require("hall.support.SupportApi")
+    local origEditBox29 = ccui.EditBox
+    ccui.EditBox = {create = function()
+        local eb = makeNode("ccui.EditBox", "eb")
+        eb.setFontSize = noop; eb.setFontColor = noop; eb.setPlaceholderFontSize = noop
+        eb.setPlaceholderFontColor = noop; eb.setPlaceHolder = noop; eb.setMaxLength = noop
+        eb.setReturnType = noop; eb.setInputMode = noop; eb.registerScriptEditBoxHandler = noop
+        eb.setText = function(self) if self._freed then error("freed") end end
+        return eb
+    end}
+    local origCreateSurface29 = SupportApi.createSurface
+    SupportApi.createSurface = function() return nil end
+    local editParent = makeNode("ccui.Layout", "p")
+    local ebField, ebSetText = SupportApi.makeEditBox(editParent, {
+        box = function(parent) local n = makeNode("ccui.Layout", "b"); parent:addChild(n); return n end,
+        label = function(parent) local n = makeNode("ccui.Text", "l"); parent:addChild(n); return n end,
+        theme = {field = cc.c3b(0,0,0), darkEdge = cc.c3b(0,0,0), paper = cc.c3b(255,255,255), lightMuted = cc.c3b(128,128,128)},
+    }, 0, 0, 200, 40, "ph", 100, false)
+    ebField._freed = true
+    ebSetText("after-destroy")
+    SupportApi.createSurface = origCreateSurface29
+    ccui.EditBox = origEditBox29
+    tolua = origTolua29
+    cc.Director = origDirector29
+
+    -- 29.5 faceUI & LSuperTools UTF-8 计数（Lua 5.5 兼容且正确按完整多字节字符步进）
+    package.loaded["hall.FaceUI.faceUI"] = nil
+    local faceUI = require("hall.FaceUI.faceUI")
+    assert(math.abs(faceUI:getStringWidth("你好A", 20) - 2.7) < 0.001,
+        "faceUI:getStringWidth must advance by full UTF-8 byteCount (2 Chinese + 1 ASCII = 2.7)")
+    package.loaded["hall.util.LSuperTools"] = nil
+    local lsMod = require("hall.util.LSuperTools")
+    local LSuperToolsRef = type(lsMod) == "table" and lsMod or _G.LSuperTools
+    local wCn, hCn = LSuperToolsRef:calculateStringLen("你好", 26)
+    assert(wCn == 58 and hCn == 34, "LSuperTools:calculateStringLen must count 2 Chinese chars once each (got w=" .. tostring(wCn) .. ")")
+
+    print("Wave 34 DisbandLayer, CommonTips, RoomCommonPDKLayer, SupportApi, faceUI and LSuperTools checks passed")
+end
+
+-- 30. Wave 35 五端客户端网络心跳、头像空安全、俱乐部列表与子游戏定时/结算回归校验
+do
+    local function readAll(path)
+        local f = assert(io.open(path, "rb"), "missing file: " .. path)
+        local s = f:read("*a")
+        f:close()
+        return s
+    end
+
+    local halls35 = {
+        {name = "p_main", root = "client/platforms/main/AndroidProject/frameworks/runtime-src/proj.android-studio/app/src/main/assets", sub = ""},
+        {name = "d_main", root = "client/desktop/main", sub = "games/"},
+        {name = "d_alt",  root = "client/desktop/alternate", sub = "games/"},
+        {name = "p_alt",  root = "client/platforms/alternate/AndroidProject/frameworks/runtime-src/proj.android-studio/app/src/main/assets", sub = ""},
+        {name = "p_out",  root = "client/platforms/outer/frameworks/runtime-src/proj.android-studio/app/src/main/assets", sub = ""},
+    }
+
+    for _, h in ipairs(halls35) do
+        local sg = readAll(h.root .. "/hall/ScoketGame.lua")
+        assert(not sg:find("scheduleHeartBeat%(30%)", 1), h.name .. " ScoketGame must not use 30s heartbeat")
+        assert(sg:find("function SocketService:closeSession%(%)", 1), h.name .. " ScoketGame must define closeSession()")
+        assert(not sg:find("ByteArray%.ENDIAN_LITTLE", 1), h.name .. " ScoketGame must use ENDIAN_BIG")
+        assert(sg:find("if _handle and _handle%.callFunc then", 1), h.name .. " ScoketGame must guard _handle.callFunc")
+
+        local ns = readAll(h.root .. "/hall/network/SocketService.lua")
+        assert(not ns:find("ByteArray%.ENDIAN_LITTLE", 1), h.name .. " network/SocketService must use ENDIAN_BIG")
+        assert(ns:find("if self%.socket_ then", 1), h.name .. " network/SocketService:reConnect must guard self.socket_")
+
+        local gc = readAll(h.root .. "/hall/GameCommon.lua")
+        assert(not gc:find("io%.open%(strIco%)", 1), h.name .. " GameCommon:setCirleHead must not leak io.open(strIco)")
+        assert(gc:find("head%.clipnode = clipnode", 1) and gc:find("head%.layerTouch = layerTouch", 1),
+            h.name .. " GameCommon:setCirleHead must assign clipnode and layerTouch")
+        assert(not gc:find("\n%s*sp:retain%(%)", 1), h.name .. " GameCommon:setPlayerHead must not leak sp:retain()")
+
+        local cr = readAll(h.root .. "/hall/view/clubView/clubRoomListForHall.lua")
+        assert(cr:find('type%(friendRoomListCache%) == "table" and next%(friendRoomListCache%)', 1)
+            and cr:find('type%(clubRoomsCache%) == "table" and next%(clubRoomsCache%)', 1),
+            h.name .. " clubRoomListForHall must guard next(nil) on double-tap")
+
+        local hs = readAll(h.root .. "/hall/HallServices.lua")
+        assert(hs:find("HallSupport", 1, true), h.name .. " HallServices must include HallSupport entry")
+
+        local cp = readAll(h.root .. "/hall/ChipPurchase.lua")
+        assert(cp:find("USER_INFO%.cardCount", 1), h.name .. " ChipPurchase must sync USER_INFO.cardCount")
+
+        local pdkH = readAll(h.root .. "/" .. h.sub .. "pdk/src/protocol/PDKHandle.lua")
+        assert(not pdkH:find('USER_INFO%["invite_code"%]', 1), h.name .. " PDKHandle must not have invite_code typo")
+
+        local pjScene = readAll(h.root .. "/" .. h.sub .. "paijiu/gameScene.lua")
+        assert(not pjScene:find("\n%s*data%s*=%s*1%s*\n"), h.name .. " paijiu/gameScene must not overwrite server data=1")
+    end
+
+    -- 验证 d_alt HallServer:sendClubData 已取消注释恢复可用
+    local dAltHs = readAll("client/desktop/alternate/hall/HallServer.lua")
+    assert(not dAltHs:find("临时注释，等待服务器修复 CLUB_DATA 协议", 1, true),
+        "d_alt HallServer:sendClubData must be uncommented")
+
+    -- 运行时验证 GameCommon:formatNick*, formatGoldSys, getUrlPicture 边界安全
+    local origFs35 = package.loaded["hall.tool.utils.fs"]
+    package.loaded["hall.tool.utils.fs"] = { exists = function() return false end, mkdir = function() end }
+    package.loaded["hall.GameCommon"] = nil
+    local GameCommon = require("hall.GameCommon")
+    package.loaded["hall.tool.utils.fs"] = origFs35
+    assert(GameCommon:getUrlPicture("plain.png") == "plain.png", "getUrlPicture without slash must not crash")
+    assert(GameCommon:formatGoldSys(25000) == "2.5万", "formatGoldSys must use gold parameter (not undefined value)")
+    assert(GameCommon:formatNick("abcdefghij", 12) == "abcdefghij", "formatNick must return string instead of nil")
+    assert(GameCommon:formatNickToLaction("abcdefghij", 12) == "abcdefghij", "formatNickToLaction must return string instead of nil")
+    assert(GameCommon:formatNick_1("", 4) == "", "formatNick_1 empty string must return empty string without crash")
+
+    -- 运行时验证 biji ControlPlaneOperator:playCountDown 场景缺失时自动注销调度器，不无限泄漏
+    local unsched35 = {}
+    local origPkg35, origTpkg35 = cc.PACKAGE_NAME, TpackageName
+    cc.PACKAGE_NAME = "framework"
+    TpackageName = "biji"
+    package.loaded["framework.scheduler"] = {
+        scheduleGlobal = function() return 9001 end,
+        unscheduleGlobal = function(id) unsched35[#unsched35 + 1] = id end,
+    }
+    package.loaded["biji.operator.CardPlaneOperator"] = {}
+    package.loaded["biji.handle.BiJiSendHandle"] = {}
+    package.loaded["biji.operator.ControlPlaneOperator"] = nil
+    local BiJiCtrl = require("biji.operator.ControlPlaneOperator")
+    local origScene35 = SCENENOW
+    SCENENOW = {scene = nil}
+    BiJiCtrl.beginTime = 5
+    BiJiCtrl.cardCountDowmHandler = 9001
+    BiJiCtrl:playCountDown()
+    SCENENOW = origScene35
+    cc.PACKAGE_NAME, TpackageName = origPkg35, origTpkg35
+    assert(BiJiCtrl.cardCountDowmHandler == nil and unsched35[1] == 9001,
+        "biji ControlPlaneOperator:playCountDown must unschedule handler when cardLayer is missing")
+
+    print("Wave 35 ScoketGame, HallServer, GameCommon, clubRoomList, HallServices, ChipPurchase, biji, pdk and paijiu checks passed")
+end
+
+-- 31. Wave 36 五端剩余子游戏（麻将/炸金花/十三张）与大厅视图崩溃、定时器泄漏及对齐回归校验
+do
+    local function readAll(path)
+        local f = assert(io.open(path, "rb"), "missing file: " .. path)
+        local s = f:read("*a")
+        f:close()
+        return s
+    end
+
+    local halls36 = {
+        {name = "p_main", root = "client/platforms/main/AndroidProject/frameworks/runtime-src/proj.android-studio/app/src/main/assets"},
+        {name = "d_main", root = "client/desktop/main"},
+        {name = "d_alt",  root = "client/desktop/alternate"},
+        {name = "p_alt",  root = "client/platforms/alternate/AndroidProject/frameworks/runtime-src/proj.android-studio/app/src/main/assets"},
+        {name = "p_out",  root = "client/platforms/outer/frameworks/runtime-src/proj.android-studio/app/src/main/assets"},
+    }
+
+    for _, h in ipairs(halls36) do
+        local hl = readAll(h.root .. "/hall/scene/result/HistoryLayer.lua")
+        assert(hl:find('pcall%(require, "hall%.roomPlay%.transcribe"%)', 1) and not hl:find("== nuil", 1, true),
+            h.name .. " HistoryLayer must safely pcall transcribe and fix nuil typo")
+
+        local ngh = readAll(h.root .. "/hall/view/clubView/newGamehall.lua")
+        assert(ngh:find("function MoreGameslayer:onTouchEvent", 1, true)
+            and ngh:find('touchName == "returnButton"', 1, true),
+            h.name .. " newGamehall must define MoreGameslayer:onTouchEvent and string returnButton")
+
+        local bqm = readAll(h.root .. "/hall/scene/market/bqMarketScene.lua")
+        assert(bqm:find("tolua%.isnull%(self%.buy_gold_bt%)", 1),
+            h.name .. " bqMarketScene must guard buy_gold_bt/buy_card_bt with tolua.isnull")
+
+        local mkt = readAll(h.root .. "/hall/scene/market/MarketScene.lua")
+        if h.name ~= "p_main" then
+            assert(mkt:find('tostring(result.returnCode) == "0"', 1, true),
+                h.name .. " MarketScene must coerce returnCode with tostring")
+        else
+            assert(mkt:find("local items = group%[1%] and group or %{group%}", 1),
+                "p_main MarketScene must support flat and nested Exppain groups")
+        end
+
+        local ft = readAll(h.root .. "/hall/FriendTable.lua")
+        local _, openSupportCount = ft:gsub("function M%.openSupport%(", "")
+        assert(openSupportCount == 1, h.name .. " FriendTable must define M.openSupport exactly once, got " .. tostring(openSupportCount))
+
+        local ht = readAll(h.root .. "/hall/HundredTable.lua")
+        assert(ht:find("tonumber%(r%.turnBlc%) or 0", 1),
+            h.name .. " HundredTable must guard nil r.turnBlc")
+
+        local sgh = readAll(h.root .. "/hall/scene/result/SG_History.lua")
+        assert(sgh:find("tolua%.isnull%(self%.listView%)", 1) and sgh:find("pcall%(json%.decode", 1),
+            h.name .. " SG_History must guard scene nodes and json.decode")
+
+        local acl = readAll(h.root .. "/hall/view/clubView/AddCludList.lua")
+        assert(acl:find("elseif PlaceNum < 0 then", 1, true),
+            h.name .. " AddCludList must ignore PlaceNum == 0 instead of indexing nil node")
+
+        local crh = readAll(h.root .. "/hall/view/clubView/clubRoomListForHall.lua")
+        assert(crh:find("pcall%(json%.decode, responseData%)", 1),
+            h.name .. " clubRoomListForHall must guard json.decode with pcall")
+
+        local ara = readAll(h.root .. "/hall/scene/market/agentRechargeAd.lua")
+        assert(ara:find('%(tonumber%(good%["price"%]%) or 0%) %* 0%.01', 1)
+            and ara:find('pcall%(json%.decode, data and data%["netData"%]%)', 1),
+            h.name .. " agentRechargeAd must guard nil price and json.decode")
+
+        local gr = readAll(h.root .. "/hall/scene/result/GameRecord.lua")
+        assert(gr:find("v:removeFromParent%(false%)", 1)
+            and gr:find('pcall%(json%.decode, round_data and round_data%["content"%]%)', 1),
+            h.name .. " GameRecord must detach cached cards before addChild and pcall round_data JSON")
+    end
+
+    local dAltFm = readAll("client/desktop/alternate/hall/familyCircle/FamilyMainLayer.lua")
+    assert(not dAltFm:find("%-%- require%(\"hall%.HallServer\"%):sendClubData"),
+        "d_alt FamilyMainLayer must uncomment sendClubData")
+
+    for _, desk in ipairs({"client/desktop/main", "client/desktop/alternate"}) do
+        for _, mj in ipairs({"gxlz_majiang", "mhxl_majiang"}) do
+            local s = readAll(desk .. "/games/" .. mj .. "/gameScene.lua")
+            assert(s:find("self%.deviceInfoTimer", 1) and s:find(":onExit%(%)", 1),
+                desk .. "/" .. mj .. " must track and clean up deviceInfoTimer in onExit")
+        end
+
+        local pm = readAll(desk .. "/games/zhajinhua_jb/src/view/PlayersMgr.lua")
+        assert(pm:find("self%._initialized", 1) and not pm:find("local player_2 = self%.players:addChild%(", 1),
+            desk .. " zhajinhua_jb PlayersMgr must be idempotent and not assign addChild return value")
+
+        local gsv = readAll(desk .. "/games/zhajinhua_jb/src/view/GameSceneView.lua")
+        assert(gsv:find("self:unscheduleUpdate%(%)", 1)
+            and gsv:find("allCompare%.plist", 1) < gsv:find('display%.newSprite%("#allCompare1%.png"%)', 1),
+            desk .. " zhajinhua_jb GameSceneView must load plist before creating sprite and unscheduleUpdate onExit")
+
+        for _, ssz in ipairs({"shisanzhang", "shisanzhang_new", "shisanzhang_second"}) do
+            local mcv = readAll(desk .. "/games/" .. ssz .. "/view/MatchCardView.lua")
+            assert(mcv:find("function MatchCardView:onExit%(%)", 1), desk .. "/" .. ssz .. " MatchCardView must define onExit")
+            local tpo = readAll(desk .. "/games/" .. ssz .. "/operator/TablePlaneOperator.lua")
+            assert(tpo:find("tolua%.isnull%(self%.timeStr%)", 1), desk .. "/" .. ssz .. " TablePlaneOperator must guard timeStr")
+            local gpo = readAll(desk .. "/games/" .. ssz .. "/operator/GamePlaneOperator.lua")
+            assert(gpo:find("self%.delayHandler", 1) and gpo:find("TablePlaneOperator:unscheduleGlobal%(%)", 1),
+                desk .. "/" .. ssz .. " GamePlaneOperator:onExit must clean delayHandler & TablePlaneOperator")
+            local ccSrc = readAll(desk .. "/games/" .. ssz .. "/ChoiceCard.lua")
+            assert(not ccSrc:find("k=k%-1", 1), desk .. "/" .. ssz .. " ChoiceCard must not mutate pairs loop key k")
+        end
+
+        local csmjRh = readAll(desk .. "/games/cs_majiang/handle/CSMJReceiveHandle.lua")
+        assert(csmjRh:find('tolua%.isnull%(SCENENOW%["scene"%]%)', 1),
+            desk .. " cs_majiang ReceiveHandle must guard destroyed scene in callFunc")
+        local hzRh = readAll(desk .. "/games/hz_majiang/src/handle/ReceiveHandle.lua")
+        assert(hzRh:find('tolua%.isnull%(SCENENOW%["scene"%]%)', 1),
+            desk .. " hz_majiang ReceiveHandle must guard destroyed scene in callFunc")
+        local grMj = readAll(desk .. "/games/mzhz_majiang/view/GameResult.lua")
+        assert(grMj:find("tolua%.isnull%(self%.root%)", 1) and grMj:find("self%.handle = nil", 1),
+            desk .. " mzhz_majiang GameResult must clear self.handle and guard tolua.isnull(self.root)")
+        local gsMj = readAll(desk .. "/games/xplp_majiang/gameScene.lua")
+        assert(gsMj:find("pcall%(json%.decode, data and data%.netData%)", 1),
+            desk .. " xplp_majiang disbandGroup must pcall json.decode")
+    end
+
+    print("Wave 36 mahjong, zhajinhua, shisanzhang, FamilyMainLayer, HistoryLayer, MarketScene, GameRecord and club view checks passed")
+end
+
+-- 32. Wave 37 五端 type/table 遮蔽崩溃、客服中心同步、定时器泄漏及牌桌重连/复制房号 UX 回归
+do
+    local function readAll(path)
+        local f = assert(io.open(path, "rb"), "missing file: " .. path)
+        local s = f:read("*a")
+        f:close()
+        return s
+    end
+
+    -- 32.1 运行时验证 safeboxScene:save2repository 回调不再因参数 type 遮蔽内建 type() 而崩溃
+    local sbReq, sbTips = nil, {}
+    local origCct37 = cct
+    local origTipsPath37 = CommonTips_filePath
+    local origJson37 = json
+    cct = {createHttRq = function(r) sbReq = r end}
+    CommonTips_filePath = "test.SBCommonTips37"
+    package.loaded[CommonTips_filePath] = {showTips = function(_, opts) sbTips[#sbTips + 1] = opts end}
+    json = {
+        decode = function(raw)
+            if type(raw) == "table" then return raw end
+            return {returnCode = "0"}
+        end,
+        encode = function(v) return "{}" end,
+    }
+    package.loaded["hall.scene.safebox.safeboxScene"] = nil
+    local sbMod = require("hall.scene.safebox.safeboxScene")
+    sbMod.submitting = false
+    sbMod:save2repository(10086, "500", 0)
+    assert(sbReq ~= nil and sbReq.date.type == 0, "safeboxScene:save2repository must pass opType in params.type")
+    sbReq.callBack({netData = '{"returnCode":"0"}'})
+    assert(sbMod.submitting == false and sbTips[#sbTips] and sbTips[#sbTips].content == "操作成功！",
+        "safeboxScene:save2repository callback must succeed without shadowed-type crash")
+    cct, CommonTips_filePath, json = origCct37, origTipsPath37, origJson37
+
+    -- 32.2 运行时验证 cct.tableSplice 不再因参数 table 遮蔽全局 table.insert 而崩溃
+    cc.Node = cc.Node or {}
+    cc.Sprite = cc.Sprite or {}
+    cc.MenuItem = cc.MenuItem or {}
+    cc.Layer = cc.Layer or {}
+    cc.Scene = cc.Scene or {}
+    cct = {}
+    dofile(assets .. "TTLuaHelps.lua")
+    local sliced = cct.tableSplice({10, 20, 30, 40}, 2, 3)
+    assert(#sliced == 2 and sliced[1] == 20 and sliced[2] == 30,
+        "cct.tableSplice must slice array cleanly without shadowed table param crash")
+    cct = origCct37
+
+    -- 32.3 五端静态结构与玩家体验不变量校验
+    local halls37 = {
+        {name = "p_main", root = "client/platforms/main/AndroidProject/frameworks/runtime-src/proj.android-studio/app/src/main/assets", sub = "", tt = "TTLuaHelps.lua"},
+        {name = "d_main", root = "client/desktop/main", sub = "games/", tt = "src/TTLuaHelps.lua"},
+        {name = "d_alt",  root = "client/desktop/alternate", sub = "games/", tt = "src/TTLuaHelps.lua"},
+        {name = "p_alt",  root = "client/platforms/alternate/AndroidProject/frameworks/runtime-src/proj.android-studio/app/src/main/assets", sub = "", tt = "TTLuaHelps.lua"},
+        {name = "p_out",  root = "client/platforms/outer/frameworks/runtime-src/proj.android-studio/app/src/main/assets", sub = "", tt = "src/TTLuaHelps.lua"},
+    }
+
+    for _, h in ipairs(halls37) do
+        local sb = readAll(h.root .. "/hall/scene/safebox/safeboxScene.lua")
+        assert(sb:find("save2repository(playerId, count, opType)", 1, true),
+            h.name .. " safeboxScene must rename shadowed param type -> opType")
+
+        local gs = readAll(h.root .. "/hall/GameSetting.lua")
+        assert(gs:find("local msgType = content.type", 1, true),
+            h.name .. " GameSetting must rename shadowed local type -> msgType")
+
+        local sgh = readAll(h.root .. "/hall/scene/result/SG_History.lua")
+        assert(sgh:find("function HistoryLayer:queryGold(queryType)", 1, true),
+            h.name .. " SG_History must rename shadowed param type -> queryType")
+
+        local hs = readAll(h.root .. "/hall/HallServices.lua")
+        assert(not hs:find('"showChat"', 1, true) and hs:find('HallSupport").open(', 1, true),
+            h.name .. " HallServices must dispatch HallSupport.open instead of nonexistent showChat/showTickets")
+
+        local hml = readAll(h.root .. "/hall/HallMainLayer.lua")
+        assert(hml:find('openSupport(self, "chat")', 1, true),
+            h.name .. " HallMainLayer:onClickBtnKeFu must route PURE_JAVA_HALL to FriendTable.openSupport")
+
+        local fn = readAll(h.root .. "/hall/familyCircle/FamilyNews.lua")
+        assert(fn:find("if tonumber(msgType) == 5 then", 1, true)
+            and fn:find('local path = "hall/res/FriendScircle/image/information/btn_agree.png"', 1, true),
+            h.name .. " FamilyNews must fix msgType == 5 and define local path in InitInviteView")
+
+        local lv = readAll(h.root .. "/hall/scene/group/customScrollView/listView.lua")
+        assert(lv:find("local createItemTimer = nil", 1, true) and not lv:find("createNodeTimer", 1, true),
+            h.name .. " listView must forward-declare createItemTimer and remove createNodeTimer typo")
+
+        local ccsSrc = readAll(h.root .. "/hall/tool/utils/ccs.lua")
+        assert(ccsSrc:find("local layoutType", 1, true),
+            h.name .. " ccs.lua must rename shadowed local type -> layoutType")
+
+        local ttSrc = readAll(h.root .. "/" .. h.tt)
+        assert(ttSrc:find("function cct.tableSplice(tbl,", 1, true),
+            h.name .. " TTLuaHelps must rename shadowed param table -> tbl")
+
+        local ft = readAll(h.root .. "/hall/FriendTable.lua")
+        assert(ft:find("网络波动，正在自动重连…", 1, true),
+            h.name .. " FriendTable must display inline reconnect notice after consecutive poll failures")
+        if h.name ~= "p_main" then
+            assert(ft:find('"复制房号"', 1, true),
+                h.name .. " FriendTable WAITING screen must expose one-tap 复制房号 button")
+        end
+
+        local ht = readAll(h.root .. "/hall/HundredTable.lua")
+        assert(ht:find("网络波动，正在自动重连…", 1, true)
+            and ht:find("正在连接牌桌…", 1, true)
+            and ht:find('"重新加载"', 1, true),
+            h.name .. " HundredTable must provide inline reconnect notice and initial-load retry button")
+
+        local gt = readAll(h.root .. "/hall/GameTips.lua")
+        assert(gt:find("self:DeleteTimer()", 1, true), h.name .. " GameTips:StartClock must release timer when done")
+
+        local sup = readAll(h.root .. "/hall/HallSupport.lua")
+        assert(sup:find("tolua.isnull(root)", 1, true), h.name .. " HallSupport poll timer must self-unschedule if root freed")
+
+        local gd = readAll(h.root .. "/hall/GameData.lua")
+        assert(not gd:find("100005", 1, true), h.name .. " GameData must not default nil UID to dev 100005")
+    end
+
+    print("Wave 37 safebox/GameSetting/SG_History/TTLuaHelps shadowed-builtin fixes, Support Center parity, FamilyNews/listView and FriendTable/HundredTable UX checks passed")
+end
+
+-- 33. Wave 38 回归：五端 HallHandle/FamilyMainLayer/Request/clubView/子游戏反崩溃 + 客服中心与战绩/排行榜 UX 升级
+do
+    local function readAll(path)
+        local f = assert(io.open(path, "rb"), "missing file: " .. path)
+        local s = f:read("*a")
+        f:close()
+        return s
+    end
+
+    local halls38 = {
+        { name = "p_main", root = "client/platforms/main/AndroidProject/frameworks/runtime-src/proj.android-studio/app/src/main/assets", sg = "" },
+        { name = "d_main", root = "client/desktop/main", sg = "games/" },
+        { name = "d_alt",  root = "client/desktop/alternate", sg = "games/" },
+        { name = "p_alt",  root = "client/platforms/alternate/AndroidProject/frameworks/runtime-src/proj.android-studio/app/src/main/assets", sg = "" },
+        { name = "p_out",  root = "client/platforms/outer/frameworks/runtime-src/proj.android-studio/app/src/main/assets", sg = "" },
+    }
+
+    for _, h in ipairs(halls38) do
+        local hh = readAll(h.root .. "/hall/HallHandle.lua")
+        assert(hh:find("local function safeDecodeJson(", 1, true)
+            and hh:find("local msgType = msg.type", 1, true)
+            and hh:find("pack.table_data", 1, true),
+            h.name .. " HallHandle must have safeDecodeJson, msgType rename, and unified TABLE_DATA loop")
+        if h.name == "d_alt" then
+            assert(not hh:find("HallServer.loginGameTimeoutScheduler", 1, true),
+                "d_alt HallHandle must not reference undefined global HallServer.loginGameTimeoutScheduler")
+            local hs = readAll(h.root .. "/hall/HallServer.lua")
+            assert(hs:find("function HallServer:clearLoginGameTimeout()", 1, true),
+                "d_alt HallServer must expose clearLoginGameTimeout()")
+        end
+
+        local fm = readAll(h.root .. "/hall/familyCircle/FamilyMainLayer.lua")
+        assert(fm:find("local function fmSafeDecode(", 1, true)
+            and fm:find("local function fmNormalizeUserList(", 1, true)
+            and fm:find("if amaxSeatCount <= 0 then amaxSeatCount = 1 end", 1, true)
+            and fm:find("g_hallMainLayer.familyMainlayer == self", 1, true),
+            h.name .. " FamilyMainLayer must guard ShowHead, tableSort NaN, and onExit dangling pointer")
+        if h.name == "d_alt" then
+            assert(not fm:find("\n    self.isTouth = false\n", 1, true),
+                "d_alt FamilyMainLayer must not lock UI with uncommented self.isTouth = false")
+        end
+
+        local req = readAll(h.root .. "/hall/network/Request.lua")
+        assert(req:find("local function reqSafeDecodeTable(", 1, true)
+            and req:find("local function isOkCode(", 1, true)
+            and req:find("function Request:upLoadAppMessage(msgType, msg)", 1, true),
+            h.name .. " Request.lua must guard json.decode, unify isOkCode, and avoid shadowing builtin type")
+
+        local cv = readAll(h.root .. "/hall/view/clubView/clubView.lua")
+        assert(not cv:find("not is_config == 0", 1, true)
+            and cv:find("tonumber(is_config) ~= 0", 1, true),
+            h.name .. " clubView must fix always-false `not is_config == 0` precedence bug")
+
+        local fb = readAll(h.root .. "/hall/familyCircle/FamilyBraodComponent.lua")
+        assert(fb:find("function FamilyBraodComponent:stop()", 1, true)
+            and fb:find("math.max(1,", 1, true),
+            h.name .. " FamilyBraodComponent must expose stop() and prevent divide-by-zero")
+
+        local dc = readAll(h.root .. "/hall/familyCircle/DrawConfig.lua")
+        local sc = readAll(h.root .. "/hall/familyCircle/Section.lua")
+        assert(dc:find("function DrawView:newTextField(node, maxLength, placeholder, allowDecimal)", 1, true)
+            and sc:find("function Section:newTextField(node, handle, maxLength, placeholder)", 1, true),
+            h.name .. " DrawConfig & Section must rename shadowed param string -> placeholder")
+
+        local pdkTl = readAll(h.root .. "/" .. h.sg .. "pdk/src/view/TableLayer.lua")
+        assert(pdkTl:find("function TableLayer:setWanfaDes(wanfaType)", 1, true),
+            h.name .. " pdk TableLayer:setWanfaDes must rename param type -> wanfaType")
+
+        local pjCpo = readAll(h.root .. "/" .. h.sg .. "paijiu/operator/ControlPlaneOperator.lua")
+        assert(pjCpo:find("tonumber(netData.returnCode) == 0", 1, true),
+            h.name .. " paijiu ControlPlaneOperator must safely decode and accept numeric/string returnCode 0")
+
+        -- UX Upgrade #1: Support Center fallback FAQ, loading/error+retry, busy send button, refresh feedback
+        local chatTab = readAll(h.root .. "/hall/support/SupportChatTab.lua")
+        assert(chatTab:find("FALLBACK_QUICK_QUESTIONS", 1, true)
+            and chatTab:find("正在连接在线客服…", 1, true)
+            and chatTab:find("重新连接", 1, true)
+            and chatTab:find("发送中…", 1, true),
+            h.name .. " SupportChatTab must provide fallback FAQ, loading/retry states, and sending indicator")
+
+        local ticketTab = readAll(h.root .. "/hall/support/SupportTicketTabs.lua")
+        assert(ticketTab:find("工单列表加载失败", 1, true)
+            and ticketTab:find("点击重试", 1, true),
+            h.name .. " SupportTicketTabs must show error + retry button instead of fake empty state")
+
+        local supMain = readAll(h.root .. "/hall/HallSupport.lua")
+        assert(supMain:find("正在刷新…", 1, true),
+            h.name .. " HallSupport must show refresh status feedback")
+
+        -- UX Upgrade #2: HistoryLayer & rank_list overlays + room-code copy + safebox retain fix
+        local hist = readAll(h.root .. "/hall/scene/result/HistoryLayer.lua")
+        assert(hist:find("showStateOverlay", 1, true)
+            and hist:find("已复制房号：", 1, true)
+            and hist:find("暂无好友场战绩", 1, true)
+            and hist:find("if ts and ts.getData then", 1, true),
+            h.name .. " HistoryLayer must provide loading/empty/retry overlays, room-code copy, and safe replay guard")
+
+        local rank = readAll(h.root .. "/hall/scene/rank/rank_list.lua")
+        assert(rank:find("showRankStateOverlay", 1, true)
+            and rank:find("rankDataCacheUid", 1, true)
+            and rank:find("点击重试", 1, true)
+            and not rank:find("local table = {}", 1, true),
+            h.name .. " rank_list must remove local table shadowing, scope cache by UID, and show overlays/retry")
+
+        if h.name ~= "p_main" then
+            local sb = readAll(h.root .. "/hall/scene/safebox/safeboxScene.lua")
+            assert(not sb:find("action:retain()", 1, true),
+                h.name .. " safeboxScene must not leak C++ Timeline action via action:retain()")
+        end
+    end
+
+    print("Wave 38 5-hall HallHandle/FamilyMainLayer/Request/clubView/subgame crash fixes and Support/History/Rank UX checks passed")
+end
+
+-- 34. Wave 39: 五端大厅剩余未保护 json.decode 彻底清零、反崩溃与内存泄漏修复，及邀约倒计时/保险箱快捷预览升级
+do
+    local function readAll(path)
+        local f = assert(io.open(path, "rb"), "missing file: " .. path)
+        local s = f:read("*a")
+        f:close()
+        return s
+    end
+
+    local halls39 = {
+        { name = "p_main", root = "client/platforms/main/AndroidProject/frameworks/runtime-src/proj.android-studio/app/src/main/assets" },
+        { name = "d_main", root = "client/desktop/main" },
+        { name = "d_alt",  root = "client/desktop/alternate" },
+        { name = "p_alt",  root = "client/platforms/alternate/AndroidProject/frameworks/runtime-src/proj.android-studio/app/src/main/assets" },
+        { name = "p_out",  root = "client/platforms/outer/frameworks/runtime-src/proj.android-studio/app/src/main/assets" },
+    }
+
+    for _, h in ipairs(halls39) do
+        local gs = readAll(h.root .. "/hall/GameSetting.lua")
+        assert(gs:find("local function gsSafeDecode(", 1, true)
+            and gs:find("mediaSendMode ~= 1", 1, true)
+            and not gs:find("[^r]equire%(")
+            and not gs:find("not mediaSendMode == 1", 1, true),
+            h.name .. " GameSetting must fix equire typo, mediaSendMode precedence, and wrap json.decode")
+
+        local crr = readAll(h.root .. "/hall/common/CardsRoundRecord.lua")
+        assert(crr:find("if type(_data) ~= \"table\" then return end", 1, true)
+            and crr:find("(number > 1)", 1, true)
+            and crr:find("tonumber(self.curPage) or 1", 1, true),
+            h.name .. " CardsRoundRecord must guard nil data, single-card div-by-zero, and curPage")
+
+        local ss = readAll(h.root .. "/hall/scene/setting/settingScene.lua")
+        assert(not ss:find("action:retain()", 1, true)
+            and ss:find("self:removeScene()", 1, true),
+            h.name .. " settingScene must remove action:retain() leak and deduplicate scene")
+
+        local sl = readAll(h.root .. "/hall/setting/SettingLayer.lua")
+        assert(sl:find("if not (SCENENOW and SCENENOW[\"scene\"]) then return end", 1, true)
+            and sl:find("cc.UserDefault:getInstance():flush()", 1, true),
+            h.name .. " SettingLayer must guard SCENENOW.scene and flush UserDefault")
+
+        local fs = readAll(h.root .. "/hall/setting/FamilySettingLayer.lua")
+        local pb = readAll(h.root .. "/hall/phoneBind.lua")
+        local lv = readAll(h.root .. "/hall/login/LoginRegView.lua")
+        assert(fs:find("self._saving", 1, true)
+            and pb:find("self._binding", 1, true)
+            and pb:find("self._sendingCode", 1, true)
+            and lv:find("self._submitting", 1, true),
+            h.name .. " FamilySettingLayer/phoneBind/LoginRegView must guard double-submit")
+
+        local gv = readAll(h.root .. "/hall/scene/give/giveScene.lua")
+        local dl = readAll(h.root .. "/hall/tips/DisbandLayer.lua")
+        local gm = readAll(h.root .. "/hall/util/GameMenu.lua")
+        local dc = readAll(h.root .. "/hall/familyCircle/DrawConfig.lua")
+        assert(gv:find("function GiveScene:showScene(giveType)", 1, true)
+            and dl:find("tonumber(info.userId) == tonumber(v.userId)", 1, true)
+            and gm:find("if not strEnd then return nil end", 1, true)
+            and dc:find("function DrawView:newEditBox2Float(node, maxLength, placeholder)", 1, true),
+            h.name .. " giveScene/DisbandLayer/GameMenu/DrawConfig must apply Wave 39 guards")
+
+        -- UX Upgrade #1: TheInvitationLayer 15s countdown + fallback gameName + room code + HallHandle anti-stack
+        local inv = readAll(h.root .. "/hall/familyCircle/TheInvitationLayer.lua")
+        local hh = readAll(h.root .. "/hall/HallHandle.lua")
+        assert(inv:find("INVITE_AUTO_DISMISS_SEC = 15", 1, true)
+            and inv:find("function TheInvitationLayer:clearCountdown()", 1, true)
+            and inv:find("房号：", 1, true)
+            and hh:find('setName("TheInvitationLayer")', 1, true),
+            h.name .. " TheInvitationLayer & HallHandle must support 15s countdown, room code, and anti-stacking")
+
+        -- UX Upgrade #2: safeboxScene quick increments (+1千/+1万/+10万), live preview, tostring(amount)
+        local sb = readAll(h.root .. "/hall/scene/safebox/safeboxScene.lua")
+        assert(sb:find("btnSafeboxAll", 1, true)
+            and sb:find("btnSafeboxAdd1k", 1, true)
+            and sb:find("btnSafeboxAdd10k", 1, true)
+            and sb:find("btnSafeboxAdd100k", 1, true)
+            and sb:find("updatePreviewHint", 1, true)
+            and sb:find('params["count"] = tostring(amount)', 1, true),
+            h.name .. " safeboxScene must include quick presets, live balance preview, and clean count serialization")
+
+        if h.name ~= "p_main" then
+            local sh = readAll(h.root .. "/hall/share/ShareLayer.lua")
+            local ms = readAll(h.root .. "/hall/scene/mission/missionScene.lua")
+            local rq = readAll(h.root .. "/hall/network/Request.lua")
+            assert(sh:find('local NewViewBaseLayer = require("hall.NewViewBaseLayer")', 1, true)
+                and not ms:find("action:retain()", 1, true)
+                and not rq:find("cct.createHttRqNew(parm)", 1, true),
+                h.name .. " non-p_main ShareLayer/missionScene/Request must have Wave 39 parity fixes")
+        end
+    end
+
+    -- Runtime check: TheInvitationLayer fallback gameName, room code, countdown cancel & double-accept guard
+    package.loaded["hall.familyCircle.TheInvitationLayer"] = nil
+    local oldGetGameName = _G.GetGameName
+    local oldGameCommon = package.loaded["hall.GameCommon"]
+    package.loaded["hall.GameCommon"] = { getUserHead = function() end }
+    _G.GetGameName = function(lvl) return lvl == 302 and "斗牛经典" or nil end
+    local InvCls = require("hall.familyCircle.TheInvitationLayer")
+    local cfgText, msgText, removedCount = "", "", 0
+    local invInst = setmetatable({
+        _fromCtor = true,
+        _accepted = false,
+        data = { level = 302, tid = 77, activityId = 88, uid = 999, nickName = "阿明", club_id = 5, inviteCode = "654321", config = { id = 1, clubName = "千玺牌馆" } },
+        ImageHead = { getContentSize = function() return { width = 80 } end },
+        TextName = { setString = function() end },
+        textId = { setString = function() end },
+        TextMessage = { setString = function(_, s) msgText = s end },
+        TextConfig = { setString = function(_, s) cfgText = s end },
+        removeSelf = function() removedCount = removedCount + 1 end,
+    }, { __index = InvCls })
+    invInst:SetInfo(invInst.data)
+    assert(cfgText:find("斗牛经典", 1, true) and cfgText:find("654321", 1, true),
+        "TheInvitationLayer must show fallback gameName and invite room code")
+    assert(msgText:find("千玺牌馆#5", 1, true),
+        "TheInvitationLayer must display club name and id")
+    invInst:onClickBtnTongYi()
+    invInst:onClickBtnTongYi()
+    assert(removedCount == 1, "TheInvitationLayer ctor instance must block duplicate accept clicks")
+    _G.GetGameName = oldGetGameName
+    package.loaded["hall.GameCommon"] = oldGameCommon
+
+    -- Runtime check: CardsRoundRecord handles nil data and single-card without NaN/crash
+    package.loaded["hall.common.CardsRoundRecord"] = nil
+    local CrrCls = require("hall.common.CardsRoundRecord")
+    local crrInst = setmetatable({
+        vw = { removeAllChildren = function() end, getContentSize = function() return { width = 400, height = 100 } end },
+        item = { getScale = function() return 1 end, getContentSize = function() return { width = 100, height = 80 } end },
+        txt_page = { setString = function() end },
+        curPage = nil,
+        tatolPage = 10,
+    }, { __index = CrrCls })
+    crrInst:setData(nil)
+    crrInst:setData({ gameResult = {} })
+    crrInst:btn_l_page()
+    crrInst:btn_r_page()
+
+    print("Wave 39 5-hall zero-unguarded-decode, crash/leak fixes, TheInvitationLayer countdown & Safebox quick-preset/preview checks passed")
+end
+
+-- 35. Wave 40: 全量五端大厅及子游戏 P0 崩溃/泄漏清零 + 提现快捷预设预览 + 进房智能粘贴与密码自动重置回归校验
+do
+    local halls40 = {
+        { name = "p_main", root = "client/platforms/main/AndroidProject/frameworks/runtime-src/proj.android-studio/app/src/main/assets" },
+        { name = "d_main", root = "client/desktop/main" },
+        { name = "d_alt",  root = "client/desktop/alternate" },
+        { name = "p_alt",  root = "client/platforms/alternate/AndroidProject/frameworks/runtime-src/proj.android-studio/app/src/main/assets" },
+        { name = "p_out",  root = "client/platforms/outer/frameworks/runtime-src/proj.android-studio/app/src/main/assets" },
+    }
+    local function readAll40(path)
+        local f = assert(io.open(path, "r"), "missing " .. path)
+        local s = f:read("*a")
+        f:close()
+        return s
+    end
+
+    for _, h in ipairs(halls40) do
+        local vm = readAll40(h.root .. "/hall/tool/viewManager.lua")
+        assert(not vm:find("target:release()", 1, true)
+            and vm:find("csize.width <= 0", 1, true),
+            h.name .. " viewManager must remove UAF target:release() and guard setSceneScale div-by-zero")
+
+        local yy = readAll40(h.root .. "/hall/util/YaYaVoiceServerUtil.lua")
+        assert(yy:find("mediaSendMode ~= 1", 1, true)
+            and not yy:find("if not mediaSendMode == 1 then", 1, true),
+            h.name .. " YaYaVoiceServerUtil must fix Lua operator precedence bug")
+
+        local mc = readAll40(h.root .. "/hall/scene/morra/morra_create.lua")
+        assert(not mc:find("action:retain()", 1, true),
+            h.name .. " morra_create must remove C++ action:retain() memory leak")
+
+        local hv = readAll40(h.root .. "/hall/view/headView/headView.lua")
+        assert(hv:find("mountHeadSprite", 1, true) and hv:find("file:close()", 1, true),
+            h.name .. " headView must close file descriptors and guard async clipnode mounting")
+
+        local gm = readAll40(h.root .. "/hall/scene/getmoney/getmoneyScene.lua")
+        assert(gm:find("btnGetMoneyAll", 1, true)
+            and gm:find("btnGetMoneyAdd1k", 1, true)
+            and gm:find("btnGetMoneyAdd10k", 1, true)
+            and gm:find("btnGetMoneyAdd100k", 1, true)
+            and gm:find("updateWithdrawPreview", 1, true),
+            h.name .. " getmoneyScene must include quick withdraw presets and live balance preview")
+
+        local gj = readAll40(h.root .. "/hall/scene/group/join/group_join.lua")
+        assert(gj:find("s._resetInput", 1, true)
+            and gj:find("剪贴板中未检测到6位房号", 1, true)
+            and gj:find("local unlocking = false", 1, true),
+            h.name .. " group_join must support smart 6-digit paste, double-submit guard, and PIN auto-reset")
+
+        if h.name ~= "p_main" then
+            local tip = readAll40(h.root .. "/hall/tool/tip.lua")
+            assert(not tip:find("self:_createAction()", 1, true),
+                h.name .. " tip.lua must remove nonexistent self:_createAction() call")
+            local nlvPath = h.root .. "/hall/NetworkLoadingView/NetworkLoadingView.lua"
+            local nlvFile = io.open(nlvPath, "r")
+            if not nlvFile then
+                nlvPath = h.root .. "/hall/network/NetworkLoadingView.lua"
+            else
+                nlvFile:close()
+            end
+            local nlv = readAll40(nlvPath)
+            assert(nlv:find("cc.DelayTime:create(22)", 1, true),
+                h.name .. " NetworkLoadingView must include 22s auto-dismiss safeguard")
+        end
+
+        if h.name == "p_alt" then
+            local tt = readAll40(h.root .. "/TTLuaHelps.lua")
+            local rq = readAll40(h.root .. "/hall/network/Request.lua")
+            assert(tt:find("local settled = false", 1, true)
+                and rq:find("code == 408", 1, true),
+                "p_alt TTLuaHelps & Request must guard HTTP timeout and clear loading on 408")
+        end
+
+        -- 核查核心子游戏（niuniu/paijiu/sangong/cds/shuiyu）已清零历史拼写破坏 Reheadonse / diheadlay
+        for _, sub in ipairs({ "niuniu", "paijiu", "sangong", "cds", "shuiyu" }) do
+            for _, prefix in ipairs({ "", "games/" }) do
+                local p = h.root .. "/" .. prefix .. sub .. "/operator/UserInfoPlaneOperator.lua"
+                local f = io.open(p, "r")
+                if f then
+                    local txt = f:read("*a")
+                    f:close()
+                    assert(not txt:find("Reheadonse", 1, true) and not txt:find("diheadlay", 1, true),
+                        h.name .. "/" .. sub .. " UserInfoPlaneOperator must not contain Reheadonse/diheadlay typos")
+                end
+            end
+        end
+    end
+
+    -- Runtime check: viewManager:setSceneScale 对 0 尺寸节点不得产生 Inf/NaN 或报错
+    package.loaded["hall.tool.viewManager"] = nil
+    local vmCls = require("hall.tool.viewManager")
+    local vmInst = vmCls.new()
+    local oldScene = SCENENOW
+    local scaleCalled = false
+    SCENENOW = { scene = { getContentSize = function() return { width = 1280, height = 720 } end } }
+    vmInst:setSceneScale({
+        getContentSize = function() return { width = 0, height = 0 } end,
+        setScale = function() scaleCalled = true end,
+    })
+    assert(not scaleCalled, "viewManager:setSceneScale must skip zero-size scenes safely")
+    SCENENOW = oldScene
+
+    print("Wave 40 5-hall & subgame crash/leak elimination, getmoneyScene presets/preview & group_join smart paste/PIN reset checks passed")
+end
+
+-- 36. Wave 41: 五端 18 项崩溃/泄漏/协议缺陷清零 + Gift 转赠快捷预设与余额预览 + SettingLayer 一键静音与复制ID 回归校验
+do
+    local halls41 = {
+        { name = "p_main", root = "client/platforms/main/AndroidProject/frameworks/runtime-src/proj.android-studio/app/src/main/assets", tt = "TTLuaHelps.lua" },
+        { name = "d_main", root = "client/desktop/main", tt = "src/TTLuaHelps.lua" },
+        { name = "d_alt",  root = "client/desktop/alternate", tt = "src/TTLuaHelps.lua" },
+        { name = "p_alt",  root = "client/platforms/alternate/AndroidProject/frameworks/runtime-src/proj.android-studio/app/src/main/assets", tt = "TTLuaHelps.lua" },
+        { name = "p_out",  root = "client/platforms/outer/frameworks/runtime-src/proj.android-studio/app/src/main/assets", tt = "src/TTLuaHelps.lua" },
+    }
+    local function readAll41(path)
+        local f = assert(io.open(path, "r"), "missing " .. path)
+        local s = f:read("*a")
+        f:close()
+        return s
+    end
+
+    for _, h in ipairs(halls41) do
+        local gu = readAll41(h.root .. "/hall/GameUpdate.lua")
+        assert(gu:find('msgName == "exit"', 1, true),
+            h.name .. " GameUpdate must guard onNodeEvent before releasing assetsManager")
+
+        local pp = readAll41(h.root .. "/hall/network/PacketParser.lua")
+        assert(not pp:find("TYPE.ULONG\n            local low = buf:readUInt()\n            local high = buf:readInt()", 1, true)
+            and not pp:find("TYPE.ULONG\r\n            local low = buf:readUInt()\r\n            local high = buf:readInt()", 1, true),
+            h.name .. " PacketParser TYPE.ULONG must decode high bits with readUInt()")
+
+        local lv = readAll41(h.root .. "/hall/scene/group/customScrollView/listView.lua")
+        assert(lv:find("self:stopCreateTimer()", 1, true)
+            and lv:find("self.metaItem:clone()", 1, true)
+            and lv:find("self.scrollView:removeChildByTag(index)", 1, true),
+            h.name .. " listView must track timer and fix metaItem / scrollView typos")
+
+        local gt = readAll41(h.root .. "/hall/GameTips.lua")
+        assert(gt:find("scene:unscheduleUpdate()", 1, true),
+            h.name .. " GameTips must unschedule update loop and guard nil Text_5")
+
+        local sg = readAll41(h.root .. "/hall/ScoketGame.lua")
+        assert(sg:find("if connectTimeTickScheduler then", 1, true),
+            h.name .. " ScoketGame:scheduleHeartBeat must unschedule prior heartbeat timer")
+
+        local tl = readAll41(h.root .. "/hall/tool/tip_layer.lua")
+        assert(tl:find("tip.tipNode:release()", 1, true),
+            h.name .. " tip_layer:onExit must release queued retained tipNodes")
+
+        local tt = readAll41(h.root .. "/" .. h.tt)
+        assert(not tt:find("io.output(file)", 1, true),
+            h.name .. " TTLuaHelps must not corrupt stdout with io.output(file)")
+
+        local ft = readAll41(h.root .. "/hall/FriendTable.lua")
+        assert(ft:find("if timer then scheduler:unscheduleScriptEntry(timer)", 1, true),
+            h.name .. " FriendTable must guard timer before unscheduleScriptEntry")
+
+        local st = readAll41(h.root .. "/hall/settlement/settlement.lua")
+        assert(st:find("if self.handle then", 1, true) and st:find("tolua.isnull(self.root)", 1, true),
+            h.name .. " settlement must clean scheduler handle and guard root node")
+
+        local lr = readAll41(h.root .. "/hall/login/LoginRegView.lua")
+        assert(lr:find("self._registering", 1, true) and lr:find("请输入密码！", 1, true),
+            h.name .. " LoginRegView must guard register double-submit and toast empty password")
+
+        local gf = readAll41(h.root .. "/hall/scene/gift/Gift.lua")
+        assert(gf:find('"btnGiftPreset"', 1, true)
+            and gf:find('"btnGiftClear"', 1, true)
+            and gf:find("updateGiftPreview", 1, true)
+            and gf:find('"btnGiftRecent"', 1, true),
+            h.name .. " Gift.lua must include quick presets, live balance preview, and recent recipient recall")
+
+        local sl = readAll41(h.root .. "/hall/setting/SettingLayer.lua")
+        assert(sl:find("function SettingLayer:toggleMuteAll()", 1, true)
+            and sl:find("function SettingLayer:copyPlayerUid()", 1, true)
+            and sl:find('"btnCopyUid"', 1, true)
+            and sl:find('"btnMuteAll"', 1, true),
+            h.name .. " SettingLayer must include one-tap mute all and one-tap copy Player ID")
+
+        -- 核查核心子游戏 niuniu headSize 修复与 pdk sortForPlane 稀疏 table.remove 修复
+        local nnPath = h.root .. "/niuniu/operator/UserInfoPlaneOperator.lua"
+        local fNn = io.open(nnPath, "r")
+        if not fNn then nnPath = h.root .. "/games/niuniu/operator/UserInfoPlaneOperator.lua" else fNn:close() end
+        local nn = readAll41(nnPath)
+        assert(nn:find("head:setContentSize(cc.size(headSize, headSize))", 1, true)
+            and not nn:find("head:setContentSize(cc.size(size, size))", 1, true),
+            h.name .. " niuniu UserInfoPlaneOperator must fix head:setContentSize(cc.size(headSize, headSize))")
+
+        local pdkPath = h.root .. "/pdk/src/view/TableLayer.lua"
+        local fPdk = io.open(pdkPath, "r")
+        if not fPdk then pdkPath = h.root .. "/games/pdk/src/view/TableLayer.lua" else fPdk:close() end
+        local pdk = readAll41(pdkPath)
+        assert(not pdk:find("table.remove(tempArr,k)", 1, true),
+            h.name .. " pdk TableLayer:sortForPlane must not call sparse table.remove(tempArr,k)")
+    end
+
+    -- Runtime check 1: SettingLayer:toggleMuteAll 完整静音与原音量记忆恢复 + copyPlayerUid 剪贴板调用
+    local origUd = cc.UserDefault
+    local origAudio = cc.SimpleAudioEngine
+    local origSup = package.loaded["hall.support.SupportApi"]
+    local udStore = { MusicVolume = 0.8, EffectsVolume = 0.6 }
+    local audioState = { m = 0.8, e = 0.6 }
+    cc.UserDefault = {
+        getInstance = function()
+            return {
+                getFloatForKey = function(_, k) return udStore[k] or 0 end,
+                setFloatForKey = function(_, k, v) udStore[k] = v end,
+                flush = function() end,
+            }
+        end,
+    }
+    cc.SimpleAudioEngine = {
+        getInstance = function()
+            return {
+                setMusicVolume = function(_, v) audioState.m = v end,
+                setEffectsVolume = function(_, v) audioState.e = v end,
+            }
+        end,
+    }
+    local copiedVal = nil
+    package.loaded["hall.support.SupportApi"] = {
+        copyToClipboard = function(_, _, val) copiedVal = val; return true end,
+    }
+    package.loaded["hall.setting.SettingLayer"] = nil
+    local SlCls = require("hall.setting.SettingLayer")
+    local muteBtn = makeNode("ccui.Button", "btnMuteAll")
+    muteBtn:setContentSize({ width = 116, height = 36 })
+    local mPct, ePct = 80, 60
+    local slInst = setmetatable({
+        lastMusicVolume = 80,
+        lastEffectVolume = 60,
+        sliderMusic = { setPercent = function(_, v) mPct = v end },
+        sliderEffect = { setPercent = function(_, v) ePct = v end },
+        btnMuteAll = muteBtn,
+    }, { __index = SlCls })
+    MUSIC_ON, SOUND_ON = true, true
+    USER_INFO = USER_INFO or {}
+    USER_INFO.uid = 654321
+    slInst:toggleMuteAll()
+    assert(not MUSIC_ON and not SOUND_ON and audioState.m == 0 and audioState.e == 0 and mPct == 0 and ePct == 0 and muteBtn.titleText == "恢复声音",
+        "SettingLayer:toggleMuteAll must mute both music and effects and flip caption")
+    slInst:toggleMuteAll()
+    assert(MUSIC_ON and SOUND_ON and math.abs(audioState.m - 0.8) < 0.01 and math.abs(audioState.e - 0.6) < 0.01 and mPct == 80 and ePct == 60 and muteBtn.titleText == "一键静音",
+        "SettingLayer:toggleMuteAll must restore remembered volumes 80/60 and flip caption")
+    assert(slInst:copyPlayerUid() == true and copiedVal == "654321",
+        "SettingLayer:copyPlayerUid must copy USER_INFO.uid via SupportApi")
+    cc.UserDefault = origUd
+    cc.SimpleAudioEngine = origAudio
+    package.loaded["hall.support.SupportApi"] = origSup
+
+    print("Wave 41 5-hall & subgame 18-item crash/leak/wire fixes, Gift presets/preview/recent & SettingLayer mute-all/copy-UID checks passed")
+end
+
+-- 37. Wave 42 5-hall 20-group crash/leak/parity fixes + FamilyMainLayer table status/filter/refresh & phoneBind 60s countdown
+;(function()
+    local halls = {
+        { name = "p_main", root = assets },
+        { name = "d_main", root = "client/desktop/main" },
+        { name = "d_alt",  root = "client/desktop/alternate" },
+        { name = "p_alt",  root = "client/platforms/alternate/AndroidProject/frameworks/runtime-src/proj.android-studio/app/src/main/assets" },
+        { name = "p_out",  root = "client/platforms/outer/frameworks/runtime-src/proj.android-studio/app/src/main/assets" },
+    }
+    local function readAll(p)
+        local f = assert(io.open(p, "rb"), "missing file: " .. p)
+        local c = f:read("*a")
+        f:close()
+        return c
+    end
+
+    for _, h in ipairs(halls) do
+        local fml = readAll(h.root .. "/hall/familyCircle/FamilyMainLayer.lua")
+        assert(fml:find('tostring(netData.returnCode)', 1, true), h.name .. ": FamilyMainLayer must compare tostring(netData.returnCode)")
+        assert(fml:find("function FamilyMainLayer:initTableControlBar()", 1, true), h.name .. ": FamilyMainLayer missing initTableControlBar")
+        assert(fml:find("function FamilyMainLayer:toggleOnlyJoinable()", 1, true), h.name .. ": FamilyMainLayer missing toggleOnlyJoinable")
+        assert(fml:find("FAMILY_REFRESH_COOLDOWN_SEC", 1, true), h.name .. ": FamilyMainLayer missing refresh cooldown")
+
+        local pb = readAll(h.root .. "/hall/phoneBind.lua")
+        assert(pb:find('self.Text_1_0:setString("验证码")', 1, true), h.name .. ": phoneBind must fix CSB Text_1_0 label")
+        assert(pb:find("function phoneBind:startSmsCountdown(", 1, true) and pb:find("function phoneBind:onExit()", 1, true),
+            h.name .. ": phoneBind must implement 60s countdown & onExit cleanup")
+        assert(pb:find("self._binding", 1, true) and pb:find("self._sendingCode", 1, true),
+            h.name .. ": phoneBind must keep _binding/_sendingCode guards")
+
+        local im = readAll(h.root .. "/hall/tool/utils/icon_mgr.lua")
+        local pRemTex = assert(im:find("textureCache:removeTexture(icon)", 1, true), h.name .. ": icon_mgr missing removeTexture")
+        local pRel = assert(im:find("icon:release()", 1, true), h.name .. ": icon_mgr missing release")
+        assert(pRemTex < pRel, h.name .. ": icon_mgr must removeTexture BEFORE release to avoid UAF")
+
+        local fss = readAll(h.root .. "/hall/tool/utils/fs.lua")
+        assert(fss:find("local ok = file:write(content) ~= nil", 1, true), h.name .. ": fs.write must close FD on error")
+
+        local gml = readAll(h.root .. "/hall/roomCommonUI/GameMsgLayer.lua")
+        assert(not gml:find("scheduleUpdateWithPriorityLua", 1, true) and gml:find("function GameMsgLayer:onExit()", 1, true),
+            h.name .. ": GameMsgLayer must remove dead scheduleUpdate and add onExit")
+
+        local nv = readAll(h.root .. "/hall/NewViewBaseLayer.lua")
+        assert(nv:find("if not frameHeight or frameHeight <= 0", 1, true), h.name .. ": NewViewBaseLayer must guard div-by-zero")
+
+        local rl = readAll(h.root .. "/hall/record/RecordLayerInfo.lua")
+        assert(rl:find("local cardImgId =", 1, true), h.name .. ": RecordLayerInfo must guard Paijiu nil concat")
+
+        local lt = readAll(h.root .. "/hall/util/LMyTimer.lua")
+        assert(lt:find("function LMyTimer:destroy()", 1, true), h.name .. ": LMyTimer must expose destroy()")
+
+        local bijiOpPath = h.root .. ((h.name == "d_main" or h.name == "d_alt") and "/games/biji/operator/UserInfoPlaneOperator.lua" or "/biji/operator/UserInfoPlaneOperator.lua")
+        local bijiOp = readAll(bijiOpPath)
+        assert(not bijiOp:find("sp:retain", 1, true), h.name .. ": biji UserInfoPlaneOperator must not leak sp:retain")
+        assert(not bijiOp:find('if file then file:close() end\r?\n%s*if fileErr == nil'), h.name .. ": biji UserInfoPlaneOperator must not seek closed file")
+    end
+
+    -- d_alt parity & FanSanPi + longhu100/shenshou100 checks
+    local dAltGs = readAll("client/desktop/alternate/hall/gameScene.lua")
+    assert(not dAltGs:find("-- require(HallServer_filePath):CLIENT_COMMAND_USER_INFO()", 1, true)
+        and not dAltGs:find("if bm.netdisConnect then", 1, true),
+        "d_alt gameScene.lua must restore CLIENT_COMMAND_USER_INFO and unconditional cliUserGameStatus")
+    local fanMv = readAll("client/desktop/main/games/FanSanPi/view/MenjiroomView.lua")
+    assert(not fanMv:find("btn_ready:retain()", 1, true) and not fanMv:find("seatProgressTimer:retain()", 1, true),
+        "FanSanPi MenjiroomView must not leak retain()")
+    local lhGs = readAll("client/desktop/main/games/longhu100/src/view/GameSceneView.lua")
+    assert(not lhGs:find("for idx, timing in ipairs(self.timing)", 1, true) and lhGs:find("self:unscheduleUpdate()", 1, true),
+        "longhu100 GameSceneView must reverse timing loop and unscheduleUpdate onExit")
+
+    -- Runtime unit test A: icon_mgr calls removeTexture BEFORE release
+    local origDir = cc.Director
+    local callOrder = {}
+    cc.Director = {
+        getInstance = function()
+            return {
+                getTextureCache = function()
+                    return {
+                        addImage = function(_, p)
+                            return {
+                                _rc = 2,
+                                retain = function(self) self._rc = self._rc + 1 end,
+                                release = function(self) table.insert(callOrder, "release"); self._rc = self._rc - 1 end,
+                                getReferenceCount = function(self) return self._rc end,
+                            }
+                        end,
+                        removeTexture = function() table.insert(callOrder, "removeTexture") end,
+                    }
+                end,
+            }
+        end,
+    }
+    package.loaded["hall.tool.utils.icon_mgr"] = nil
+    local imgr = require("hall.tool.utils.icon_mgr")
+    imgr:get("test_icon")
+    imgr.iconTb["test_icon"]._rc = 2
+    imgr:remove("test_icon")
+    assert(callOrder[1] == "removeTexture" and callOrder[2] == "release",
+        "icon_mgr:remove must call removeTexture before release")
+    callOrder = {}
+    imgr:get("test_icon2")
+    imgr.iconTb["test_icon2"]._rc = 2
+    imgr:removeUnused()
+    assert(callOrder[1] == "removeTexture" and callOrder[2] == "release",
+        "icon_mgr:removeUnused must call removeTexture before release")
+    cc.Director = origDir
+
+    -- Runtime unit test B: fs.write closes FD even when write() returns nil
+    local origIoOpen, origIoClose, origLfs = io.open, io.close, package.loaded["lfs"]
+    local closedOnFail = false
+    package.loaded["lfs"] = { attributes = function() return nil end }
+    io.open = function()
+        return { write = function() return nil end }
+    end
+    io.close = function() closedOnFail = true end
+    local origFu = cc.FileUtils
+    cc.FileUtils = { getInstance = function() return { getWritablePath = function() return "/tmp/" end } end }
+    package.loaded["hall.tool.utils.fs"] = nil
+    local fsMod = require("hall.tool.utils.fs")
+    local wOk = fsMod.write("/tmp/w42_fail.bin", "abc")
+    io.open, io.close, package.loaded["lfs"], cc.FileUtils = origIoOpen, origIoClose, origLfs, origFu
+    assert(wOk == false and closedOnFail == true, "fs.write must return false AND close file handle on write error")
+
+    -- Runtime unit test C: phoneBind trim/normalizePhone, strict validation, 60s countdown tick & onExit cleanup
+    local schedCb, schedHandle, unscheduledHandle = nil, 7001, nil
+    cc.Director = {
+        getInstance = function()
+            return {
+                getScheduler = function()
+                    return {
+                        scheduleScriptFunc = function(_, cb) schedCb = cb; return schedHandle end,
+                        unscheduleScriptEntry = function(_, h) unscheduledHandle = h end,
+                    }
+                end,
+            }
+        end,
+    }
+    local origCT = package.loaded["hall.tips.CommonTips"]
+    local origFU = package.loaded["hall.familyCircle.FamilyUntils"]
+    local origNV = package.loaded["hall.NewViewBaseLayer"]
+    package.loaded["hall.tips.CommonTips"] = { showTips = function() end }
+    package.loaded["hall.familyCircle.FamilyUntils"] = { SetCommTipLabel = function(_, s) return s end }
+    package.loaded["hall.NewViewBaseLayer"] = { ctor = function() end }
+    package.loaded["hall.phoneBind"] = nil
+    local pbCls = require("hall.phoneBind")
+    assert(pbCls.normalizePhone(" 138-0013 8000 ") == "13800138000", "phoneBind.normalizePhone must strip spaces/hyphens")
+    assert(pbCls.trim("  123456 \t") == "123456", "phoneBind.trim must strip surrounding whitespace")
+    local btnSend = makeNode("ccui.Button", "btnSendCode")
+    btnSend:setContentSize({ width = 177, height = 67 })
+    local lblCode = makeNode("ccui.Text", "Text_1_0")
+    local phoneField = makeNode("ccui.TextField", "phoneFild")
+    local rootNode = makeNode("ccui.Widget", "root")
+    local pbInst = setmetatable({
+        root = rootNode,
+        btnSendCode = btnSend,
+        Text_1_0 = lblCode,
+        phoneFild = phoneField,
+    }, { __index = pbCls })
+    pbInst:ctor()
+    assert(lblCode.text == "验证码", "phoneBind:ctor must fix Text_1_0 label to 验证码")
+    assert(pbInst:checkPhone("-1234567890") == false, "phoneBind:checkPhone must reject negative number string")
+    assert(pbInst:checkPhone("12345.67890") == false, "phoneBind:checkPhone must reject decimal string")
+    assert(pbInst:checkPhone(" 138 0013-8000 ") == true and phoneField.text == "13800138000",
+        "phoneBind:checkPhone must accept valid spaced mobile and write normalized digits back")
+    pbInst:startSmsCountdown(2)
+    assert(btnSend.enabled == false and pbInst._smsRemain == 2 and pbInst._smsMask.visible == true and pbInst._smsLabel.text == "2s 后重发",
+        "phoneBind:startSmsCountdown must disable send button and show countdown overlay")
+    schedCb()
+    assert(pbInst._smsRemain == 1 and pbInst._smsLabel.text == "1s 后重发", "first tick must decrement to 1s")
+    schedCb()
+    assert(pbInst._smsRemain == 0 and btnSend.enabled == true and pbInst._smsMask.visible == false and unscheduledHandle == schedHandle,
+        "final tick must re-enable btnSendCode, hide overlay, and unschedule timer")
+    unscheduledHandle = nil
+    pbInst:startSmsCountdown(60)
+    pbInst:onExit()
+    assert(unscheduledHandle == schedHandle and pbInst._smsTimer == nil and pbInst._smsRemain == 0,
+        "phoneBind:onExit must clean up active SMS countdown scheduler")
+    cc.Director = origDir
+    package.loaded["hall.tips.CommonTips"] = origCT
+    package.loaded["hall.familyCircle.FamilyUntils"] = origFU
+    package.loaded["hall.NewViewBaseLayer"] = origNV
+
+    -- Runtime unit test D: FamilyMainLayer table summary, only-joinable filter & 3s refresh cooldown
+    local origFmlLoaded = package.loaded["hall.familyCircle.FamilyMainLayer"]
+    local fmlSrc = readAll(assets .. "/hall/familyCircle/FamilyMainLayer.lua")
+    local env = setmetatable({
+        class = function(_, base)
+            local c = {}
+            c.__index = c
+            if base then setmetatable(c, { __index = base }) end
+            return c
+        end,
+        require = function(mod)
+            if mod == "hall.familyCircle.levelList" then return { {}, {} } end
+            if mod == "hall.familyCircle.GetGameName" or (type(mod) == "string" and mod:find("GetGameName", 1, true)) then
+                return { isBidTable = function() return false end }
+            end
+            return {}
+        end,
+    }, { __index = _G })
+    local fmlChunk = assert(load(fmlSrc, "FamilyMainLayer_w42", "t", env))
+    local FmlCls = fmlChunk()
+    local rootFml = makeNode("ccui.Widget", "root")
+    local openNode = makeNode("ccui.Layout", "tbl_open")
+    openNode.data = { flag = 2, config = { table_id = 1, isFlag = 0, table_info = { maxSeatCount = 4 }, user_list = { "u1", "u2" } } }
+    local fullNode = makeNode("ccui.Layout", "tbl_full")
+    fullNode.data = { flag = 2, config = { table_id = 2, isFlag = 0, table_info = { maxSeatCount = 4 }, user_list = { "u1", "u2", "u3", "u4" } } }
+    local scrollMock = makeNode("ccui.ScrollView", "ScrollView_1")
+    scrollMock:setContentSize({ width = 1000, height = 460 })
+    scrollMock.getInnerContainerSize = function() return { width = 1000, height = 460 } end
+    scrollMock.setInnerContainerSize = function() end
+    scrollMock.getInnerContainerPosition = function() return { x = 0, y = 0 } end
+    scrollMock.setInnerContainerPosition = function() end
+    scrollMock:addChild(openNode)
+    scrollMock:addChild(fullNode)
+    openNode:setContentSize({ width = 342, height = 230 })
+    fullNode:setContentSize({ width = 342, height = 230 })
+    local sendCalls, tipCalls = 0, 0
+    env.viewMgr = { showTip = function() tipCalls = tipCalls + 1 end }
+    env.GetGameName = { isBidTable = function() return false end }
+    env.table = setmetatable({ nums = function(t) return #t end }, { __index = table })
+    local fmlInst = setmetatable({
+        root = rootFml,
+        ScrollView_1 = scrollMock,
+        tableDatas = { openNode.data, fullNode.data },
+        initScrollViewData = function() end,
+        SendServer = function() sendCalls = sendCalls + 1 end,
+    }, { __index = FmlCls })
+    fmlInst:initTableControlBar()
+    assert(fmlInst._lblTableSummary.text == "共 2 桌 · 1 桌可加入",
+        "FamilyMainLayer summary must report 共 2 桌 · 1 桌可加入, got: " .. tostring(fmlInst._lblTableSummary.text))
+    fmlInst:toggleOnlyJoinable()
+    assert(fmlInst._onlyJoinable == true and openNode.visible == true and fullNode.visible == false,
+        "FamilyMainLayer toggleOnlyJoinable must hide full table and keep open table visible")
+    assert(fmlInst._btnFilterJoinable.titleText == "✓ 仅看可加入", "active filter button must display check mark")
+    assert(fmlInst:onClickRefreshTables() == true and sendCalls == 1, "first refresh tap must invoke SendServer(0)")
+    assert(fmlInst:onClickRefreshTables() == false and sendCalls == 1 and tipCalls == 1,
+        "rapid second refresh tap within 3s must be throttled with tip")
+    package.loaded["hall.familyCircle.FamilyMainLayer"] = origFmlLoaded
+
+    print("Wave 42 5-hall 20-group crash/leak/parity fixes, FamilyMainLayer table status/filter/refresh & phoneBind 60s countdown checks passed")
+end)()
+
+-- Section 38: Wave 43 5-hall bug fixes (PacketParser/PacketBuilder ULONG+STRING+ENDIAN, PokerCard2/cuopai/BiJi/giveScene/BusinessCard/InhandCardMgr/FamilyMainLayer/phoneBind) & FamilyClickEnterRoom + DisbandLayer UX upgrades
+;(function()
+    local function readAll(path)
+        local f = assert(io.open(path, "rb"), "cannot open " .. tostring(path))
+        local c = f:read("*a")
+        f:close()
+        return c
+    end
+    local hallsW43 = {
+        assets,
+        "client/desktop/main",
+        "client/desktop/alternate",
+        "client/platforms/alternate/AndroidProject/frameworks/runtime-src/proj.android-studio/app/src/main/assets",
+        "client/platforms/outer/frameworks/runtime-src/proj.android-studio/app/src/main/assets",
+    }
+
+    -- 1. Static 5-hall parity & safety contracts
+    for _, h in ipairs(hallsW43) do
+        local fml = readAll(h .. "/hall/familyCircle/FamilyMainLayer.lua")
+        local colCount = 0
+        for _ in fml:gmatch("local col = 2") do colCount = colCount + 1 end
+        assert(colCount == 1, "FamilyMainLayer must not have duplicate local col = 2: " .. h)
+        assert(fml:find("if self._onlyJoinable then\n                self:setTableNodesPos(false)", 1, true)
+                or fml:find("if self._onlyJoinable then\r\n                self:setTableNodesPos(false)", 1, true),
+            "FamilyMainLayer setTableUserImg must re-layout when _onlyJoinable is active: " .. h)
+        assert(fml:find("local netData = (event and event.netData) or {}", 1, true),
+            "FamilyMainLayer joincallback must guard event.netData: " .. h)
+
+        local pbSrc = readAll(h .. "/hall/phoneBind.lua")
+        assert(pbSrc:find("self:checkPhone(rawPhone)", 1, true)
+                and not pbSrc:find("self:checkPhone(phone)", 1, true),
+            "phoneBind must pass rawPhone into checkPhone so formatted input writes back: " .. h)
+        assert(pbSrc:find("phoneBind.super.onExit", 1, true),
+            "phoneBind:onExit must invoke super.onExit: " .. h)
+
+        local ppSrc = readAll(h .. "/hall/network/PacketParser.lua")
+        local bldSrc = readAll(h .. "/hall/network/PacketBuilder.lua")
+        assert(not ppSrc:find("ENDIAN_LITTLE", 1, true) and not bldSrc:find("ENDIAN_LITTLE", 1, true),
+            "PacketParser & PacketBuilder must use ENDIAN_BIG across all 5 halls: " .. h)
+        assert(ppSrc:find("if len == 0 then", 1, true),
+            "PacketParser TYPE.STRING must guard len == 0 against underflow: " .. h)
+        assert(bldSrc:find("math.floor(val / 2^32)", 1, true) and bldSrc:find("buf:writeUInt(high)", 1, true),
+            "PacketBuilder TYPE.ULONG must floor high bits and writeUInt(high): " .. h)
+
+        local giveSrc = readAll(h .. "/hall/scene/give/giveScene.lua")
+        assert(giveSrc:find("onFailure = function()", 1, true)
+                and not giveSrc:find("onFailure = not PURE_JAVA_HALL and function()", 1, true),
+            "giveScene onFailure must always unlock self.submitting even in PURE_JAVA_HALL: " .. h)
+
+        local bcSrc = readAll(h .. "/hall/BusinessCard/BusinessCard.lua")
+        assert(bcSrc:find("ShareLayer:addTo%(SCENENOW%.scene,%s*9999999%)")
+                and not bcSrc:find("ShareLayer:onClickBtnToFriend()", 1, true),
+            "BusinessCard must mount ShareLayer cleanly across all 5 halls: " .. h)
+
+        local ihSrc = readAll(h .. "/hall/2DMahjongCard/InhandCardMgr.lua")
+        assert(ihSrc:find("for idx = #chids, 1, -1 do", 1, true),
+            "InhandCardMgr must iterate in reverse when calling table.remove: " .. h)
+
+        local bijiCard = readAll((h:find("desktop", 1, true) and (h .. "/games/biji/PokerCard2.lua") or (h .. "/biji/PokerCard2.lua")))
+        assert(bijiCard:find("function PokerCard:releaseRetained_()", 1, true),
+            "biji/PokerCard2.lua must release retained C++ objects in onCleanup/dispose: " .. h)
+
+        local bijiScene = readAll((h:find("desktop", 1, true) and (h .. "/games/biji/view/BiJiRoomScene.lua") or (h .. "/biji/view/BiJiRoomScene.lua")))
+        assert(bijiScene:find("function BiJiRoomScene:onExit()", 1, true)
+                and bijiScene:find("if not file then return end", 1, true),
+            "BiJiRoomScene must define onExit() cleanup and nil-safe modifyConfig(): " .. h)
+
+        local fceSrc = readAll(h .. "/hall/familyCircle/FamilyClickEnterRoom.lua")
+        assert(fceSrc:find("panelSeatStatusBadge", 1, true) and fceSrc:find("btnCopyRoomCode", 1, true)
+                and fceSrc:find("DISBAND_CONFIRM_WINDOW_SEC", 1, true),
+            "FamilyClickEnterRoom UX #1 upgrade must be present in all 5 halls: " .. h)
+
+        local dlSrc = readAll(h .. "/hall/tips/DisbandLayer.lua")
+        assert(dlSrc:find("秒后自动同意解散", 1, true) and dlSrc:find("panelVoteSummary", 1, true)
+                and dlSrc:find("panelCountdownFill", 1, true),
+            "DisbandLayer UX #2 upgrade must be present in all 5 halls: " .. h)
+    end
+
+    -- 2. Runtime unit test A: PacketBuilder + PacketParser 64-bit ULONG (>= 2^63) & len=0 STRING
+    do
+        local TYPE = { UBYTE = 1, BYTE = 2, INT = 3, UINT = 4, SHORT = 5, USHORT = 6, LONG = 7, ULONG = 8, STRING = 9, STRINGBYTES = 10, ARRAY = 11 }
+        local function makeMockBuf()
+            local store = {}
+            local pos = 1
+            local b = {}
+            function b:getPos() return pos end
+            function b:setPos(p) pos = p; return self end
+            function b:getLen() return #store end
+            function b:getAvailable() return #store - pos + 1 end
+            function b:writeByte(v) store[pos] = math.floor(v) & 0xFF; pos = pos + 1; return self end
+            function b:readByte() local v = store[pos] or 0; pos = pos + 1; return v end
+            function b:writeUShort(v)
+                v = math.floor(v) & 0xFFFF
+                self:writeByte((v >> 8) & 0xFF); self:writeByte(v & 0xFF); return self
+            end
+            function b:writeInt(v)
+                v = math.floor(v)
+                if v < 0 then v = v + 2^32 end
+                return self:writeUInt(v)
+            end
+            function b:writeUInt(v)
+                v = math.floor(v)
+                self:writeByte((v >> 24) & 0xFF); self:writeByte((v >> 16) & 0xFF)
+                self:writeByte((v >> 8) & 0xFF); self:writeByte(v & 0xFF); return self
+            end
+            function b:readUInt()
+                local v = (self:readByte() << 24) | (self:readByte() << 16) | (self:readByte() << 8) | self:readByte()
+                return v
+            end
+            function b:readInt()
+                local u = self:readUInt()
+                if u >= 2^31 then return u - 2^32 end
+                return u
+            end
+            function b:writeStringBytes(s)
+                s = tostring(s or "")
+                for i = 1, #s do self:writeByte(s:byte(i)) end
+                return self
+            end
+            function b:readStringBytes(n)
+                local out = {}
+                for i = 1, n do out[i] = string.char(self:readByte()) end
+                return table.concat(out)
+            end
+            return b
+        end
+        local netEnv = setmetatable({
+            import = function() return TYPE end,
+            class = function(_) local c = {}; c.__index = c; c.new = function(...) local o = setmetatable({}, c); if o.ctor then o:ctor(...) end; return o end; return c end,
+            bm = { Logger = { new = function() return { enabled = function(s) return s end } end } },
+            device = { platform = "mac" },
+            printf = function() end,
+            cc = { utils = { ByteArray = { ENDIAN_BIG = 1, new = function() return makeMockBuf() end, toString = function() return "" end } } },
+        }, { __index = _G })
+        local ParserCls = assert(load(readAll(assets .. "/hall/network/PacketParser.lua"), "PacketParser_w43", "t", netEnv))()
+        local BuilderCls = assert(load(readAll(assets .. "/hall/network/PacketBuilder.lua"), "PacketBuilder_w43", "t", netEnv))()
+        local cfg = {
+            [0x9001] = {
+                fmt = {
+                    { name = "bigUlong", type = TYPE.ULONG },
+                    { name = "emptyStr", type = TYPE.STRING },
+                },
+            },
+        }
+        -- High 32-bit >= 2^31 (0x80000001 * 2^32 + 42) would turn negative under signed readInt/writeInt
+        local testHigh = 2147483649
+        local testLow = 42
+        local expectedVal = testHigh * 2^32 + testLow
+        local bld = BuilderCls.new(0x9001, cfg[0x9001], "test", true)
+        bld:setParameter("bigUlong", expectedVal)
+        bld:setParameter("emptyStr", "")
+        local wire = bld:build()
+        local parser = ParserCls.new(cfg, "test", true)
+        local parsed = parser:parsePacket_(wire)
+        assert(parsed and parsed.bigUlong == expectedVal,
+            "PacketBuilder/PacketParser must preserve unsigned 64-bit ULONG >= 2^63, got: " .. tostring(parsed and parsed.bigUlong))
+        -- Also test raw len == 0 STRING directly via readData_ (without rewinding into len field)
+        local zBuf = makeMockBuf()
+        zBuf:writeUInt(0)
+        zBuf:setPos(1)
+        local zStr = parser:readData_({}, zBuf, TYPE.STRING, {})
+        assert(zStr == "" and zBuf:getPos() == 5,
+            "PacketParser TYPE.STRING len==0 must return empty string without buffer underflow")
+    end
+
+    -- 3. Runtime unit test B: FamilyClickEnterRoom UX #1 (seat stats, copy room code, 2-step disband, full-table lock)
+    do
+        local tipsShown, copiedVal, removedTid, createCalls = {}, nil, nil, 0
+        local fceEnv = setmetatable({
+            class = function(_, base)
+                local c = {}; c.__index = c
+                if base then c.super = base; setmetatable(c, { __index = base }) end
+                return c
+            end,
+            require = function(mod)
+                if mod == "hall.NewViewBaseLayer" then return { ctor = function() end } end
+                if mod == "hall.familyCircle.FamilyData" then return {} end
+                if mod == "hall.familyCircle.GetGameName" then return { getName = function() return "房卡牛牛" end } end
+                if mod == "hall.support.SupportApi" then return { copyToClipboard = function(title, toast, val) copiedVal = val; return true end } end
+                if mod == "hall.HallServer" then return { CLIENT_REMOVE_GROUP = function(_, tid) removedTid = tid end } end
+                if mod == "hall.GameCommon" then return { getUserHead = function() end } end
+                if mod == "hall.Theme" then return { color = {} } end
+                return {}
+            end,
+            ReqMgr = { addHandle = function() end, delHandle = function() end },
+            viewMgr = { showTip = function(_, p) tipsShown[#tipsShown + 1] = p.text end },
+            USER_INFO = { uid = 1001 },
+            tolua = { isnull = function() return false end },
+            handler = function(o, fn) return function(...) return fn(o, ...) end end,
+            display = { newTTFLabel = function() local l = makeNode("cc.Label", "desc"); l:setContentSize({ width = 800, height = 28 }); return l end },
+        }, { __index = _G })
+        local FceCls = assert(load(readAll(assets .. "/hall/familyCircle/FamilyClickEnterRoom.lua"), "FamilyClickEnterRoom_w43", "t", fceEnv))()
+        local gameDataOpen = {
+            flag = 2,
+            config = {
+                id = 1, level = 302, table_id = 777, m_strInviteCode = "654321", isFlag = 0, currRound = 2,
+                table_info = { maxSeatCount = 6, round = 8, joinGamePoint = 0, readyPoint = 0 },
+                user_list = { { uid = 1001 }, { uid = 1002 }, { uid = 1002 } }, -- duplicate uid should dedupe to 2
+            },
+        }
+        assert(FceCls.extractRoomCode(gameDataOpen) == "654321", "extractRoomCode must extract m_strInviteCode")
+        assert(FceCls.countUniquePlayers(gameDataOpen.config.user_list) == 2, "countUniquePlayers must dedupe by uid")
+
+        local panelInfo = makeNode("ccui.Layout", "Panel_info")
+        local btnSure = makeNode("ccui.ImageView", "btnSure")
+        local sureLbl = makeNode("ccui.Text", "title_txt_0"); sureLbl:setString("进 入"); btnSure:addChild(sureLbl)
+        local btnDis = makeNode("ccui.ImageView", "btn_dissolution")
+        local disLbl = makeNode("ccui.Text", "title_txt_0"); disLbl:setString("解 散"); btnDis:addChild(disLbl)
+        local parentMock = { CreateGameTable = function() createCalls = createCalls + 1 end }
+        local removedSelf = false
+        local inst = setmetatable({
+            param = { game_data = gameDataOpen, table_data = {} },
+            parent = parentMock,
+            flag = 2,
+            number = 6,
+            table_id = 777,
+            _canWatch = true,
+            Panel_info = panelInfo,
+            btnSure = btnSure,
+            btn_dissolution = btnDis,
+            removeSelf = function() removedSelf = true end,
+        }, { __index = FceCls })
+        inst:initDetailWidgets()
+        inst:refreshDetailWidgets()
+        assert(inst._lblSeatStatus.text == "进行中 第2/8局 · 在座 2/6",
+            "open table status text mismatch: " .. tostring(inst._lblSeatStatus.text))
+        assert(inst._lblRoomCode.text == "房号: 654321" and inst._copyRoomBg.visible == true,
+            "room code label & copy button must be visible")
+        assert(inst:copyRoomCode() == true and copiedVal == "654321" and inst._btnCopyRoomCode.titleText == "✓ 已复制",
+            "copyRoomCode must copy 654321 and update button caption")
+        -- 2-step disband confirmation
+        assert(inst:onClick_dissolution() == false and removedTid == nil and disLbl.text == "确认解散?",
+            "1st disband tap must arm without invoking CLIENT_REMOVE_GROUP")
+        assert(inst:onClick_dissolution() == true and removedTid == 777 and removedSelf == true,
+            "2nd disband tap within 5s must invoke CLIENT_REMOVE_GROUP(777)")
+        -- Full table lock
+        gameDataOpen.config.isFlag = 1
+        inst:refreshDetailWidgets()
+        assert(inst:isTableFull() == true and sureLbl.text == "已满员" and btnSure.opacity == 135,
+            "full table must visually lock btnSure")
+        assert(inst:onClickEnterRoom() == false and createCalls == 0,
+            "clicking btnSure on full table must not invoke CreateGameTable")
+        gameDataOpen.config.isFlag = 0
+        inst._joining = false
+        assert(inst:onClickEnterRoom() == true and createCalls == 1, "open table join must call CreateGameTable once")
+        assert(inst:onClickEnterRoom() == false and createCalls == 1, "double tap while _joining must be blocked")
+    end
+
+    -- 4. Runtime unit test C: DisbandLayer UX #2 (unit fix, live tally, exChangeState update, vote-lock, urgency bar)
+    do
+        local agreeCalls, rejectCalls = 0, 0
+        local dlEnv = setmetatable({
+            class = function(_, base)
+                local c = {}; c.__index = c
+                if base then c.super = base; setmetatable(c, { __index = base }) end
+                return c
+            end,
+            require = function(mod)
+                if mod == "hall.ViewBaseLayer" then return { ctor = function() end } end
+                if mod == "hall.GameCommon" then return { getUserHead = function() end } end
+                return {}
+            end,
+            USER_INFO = { uid = 2002 },
+            tolua = { isnull = function() return false end },
+            handler = function(o, fn) return function(...) return fn(o, ...) end end,
+            dump = function() end,
+        }, { __index = _G })
+        local DlCls = assert(load(readAll(assets .. "/hall/tips/DisbandLayer.lua"), "DisbandLayer_w43", "t", dlEnv))()
+        local content = makeNode("ccui.Layout", "content")
+        local txtDes = makeNode("ccui.Text", "txtDes"); txtDes:setString("后自动同意解散")
+        local secondTxt = makeNode("ccui.Text", "secondTxt"); secondTxt:setString("180")
+        local btnAgree = makeNode("ccui.Button", "btnAgree")
+        local btnReject = makeNode("ccui.Button", "btnReject")
+        local user1 = makeNode("ccui.Layout", "user1")
+        local st1 = makeNode("ccui.Text", "stateTxt"); user1:addChild(st1)
+        local dlInst = setmetatable({
+            content = content,
+            txtDes = txtDes,
+            secondTxt = secondTxt,
+            btnAgree = btnAgree,
+            btnReject = btnReject,
+            user1 = user1,
+            user2 = makeNode("ccui.Layout", "user2"),
+            userData = {
+                times = 60,
+                userLst = {
+                    { userId = 2001, userName = "张三", state = 3 },
+                    { userId = 2002, userName = "李四", state = 2 },
+                    { userId = 2003, userName = "王五", state = 2 },
+                },
+                callBackSure = function() agreeCalls = agreeCalls + 1 end,
+                callBackReject = function() rejectCalls = rejectCalls + 1 end,
+            },
+            _maxTimes = 60,
+            _voted = false,
+        }, { __index = DlCls })
+        dlInst:initUxEnhancements()
+        assert(txtDes.text == "秒后自动同意解散", "DisbandLayer must fix missing 秒 unit in txtDes")
+        local stats, sumText = dlInst:refreshVoteSummary()
+        assert(stats.agreed == 1 and stats.pending == 2 and sumText:find("【张三】发起解散", 1, true)
+                and sumText:find("已同意 1/3 人", 1, true),
+            "initial vote summary mismatch: " .. tostring(sumText))
+        -- Peer agrees via exChangeState: must mutate v.state and refresh summary
+        dlInst:exChangeState({ userId = 2003, state = 1 })
+        assert(dlInst.userData.userLst[3].state == 1 and dlInst._lblVoteSummary.text:find("已同意 2/3 人", 1, true),
+            "exChangeState must update v.state and refresh live tally")
+        -- Instant vote-lock on agree
+        assert(dlInst:onClickBtnAgree() == true and agreeCalls == 1 and dlInst._voted == true
+                and btnAgree.enabled == false and dlInst._lblSelfVoteStatus.visible == true,
+            "1st agree tap must lock buttons and show self-vote status")
+        assert(dlInst:onClickBtnAgree() == false and agreeCalls == 1,
+            "2nd agree tap after vote-lock must be ignored")
+        -- Countdown visual urgency at <= 15s
+        local ratioNormal, urgentNormal = dlInst:updateCountdownVisual(30)
+        local ratioLow, urgentLow = dlInst:updateCountdownVisual(12)
+        assert(math.abs(ratioNormal - 0.5) < 0.01 and urgentNormal == false, "30/60s must be 50% and non-urgent")
+        assert(math.abs(ratioLow - 0.2) < 0.01 and urgentLow == true
+                and dlInst._countdownFill.bgColor.r == 236 and secondTxt.textColor.r == 236,
+            "<= 15s countdown must switch bar & text to urgent crimson")
+    end
+
+    -- 5. Runtime unit test D: FamilyMainLayer tall-table (height=260) visWidth must NOT be half-clipped
+    do
+        local fmlEnv = setmetatable({
+            class = function(_, base)
+                local c = {}; c.__index = c
+                if base then setmetatable(c, { __index = base }) end
+                return c
+            end,
+            require = function(mod)
+                if mod == "hall.familyCircle.levelList" then return { {}, {} } end
+                if mod == "hall.familyCircle.GetGameName" or (type(mod) == "string" and mod:find("GetGameName", 1, true)) then
+                    return { isBidTable = function() return false end }
+                end
+                return {}
+            end,
+        }, { __index = _G })
+        local FmlCls = assert(load(readAll(assets .. "/hall/familyCircle/FamilyMainLayer.lua"), "FamilyMainLayer_w43_tall", "t", fmlEnv))()
+        local lastInnerW = 0
+        local scrollTall = makeNode("ccui.ScrollView", "ScrollView_1")
+        scrollTall:setContentSize({ width = 600, height = 460 })
+        scrollTall.getInnerContainerSize = function() return { width = 600, height = 460 } end
+        scrollTall.setInnerContainerSize = function(_, sz) lastInnerW = sz.width end
+        scrollTall.getInnerContainerPosition = function() return { x = 0, y = 0 } end
+        scrollTall.setInnerContainerPosition = function() end
+        for i = 1, 4 do
+            local n = makeNode("ccui.Layout", "tall_" .. i)
+            n:setContentSize({ width = 342, height = 260 }) -- tall table (> 230) => col must stay 1
+            n.data = { flag = 2, config = { table_id = i, isFlag = 0, level = 302, table_info = { maxSeatCount = 4 }, user_list = {} } }
+            scrollTall:addChild(n)
+        end
+        fmlEnv.GetGameName = { isBidTable = function() return false end }
+        fmlEnv.table = setmetatable({ nums = function(t) return #t end }, { __index = table })
+        local instTall = setmetatable({
+            ScrollView_1 = scrollTall,
+            tableDatas = {},
+            initScrollViewData = function() end,
+        }, { __index = FmlCls })
+        instTall:setTableNodesPos(false)
+        assert(lastInnerW == 4 * 342,
+            "tall tables (height>230) must use col=1 full inner width (1368), got: " .. tostring(lastInnerW))
+    end
+
+    print("Wave 43 5-hall 19-group fixes, PacketBuilder/Parser ULONG+STRING, FamilyClickEnterRoom UX #1, DisbandLayer UX #2 & tall-table layout checks passed")
+end)()
+
+-- ==================== Section 39: Wave 44 5-Hall Regressions/Systemic Fixes + FamilyMember UX #1 + RecordLayerInfo UX #2 ====================
+;(function()
+    local function readAll(path)
+        local f = assert(io.open(path, "rb"), "missing file: " .. path)
+        local s = f:read("*a")
+        f:close()
+        return s
+    end
+
+    local fiveHalls = {
+        { name = "p_main", root = assets, isDesktop = false },
+        { name = "d_main", root = "client/desktop/main", isDesktop = true },
+        { name = "d_alt",  root = "client/desktop/alternate", isDesktop = true },
+        { name = "p_alt",  root = "client/platforms/alternate/AndroidProject/frameworks/runtime-src/proj.android-studio/app/src/main/assets", isDesktop = false },
+        { name = "p_out",  root = "client/platforms/outer/frameworks/runtime-src/proj.android-studio/app/src/main/assets", isDesktop = false },
+    }
+
+    -- 1. Static 5-hall verification for W43-1..W43-6, BUG-1..BUG-9, UX #1 & UX #2
+    for _, h in ipairs(fiveHalls) do
+        local fce = readAll(h.root .. "/hall/familyCircle/FamilyClickEnterRoom.lua")
+        assert(fce:find('pcall(sup.copyToClipboard, "牌桌房号"', 1, true)
+            and fce:find("gs.copyToClipboard", 1, true)
+            and fce:find("if ownerUid ~= nil and ownerUid == myUid then", 1, true)
+            and fce:find("FamilyClickEnterRoom.super.onExit(self)", 1, true),
+            h.name .. " FamilyClickEnterRoom must apply W43-1/W43-6 fixes")
+
+        local bijiPfx = h.isDesktop and "/games/biji" or "/biji"
+        local pc2 = readAll(h.root .. bijiPfx .. "/PokerCard2.lua")
+        assert(pc2:find("self:setNodeEventEnabled(true)", 1, true)
+            and pc2:find("self.frontBatch_ ~= self", 1, true),
+            h.name .. " biji PokerCard2 must apply W43-2 fixes")
+
+        local bjs = readAll(h.root .. bijiPfx .. "/view/BiJiRoomScene.lua")
+        assert(bjs:find("self._bijiCsbNode = BIJI_GAME_SCENE", 1, true)
+            and bjs:find("if BIJI_GAME_SCENE == self._bijiCsbNode", 1, true),
+            h.name .. " BiJiRoomScene must apply W43-3 _bijiCsbNode cleanup")
+
+        local pb = readAll(h.root .. "/hall/network/PacketBuilder.lua")
+        local pp = readAll(h.root .. "/hall/network/PacketParser.lua")
+        assert(pb:find('val = (val ~= nil) and tostring(val) or ""', 1, true)
+            and pb:find("buf:writeInt(15)", 1, true)
+            and pp:find("local len = 0\n        local contentFmt = thisFmt.fmt", 1, true)
+                or pp:find("local len = 0\r\n        local contentFmt = thisFmt.fmt", 1, true),
+            h.name .. " PacketBuilder/PacketParser must apply W43-4 fixes")
+
+        local enc = readAll(h.root .. "/hall/network/Encrypt.lua")
+        assert(enc:find("checkcode = checkcode % 256", 1, true)
+            and not enc:find("ENDIAN_LITTLE", 1, true)
+            and enc:find("packet:getLen() - 18", 1, true),
+            h.name .. " Encrypt.lua must use ENDIAN_BIG, getLen()-18, and % 256")
+
+        local fn = readAll(h.root .. "/hall/familyCircle/FamilyNews.lua")
+        assert(fn:find("CocosUtil:Bind(self.BtnAgree , self , list_data.playerId , list_data.groupId , 5)", 1, true)
+            and fn:find('isInvite and "invite" or "join"', 1, true)
+            and not fn:find('"时间点"', 1, true),
+            h.name .. " FamilyNews must apply BUG-3 invite msgType=5 & stale list fixes")
+
+        local csd = readAll(h.root .. "/hall/view/clubView/clubSendData.lua")
+        local fd = readAll(h.root .. "/hall/familyCircle/FamilyData.lua")
+        assert(csd:find("onUncertain = function()", 1, true)
+            and csd:find('callback(-1, nil, "参数异常")', 1, true)
+            and fd:find("local function callback(returnCode, data, errMsg)", 1, true),
+            h.name .. " clubSendData/FamilyData must apply BUG-4 anti-deadlock & errMsg fixes")
+
+        local fm = readAll(h.root .. "/hall/familyCircle/FamilyMember.lua")
+        assert(fm:find("function FamilyMember.classifyRole", 1, true)
+            and fm:find("function FamilyMember:initMemberToolbar()", 1, true)
+            and fm:find("self:InitGame(1, searchUid)", 1, true)
+            and fm:find("self:InitGame(page, self.searchUid)", 1, true),
+            h.name .. " FamilyMember must include Wave 44 UX #1 toolbar & search page=1 fix")
+
+        local rli = readAll(h.root .. "/hall/record/RecordLayerInfo.lua")
+        assert(rli:find("function RecordLayerInfo.computeSessionSummary", 1, true)
+            and rli:find("function RecordLayerInfo:initRecordToolbar()", 1, true)
+            and rli:find("itemNode.Panel_members:setPosition(595, 11)", 1, true)
+            and rli:find("if tolua and tolua.isnull and tolua.isnull(self) then return end", 1, true),
+            h.name .. " RecordLayerInfo must include Wave 44 UX #2 toolbar, Panel_members parity & resultZJ guard")
+    end
+
+    -- 2. Runtime test A: EncryptBuffer / DecryptBuffer round-trip with byte sum > 255 under ENDIAN_BIG
+    do
+        local function makeByteArray(endian)
+            local ba = { _bytes = {}, _pos = 1, _endian = endian }
+            function ba:setPos(p) self._pos = p end
+            function ba:getLen() return #self._bytes end
+            function ba:writeRawByte(b) self._bytes[self._pos] = b; self._pos = self._pos + 1 end
+            function ba:readRawByte() local b = self._bytes[self._pos] or 0; self._pos = self._pos + 1; return b end
+            function ba:writeByte(b) self._bytes[self._pos] = (b % 256); self._pos = self._pos + 1 end
+            function ba:readByte() local b = self._bytes[self._pos] or 0; self._pos = self._pos + 1; return b end
+            return ba
+        end
+        local encEnv = setmetatable({
+            cc = { utils = { ByteArray = { ENDIAN_BIG = "BIG", ENDIAN_LITTLE = "LITTLE", new = function(e) return makeByteArray(e) end } } },
+        }, { __index = _G })
+        local Enc = assert(load(readAll(assets .. "/hall/network/Encrypt.lua"), "Encrypt_w44", "t", encEnv))()
+        local pkt = makeByteArray("BIG")
+        for i = 1, 18 do pkt:writeByte(0) end
+        local payload = { 200, 200, 100, 50 } -- sum = 550 (> 255!)
+        for _, b in ipairs(payload) do pkt:writeByte(b) end
+        local encrypted = Enc:EncryptBuffer(pkt)
+        assert(encrypted._endian == "BIG", "EncryptBuffer must return ENDIAN_BIG ByteArray")
+        encrypted:setPos(18)
+        local csum = encrypted:readByte()
+        assert(csum == (256 - (550 % 256)), "EncryptBuffer checksum for sum=550 must equal 256 - (550 % 256)")
+        local decrypted = Enc:DecryptBuffer(encrypted)
+        assert(decrypted._endian == "BIG", "DecryptBuffer must return ENDIAN_BIG ByteArray")
+        decrypted:setPos(19)
+        for i, expected in ipairs(payload) do
+            assert(decrypted:readByte() == expected, "DecryptBuffer byte " .. i .. " mismatch after round-trip")
+        end
+    end
+
+    -- 3. Runtime test B: FamilyClickEnterRoom fallback to GameSetting:copyToClipboard when SupportApi returns false
+    do
+        local gsCopied = nil
+        local fceEnv = setmetatable({
+            class = function(_, base) local c = {}; c.__index = c; if base then c.super = base; setmetatable(c, { __index = base }) end; return c end,
+            require = function(mod)
+                if mod == "hall.NewViewBaseLayer" then return { ctor = function() end } end
+                if mod == "hall.support.SupportApi" then return { copyToClipboard = function() return false end } end
+                if mod == "hall.GameSetting" then return { copyToClipboard = function(_, v) gsCopied = v; return true end } end
+                return {}
+            end,
+            GameSetting_filePath = "hall.GameSetting",
+            ReqMgr = { addHandle = function() end, delHandle = function() end },
+            viewMgr = { showTip = function() end },
+            tolua = { isnull = function() return false end },
+            handler = function(o, fn) return function(...) return fn(o, ...) end end,
+        }, { __index = _G })
+        local FceCls = assert(load(readAll(assets .. "/hall/familyCircle/FamilyClickEnterRoom.lua"), "FCE_w44_fb", "t", fceEnv))()
+        local inst = setmetatable({ _roomCode = "987654" }, { __index = FceCls })
+        assert(inst:copyRoomCode() == true and gsCopied == "987654",
+            "FamilyClickEnterRoom:copyRoomCode must fall back to GameSetting:copyToClipboard")
+    end
+
+    -- 4. Runtime test C: PokerCard2 setNodeEventEnabled(true), repeat flip() release, and safe onCleanup()
+    do
+        local releasedCount, nodeEventSelf = 0, false
+        local function makeStubObj(tag)
+            local o = { _tag = tag, _parent = nil, _retained = 0 }
+            function o:retain() self._retained = self._retained + 1 end
+            function o:release() releasedCount = releasedCount + 1; self._retained = self._retained - 1 end
+            function o:pos() return self end
+            function o:addTo(p) self._parent = p; return self end
+            function o:getParent() return self._parent end
+            function o:removeFromParent() self._parent = nil end
+            function o:setPosition() end
+            function o:setScale() return self end
+            function o:addNodeEventListener() end
+            function o:setNodeEventEnabled(v) if self._tag == "self" then nodeEventSelf = v end end
+            function o:runAction() end
+            function o:unscheduleUpdate() end
+            function o:removeAllNodeEventListeners() end
+            return o
+        end
+        local pcEnv = setmetatable({
+            class = function(_, ctorFn)
+                local c = {}; c.__index = c
+                function c.new(...)
+                    local o = ctorFn and ctorFn(...) or {}
+                    setmetatable(o, c)
+                    if o.ctor then o:ctor(...) end
+                    return o
+                end
+                return c
+            end,
+            display = {
+                newNode = function() return makeStubObj("self") end,
+                newSprite = function() return makeStubObj("spr") end,
+            },
+            cc = {
+                PACKAGE_NAME = "framework",
+                NODE_ENTER_FRAME_EVENT = "enterFrame",
+                DelayTime = { create = function() return makeStubObj("act") end },
+                OrbitCamera = { create = function() return makeStubObj("act") end },
+                CallFunc = { create = function() return makeStubObj("act") end },
+                Sequence = { create = function() return makeStubObj("seq") end },
+            },
+            require = function(mod)
+                if mod == "framework.scheduler" then return { unscheduleGlobal = function() end } end
+                return {}
+            end,
+            scheduler = { unscheduleGlobal = function() end },
+            tolua = { isnull = function(x) return x == nil end },
+            handler = function(o, fn) return function(...) return fn(o, ...) end end,
+            dump = function() end,
+        }, { __index = _G })
+        local PokerCard2 = assert(load(readAll(assets .. "/biji/PokerCard2.lua"), "PokerCard2_w44", "t", pcEnv))()
+        local card = PokerCard2.new()
+        assert(nodeEventSelf == true, "PokerCard2:ctor must call self:setNodeEventEnabled(true)")
+        card:flip()
+        local firstBack, firstFront = card.flipBackAction_, card.flipFrontAction_
+        card:flip()
+        assert(firstBack._retained == 0 and firstFront._retained == 0,
+            "PokerCard2:flip must release previously retained flip actions before re-retaining")
+        card:dispose()
+        card:onCleanup() -- must not crash when frontBatch_ is already nil
+        assert(releasedCount >= 6, "PokerCard2 must release all retained objects cleanly")
+    end
+
+    -- 5. Runtime test D: FamilyMember UX #1 (role stats, filter chips, reset search, 3s refresh throttle)
+    do
+        local reqCalls, tips = {}, {}
+        local nowSec = 1700000000
+        local fmEnv = setmetatable({
+            os = setmetatable({ time = function() return nowSec end }, { __index = os }),
+            class = function(_, base) local c = {}; c.__index = c; if base then c.super = base; setmetatable(c, { __index = base }) end; return c end,
+            require = function(mod)
+                if mod == "hall.NewViewBaseLayer" then return { ctor = function() end, onExit = function() end } end
+                if mod == "hall.Theme" then return { brass = { r=218, g=174, b=92 }, ink = { r=20, g=24, b=22 }, paper = { r=245, g=240, b=228 }, lightMuted = { r=200, g=200, b=200 }, font = "Arial" } end
+                return {}
+            end,
+            ReqMgr = { addHandle = function() end, delHandle = function() end, request = function(_, ev, data) reqCalls[#reqCalls + 1] = data end },
+            viewMgr = { showTip = function(_, p) tips[#tips + 1] = p.text end },
+            USER_INFO = { uid = 1001 },
+            tolua = { isnull = function() return false end },
+            handler = function(o, fn) return function(...) return fn(o, ...) end end,
+        }, { __index = _G })
+        local FmCls = assert(load(readAll(assets .. "/hall/familyCircle/FamilyMember.lua"), "FamilyMember_w44", "t", fmEnv))()
+        local samplePlayers = {
+            { userId = 1, roleType = 0, isManager = 0 },
+            { userId = 2, roleType = 3, isManager = 1 },
+            { userId = 3, roleType = 2, isManager = 0 },
+            { userId = 4, roleType = 3, isManager = 0 },
+        }
+        assert(FmCls.classifyRole(samplePlayers[1]) == "owner"
+            and FmCls.classifyRole(samplePlayers[2]) == "manager"
+            and FmCls.classifyRole(samplePlayers[3]) == "partner"
+            and FmCls.classifyRole(samplePlayers[4]) == "normal",
+            "FamilyMember.classifyRole must classify all 4 club roles")
+        local st = FmCls.computeRoleStats(samplePlayers)
+        assert(st.total == 4 and st.owner == 1 and st.manager == 1 and st.partner == 1 and st.normal == 1,
+            "FamilyMember.computeRoleStats counts mismatch")
+        assert(#FmCls.filterByRole(samplePlayers, "admin") == 2 and #FmCls.filterByRole(samplePlayers, "partner") == 1,
+            "FamilyMember.filterByRole must filter admin/partner accurately")
+
+        local rootNode = makeNode("ccui.Layout", "root")
+        local searchLbl = makeNode("ccui.Text", "txt_search_uid"); searchLbl:setString("4")
+        local reloadedWith = nil
+        local inst = setmetatable({
+            root = rootNode,
+            txt_search_uid = searchLbl,
+            family_id = 88,
+            page_num = 30,
+            curPage = 3,
+            AllList = samplePlayers,
+            _serverTotalCount = 4,
+            reloadData = function(_, list) reloadedWith = list end,
+        }, { __index = FmCls })
+        inst:initMemberToolbar()
+        assert(rootNode:getChildByName("btnResetSearch") and rootNode:getChildByName("btnRefreshMembers")
+            and rootNode:getChildByName("panelMemberSummary") and rootNode:getChildByName("btnFilterAdmin"),
+            "FamilyMember:initMemberToolbar must attach all zero-overlap widgets")
+        inst:setRoleFilter("admin")
+        assert(#reloadedWith == 2 and inst._lblMemberSummary.text:find("筛选 2/4 人", 1, true),
+            "FamilyMember:setRoleFilter must filter list and update summary pill")
+        -- Stale page search fix: must pass page = 1
+        inst:onClickBtnSure()
+        assert(reqCalls[#reqCalls].currentPage == 1 and reqCalls[#reqCalls].searchUid == 4,
+            "FamilyMember:onClickBtnSure must reset currentPage to 1")
+        -- 3s refresh throttle
+        assert(inst:onClickRefreshMembers() == true, "1st refresh must proceed")
+        nowSec = nowSec + 1
+        assert(inst:onClickRefreshMembers() == false, "2nd refresh within 3s must be throttled")
+        nowSec = nowSec + 3
+        assert(inst:onClickRefreshMembers() == true, "refresh after 3s cooldown must succeed")
+        inst:onClickResetSearch()
+        assert(inst._roleFilter == "all" and inst.searchUid == nil and searchLbl.text == "请输入玩家ID",
+            "FamilyMember:onClickResetSearch must reset filter, searchUid and placeholder")
+    end
+
+    -- 6. Runtime test E: RecordLayerInfo UX #2 (summary, 3-arg copy, sort toggle, jump bottom/top)
+    do
+        local copied3rd, jumpedTo, scrollHookCalls = nil, nil, 0
+        local rliEnv = setmetatable({
+            class = function(_, base) local c = {}; c.__index = c; if base then c.super = base; setmetatable(c, { __index = base }) end; return c end,
+            require = function(mod)
+                if mod == "hall.NewViewBaseLayer" then return { ctor = function() end, onExit = function() end } end
+                if mod == "hall.support.SupportApi" then return { copyToClipboard = function(t, m, v) copied3rd = v; return true end } end
+                if mod == "hall.Theme" then return { brass = { r=218, g=174, b=92 }, ink = { r=20, g=24, b=22 }, paper = { r=245, g=240, b=228 }, font = "Arial" } end
+                return {}
+            end,
+            json = { decode = function(s) return s end },
+            USER_INFO = { uid = 1001 },
+            viewMgr = { showTip = function() end },
+            tolua = { isnull = function() return false end },
+            handler = function(o, fn) return function(...) return fn(o, ...) end end,
+        }, { __index = _G })
+        local RliCls = assert(load(readAll(assets .. "/hall/record/RecordLayerInfo.lua"), "RecordLayerInfo_w44", "t", rliEnv))()
+        local rounds = {
+            { roundIndex = 1, content = { roomNumb = "778899", userinfos = { { uid = 1001, nickName = "我", score = 15000 }, { uid = 2002, nickName = "张三", score = -15000 } } } },
+            { roundIndex = 2, content = { roomNumb = "778899", userinfos = { { uid = 1001, nickName = "我", score = -2500 }, { uid = 2002, nickName = "张三", score = 2500 } } } },
+        }
+        assert(RliCls.extractRoomCode(rounds, nil) == "778899", "extractRoomCode must extract roomNumb")
+        local sumSelf = RliCls.computeSessionSummary(rounds, 302, 1001)
+        assert(sumSelf.rounds == 2 and sumSelf.selfFound == true and sumSelf.wins == 1 and sumSelf.losses == 1
+            and math.abs(sumSelf.selfNet - 125) < 0.01 and sumSelf.displayText:find("+125", 1, true),
+            "computeSessionSummary for participant (/100) must compute net +125 and 1W1L")
+        local sum325 = RliCls.computeSessionSummary(rounds, 325, 1001)
+        assert(math.abs(sum325.selfNet - 12500) < 0.01, "computeSessionSummary for level=325 must not divide by 100")
+        local sumObs = RliCls.computeSessionSummary(rounds, 302, 9999)
+        assert(sumObs.selfFound == false and sumObs.displayText:find("大赢家", 1, true),
+            "computeSessionSummary for observer must show top winner")
+
+        local rootNode = makeNode("ccui.Layout", "root")
+        local sv = makeNode("ccui.ScrollView", "ScrollView_1")
+        sv.jumpToBottom = function() jumpedTo = "bottom" end
+        sv.jumpToTop = function() jumpedTo = "top" end
+        local inst = setmetatable({
+            root = rootNode,
+            ScrollView_1 = sv,
+            level = 302,
+            _rawTableData = rounds,
+            table_data = rounds,
+            refreshList = function() end,
+            addEventListenerScrollView = function() scrollHookCalls = scrollHookCalls + 1 end,
+        }, { __index = RliCls })
+        inst:initRecordToolbar()
+        assert(rootNode:getChildByName("panelRecordSummary") and rootNode:getChildByName("btnCopyReplayCode")
+            and rootNode:getChildByName("btnSortRounds") and rootNode:getChildByName("btnJumpRound"),
+            "RecordLayerInfo:initRecordToolbar must attach all 4 header widgets")
+        assert(inst:copyReplayCode() == true and copied3rd == "778899",
+            "RecordLayerInfo:copyReplayCode must invoke 3-arg SupportApi.copyToClipboard")
+        assert(inst:toggleSortOrder() == true and inst.table_data[1].roundIndex == 2 and inst.table_data[2].roundIndex == 1,
+            "RecordLayerInfo:toggleSortOrder must reverse round order cleanly")
+        assert(inst:onClickJumpRound() == true and jumpedTo == "bottom" and scrollHookCalls == 1,
+            "RecordLayerInfo:onClickJumpRound must jumpToBottom and materialize lazy items")
+        assert(inst:onClickJumpRound() == false and jumpedTo == "top" and scrollHookCalls == 2,
+            "2nd onClickJumpRound must jumpToTop and materialize lazy items")
+    end
+
+    print("Wave 44 5-hall regression/systemic fixes, Encrypt BIG-ENDIAN %256, PokerCard2 lifecycle, FamilyMember UX #1 & RecordLayerInfo UX #2 checks passed")
+end)()
+
+-- 40. Wave 45: 五端 W44 回归修复 + 11 类系统性缺陷（含 46 个 UserInfoPlaneOperator nil 崩）+ Safe.lua UX #1 + FamilyPartner.lua UX #2
+;(function()
+    local function readAll(path)
+        local f = assert(io.open(path, "rb"), "missing file: " .. path)
+        local s = f:read("*a")
+        f:close()
+        return s
+    end
+
+    local halls45 = {
+        { name = "p_main", root = "client/platforms/main/AndroidProject/frameworks/runtime-src/proj.android-studio/app/src/main/assets", sg = "", tt = "TTLuaHelps.lua" },
+        { name = "d_main", root = "client/desktop/main", sg = "games/", tt = "src/TTLuaHelps.lua" },
+        { name = "d_alt",  root = "client/desktop/alternate", sg = "games/", tt = "src/TTLuaHelps.lua" },
+        { name = "p_alt",  root = "client/platforms/alternate/AndroidProject/frameworks/runtime-src/proj.android-studio/app/src/main/assets", sg = "", tt = "TTLuaHelps.lua" },
+        { name = "p_out",  root = "client/platforms/outer/frameworks/runtime-src/proj.android-studio/app/src/main/assets", sg = "", tt = "src/TTLuaHelps.lua" },
+    }
+
+    local function makeNode45(kind, name)
+        local n = { kind = kind, name = name, children = {}, visible = true, text = "", pos = { x = 0, y = 0 }, size = { width = 120, height = 40 }, enabled = true }
+        function n:setName(v) self.name = v end
+        function n:getName() return self.name end
+        function n:setVisible(v) self.visible = v end
+        function n:isVisible() return self.visible end
+        function n:setString(s) self.text = tostring(s or "") end
+        function n:getString() return self.text end
+        function n:setTitleText(s) self.text = tostring(s or "") end
+        function n:getTitleText() return self.text end
+        function n:setPosition(x, y) if type(x) == "table" then self.pos = x else self.pos = { x = x or 0, y = y or 0 } end end
+        function n:getPosition() return self.pos.x, self.pos.y end
+        function n:getPositionX() return self.pos.x end
+        function n:getPositionY() return self.pos.y end
+        function n:setContentSize(w, h) if type(w) == "table" then self.size = w else self.size = { width = w or 0, height = h or 0 } end end
+        function n:getContentSize() return self.size end
+        function n:setAnchorPoint() end
+        function n:setLocalZOrder() end
+        function n:setBackGroundColorType() end
+        function n:setBackGroundColor() end
+        function n:setBackGroundColorOpacity() end
+        function n:setTouchEnabled() end
+        function n:setEnabled(v) self.enabled = v end
+        function n:setBright() end
+        function n:setScale9Enabled() end
+        function n:setTitleFontSize() end
+        function n:setTitleColor() end
+        function n:setTextColor() end
+        function n:setFontSize() end
+        function n:setTextHorizontalAlignment() end
+        function n:setTextVerticalAlignment() end
+        function n:ignoreContentAdaptWithSize() end
+        function n:setOpacity() end
+        function n:stopAllActions() end
+        function n:runAction() end
+        function n:addClickEventListener(fn) self._click = fn end
+        function n:onClick(fn) self._click = fn end
+        function n:addChild(c) c.parent = self; self.children[#self.children + 1] = c end
+        function n:removeFromParent()
+            if self.parent then
+                for i, c in ipairs(self.parent.children) do
+                    if c == self then table.remove(self.parent.children, i); break end
+                end
+            end
+        end
+        function n:removeAllChildren() self.children = {} end
+        function n:removeAllItems() self.children = {} end
+        function n:pushBackCustomItem(c) self:addChild(c) end
+        function n:getChildByName(target)
+            for _, c in ipairs(self.children) do
+                if c.name == target then return c end
+            end
+        end
+        function n:clone() return makeNode45(self.kind, self.name) end
+        return n
+    end
+
+    -- 1. 五端静态守卫
+    for _, h in ipairs(halls45) do
+        local rli = readAll(h.root .. "/hall/record/RecordLayerInfo.lua")
+        assert(rli:find("scoreDiv = (tonumber(self.level) == 325) and 1 or 100", 1, true)
+            and rli:find("self.itemList[i]:setVisible(true)", 1, true),
+            h.name .. " RecordLayerInfo must fix lazy clone setVisible(true) and level=325 scoreDiv")
+
+        local enc = readAll(h.root .. "/hall/network/Encrypt.lua")
+        assert(enc:find("packet:getLen() - 18", 1, true),
+            h.name .. " Encrypt:DecryptBuffer must use packet:getLen() - 18")
+
+        local fn = readAll(h.root .. "/hall/familyCircle/FamilyNews.lua")
+        assert(fn:find('hall/res/FriendScircle/image/information/btn_agree.png', 1, true)
+            and fn:find("self._submitting", 1, true),
+            h.name .. " FamilyNews must use existing btn_agree.png and _submitting guard")
+
+        local fm = readAll(h.root .. "/hall/familyCircle/FamilyMainLayer.lua")
+        assert(fm:find("local function fmNormalizeUserList(", 1, true)
+            and not fm:find("fmSafeDecode(v.user_list) or {}", 1, true),
+            h.name .. " FamilyMainLayer must unify fmNormalizeUserList")
+
+        local lv = readAll(h.root .. "/hall/scene/group/customScrollView/listView.lua")
+        assert(lv:find("local preDataSourceSize = self.dataSourceSize or 0", 1, true),
+            h.name .. " listView must default preDataSourceSize to 0")
+
+        local hl = readAll(h.root .. "/hall/scene/result/HistoryLayer.lua")
+        assert(hl:find('pcall(supApi.copyToClipboard, "战绩房号"', 1, true),
+            h.name .. " HistoryLayer must invoke 3-arg SupportApi.copyToClipboard")
+
+        local fsx = readAll(h.root .. "/hall/familyCircle/FamilyShangxia.lua")
+        assert(fsx:find("tolua.isnull(self)", 1, true) and fsx:find("tolua.isnull(self.parents)", 1, true),
+            h.name .. " FamilyShangxia must guard delayed callbacks with tolua.isnull")
+
+        local im = readAll(h.root .. "/hall/familyCircle/IntegralManagement.lua")
+        assert(im:find("tolua.isnull(self)", 1, true) and im:find("tolua.isnull(self.parent)", 1, true),
+            h.name .. " IntegralManagement must guard delayed callbacks with tolua.isnull")
+
+        local sec = readAll(h.root .. "/hall/familyCircle/Section.lua")
+        assert(sec:find("local startNum = tonumber", 1, true)
+            and sec:find("startNum < startNum_1 and startNum_1 < endNum", 1, true),
+            h.name .. " Section must declare locals and check partial range overlap")
+
+        local img = readAll(h.root .. "/hall/ImageManager.lua")
+        assert(img:find("pcall(os.remove, filePath)", 1, true),
+            h.name .. " ImageManager must remove corrupt cached images")
+
+        local uipo = readAll(h.root .. "/" .. h.sg .. "niuniu/operator/UserInfoPlaneOperator.lua")
+        assert(uipo:find("file and file:seek('end') or 0", 1, true) and uipo:find("tolua.isnull(head)", 1, true),
+            h.name .. " UserInfoPlaneOperator must eliminate file:seek nil crash and guard head UAF")
+
+        local tt = readAll(h.root .. "/" .. h.tt)
+        assert(tt:find("local timeoutSec = tonumber(parm.timeout) or 15", 1, true)
+            and tt:find("xhr.responseType = cc.XMLHTTPREQUEST_RESPONSE_STRING", 1, true),
+            h.name .. " TTLuaHelps must maintain timeout + STRING response parity across all 5 halls")
+
+        local sf = readAll(h.root .. "/hall/familyCircle/Safe.lua")
+        assert(sf:find("function Safe.classifyRecord(", 1, true)
+            and sf:find("function Safe:initSafeToolbar(", 1, true)
+            and sf:find("function Safe:onClickQuickExtractAll(", 1, true)
+            and sf:find("_extractArmedAt", 1, true),
+            h.name .. " Safe.lua must include Wave 45 UX #1 toolbar, filters, and 2-step confirm")
+
+        local fp = readAll(h.root .. "/hall/familyCircle/FamilyPartner.lua")
+        assert(fp:find("function FamilyPartner.isLowPoolWarning(", 1, true)
+            and fp:find("function FamilyPartner:initPartnerToolbar(", 1, true)
+            and fp:find("function FamilyPartner:onClickResetPartnerSearch(", 1, true),
+            h.name .. " FamilyPartner.lua must include Wave 45 UX #2 toolbar, sorting, and warning triage")
+    end
+
+    -- 2. Runtime test A: All 5 halls EncryptBuffer + DecryptBuffer round-trip (uses packet:getLen() - 18)
+    for _, h in ipairs(halls45) do
+        local function makeBA45(endian)
+            local ba = { _bytes = {}, _pos = 1, _endian = endian }
+            function ba:setPos(p) self._pos = p end
+            function ba:getLen() return #self._bytes end
+            function ba:writeRawByte(b) self._bytes[self._pos] = b; self._pos = self._pos + 1 end
+            function ba:readRawByte() local b = self._bytes[self._pos] or 0; self._pos = self._pos + 1; return b end
+            function ba:writeByte(b) self._bytes[self._pos] = (b % 256); self._pos = self._pos + 1 end
+            function ba:readByte() local b = self._bytes[self._pos] or 0; self._pos = self._pos + 1; return b end
+            return ba
+        end
+        local env = setmetatable({
+            cc = { utils = { ByteArray = { ENDIAN_BIG = "BIG", ENDIAN_LITTLE = "LITTLE", new = function(e) return makeBA45(e) end } } },
+        }, { __index = _G })
+        local Enc = assert(load(readAll(h.root .. "/hall/network/Encrypt.lua"), "Enc_" .. h.name, "t", env))()
+        local pkt = makeBA45("BIG")
+        for i = 1, 18 do pkt:writeByte(0) end
+        local payload = { 101, 202, 77, 88, 99 }
+        for _, b in ipairs(payload) do pkt:writeByte(b) end
+        local encPkt = Enc:EncryptBuffer(pkt)
+        local decPkt = Enc:DecryptBuffer(encPkt)
+        decPkt:setPos(19)
+        for i, expected in ipairs(payload) do
+            assert(decPkt:readByte() == expected, h.name .. " Encrypt round-trip byte " .. i .. " mismatch")
+        end
+    end
+
+    -- 3. Runtime test B: Safe.lua UX #1 (classify, stats, filter, 3s refresh throttle, 2-step confirm)
+    do
+        local nowSec = 1700001000
+        local tips, reqs, initCalls = {}, {}, 0
+        local safeEnv = setmetatable({
+            os = setmetatable({ time = function() return nowSec end }, { __index = os }),
+            class = function(_, base) local c = {}; c.__index = c; if base then c.super = base; setmetatable(c, { __index = base }) end; return c end,
+            require = function(mod)
+                if mod == "hall.NewViewBaseLayer" then return { ctor = function() end, onExit = function() end } end
+                if mod == "hall.Theme" then return { brass = { r=218, g=174, b=92 }, ink = { r=20, g=24, b=22 }, paper = { r=245, g=240, b=228 }, lightMuted = { r=200, g=200, b=200 }, font = "Arial" } end
+                return {}
+            end,
+            cc = {
+                p = function(x, y) return { x = x or 0, y = y or 0 } end,
+                size = function(w, h) return { width = w or 0, height = h or 0 } end,
+                c3b = function(r, g, b) return { r = r, g = g, b = b } end,
+                c4b = function(r, g, b, a) return { r = r, g = g, b = b, a = a } end,
+                TEXT_ALIGNMENT_LEFT = 0, TEXT_ALIGNMENT_CENTER = 1, VERTICAL_TEXT_ALIGNMENT_CENTER = 1,
+                DelayTime = { create = function() return {} end },
+                CallFunc = { create = function(fn) return { fn = fn } end },
+                Sequence = { create = function(...) return { ... } end },
+            },
+            ccui = {
+                Layout = { create = function() return makeNode45("Layout") end },
+                Button = { create = function() return makeNode45("Button") end },
+                Text = { create = function(t) local n = makeNode45("Text"); n:setString(t); return n end },
+                LayoutBackGroundColorType = { solid = 1 },
+                TouchEventType = { ended = 2 },
+            },
+            EVENTNAME = { HEHUOREN_TIXIAN = "HEHUOREN_TIXIAN" },
+            ReqMgr = { addHandle = function() end, delHandle = function() end, request = function(_, ev, data) reqs[#reqs + 1] = { ev = ev, data = data } end },
+            viewMgr = { showTip = function(_, p) tips[#tips + 1] = p.text end },
+            USER_INFO = { uid = 1001 },
+            tolua = { isnull = function() return false end },
+            handler = function(o, fn) return function(...) return fn(o, ...) end end,
+        }, { __index = _G })
+        local SafeCls = assert(load(readAll(assets .. "/hall/familyCircle/Safe.lua"), "Safe_w45", "t", safeEnv))()
+        local sampleRows = {
+            { type = 0, point = 50000 },
+            { type = 1, point = 30000 },
+            { type = 2, point = 20000 },
+            { type = 3, point = 10000 },
+        }
+        assert(SafeCls.classifyRecord(sampleRows[1]) == "out"
+            and SafeCls.classifyRecord(sampleRows[2]) == "in"
+            and SafeCls.classifyRecord(sampleRows[3]) == "other"
+            and SafeCls.classifyRecord(sampleRows[4]) == "other",
+            "Safe.classifyRecord must classify out/in/other")
+        local stats = SafeCls.computeLedgerStats(sampleRows)
+        assert(stats.count == 4 and stats.outCount == 1 and stats.totalOut == 500
+            and stats.inCount == 1 and stats.totalIn == 300 and stats.otherCount == 2,
+            "Safe.computeLedgerStats totals mismatch")
+        assert(#SafeCls.filterHistory(sampleRows, "out") == 1
+            and #SafeCls.filterHistory(sampleRows, "in") == 1
+            and #SafeCls.filterHistory(sampleRows, "other") == 2,
+            "Safe.filterHistory must filter each category")
+
+        local rootNode = makeNode45("Layout", "root")
+        local renderedCount = -1
+        local inst = setmetatable({
+            root = rootNode,
+            family_id = 88,
+            roleType = 2,
+            data = { repositoryPoint = 80000 },
+            _rawHistoryRows = sampleRows,
+            btnExtract = makeNode45("Button", "btnExtract"),
+            list = makeNode45("ListView", "list"),
+            renderHistoryRows = function(_, rows) renderedCount = #rows end,
+            InitGame = function() initCalls = initCalls + 1 end,
+        }, { __index = SafeCls })
+        inst:initSafeToolbar()
+        assert(rootNode:getChildByName("btnSafeRefresh") and rootNode:getChildByName("btnQuickExtractAll")
+            and inst._safeFilterChips and inst._safeFilterChips["out"],
+            "Safe:initSafeToolbar must attach summary, filters, refresh, and quick extract-all")
+        inst:setHistoryFilter("out")
+        assert(renderedCount == 1, "Safe:setHistoryFilter('out') must render 1 filtered row")
+        -- 3s refresh throttle
+        assert(inst:onClickRefreshSafe() == true and initCalls == 1, "1st Safe refresh must proceed")
+        nowSec = nowSec + 1
+        assert(inst:onClickRefreshSafe() == false and initCalls == 1, "2nd Safe refresh within 3s must be throttled")
+        nowSec = nowSec + 3
+        assert(inst:onClickRefreshSafe() == true and initCalls == 2, "Safe refresh after 3s must succeed")
+        -- 2-step arm-then-confirm on onClickQuickExtractAll
+        local beforeReqs = #reqs
+        assert(inst:onClickQuickExtractAll() == false and #reqs == beforeReqs and inst._quickAllArmedAt ~= nil,
+            "1st quick extract-all click must arm only")
+        nowSec = nowSec + 2
+        assert(inst:onClickQuickExtractAll() == true and #reqs == beforeReqs + 1 and reqs[#reqs].data.tixianCount == 80000,
+            "2nd quick extract-all click within 5s must submit full repositoryPoint=80000")
+    end
+
+    -- 4. Runtime test C: FamilyPartner.lua UX #2 (low-pool warning, sorting, reset search, paging searchId)
+    do
+        local nowSec = 1700002000
+        local initCalls = {}
+        local fpEnv = setmetatable({
+            os = setmetatable({ time = function() return nowSec end }, { __index = os }),
+            class = function(_, base) local c = {}; c.__index = c; if base then c.super = base; setmetatable(c, { __index = base }) end; return c end,
+            require = function(mod)
+                if mod == "hall.NewViewBaseLayer" then return { ctor = function() end, onExit = function() end } end
+                if mod == "hall.Theme" then return { brass = { r=218, g=174, b=92 }, ink = { r=20, g=24, b=22 }, paper = { r=245, g=240, b=228 }, lightMuted = { r=200, g=200, b=200 }, font = "Arial" } end
+                return {}
+            end,
+            cc = {
+                p = function(x, y) return { x = x or 0, y = y or 0 } end,
+                size = function(w, h) return { width = w or 0, height = h or 0 } end,
+                c3b = function(r, g, b) return { r = r, g = g, b = b } end,
+                c4b = function(r, g, b, a) return { r = r, g = g, b = b, a = a } end,
+                TEXT_ALIGNMENT_LEFT = 0, TEXT_ALIGNMENT_CENTER = 1, VERTICAL_TEXT_ALIGNMENT_CENTER = 1,
+            },
+            ccui = {
+                Layout = { create = function() return makeNode45("Layout") end },
+                Button = { create = function() return makeNode45("Button") end },
+                Text = { create = function(t) local n = makeNode45("Text"); n:setString(t); return n end },
+                LayoutBackGroundColorType = { solid = 1 },
+                TouchEventType = { ended = 2 },
+            },
+            ReqMgr = { addHandle = function() end, delHandle = function() end, request = function() end },
+            viewMgr = { showTip = function() end },
+            USER_INFO = { uid = 1001 },
+            tolua = { isnull = function() return false end },
+            handler = function(o, fn) return function(...) return fn(o, ...) end end,
+        }, { __index = _G })
+        local FpCls = assert(load(readAll(assets .. "/hall/familyCircle/FamilyPartner.lua"), "FamilyPartner_w45", "t", fpEnv))()
+        local samplePartners = {
+            { userId = 11, sonPool = 50000, gongxianToday = 10000, thresholdValue = 20000 },
+            { userId = 12, sonPool = 25000, gongxianToday = 40000, thresholdValue = 20000 },
+            { userId = 13, sonPool = 90000, gongxianToday = 5000,  thresholdValue = 0 },
+        }
+        assert(FpCls.isLowPoolWarning(samplePartners[1]) == false
+            and FpCls.isLowPoolWarning(samplePartners[2]) == true
+            and FpCls.isLowPoolWarning(samplePartners[3]) == false,
+            "FamilyPartner.isLowPoolWarning must detect (sonPool - thresholdValue)/100 <= 100")
+        local pStats = FpCls.computePageStats(samplePartners)
+        assert(pStats.count == 3 and pStats.warnCount == 1 and pStats.totalPool == 1650 and pStats.totalTodayContrib == 550,
+            "FamilyPartner.computePageStats mismatch")
+        local byPool = FpCls.transformPartnerList(samplePartners, "pool", false)
+        assert(byPool[1].userId == 13 and byPool[2].userId == 11 and byPool[3].userId == 12,
+            "FamilyPartner sort by pool DESC failed")
+        local byContrib = FpCls.transformPartnerList(samplePartners, "contrib", false)
+        assert(byContrib[1].userId == 12, "FamilyPartner sort by contrib DESC failed")
+        local warnOnly = FpCls.transformPartnerList(samplePartners, "default", true)
+        assert(#warnOnly == 1 and warnOnly[1].userId == 12, "FamilyPartner warnOnly filter failed")
+
+        local rootNode = makeNode45("Layout", "root")
+        local rendered = nil
+        local inst = setmetatable({
+            root = rootNode,
+            family_id = 88,
+            curPage = 1,
+            tatolPage = 3,
+            searchId = "12",
+            AllHeHuoRenList = samplePartners,
+            txt_id = makeNode45("Text", "txt_id"),
+            renderPartnerItems = function(_, list) rendered = list end,
+            InitGame = function(_, page, sid) initCalls[#initCalls + 1] = { page = page, sid = sid } end,
+        }, { __index = FpCls })
+        inst:initPartnerToolbar()
+        assert(rootNode:getChildByName("btnFilterWarn") and rootNode:getChildByName("btnResetPartnerSearch")
+            and rootNode:getChildByName("btnRefreshPartners") and inst._sortChips and inst._sortChips["pool"],
+            "FamilyPartner:initPartnerToolbar must attach all zero-overlap widgets")
+        inst:setSortMode("contrib")
+        assert(rendered[1].userId == 12, "FamilyPartner:setSortMode('contrib') must re-render sorted list")
+        inst:toggleWarnOnly()
+        assert(#rendered == 1 and rendered[1].userId == 12, "FamilyPartner:toggleWarnOnly must filter warnings")
+        -- Paging must preserve searchId
+        inst:btn_r_page()
+        assert(initCalls[#initCalls].page == 2 and initCalls[#initCalls].sid == "12",
+            "FamilyPartner:btn_r_page must preserve active searchId")
+        -- 3s refresh throttle
+        assert(inst:onClickRefreshPartners() == true, "1st partner refresh must proceed")
+        nowSec = nowSec + 1
+        assert(inst:onClickRefreshPartners() == false, "2nd partner refresh within 3s must be throttled")
+        nowSec = nowSec + 3
+        assert(inst:onClickRefreshPartners() == true, "partner refresh after 3s must succeed")
+        inst:onClickResetPartnerSearch()
+        assert(inst.searchId == nil and inst._sortMode == "default" and inst._warnOnly == false,
+            "FamilyPartner:onClickResetPartnerSearch must reset searchId, sortMode, and warnOnly")
+    end
+
+    print("Wave 45 5-hall regression/systemic fixes (incl. 46 UserInfoPlaneOperator nil crash + TTLuaHelps parity), Safe UX #1 & FamilyPartner UX #2 checks passed")
+end)()
+
+-- 41. Wave 46: 5-hall P0 regression fixes (Safe hoist, FamilyData param shadow, p_alt TTLuaHelps, Section decimals, 79 Lua 5.5 compile fixes), B1..B13, IntegralManagement UX #1 & ReminderView UX #2
+;(function()
+    local function readAll(path)
+        local f = assert(io.open(path, "rb"), "missing file: " .. path)
+        local s = f:read("*a")
+        f:close()
+        return s
+    end
+
+    local function makeNode46(kind, name)
+        local n = {
+            _kind = kind, _name = name or "", _text = "", _visible = true, _children = {},
+            _pos = { x = 0, y = 0 }, _size = { width = 100, height = 40 }, _anchor = { x = 0.5, y = 0.5 },
+        }
+        function n:setName(v) self._name = v; return self end
+        function n:getName() return self._name end
+        function n:setContentSize(sz) self._size = sz; return self end
+        function n:getContentSize() return self._size end
+        function n:getSize() return self._size end
+        function n:setAnchorPoint(p) self._anchor = p; return self end
+        function n:getAnchorPoint() return self._anchor end
+        function n:setPosition(x, y) self._pos = { x = x or 0, y = y or 0 }; return self end
+        function n:getPosition() return self._pos.x, self._pos.y end
+        function n:getPositionX() return self._pos.x end
+        function n:getPositionY() return self._pos.y end
+        function n:setVisible(v) self._visible = not not v; return self end
+        function n:isVisible() return self._visible end
+        function n:show() self._visible = true; return self end
+        function n:hide() self._visible = false; return self end
+        function n:setString(s) self._text = tostring(s or ""); return self end
+        function n:getString() return self._text end
+        function n:setText(s) self._text = tostring(s or ""); return self end
+        function n:setTitleText(s) self._text = tostring(s or ""); return self end
+        function n:getTitleText() return self._text end
+        function n:setTitleFontName() return self end
+        function n:setTitleFontSize() return self end
+        function n:setTitleColor() return self end
+        function n:setColor() return self end
+        function n:setTextColor(c) self._color = c; return self end
+        function n:getTextColor() return self._color or { r = 255, g = 255, b = 255 } end
+        function n:getFontSize() return 20 end
+        function n:setScale9Enabled() return self end
+        function n:ignoreContentAdaptWithSize() return self end
+        function n:setBackGroundColorType() return self end
+        function n:setBackGroundColor(c) self._bgColor = c; return self end
+        function n:setBackGroundColorOpacity() return self end
+        function n:setTouchEnabled() return self end
+        function n:setTouchSize() return self end
+        function n:setTouchAreaEnabled() return self end
+        function n:setLocalZOrder() return self end
+        function n:addTouchEventListener(cb) self._touchCb = cb; return self end
+        function n:addClickEventListener(cb) self._clickCb = cb; return self end
+        function n:addEventListener(cb) self._evCb = cb; return self end
+        function n:onClick(cb) self._clickCb = cb; return self end
+        function n:removeAllItems() self._items = {}; return self end
+        function n:pushBackCustomItem(it) self._items = self._items or {}; self._items[#self._items + 1] = it; return self end
+        function n:reloadData() self._reloaded = (self._reloaded or 0) + 1; return self end
+        function n:addChild(c) self._children[#self._children + 1] = c; c._parent = self; return c end
+        function n:getParent() return self._parent end
+        function n:getChildren() return self._children end
+        function n:removeSelf() self._removed = true end
+        function n:getChildByName(q)
+            for _, c in ipairs(self._children) do
+                if c._name == q then return c end
+                local deep = c:getChildByName(q)
+                if deep then return deep end
+            end
+            return nil
+        end
+        return n
+    end
+
+    local halls46 = {
+        { name = "p_main", root = "client/platforms/main/AndroidProject/frameworks/runtime-src/proj.android-studio/app/src/main/assets", sg = "" },
+        { name = "d_main", root = "client/desktop/main", sg = "games/" },
+        { name = "d_alt",  root = "client/desktop/alternate", sg = "games/" },
+        { name = "p_alt",  root = "client/platforms/alternate/AndroidProject/frameworks/runtime-src/proj.android-studio/app/src/main/assets", sg = "" },
+        { name = "p_out",  root = "client/platforms/outer/frameworks/runtime-src/proj.android-studio/app/src/main/assets", sg = "" },
+    }
+
+    -- 1. 5-hall static checks across W45-REG-1..6, B1..B13, UX #1 & UX #2
+    for _, h in ipairs(halls46) do
+        local sf = readAll(h.root .. "/hall/familyCircle/Safe.lua")
+        local posDecl = sf:find("local SAFE_EXTRACT_CONFIRM_WINDOW_SEC = 5", 1, true)
+        local posUse  = sf:find("function Safe:onClickBtnExtract", 1, true)
+        assert(posDecl and posUse and posDecl < posUse,
+            h.name .. " Safe.lua must hoist SAFE_EXTRACT_CONFIRM_WINDOW_SEC & safeIsAlive above onClickBtnExtract")
+
+        local fd = readAll(h.root .. "/hall/familyCircle/FamilyData.lua")
+        assert(fd:find("function FamilyData:SetPlayerTakeData(parameter_data , family_id ,configType,", 1, true)
+            and fd:find('if type(callFunc) == "function" then callFunc(data) end', 1, true),
+            h.name .. " FamilyData.lua must rename shadowed param type -> configType and guard callFunc")
+
+        local rx = readAll(h.root .. "/hall/record/RecordXQCell.lua")
+        assert(rx:find('hall/res/record/recordXQCell.csb', 1, true),
+            h.name .. " RecordXQCell must use lowercase recordXQCell.csb for Android case-sensitive FS")
+
+        local nn = readAll(h.root .. "/" .. h.sg .. "shuiyu/NiuNiuUtils.lua")
+        assert(nn:find("(tonumber(v.score) or 0) / 100", 1, true),
+            h.name .. " shuiyu/NiuNiuUtils must coerce v.score before division")
+
+        local im = readAll(h.root .. "/hall/familyCircle/IntegralManagement.lua")
+        assert(im:find("IntegralManagement.isLowScoreMember", 1, true)
+            and im:find("IntegralManagement.computePageStats", 1, true)
+            and im:find("IntegralManagement.transformMemberList", 1, true)
+            and im:find("panelIntegralSummary", 1, true)
+            and im:find("self:InitGame(page, self.searchUid)", 1, true),
+            h.name .. " IntegralManagement UX #1 & paging searchUid preservation must be synced")
+
+        local rv = readAll(h.root .. "/hall/familyCircle/ReminderView.lua")
+        assert(rv:find("ReminderView.resolveActionStatus", 1, true)
+            and rv:find("ReminderView.slicePage", 1, true)
+            and rv:find("panelReminderSummary", 1, true)
+            and rv:find("btnRemBatchAgree", 1, true)
+            and rv:find("btnRemBatchRefuse", 1, true),
+            h.name .. " ReminderView UX #2 & B1 fixes must be synced")
+        if h.name == "p_main" then
+            assert(rv:find("btnSupportUnreadShortcut", 1, true) and rv:find("hall.PopupSkin", 1, true),
+                "p_main ReminderView must preserve PopupSkin and btnSupportUnreadShortcut hooks")
+        end
+
+        local hm = readAll(h.root .. "/hall/HallMainLayer.lua")
+        assert(hm:find('self._reqKey = "HallMainLayer_" .. tostring(self)', 1, true)
+            and not hm:find("print(parame1)", 1, true),
+            h.name .. " HallMainLayer must use instance-scoped ReqMgr key and drop undeclared parame1")
+
+        local hh = readAll(h.root .. "/hall/HallHandle.lua")
+        assert(hh:find("tolua.isnull(fml)", 1, true),
+            h.name .. " HallHandle must guard familyMainlayer UAF in updatePoint")
+
+        local imgr = readAll(h.root .. "/hall/ImageManager.lua")
+        assert(imgr:find("self:insertCacheData(md5)", 1, true),
+            h.name .. " ImageManager:downloadImage must enforce 100-entry eviction via insertCacheData")
+    end
+
+    -- 2. Runtime test A (W45-REG-1): Safe:onClickBtnExtract 1st/2nd click + availWhole mismatch fix
+    do
+        local nowSec = 1700003000
+        local reqs, tips = {}, {}
+        local safeEnv = setmetatable({
+            os = setmetatable({ time = function() return nowSec end }, { __index = os }),
+            class = function(_, base) local c = {}; c.__index = c; if base then c.super = base; setmetatable(c, { __index = base }) end; return c end,
+            require = function(mod)
+                if mod == "hall.NewViewBaseLayer" then return { ctor = function() end, onExit = function() end } end
+                if mod == "hall.Theme" then return { brass = { r=218, g=174, b=92 }, ink = { r=20, g=24, b=22 }, paper = { r=245, g=240, b=228 }, lightMuted = { r=200, g=200, b=200 }, font = "Arial" } end
+                return {}
+            end,
+            cc = { p = function(x,y) return {x=x,y=y} end, size = function(w,h) return {width=w,height=h} end, c3b = function(r,g,b) return {r=r,g=g,b=b} end, c4b = function(r,g,b,a) return {r=r,g=g,b=b,a=a} end, TEXT_ALIGNMENT_LEFT = 0, TEXT_ALIGNMENT_CENTER = 1, VERTICAL_TEXT_ALIGNMENT_CENTER = 1 },
+            ccui = { Layout = { create = function() return makeNode46("Layout") end }, Button = { create = function() return makeNode46("Button") end }, Text = { create = function(t) return makeNode46("Text"):setString(t) end }, LayoutBackGroundColorType = { solid = 1 }, TouchEventType = { ended = 2 } },
+            ReqMgr = { addHandle = function() end, delHandle = function() end, request = function(_, ev, data) reqs[#reqs + 1] = { ev = ev, data = data } end },
+            viewMgr = { showTip = function(_, p) tips[#tips + 1] = p.text end },
+            USER_INFO = { uid = 1001 },
+            tolua = { isnull = function() return false end },
+            handler = function(o, fn) return function(...) return fn(o, ...) end end,
+        }, { __index = _G })
+        local SafeCls = assert(load(readAll(assets .. "/hall/familyCircle/Safe.lua"), "Safe_w46", "t", safeEnv))()
+        local rootNode = makeNode46("Layout", "root")
+        local inst = setmetatable({
+            root = rootNode, family_id = 88, roleType = 0,
+            data = { profitOwnerPoint = 12500, repositoryPoint = 50 },
+            _rawHistoryRows = {},
+            renderHistoryRows = function() end,
+        }, { __index = SafeCls })
+        inst:initSafeToolbar()
+        -- 1st click must arm without crashing on hoisted SAFE_EXTRACT_CONFIRM_WINDOW_SEC / safeIsAlive
+        assert(inst:onClickBtnExtract() == false and #reqs == 0 and inst._extractArmedAt == nowSec,
+            "Safe:onClickBtnExtract 1st click must arm cleanly")
+        nowSec = nowSec + 2
+        assert(inst:onClickBtnExtract() == true and #reqs == 1 and reqs[1].data.tixianCount == 12500,
+            "Safe:onClickBtnExtract 2nd click within 5s must submit exact profitOwnerPoint")
+        -- repositoryPoint = 50 (0.5分, availWhole = 0) must show "全部提取", not "全提 0.5"
+        inst.roleType = 2
+        inst:refreshSafeToolbar()
+        assert(inst._btnQuickExtractAll:getTitleText() == "全部提取",
+            "Safe:refreshSafeToolbar must use availWhole so fractional <1分 shows 全部提取")
+    end
+
+    -- 3. Runtime test B (W45-REG-2): FamilyData:SetPlayerTakeData must not shadow builtin type()
+    do
+        local calledWith = nil
+        local fdEnv = setmetatable({
+            class = function() local c = {}; c.__index = c; return c end,
+            require = function(mod)
+                if mod == "hall.view.clubView.clubSendData" then
+                    return {
+                        addGameConfig = function(_, _, cb) cb(0, { id = 99 }) end,
+                        createGamTable = function(_, _, cb) cb(0, { roomId = 77 }) end,
+                    }
+                end
+                if mod:find("GetGameName", 1, true) then return { isBidTable = function() return false end } end
+                if mod:find("CommonTips", 1, true) then return { showTips = function() end } end
+                if mod:find("FamilyUntils", 1, true) then return { SetCommTipLabel = function(_, t) return t end } end
+                return {}
+            end,
+            GetGameName = { isBidTable = function() return false end },
+            json = { encode = function() return "{}" end },
+            dump = function() end,
+            USER_INFO = { uid = 1001 },
+        }, { __index = _G })
+        local FdCls = assert(load(readAll(assets .. "/hall/familyCircle/FamilyData.lua"), "FamilyData_w46", "t", fdEnv))()
+        FdCls:SetPlayerTakeData({ level = 302, name = "牛牛" }, 88, 123, 1, 1, 1, function(tag, d) calledWith = { tag = tag, id = d.id } end)
+        assert(calledWith and calledWith.tag == "create" and calledWith.id == 99,
+            "FamilyData:SetPlayerTakeData must invoke CallFunc without crashing on shadowed type param")
+    end
+
+    -- 4. Runtime test C (W45-REG-3): p_alt/TTLuaHelps.lua encodeForm + timeoutSec + 2 / onError(0)
+    do
+        local pAltTT = "client/platforms/alternate/AndroidProject/frameworks/runtime-src/proj.android-studio/app/src/main/assets/TTLuaHelps.lua"
+        local openedUrl, sentBody, schedDelay, schedFn, errCode
+        local ttEnv = setmetatable({
+            print = function() end,
+            device = { platform = "android" },
+            ccui = setmetatable({}, { __index = function(t, k) local v = {}; t[k] = v; return v end }),
+            cc = {
+                Node = {},
+                Layer = {},
+                Scene = {},
+                Sprite = {},
+                XMLHTTPREQUEST_RESPONSE_STRING = 0,
+                XMLHTTPREQUEST_RESPONSE_JSON = 4,
+                XMLHttpRequest = {
+                    new = function()
+                        return {
+                            open = function(_, _, u) openedUrl = u end,
+                            send = function(_, b) sentBody = b end,
+                            registerScriptHandler = function() end,
+                            unregisterScriptHandler = function() end,
+                            abort = function() end,
+                        }
+                    end,
+                },
+                Director = {
+                    getInstance = function()
+                        return {
+                            getScheduler = function()
+                                return {
+                                    scheduleScriptFunc = function(_, fn, delay) schedFn = fn; schedDelay = delay; return 1 end,
+                                    unscheduleScriptEntry = function() end,
+                                }
+                            end,
+                        }
+                    end,
+                },
+            },
+        }, { __index = _G })
+        assert(load(readAll(pAltTT), "pAlt_TTLuaHelps_w46", "t", ttEnv))()
+        ttEnv.cct.httpReq({
+            url = "https://example.test/api",
+            type_ = "GET",
+            encodeForm = true,
+            timeout = 10,
+            date = { ["a b"] = "1+2&3" },
+            onError = function(code) errCode = code end,
+        })
+        assert(openedUrl and openedUrl:find("a%%20b=1%%2B2%%263") and schedDelay == 12,
+            "p_alt TTLuaHelps must URL-encode GET keys/values and schedule timeout at timeoutSec + 2")
+        schedFn()
+        assert(errCode == 0, "p_alt TTLuaHelps timeout callback must invoke onError(0)")
+        ttEnv.cct.httpReq({
+            url = "https://example.test/post",
+            type_ = "POST",
+            encodeForm = true,
+            date = { ["k=1"] = "v&2" },
+        })
+        assert(sentBody == "k%3D1=v%262", "p_alt TTLuaHelps POST must URL-encode both keys and values")
+    end
+
+    -- 5. Runtime test D (W45-REG-4): Section:newTextField preserves decimal input "1.5"
+    do
+        local tfNode = nil
+        local secEnv = setmetatable({
+            class = function(_, base) local c = {}; c.__index = c; if base then c.super = base; setmetatable(c, { __index = base }) end; return c end,
+            require = function(mod)
+                if mod == "hall.NewViewBaseLayer" then return { ctor = function() end, onExit = function() end } end
+                return {}
+            end,
+            ccui = { TextFiledEventType = { attach_with_ime = 0, detach_with_ime = 1, insert_text = 2, delete_backward = 3 } },
+            ccs = { textField = function() tfNode = makeNode46("TextField"); return tfNode end },
+            tolua = { isnull = function() return false end },
+            viewMgr = { showTip = function() end },
+        }, { __index = _G })
+        local SecCls = assert(load(readAll(assets .. "/hall/familyCircle/Section.lua"), "Section_w46", "t", secEnv))()
+        local parentBox = makeNode46("Layout", "box")
+        local lblNode = makeNode46("Text", "lbl"):setString("0")
+        parentBox.text = lblNode
+        parentBox:addChild(lblNode)
+        local secInst = setmetatable({ ListView_1 = makeNode46("ListView") }, { __index = SecCls })
+        secInst:newEditBox(lblNode, nil, 7, "0")
+        tfNode:setString("1.5abc.2")
+        tfNode._evCb(tfNode, 2) -- insert_text
+        assert(tfNode:getString() == "1.52" and lblNode:getString() == "1.52",
+            "Section:newTextField must preserve decimal input instead of math.floor truncation, got: " .. tostring(tfNode:getString()))
+    end
+
+    -- 6. Runtime test E (UX #1): IntegralManagement pure helpers, toolbar, paging searchUid, 3s refresh, reset
+    do
+        local nowSec = 1700004000
+        local initCalls = {}
+        local imEnv = setmetatable({
+            os = setmetatable({ time = function() return nowSec end }, { __index = os }),
+            class = function(_, base) local c = {}; c.__index = c; if base then c.super = base; setmetatable(c, { __index = base }) end; return c end,
+            require = function(mod)
+                if mod == "hall.NewViewBaseLayer" then return { ctor = function() end, onExit = function() end } end
+                if mod == "hall.Theme" then return { brass = { r=218, g=174, b=92 }, ink = { r=20, g=24, b=22 }, paper = { r=245, g=240, b=228 }, lightMuted = { r=200, g=200, b=200 }, font = "Arial" } end
+                return {}
+            end,
+            cc = { p = function(x,y) return {x=x,y=y} end, size = function(w,h) return {width=w,height=h} end, c3b = function(r,g,b) return {r=r,g=g,b=b} end, c4b = function(r,g,b,a) return {r=r,g=g,b=b,a=a} end, TEXT_ALIGNMENT_LEFT = 0, TEXT_ALIGNMENT_CENTER = 1, VERTICAL_TEXT_ALIGNMENT_CENTER = 1 },
+            ccui = { Layout = { create = function() return makeNode46("Layout") end }, Button = { create = function() return makeNode46("Button") end }, Text = { create = function(t) return makeNode46("Text"):setString(t) end }, LayoutBackGroundColorType = { solid = 1 }, TouchEventType = { ended = 2 } },
+            ReqMgr = { addHandle = function() end, delHandle = function() end, request = function() end },
+            viewMgr = { showTip = function() end },
+            USER_INFO = { uid = 1001 },
+            tolua = { isnull = function() return false end },
+            handler = function(o, fn) return function(...) return fn(o, ...) end end,
+        }, { __index = _G })
+        local ImCls = assert(load(readAll(assets .. "/hall/familyCircle/IntegralManagement.lua"), "IntegralManagement_w46", "t", imEnv))()
+        local sampleMembers = {
+            { userId = 101, pointCount = 50000, repositoryPoint = 10000 },
+            { userId = 102, pointCount = 0,     repositoryPoint = 80000 },
+            { userId = 103, pointCount = -500,  repositoryPoint = 0 },
+        }
+        assert(ImCls.isLowScoreMember(sampleMembers[1]) == false
+            and ImCls.isLowScoreMember(sampleMembers[2]) == true
+            and ImCls.isLowScoreMember(sampleMembers[3]) == true,
+            "IntegralManagement.isLowScoreMember must detect pointCount <= 0")
+        local st = ImCls.computePageStats(sampleMembers)
+        assert(st.count == 3 and st.lowCount == 2 and st.totalPoint == 495 and st.totalVault == 900,
+            "IntegralManagement.computePageStats mismatch")
+        local byVault = ImCls.transformMemberList(sampleMembers, "vault", false)
+        assert(byVault[1].userId == 102 and byVault[2].userId == 101, "IntegralManagement sort by vault DESC failed")
+        local lowOnly = ImCls.transformMemberList(sampleMembers, "score", true)
+        assert(#lowOnly == 2 and lowOnly[1].userId == 102 and lowOnly[2].userId == 103, "IntegralManagement lowOnly+score sort failed")
+
+        local rootNode = makeNode46("Layout", "root")
+        local rendered = nil
+        local inst = setmetatable({
+            root = rootNode, family_id = 88, curPage = 1, tatolPage = 3, searchUid = 102, roleType = 0,
+            AllMumberList = sampleMembers,
+            txt_search_uid = makeNode46("Text", "txt_search_uid"):setString("102"),
+            renderMemberItems = function(_, list) rendered = list end,
+            InitGame = function(_, p, sid) initCalls[#initCalls + 1] = { page = p, searchUid = sid } end,
+        }, { __index = ImCls })
+        inst:initIntegralToolbar()
+        assert(rootNode:getChildByName("panelIntegralSummary") and rootNode:getChildByName("btnImSortScore")
+            and rootNode:getChildByName("btnImFilterLow") and rootNode:getChildByName("btnImResetSearch")
+            and rootNode:getChildByName("btnImRefresh") and rootNode:getChildByName("lblImHint"),
+            "IntegralManagement:initIntegralToolbar must attach all zero-overlap widgets")
+        inst:setSortMode("vault")
+        assert(rendered[1].userId == 102, "IntegralManagement:setSortMode('vault') must re-render")
+        inst:toggleLowOnly()
+        assert(#rendered == 2, "IntegralManagement:toggleLowOnly must filter low-score members")
+        inst:btn_r_page()
+        assert(initCalls[#initCalls].page == 2 and initCalls[#initCalls].searchUid == 102,
+            "IntegralManagement:btn_r_page must preserve active searchUid")
+        assert(inst:onClickRefreshMembers() == true, "1st IntegralManagement refresh must succeed")
+        nowSec = nowSec + 1
+        assert(inst:onClickRefreshMembers() == false, "2nd IntegralManagement refresh within 3s must be throttled")
+        nowSec = nowSec + 3
+        assert(inst:onClickRefreshMembers() == true, "IntegralManagement refresh after 3s must succeed")
+        inst:onClickResetSearch()
+        assert(inst.searchUid == nil and inst._sortMode == "default" and inst._lowOnly == false,
+            "IntegralManagement:onClickResetSearch must clear searchUid, sortMode, and lowOnly")
+    end
+
+    -- 7. Runtime test F (UX #2 + B1): ReminderView resolveActionStatus, slicePage Page 2 boundary, 3s refresh, 2-step batch queue
+    do
+        local nowSec = 1700005000
+        local reqs, tips = {}, {}
+        local rvEnv = setmetatable({
+            os = setmetatable({ time = function() return nowSec end }, { __index = os }),
+            class = function(_, base) local c = {}; c.__index = c; if base then c.super = base; setmetatable(c, { __index = base }) end; return c end,
+            require = function(mod)
+                if mod == "hall.NewViewBaseLayer" then return { ctor = function() end, onExit = function() end } end
+                if mod == "hall.Theme" then return { brass = { r=218, g=174, b=92 }, ink = { r=20, g=24, b=22 }, paper = { r=245, g=240, b=228 }, lightMuted = { r=200, g=200, b=200 }, font = "Arial" } end
+                if mod == "hall.PopupSkin" then return { pager = function() end, readable = function() end } end
+                return {}
+            end,
+            cc = { p = function(x,y) return {x=x,y=y} end, size = function(w,h) return {width=w,height=h} end, c3b = function(r,g,b) return {r=r,g=g,b=b} end, c4b = function(r,g,b,a) return {r=r,g=g,b=b,a=a} end, TEXT_ALIGNMENT_LEFT = 0, TEXT_ALIGNMENT_CENTER = 1, VERTICAL_TEXT_ALIGNMENT_CENTER = 1 },
+            ccui = { Layout = { create = function() return makeNode46("Layout") end }, Button = { create = function() return makeNode46("Button") end }, Text = { create = function(t) return makeNode46("Text"):setString(t) end }, LayoutBackGroundColorType = { solid = 1 }, TouchEventType = { ended = 2 } },
+            ReqMgr = {
+                addHandle = function() end, delHandle = function() end,
+                request = function(_, ev, data, cb) reqs[#reqs + 1] = { ev = ev, data = data, cb = cb } end,
+            },
+            viewMgr = { showTip = function(_, p) tips[#tips + 1] = p.text end },
+            USER_INFO = { uid = 1001 },
+            tolua = { isnull = function() return false end },
+            handler = function(o, fn) return function(...) return fn(o, ...) end end,
+        }, { __index = _G })
+        local RvCls = assert(load(readAll(assets .. "/hall/familyCircle/ReminderView.lua"), "ReminderView_w46", "t", rvEnv))()
+
+        -- B1-a: Refuse must NEVER default to status=6 (ACCEPT)!
+        assert(RvCls.resolveActionStatus(0, "agree") == 1
+            and RvCls.resolveActionStatus("0", "agree") == 1
+            and RvCls.resolveActionStatus(5, "agree") == 6
+            and RvCls.resolveActionStatus(0, "refuse") == 3
+            and RvCls.resolveActionStatus("0", "refuse") == 3
+            and RvCls.resolveActionStatus(5, "refuse") == 7
+            and RvCls.resolveActionStatus("5", "refuse") == 7
+            and RvCls.resolveActionStatus(99, "refuse") == nil
+            and RvCls.resolveActionStatus(nil, "refuse") == nil,
+            "ReminderView.resolveActionStatus must map 0/5 accurately and return nil on unknown status")
+
+        -- B1-b: slicePage Page 2 boundary (20 rows, pageSize=10 -> [11..20], no duplicate #10, no dropped #20)
+        local twenty = {}
+        for i = 1, 20 do twenty[i] = { id = i, status = (i <= 12) and 0 or 5 } end
+        local p1 = RvCls.slicePage(twenty, 1, 10)
+        local p2 = RvCls.slicePage(twenty, 2, 10)
+        assert(#p1 == 10 and p1[1].id == 1 and p1[10].id == 10
+            and #p2 == 10 and p2[1].id == 11 and p2[10].id == 20,
+            "ReminderView.slicePage must slice 1-based [1..10] and [11..20] without off-by-one")
+        local rStats = RvCls.computeMessageStats(twenty)
+        assert(rStats.total == 20 and rStats.applyCount == 12 and rStats.inviteCount == 8, "computeMessageStats mismatch")
+        assert(#RvCls.filterMessages(twenty, "apply") == 12 and #RvCls.filterMessages(twenty, "invite") == 8, "filterMessages mismatch")
+
+        local rootNode = makeNode46("Layout", "root")
+        local initCount = 0
+        local inst = setmetatable({
+            root = rootNode, curPage = 1, page_num = 10, tatolPage = 1,
+            allData = {}, filteredData = {}, dataList = {},
+            userList = makeNode46("TableView", "userList"),
+            txt_page = makeNode46("Text", "txt_page"),
+            emptyLabel = makeNode46("Text", "emptyLabel"),
+            hall = { loadClub = function() end },
+            InitGame = function() initCount = initCount + 1 end,
+        }, { __index = RvCls })
+        inst:initReminderToolbar()
+        assert(rootNode:getChildByName("panelReminderSummary") and rootNode:getChildByName("btnRemFilterApply")
+            and rootNode:getChildByName("btnRemRefresh") and rootNode:getChildByName("btnRemBatchAgree")
+            and rootNode:getChildByName("btnRemBatchRefuse") and rootNode:getChildByName("lblRemHint"),
+            "ReminderView:initReminderToolbar must attach all zero-overlap widgets")
+        inst:setMessages({ { id = 11, status = 0 }, { id = 12, status = 5 } })
+        assert(inst:numberOfCellsInTableView() == 2, "numberOfCellsInTableView must return 2")
+
+        -- 3s refresh cooldown
+        assert(inst:onClickRefreshMessages() == true and initCount == 1, "1st ReminderView refresh must proceed")
+        nowSec = nowSec + 1
+        assert(inst:onClickRefreshMessages() == false and initCount == 1, "2nd ReminderView refresh within 3s must be throttled")
+        nowSec = nowSec + 3
+        assert(inst:onClickRefreshMessages() == true and initCount == 2, "ReminderView refresh after 3s must proceed")
+
+        -- 5s 2-step arm-then-confirm sequential batch refuse queue
+        assert(inst:onClickBatchAction("refuse") == false and #reqs == 0 and inst._batchArmed ~= nil,
+            "1st batch refuse click must arm only with 0 network requests")
+        nowSec = nowSec + 2
+        assert(inst:onClickBatchAction("refuse") == true and #reqs == 1 and reqs[1].data.msgId == 11 and reqs[1].data.status == 3,
+            "2nd batch refuse click within 5s must dispatch 1st item sequentially with status=3")
+        -- Complete 1st item -> dispatches 2nd item (invite status=5 -> refuse status=7)
+        inst:UPDATE_APPLY_FOR_STATUS({ netData = { returnCode = 0 } })
+        assert(#reqs == 2 and reqs[2].data.msgId == 12 and reqs[2].data.status == 7,
+            "Sequential batch queue must advance to 2nd item with status=7")
+        -- Complete 2nd item -> finishes queue, unlocks handlingMsg, triggers single InitGame refresh
+        inst:UPDATE_APPLY_FOR_STATUS({ netData = { returnCode = 0 } })
+        assert(inst._batchQueue == nil and inst.handlingMsg == false and initCount == 3,
+            "Completed batch queue must clear state and refresh list once")
+    end
+
+    print("Wave 46 5-hall P0 regression/79 Lua 5.5 compile fixes, B1..B13, IntegralManagement UX #1 & ReminderView UX #2 checks passed")
 end)()
 
 print("ALL ANDROID UI POLISH CHECKS PASSED")

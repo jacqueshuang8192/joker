@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 local ResLoader = require('hall.tool.utils.res_loader')
 local common_res_list = require('hall.tool.config.common_res_list')
 local ControlPlaneOperator = require('Dougongniu.operator.ControlPlaneOperator')
@@ -635,111 +646,6 @@ function NiuNiuGameScene:onEnter()
         self._scene.bgziti:loadTexture("niuniu/csb/GameSceneSector/txt_317.png", 0)
     end
 
-    if device.platform == 'windows' then
-        isShowErrorScene = true
-        MY_CARDS = {0x15, 0x14, 0x25, 0x21, 0x23}
-        MY_SEAT_ID = 2
-        RELATIVE_SEAT_ID = 0
-
-        hall_plane:getChildByName('btn_rule'):addTouchEventListener(
-            function(sender, event)
-                --触摸结束
-                if event == TOUCH_EVENT_ENDED then
-                    -- self:testPageEffect()
-                    -- GamePlaneOperator:setReadyStatus(CARD_PLAYERTYPE_MY,"action")
-                    -- GamePlaneOperator:setBetTimes(CARD_PLAYERTYPE_MY,2)
-                    GamePlaneOperator:clearGameDatas()
-                    -- LIANGCARDNUM = 4
-                    GAME_STATE = GAME_STATUS_OUTCARD
-
-                    local outcards, fan = require(TpackageName .. '.cardLogic'):getallfans(MY_CARDS)
-                    GamePlaneOperator:showCards(CARD_PLAYERTYPE_MY, MY_CARDS, true)
-
-                    -- NIUNIU_SCENE:performWithDelay(function()
-                    -- GamePlaneOperator:showControlButtons(5)
-                    -- end,2)
-                    GamePlaneOperator:showCardKind(CARD_PLAYERTYPE_MY, fan) --显示盖牌文字
-
-                    -- NIUNIU_SCENE:performWithDelay(function()
-                    GamePlaneOperator:outCard(CARD_PLAYERTYPE_MY, MY_CARDS)
-                -- end,2)
-
-                -- if  device.platform == "windows" then
-
-                --     GamePlaneOperator:showControlButtons(5)
-                --     for playerType  =1,TOTAL_PLAYERNUM do
-                --         GAME_STATE = GAME_STATUS_OUTCARD
-                --         if  playerType == CARD_PLAYERTYPE_MY then
-                --             GamePlaneOperator:showCards(playerType,{0x07,0x17,0x27,0x16,0x16},true)
-                --         else
-                --             GamePlaneOperator:showDealCardsAnimation(playerType,nil,5)
-                --         end
-
-                --         GamePlaneOperator:setBetTimes(playerType,1)
-                --         GamePlaneOperator:showCardKind(playerType,11)  --显示盖牌文字
-
-                --     end
-
-                --     for seat_id = 0,TOTAL_PLAYERNUM-1 do
-                --         NiuNiuUtils:showPlayer(USER_INFO["uid"],seat_id,NIUNIU_USERINFO_TABLE[USER_INFO["uid"]],1)
-                --     end
-
-                -- end
-
-                -- local coin_img_path = TpackageName .. "/images/effect_gold_2.png"
-                -- local sceneNow = NIUNIU_SCENE
-
-                -- local coinfly = function(oriPos,targetPos,i)
-
-                --     local delaytime = i*0.05 + math.random(-3,3)/100
-
-                --     -- math.randomseed(string.reverse(os.time()))
-
-                --     sceneNow:performWithDelay(function()
-
-                --     oriPos = cc.pAdd(oriPos,cc.p(math.random(-50,50),0 ) )
-
-                --     local coin_sp = display.newSprite(coin_img_path)
-                --     coin_sp:setPosition(oriPos)
-                --     -- coin_sp:setScale(0.6)
-                --     sceneNow:addChild(coin_sp, 100)
-                --     targetPos = cc.pAdd(targetPos,cc.p(math.random(-50,50),math.random(-8,8) ) )
-                --     local random = i
-
-                --     if  random > 20 then
-                --         random = 20
-                --     end
-
-                --     -- local height = math.random(130,160)
-                --     local middleY = (targetPos.y + oriPos.y)/2
-
-                --     -- local linerLength = math.sqrt((targetPos.x - oriPos.x)^2 + (targetPos.y - oriPos.y)^2)
-                --     local q1 = cc.p((targetPos.x - oriPos.x)*(0.22 + math.random(-9,9)/100) + oriPos.x,(targetPos.y - oriPos.y)*(0.52+ math.random(-9,9)/100) + oriPos.y)
-                --     local q2 = cc.p((targetPos.x - oriPos.x)*(0.81 + math.random(-9,9)/100) + oriPos.x,(targetPos.y - oriPos.y)*(0.53+ math.random(-9,9)/100)+ oriPos.y)
-                --     local mb = cc.BezierTo:create(0.4,{q1, q2,targetPos})
-
-                --     local fo = cc.FadeOut:create(0.3)
-                --     local remove_action = cc.CallFunc:create(function()
-                --         coin_sp:removeSelf()
-                --     end)
-
-                --     local seq = cc.Sequence:create(mb,fo,cc.RemoveSelf:create()) --cc.DelayTime:create(0.4),
-                --     coin_sp:runAction(seq)
-
-                --     end,delaytime)
-
-                -- end
-
-                -- for i = 1,10 do
-                --     coinfly(cc.p(100,200),cc.p(800,700),i)
-                -- end
-                end
-            end
-        )
-    else
-        function dump()
-        end
-    end
 end
 
 function NiuNiuGameScene:setGameSetting()
@@ -750,7 +656,9 @@ function NiuNiuGameScene:setGameSetting()
 end
 
 function NiuNiuGameScene:showGameSetting()
-    self:setGameSetting()
+    if not self.roomCommonLayer or tolua.isnull(self.roomCommonLayer) then
+        self:setGameSetting()
+    end
     self:loadMoreFuncLayer()
 end
 
@@ -1027,17 +935,19 @@ end
 
 function NiuNiuGameScene:modifyConfig()
     local file, msg = io.open('niuniu/gameConfig.txt')
+    if not file then return end
     local s = file:read('*all')
-    local gameConfig = json.decode(s)
+    file:close()
+    local gameConfig = _w40SafeJsonDecode(s)
+    if type(gameConfig) ~= 'table' then return end
     gameConfig['level'] = 42
     gameConfig['gameId'] = 42
-
     local news = json.encode(gameConfig)
-    file:close()
-
     local newfile = io.open('D:/work/hellouniverse/gameClient/trunk/niuniu/gameConfig1.txt', 'w')
-    newfile:write(news)
-    newfile:close()
+    if newfile then
+        newfile:write(news)
+        newfile:close()
+    end
 end
 
 function NiuNiuGameScene:quitRoom()
@@ -1061,9 +971,9 @@ function NiuNiuGameScene:quitRoom()
                 type_ = 'POST',
                 callBack = function(data)
                     local responseData = data.netData
-                    responseData = json.decode(responseData)
+                    responseData = _w40SafeJsonDecode(responseData)
                     local returnCode = responseData.returnCode
-                    if returnCode == '0' then
+                    if tostring(returnCode or "") == "0" then
                         require('hall.GameCommon'):gExitGroupGame(USER_INFO['enter_mode'], CLUB_ID)
                     end
                 end
@@ -1301,9 +1211,9 @@ function NiuNiuGameScene:disbandGroup()
             type_ = 'POST',
             callBack = function(data)
                 local responseData = data.netData
-                responseData = json.decode(responseData)
+                responseData = _w40SafeJsonDecode(responseData)
                 local returnCode = responseData.returnCode
-                if returnCode == '0' then
+                if tostring(returnCode or "") == "0" then
                     local data = tonumber(responseData.data)
                     if data == 1 then
                         --创建组局

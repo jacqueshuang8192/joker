@@ -49,11 +49,16 @@ public class ScheduleUtil {
             params.add(new BasicNameValuePair("type", "enable"));
             post.setURI(url.toURI());
             post.setEntity(new UrlEncodedFormEntity(params, HTTP.UTF_8));
-            HttpClient httpClient = new DefaultHttpClient();
-            HttpResponse tokenResponse = httpClient.execute(post);
-            String result = EntityUtils.toString(tokenResponse.getEntity(), "UTF-8");
-            if (result.indexOf("true") == -1) {
-                throw new InfServerException(Constants.RETURN_CODE_FAIL, "添加动态定时任务失败！");
+            org.apache.http.client.config.RequestConfig cfg = org.apache.http.client.config.RequestConfig.custom()
+                    .setConnectTimeout(5000).setConnectionRequestTimeout(5000).setSocketTimeout(10000).build();
+            post.setConfig(cfg);
+            try (org.apache.http.impl.client.CloseableHttpClient httpClient =
+                         org.apache.http.impl.client.HttpClients.custom().setDefaultRequestConfig(cfg).build();
+                 org.apache.http.client.methods.CloseableHttpResponse tokenResponse = httpClient.execute(post)) {
+                String result = tokenResponse.getEntity() == null ? "" : EntityUtils.toString(tokenResponse.getEntity(), "UTF-8");
+                if (result.indexOf("true") == -1) {
+                    throw new InfServerException(Constants.RETURN_CODE_FAIL, "添加动态定时任务失败！");
+                }
             }
         } catch (Exception e) {
             throw new InfServerException(Constants.RETURN_CODE_FAIL, e.getLocalizedMessage());
@@ -61,21 +66,6 @@ public class ScheduleUtil {
     }
 
     public static void invokeRemoveScheduleServlet(String jobId, String jobGroup) throws Exception {
-//        ICache cache = null;
-//        try {
-//            cache = CacheManager.getCache();
-//            ScheduleJob job = new ScheduleJob();
-//            job.setJobId(jobId);
-//            job.setJobGroup(jobGroup);
-//            cache.rpush(DISABLE_SCHEDULE_KEY, JSON.toJSONString(job));
-//        } catch (Exception e) {
-//            throw new InfServerException(Constants.RETURN_CODE_FAIL, "移除动态定时任务失败！");
-//        } finally {
-//            if (cache != null) {
-//                CacheManager.releaseCache(cache);
-//            }
-//        }
-
         ScheduleJob job = new ScheduleJob();
         job.setJobId(jobId);
         job.setJobGroup(jobGroup);
@@ -87,11 +77,16 @@ public class ScheduleUtil {
         params.add(new BasicNameValuePair("type", "remove"));
         post.setURI(url.toURI());
         post.setEntity(new UrlEncodedFormEntity(params, HTTP.UTF_8));
-        HttpClient httpClient = new DefaultHttpClient();
-        HttpResponse tokenResponse = httpClient.execute(post);
-        String result = EntityUtils.toString(tokenResponse.getEntity(), "UTF-8");
-        if (result.indexOf("true") == -1) {
-            throw new InfServerException(Constants.RETURN_CODE_FAIL, "移除动态定时任务失败！");
+        org.apache.http.client.config.RequestConfig cfg = org.apache.http.client.config.RequestConfig.custom()
+                .setConnectTimeout(5000).setConnectionRequestTimeout(5000).setSocketTimeout(10000).build();
+        post.setConfig(cfg);
+        try (org.apache.http.impl.client.CloseableHttpClient httpClient =
+                     org.apache.http.impl.client.HttpClients.custom().setDefaultRequestConfig(cfg).build();
+             org.apache.http.client.methods.CloseableHttpResponse tokenResponse = httpClient.execute(post)) {
+            String result = tokenResponse.getEntity() == null ? "" : EntityUtils.toString(tokenResponse.getEntity(), "UTF-8");
+            if (result.indexOf("true") == -1) {
+                throw new InfServerException(Constants.RETURN_CODE_FAIL, "移除动态定时任务失败！");
+            }
         }
     }
 }

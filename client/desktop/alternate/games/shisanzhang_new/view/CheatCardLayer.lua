@@ -63,13 +63,14 @@ function CheatCardLayer:showPoolCards(showCards)
         card:setScale(scale)
         local  y = math.ceil(index / interval)
         local indexY = height - (cardHeight) * y
+        local col = index
         if y > 1 then
-            index = index % interval
-            if index == 0 then
-                index = interval
-            end 
+            col = col % interval
+            if col == 0 then
+                col = interval
+            end
         end
-        local x = (index-1) * (cardWidth+10)
+        local x = (col-1) * (cardWidth+10)
         card:setPosition(cc.p(x, indexY))
 		self.cards_vw:addChild(card)
 		card.bSelect = false

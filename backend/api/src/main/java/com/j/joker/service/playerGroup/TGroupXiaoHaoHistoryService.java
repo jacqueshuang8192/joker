@@ -35,12 +35,11 @@ public class TGroupXiaoHaoHistoryService {
 
 
     public List<TGroupXiaohaoHistory> getXiaohaoList(Integer groupId, Integer hehuorenId, String startTime, String endTime, Integer currentPage, Integer pageSize, Integer searchUid ) {
+        int safePage = currentPage == null ? 1 : Math.clamp(currentPage, 1, 100_000);
+        int safeSize = pageSize == null ? 10 : Math.clamp(pageSize, 1, 100);
+        Integer startIndex = (safePage - 1) * safeSize;
 
-        Integer startIndex = (currentPage - 1 ) * pageSize;
-
-        List<TGroupXiaohaoHistory> result = groupXiaohaoHistoryMapper.getXiaohaoList(groupId, hehuorenId, startTime, endTime, startIndex, pageSize, searchUid);
-
-        return result;
+        return groupXiaohaoHistoryMapper.getXiaohaoList(groupId, hehuorenId, startTime, endTime, startIndex, safeSize, searchUid);
     }
 
     public Integer getXiaohaoListLen(Integer groupId, Integer hehuorenId, String startTime, String endTime, Integer searchUid) {

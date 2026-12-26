@@ -84,8 +84,11 @@ public class GoldService {
     public void authIdCard(Long playerId, String name, String idCardNo, String phone) throws Exception {
 
         try {
-            goldMapper.updateAuthIdCard(playerId,name,idCardNo,phone);
-        }catch (Exception e ) {
+            int updated = goldMapper.updateAuthIdCard(playerId, name, idCardNo, phone);
+            if (updated == 0) {
+                throw new com.j.joker.utils.InfServerException(com.j.joker.constants.Constants.RETURN_CODE_FAIL, "您已完成实名认证，不可重复修改");
+            }
+        } catch (Exception e) {
             LOGGER.error(e.getMessage());
             throw e;
         }
@@ -223,24 +226,26 @@ public class GoldService {
     }
 
     public Long queryRepositoryMney(Long userId) {
-        Long l = userId%10;
+        long l = Math.floorMod(userId, 10L);
         return goldMapper.queryRepositoryMney(l,userId);
     }
 
     public Response save2repository(Long playerId, Long count, Long type) throws Exception {
+        if (playerId == null || playerId <= 0 || count == null || count <= 0 || count > Integer.MAX_VALUE || type == null) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "存取金币参数无效");
+        }
         ICache cache = null;
         try {
             Response response = new Response();
             cache = CacheManager.getCache();
-            //如果是存的话 检测玩家的房卡是否足够
             if (type == 0) {
-//                Long goldCount = goldCacheController.queryGoldCount(playerId, cache);
                 Long goldCount = queryGoldCount(playerId);
-                if ( count > goldCount) {
+                if (goldCount == null || count > goldCount) {
                     throw new InfServerException(Constants.RETURN_CODE_FAIL,"您好,您存入的金币大于您持有的金币,请重新输入!!");
                 }
-
-                baseChargeService.playerGoldRecharge(1,playerId,-Integer.parseInt(count.toString()));
+                if (!baseChargeService.playerGoldRecharge(1, playerId, -Math.toIntExact(count))) {
+                    throw new InfServerException(Constants.RETURN_CODE_FAIL, "扣减金币失败，请稍后重试");
+                }
                 goldCacheController.insertIntoMoneyRepository(playerId,count,type);
 
                 response.setReturnCode(Constants.RETURN_CODE_SUCCESS);
@@ -249,14 +254,19 @@ public class GoldService {
             }
 
             if (type == 1) {
-                long l = playerId % 10;
+                long l = Math.floorMod(playerId, 10L);
                 Long repositoryMoney = goldMapper.getRepositoryMoney(l,playerId);
-                if (count > repositoryMoney) {
+                if (repositoryMoney == null || count > repositoryMoney) {
                     throw new InfServerException(Constants.RETURN_CODE_FAIL,"您好,您仓库的金币小于您提取的金币,请重新输入!!");
                 }
-
-                baseChargeService.playerGoldRecharge(1,playerId,Integer.parseInt(count.toString()));
-                goldCacheController.insertIntoMoneyRepository(playerId,count,type);
+                int updated = goldMapper.updateMoneyRepository(l, playerId, -count, type);
+                if (updated != 1) {
+                    throw new InfServerException(Constants.RETURN_CODE_FAIL, "您好,您仓库的金币小于您提取的金币,请重新输入!!");
+                }
+                if (!baseChargeService.playerGoldRecharge(1, playerId, Math.toIntExact(count))) {
+                    throw new InfServerException(Constants.RETURN_CODE_FAIL, "提取金币入账失败，请稍后重试");
+                }
+                goldMapper.insertIntoReposity(playerId, count, type);
 
                 response.setReturnCode(Constants.RETURN_CODE_SUCCESS);
                 response.setData("操作成功!!");
@@ -292,20 +302,25 @@ public class GoldService {
     }
 
     public Response pickUpGold(Long playerId, Long count) throws Exception {
+        if (playerId == null || playerId <= 0 || count == null || count <= 0 || count > Integer.MAX_VALUE) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "提取金币数量必须为正整数");
+        }
         ICache cache = null;
         try {
             Response response = new Response();
             cache = CacheManager.getCache();
-            //如果是存的话 检测玩家的房卡是否足够
             TUser user = userMapper.findById(playerId);
-
-            if ( count < 0 || count > user.getGiftGold()) {
+            if (user == null || user.getGiftGold() == null || count > user.getGiftGold()) {
                 throw new InfServerException(Constants.RETURN_CODE_FAIL,"您好,您提取的金币大于您持有的金币,请重新输入!!");
             }
 
-            userMapper.pickUpGold(playerId,count);
+            if (userMapper.pickUpGold(playerId, count) != 1) {
+                throw new InfServerException(Constants.RETURN_CODE_FAIL, "您好,您提取的金币大于您持有的金币,请重新输入!!");
+            }
 
-            baseChargeService.playerGoldRecharge(1,playerId,Integer.parseInt(count.toString()));
+            if (!baseChargeService.playerGoldRecharge(1, playerId, Math.toIntExact(count))) {
+                throw new InfServerException(Constants.RETURN_CODE_FAIL, "提取金币入账失败，请稍后重试");
+            }
             goldMapper.insertIntoReposity(playerId,count,3L);
 
             response.setReturnCode(Constants.RETURN_CODE_SUCCESS);
@@ -322,18 +337,12 @@ public class GoldService {
     }
 
     public List<pickUpGoldVo> getPickUpGoldList(Long playerId, String currentPage, String pageSize) {
-
-        if (StringUtil.isEmpty(pageSize)) {
-            pageSize = "10";
+        int page = Integer.parseInt(currentPage == null ? "0" : currentPage.trim());
+        int size = StringUtil.isEmpty(pageSize) ? 10 : Integer.parseInt(pageSize.trim());
+        if (page < 1 || size < 1 || size > 100 || (long) (page - 1) * size > Integer.MAX_VALUE) {
+            throw new InfServerException(Constants.RETURN_CODE_FAIL, "请输入正确的页数");
         }
-        Integer beginRowIndex = (Integer.parseInt(currentPage)-1)*(Integer.parseInt(pageSize));
-
-        if (beginRowIndex < 0) {
-            throw new InfServerException(Constants.RETURN_CODE_FAIL,"请输入正确的页数");
-        }
-
-
-        return goldMapper.getPickUpGoldList(playerId,beginRowIndex,Integer.parseInt(pageSize));
+        return goldMapper.getPickUpGoldList(playerId, (page - 1) * size, size);
     }
 
     public String getGoldRanking() throws Exception {
@@ -383,79 +392,99 @@ public class GoldService {
 //        updateGoldRanking();
 //    }
 
+    private static final int GOLD_RANKING_TTL_SECONDS = 600;
+    private static final long RANKING_REBUILD_COOLDOWN_MS = 60_000L;
+    private final java.util.concurrent.atomic.AtomicBoolean rankingRebuilding = new java.util.concurrent.atomic.AtomicBoolean(false);
+    private volatile long lastRankingRebuildMs = 0L;
+
     private void updateGoldRanking() {
+        long nowMs = System.currentTimeMillis();
+        if (nowMs - lastRankingRebuildMs < RANKING_REBUILD_COOLDOWN_MS) {
+            return;
+        }
+        if (!rankingRebuilding.compareAndSet(false, true)) {
+            return;
+        }
         ICache cache = null;
         try {
+            lastRankingRebuildMs = nowMs;
             cache = CacheManager.getCache();
 
             String rankType = ConfigUtil.get("rankType");
 
             if ("1".equals(rankType)) {
-                Map<String,Integer> map = new TreeMap<String, Integer>();
-
-                int y = 0;
                 List<Integer> list = goldMapper.selectAllPlayerId();
-                for (Integer user: list) {
-                    y++;
-                    if (y%100 == 0) {
-                        Thread.sleep(10);
-                    }
-                    String money = RedisUtil.getRu().hget(MEMDATA + user, "MONEY");
-                    if (StringUtil.isNotEmpty(money)) {
-                        map.put(user.toString(),Integer.parseInt(money));
-                    }
-
+                if (list == null || list.isEmpty()) {
+                    cache.setex(GOLDRANKING, GOLD_RANKING_TTL_SECONDS, "[]");
+                    return;
                 }
-                Map<String, Integer> result = MapUtils.sortByValue(map);
-
-                int i = 0;
+                List<Map.Entry<Integer, Long>> scored = new java.util.ArrayList<>();
+                RedisUtil ru = RedisUtil.getRu();
+                int scanned = 0;
+                for (Integer user : list) {
+                    if (user == null || user <= 0) continue;
+                    if (++scanned > 50_000) break;
+                    String money = ru.hget(MEMDATA + user, "MONEY");
+                    if (StringUtil.isNotEmpty(money)) {
+                        try {
+                            long val = Long.parseLong(money.trim());
+                            if (val > 0L) {
+                                scored.add(Map.entry(user, val));
+                            }
+                        } catch (NumberFormatException ignored) {
+                        }
+                    }
+                }
+                scored.sort((a, b) -> {
+                    int cmp = Long.compare(b.getValue(), a.getValue());
+                    return cmp != 0 ? cmp : Integer.compare(a.getKey(), b.getKey());
+                });
 
                 JSONArray objects = new JSONArray();
-                for (Map.Entry<String, Integer> entry : result.entrySet()) {
-                    JSONObject js = new JSONObject();
-                    Long gold = queryGoldCount(Long.parseLong(entry.getKey()));
-                    i++;
-                    if(i%200 == 0) {
-                        Thread.sleep(10);
+                int count = 0;
+                for (Map.Entry<Integer, Long> entry : scored) {
+                    long uid = entry.getKey().longValue();
+                    Long gold = entry.getValue();
+                    try {
+                        Long liveGold = queryGoldCount(uid);
+                        if (liveGold != null && liveGold >= 0L) gold = liveGold;
+                    } catch (Exception ignored) {
                     }
-                    String nickName = playerCacheController.getNickName(Long.parseLong(entry.getKey()), cache);
+                    String nickName = playerCacheController.getNickName(uid, cache);
 
-                    String key = PLAYER + entry.getKey();
+                    String key = PLAYER + uid;
                     String sign = cache.hget(key, "SIGN");
                     if (StringUtil.isEmpty(sign)) {
-                        sign = userMapper.getSign(Long.parseLong(entry.getKey()));
+                        sign = userMapper.getSign(uid);
                         if (StringUtil.isNotEmpty(sign)) {
                             cache.hset(key, "SIGN", sign);
                         }
                     }
 
-                    String photoUrl = playerCacheController.getPhotoUrl(Long.parseLong(entry.getKey()), cache);
+                    String photoUrl = playerCacheController.getPhotoUrl(uid, cache);
 
-                    js.put("goldCount",gold);
-                    js.put("nickNmae",nickName);
-                    js.put("sign",sign);
-                    js.put("headURL",photoUrl);
-                    System.out.println(js.toJSONString() + i + "....");
+                    JSONObject js = new JSONObject();
+                    js.put("goldCount", gold);
+                    js.put("nickNmae", nickName);
+                    js.put("sign", sign);
+                    js.put("headURL", photoUrl);
                     objects.add(js);
-                    i++;
-                    if ( i > 10 ) {
+                    if (++count >= 10) {
                         break;
                     }
-
                 }
-                String key = GOLDRANKING;
-
-                String s = cache.get(key);
-                if (StringUtil.isNotEmpty(s)) {
-                    cache.del(key);
-                    cache.set(key,objects.toJSONString());
-                }else {
-                    cache.set(key,objects.toJSONString());
-                }
+                cache.setex(GOLDRANKING, GOLD_RANKING_TTL_SECONDS, objects.toJSONString());
             }
             if ("2".equals(rankType)) {
                 String rankNum = ConfigUtil.get("rankNum");
-                List<TUser> list =  userMapper.selectMaxPoint(rankNum);
+                int safeRankNum = 20;
+                if (StringUtil.isNotEmpty(rankNum)) {
+                    try {
+                        safeRankNum = Math.clamp(Integer.parseInt(rankNum.trim()), 1, 100);
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+                List<TUser> list = userMapper.selectMaxPoint(safeRankNum);
                 JSONArray objects = new JSONArray();
                 for (TUser user : list) {
                     JSONObject jsonObject = new JSONObject();
@@ -466,11 +495,12 @@ public class GoldService {
                     objects.add(jsonObject);
                 }
                 String key = GOLDRANKING;
-                cache.set(key,objects.toJSONString());
+                cache.setex(key, GOLD_RANKING_TTL_SECONDS, objects.toJSONString());
             }
         }catch (Exception e ) {
             LOGGER.error(e.getMessage());
         }finally {
+            rankingRebuilding.set(false);
             if (cache != null) {
                 CacheManager.releaseCache(cache);
             }

@@ -38,7 +38,14 @@ public class RoomCardAccounts {
         var cache = CacheManager.getCache();
         try {
             String old = cache.hget(Constants.PLAYER_ROOM_CARD, Long.toString(uid));
-            if (old != null && !old.isBlank()) cards = Integer.parseInt(old);
+            if (old != null && !old.isBlank()) {
+                try {
+                    int parsed = Integer.parseInt(old.trim());
+                    if (parsed >= 0) cards = parsed;
+                } catch (NumberFormatException ignored) {
+                    // 忽略损坏的旧缓存文本，回退使用数据库行存量房卡
+                }
+            }
             db.update("t_user", Row.of("card_count", cards).set("joker_card_sql", 1), user);
             return cards;
         } finally {
@@ -51,12 +58,30 @@ public class RoomCardAccounts {
     }
 
     public Map<String, Object> summary(long uid) {
-        var userRows = db.rows(select("t_user", "card_count", "joker_card_sql")
+        var userRows = db.rows(select("t_user", "card_count", "joker_card_sql", "point")
                 .where(field("userid").eq(uid)).limit(1));
         if (userRows.isEmpty()) throw new InfServerException("1", "玩家不存在");
         int cards = userRows.getFirst().getBoolean("joker_card_sql", false)
                 ? userRows.getFirst().getInt("card_count", 0)
                 : balance(uid);
+        int legacyPoint = userRows.getFirst().getInt("point", 0);
+        if (legacyPoint > 0) {
+            // 锁住 t_user 行后将旧字段 t_user.point 一次性迁入 t_free_game_total 并清零，避免并发重复插入与双花
+            var lockedUser = db.rows(select("t_user", "point").where(field("userid").eq(uid)).forUpdate());
+            int lockedLegacy = lockedUser.isEmpty() ? 0 : lockedUser.getFirst().getInt("point", 0);
+            if (lockedLegacy > 0) {
+                var existingTotal = db.rows(select("t_free_game_total", "total")
+                        .where(field("user_id").eq(uid)).forUpdate());
+                if (existingTotal.isEmpty()) {
+                    db.insert("t_free_game_total", Row.of("user_id", uid).set("win", 0).set("score", 0)
+                            .set("draw", 0).set("lose", 0).set("total", lockedLegacy));
+                } else {
+                    long merged = Math.addExact(existingTotal.getFirst().getLong("total", 0L), (long) lockedLegacy);
+                    db.update("t_free_game_total", Row.of("total", merged), field("user_id").eq(uid));
+                }
+                db.update("t_user", Row.of("point", 0), field("userid").eq(uid));
+            }
+        }
         // 分表名称由 UID 取模确定。一次查询读取同一玩家的游戏账户、赠金与积分。
         String shard = "bullfight_gameinfo" + Math.floorMod(uid, 10);
         var walletRows = db.list(QueryWrapper.create().select(
@@ -71,6 +96,23 @@ public class RoomCardAccounts {
         if (walletRows.isEmpty()) throw new InfServerException("1", "玩家不存在");
         var wallet = walletRows.getFirst();
         wallet.put("cardCount", cards);
+        // 附带百人场与牛牛外围筹码占用快照，帮助客户端清晰提示无法兑回筹码的原因及所在牌桌
+        var holds = db.rows(select("joker_douniu_side_hold", "joker_douniu_side_hold.round_id",
+                        "joker_douniu_side_hold.before_chips", "joker_hundred_round.tid")
+                .leftJoin("joker_hundred_round").on(field("joker_hundred_round.id").eq(field("joker_douniu_side_hold.round_id")))
+                .where(field("joker_douniu_side_hold.uid").eq(uid)).limit(1));
+        if (!holds.isEmpty()) {
+            wallet.put("chipsHeld", true);
+            wallet.put("heldChips", holds.getFirst().getInt("before_chips", 0));
+            Integer tid = holds.getFirst().getInt("tid");
+            if (tid != null && tid > 0) wallet.put("activeHundredTid", tid);
+        } else {
+            var queuedBanker = db.rows(select("joker_hundred_banker", "tid").where(field("uid").eq(uid)).limit(1));
+            wallet.put("chipsHeld", false);
+            if (!queuedBanker.isEmpty()) {
+                wallet.put("queuedBankerTid", queuedBanker.getFirst().getInt("tid", 0));
+            }
+        }
         var promoter = db.list(QueryWrapper.create().select(
                         field("t_yaoqing_bangding.promoter_id").as("promoterId"),
                         coalesce(field("t_user.nick_name"), coalesce(field("t_yaoqing_bangding.promoter_name"), string(""))).as("promoterName"),

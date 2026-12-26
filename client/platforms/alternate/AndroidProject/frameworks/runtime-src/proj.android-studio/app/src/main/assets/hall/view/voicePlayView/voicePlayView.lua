@@ -67,7 +67,7 @@ function voicePlayView:showView(uid, time)
 
                 nowtime = nowtime + speed
 
-                if nowtime >= tonumber(time) then
+                if nowtime >= (tonumber(time) or 0) then
                     voice_iv:stopAllActions()
                     self:removeView()
 

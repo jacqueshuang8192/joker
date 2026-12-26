@@ -1,4 +1,5 @@
 local NewViewBaseLayer = require("hall.NewViewBaseLayer")
+local myconfigID, game_level
 local setConfigView = class("setConfigView", NewViewBaseLayer)
 local panelCount=0
 local selectpanel=nil
@@ -52,7 +53,7 @@ function setConfigView:createTableView()
 					end
 					panel:getChildByName("bt_name_"..count):addTouchEventListener(function(sender, event)
 						--self:hideAllSelect()
-						if selectpanel then
+						if selectpanel and not tolua.isnull(selectpanel) then
 							selectpanel:setVisible(false)
 						end
 						selectpanel=tab[v.id]
@@ -89,7 +90,7 @@ function setConfigView:createTableView()
 					panel2:getChildByName("bt_name_"..count):getChildByName("text"):setString(v.name or "")
 					panel2:getChildByName("bt_name_"..count):addTouchEventListener(function(sender, event)
 						--self:hideAllSelect()
-						if selectpanel then
+						if selectpanel and not tolua.isnull(selectpanel) then
 							selectpanel:setVisible(false)
 						end
 						selectpanel=tab[v.id]

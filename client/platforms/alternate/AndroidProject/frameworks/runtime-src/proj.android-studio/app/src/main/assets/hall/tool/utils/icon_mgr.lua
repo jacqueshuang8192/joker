@@ -35,11 +35,11 @@ end
 function IconMgr:remove(path)
 	local icon = self.iconTb[path]
 	if icon then
-		icon:release()
 		self.iconTb[path] = nil
-		if icon:getReferenceCount() <= 1 then
+		if icon:getReferenceCount() <= 2 then
 			textureCache:removeTexture(icon)
 		end
+		icon:release()
 	end
 end
 
@@ -49,9 +49,9 @@ end
 function IconMgr:removeUnused()
 	for path, icon in pairs(self.iconTb) do
 		if icon:getReferenceCount() <= 2 then
-			icon:release()
-			textureCache:removeTexture(icon)
 			self.iconTb[path] = nil
+			textureCache:removeTexture(icon)
+			icon:release()
 		end
 	end
 end

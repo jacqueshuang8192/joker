@@ -329,9 +329,9 @@ function NiuNiuGameScene:disbandGroup()
             type_ = 'POST',
             callBack = function(data)
                 local responseData = data.netData
-                responseData = json.decode(responseData)
+                responseData = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(responseData)
                 local returnCode = responseData.returnCode
-                if returnCode == '0' then
+                if tostring(returnCode or "") == "0" then
                     local data = tonumber(responseData.data)
                     if data == 1 then
                         --创建组局

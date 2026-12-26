@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.j.joker.mapper.ClubGovernanceMapper">
+
+  <!-- 1. 查找俱乐部元信息（优先匹配 PK group_id，其次匹配 show_group_id） -->
+  <select id="findClubMeta" resultType="java.util.LinkedHashMap">
+    SELECT group_id, show_group_id, group_name, ower_id, commission, point_pool,
+           profit_count, profit_club_count, choushui_count, create_time
+    FROM t_group_player
+    WHERE group_id = #{clubId}
+    UNION ALL
+    SELECT group_id, show_group_id, group_name, ower_id, commission, point_pool,
+           profit_count, profit_club_count, choushui_count, create_time
+    FROM t_group_player
+    WHERE show_group_id = #{clubId} AND group_id &lt;&gt; #{clubId}
+    LIMIT 1
+  </select>
+
+  <!-- 2. 俱乐部成员名册（命中 idx_t_player_group_group_player(group_id, player_id)） -->
+  <select id="listClubRoster" resultType="java.util.LinkedHashMap">
+    SELECT player_id, up_player_id, player_type, bonus, point_count, repository_point,
+           changci_count, xiaohao_count, tixian_count, is_robot, create_time
+    FROM t_player_group
+    WHERE group_id = #{clubId}
+    ORDER BY player_id ASC
+    LIMIT #{limit}
+  </select>
+
+  <!-- 3. 批量 PK 补齐玩家昵称与封禁状态 -->
+  <select id="lookupUserProfiles" resultType="java.util.LinkedHashMap">
+    SELECT userid, COALESCE(nick_name, '') AS nick_name, COALESCE(state, '1') AS state
+    FROM t_user
+    WHERE userid IN
+    <foreach collection="uids" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+  </select>
+
+  <!-- 4. 俱乐部玩法固定分成规则（命中 PK 前导列 club_id） -->
+  <select id="listClubDistributions" resultType="java.util.LinkedHashMap">
+    SELECT config_id, uid, fixed_share, extra_share
+    FROM joker_club_distribution
+    WHERE club_id = #{clubId}
+    ORDER BY config_id ASC, uid ASC
+  </select>
+
+  <!-- 5. 俱乐部生效玩法收费模板（主键倒序有界尾窗 10000 行，兜底兼容） -->
+  <select id="listClubGameConfigs" resultType="java.util.LinkedHashMap">
+    SELECT id, level, name, config, status
+    FROM (
+      SELECT id, group_id, level, name, config, status
+      FROM t_group_gameconfig
+      ORDER BY id DESC
+      LIMIT #{limit}
+    ) cfg
+    WHERE cfg.group_id = #{clubId}
+      AND cfg.status = 1
+    ORDER BY cfg.id ASC
+  </select>
+
+  <!-- 5b. 按 config_id 主键集合精准读取生效玩法模板（O(k) PK 查找，杜绝尾窗漏查老俱乐部） -->
+  <select id="lookupClubGameConfigsByIds" resultType="java.util.LinkedHashMap">
+    SELECT id, level, name, config, status
+    FROM t_group_gameconfig
+    WHERE id IN
+    <foreach collection="configIds" item="cid" open="(" separator="," close=")">#{cid}</foreach>
+      AND group_id = #{clubId}
+      AND status = 1
+    ORDER BY id ASC
+  </select>
+
+  <!-- 6. 窗口内扣费账单汇总（命中 ix_club_bill_club_time(club_id, created_at)） -->
+  <select id="summarizeWindowBills" resultType="java.util.LinkedHashMap">
+    SELECT COUNT(*) AS bill_count,
+           COALESCE(SUM(COALESCE(fee_total, 0)), 0) AS bill_fee_total
+    FROM joker_douniu_club_bill
+    WHERE club_id = #{clubId}
+      AND created_at &gt;= FROM_UNIXTIME(#{fromSec})
+      AND created_at &lt; FROM_UNIXTIME(#{untilSec})
+  </select>
+
+  <!-- 7. 窗口内扣费明细与未投影卡单对账（由 bill 驱动 PK 关联 debit） -->
+  <select id="summarizeWindowDebits" resultType="java.util.LinkedHashMap">
+    SELECT COUNT(*) AS debit_count,
+           COALESCE(SUM(COALESCE(d.base_fee, 0)), 0) AS base_fee_total,
+           COALESCE(SUM(COALESCE(d.additional_fee, 0)), 0) AS additional_fee_total,
+           COALESCE(SUM(CASE WHEN d.projected = 0 THEN 1 ELSE 0 END), 0) AS unprojected_count,
+           COALESCE(SUM(CASE WHEN d.projected = 0 THEN COALESCE(d.base_fee, 0) + COALESCE(d.additional_fee, 0) ELSE 0 END), 0) AS unprojected_fee
+    FROM joker_douniu_club_bill b
+    INNER JOIN joker_douniu_club_debit d
+      ON d.activity_id = b.activity_id AND d.round_index = b.round_index
+    WHERE b.club_id = #{clubId}
+      AND b.created_at &gt;= FROM_UNIXTIME(#{fromSec})
+      AND b.created_at &lt; FROM_UNIXTIME(#{untilSec})
+  </select>
+
+  <!-- 8. 窗口内合伙人分成入账（命中 joker_club_income_time(group_id, profit_time)） -->
+  <select id="aggregatePartnerProfit" resultType="java.util.LinkedHashMap">
+    SELECT COALESCE(hehuoren_id, 0) AS partner_uid,
+           COUNT(*) AS profit_rows,
+           COALESCE(SUM(COALESCE(profit, 0)), 0) AS profit_total
+    FROM t_group_xiaohao_history
+    WHERE group_id = #{clubId}
+      AND profit_time &gt;= #{sinceLocal}
+      AND profit_time &lt; #{untilLocal}
+    GROUP BY hehuoren_id
+  </select>
+
+  <!-- 9. 窗口内会长清分回执汇总（命中 PK 前导列 club_id） -->
+  <select id="summarizeVaultReceipts" resultType="java.util.LinkedHashMap">
+    SELECT COUNT(*) AS receipt_count,
+           COALESCE(SUM(COALESCE(amount, 0)), 0) AS receipt_total
+    FROM joker_club_vault_receipt
+    WHERE club_id = #{clubId}
+      AND created_at &gt;= FROM_UNIXTIME(#{fromSec})
+      AND created_at &lt; FROM_UNIXTIME(#{untilSec})
+  </select>
+
+  <!-- 10. 窗口内保险箱存取历史按类型分组（主键倒序有界尾窗 20000 行，兼容 MySQL 5.7/8.0） -->
+  <select id="summarizeVaultHistoryByType" resultType="java.util.LinkedHashMap">
+    SELECT h.type AS handle_type,
+           COUNT(*) AS row_count,
+           COALESCE(SUM(COALESCE(h.point, 0)), 0) AS point_total
+    FROM (
+      SELECT id, group_id, type, point, create_time
+      FROM t_clu_repository_handle_history
+      ORDER BY id DESC
+      LIMIT #{scanLimit}
+    ) h
+    WHERE h.group_id = #{clubId}
+      AND h.create_time &gt;= FROM_UNIXTIME(#{fromSec})
+      AND h.create_time &lt; FROM_UNIXTIME(#{untilSec})
+    GROUP BY h.type
+  </select>
+
+  <select id="countVaultHistoryTail" resultType="long">
+    SELECT COUNT(*)
+    FROM (
+      SELECT id
+      FROM t_clu_repository_handle_history
+      ORDER BY id DESC
+      LIMIT #{scanLimit}
+    ) t
+  </select>
+</mapper>

@@ -3,14 +3,30 @@
 -- 实时对话气泡渲染、右侧常见问题/联系方式通道以及底部消息发送。
 local api = require("hall.support.SupportApi")
 
+local FALLBACK_QUICK_QUESTIONS = {
+    {
+        question = "房卡、金币或充值到账异常怎么办？",
+        answer = "请先在大厅点击右上角刷新余额；若仍未到账，请切换「提交工单」并附上订单号或充值时间，客服将第一时间为您核查处理。",
+    },
+    {
+        question = "牌局掉线或房间结算有疑问如何反馈？",
+        answer = "掉线后重新进入大厅将自动重连原牌局；若对结算有疑问，可在「战绩」页一键复制房号后提交工单，便于快速定位牌谱。",
+    },
+    {
+        question = "提交工单后一般多久回复？",
+        answer = "客服会按提交顺序及时处理，回复后「我的工单」页签将显示红点提示，点击对应工单即可查看详情与继续补充。",
+    },
+}
+
 local M = {}
 
--- 向统一时间线追加单条消息：已存在的服务端消息按 id 原地更新，避免改变时间顺序
+-- 向统一时间线追加单条消息：已存在的服务端消息按字符串化 id 原地更新，避免改变时间顺序或数字/字符串类型重复
 local function appendTimelineMessage(state, msg)
     if type(msg) ~= "table" then return false end
     local id = msg.id
     if id ~= nil then
-        local existing = state.seenMsgIds[id]
+        local key = tostring(id)
+        local existing = state.seenMsgIds[key]
         if existing then
             existing.senderType = msg.senderType or existing.senderType
             existing.senderName = msg.senderName or existing.senderName
@@ -18,7 +34,7 @@ local function appendTimelineMessage(state, msg)
             existing.createdAt = msg.createdAt or existing.createdAt
             return false
         end
-        state.seenMsgIds[id] = msg
+        state.seenMsgIds[key] = msg
     end
     state.timeline[#state.timeline + 1] = msg
     return true
@@ -40,8 +56,9 @@ local function mergeServerMessages(state, incoming, isFullLoad)
     if isFullLoad and not state.initialHistoryLoaded then
         local prefix = {}
         for _, m in ipairs(sorted) do
-            if m.id == nil or not state.seenMsgIds[m.id] then
-                if m.id ~= nil then state.seenMsgIds[m.id] = m end
+            local key = m.id ~= nil and tostring(m.id) or nil
+            if key == nil or not state.seenMsgIds[key] then
+                if key ~= nil then state.seenMsgIds[key] = m end
                 prefix[#prefix + 1] = m
                 added = true
             else
@@ -70,7 +87,7 @@ function M.create(ctx)
     local state = ctx.state
     local ui = ctx.ui
     local bw, bh = ctx.bodyWidth, ctx.bodyHeight
-    local chatScroll, chatStatusLbl, renderFaqPanel
+    local chatScroll, chatStatusLbl, renderFaqPanel, sendBtnRef, load
 
     -- 渲染对话消息流：欢迎语置顶，后续消息按时间先后自上而下排布并自动滚底
     local function renderMessages()
@@ -78,6 +95,20 @@ function M.create(ctx)
         chatScroll:removeAllChildren()
         local sw = chatScroll:getContentSize().width
         local sh = chatScroll:getContentSize().height
+
+        if state.chatLoading and not state.initialHistoryLoaded and #state.timeline == 0 then
+            ui.label(chatScroll, "正在连接在线客服…", sw / 2, sh / 2 + 10, 19, ui.gold)
+            ui.label(chatScroll, "正在同步历史对话记录，请稍候", sw / 2, sh / 2 - 22, 14, ui.theme.lightMuted)
+            return
+        end
+        if state.chatError and not state.initialHistoryLoaded and #state.timeline == 0 then
+            ui.label(chatScroll, "在线客服连接失败", sw / 2, sh / 2 + 44, 21, ui.theme.paper)
+            ui.label(chatScroll, tostring(state.chatError), sw / 2, sh / 2 + 12, 14, ui.theme.lightMuted)
+            ui.button(chatScroll, "重新连接", 148, 42, sw / 2, sh / 2 - 34, function()
+                if load then load(false) end
+            end, "primary")
+            return
+        end
 
         local combined = {
             {
@@ -134,8 +165,8 @@ function M.create(ctx)
             else
                 local isPlayer = m.senderType == "player"
                 local metaY = cursorY - 10
-                local metaText = (isPlayer and "我" or (m.senderName ~= "" and m.senderName or "在线客服"))
-                    .. (m.createdAt ~= "" and ("  ·  " .. api.shortTime(m.createdAt)) or "")
+                local metaText = (isPlayer and "我" or ((m.senderName and m.senderName ~= "") and m.senderName or "在线客服"))
+                    .. ((m.createdAt and m.createdAt ~= "") and ("  ·  " .. api.shortTime(m.createdAt)) or "")
                 local meta = ui.label(chatScroll, metaText, isPlayer and (sw - 18) or 18, metaY, 13,
                     isPlayer and ui.gold or ui.theme.lightMuted)
                 meta:setAnchorPoint(cc.p(isPlayer and 1 or 0, 0.5))
@@ -180,9 +211,15 @@ function M.create(ctx)
     end
 
     -- 拉取在线客服历史记录或按 lastMsgId 增量轮询新消息
-    local function load(incremental)
+    load = function(incremental)
         if state.chatLoading or not ctx.isAlive() then return end
         state.chatLoading = true
+        if not incremental then
+            state.chatError = nil
+            if state.tab == "chat" and not state.initialHistoryLoaded and #state.timeline == 0 then
+                renderMessages()
+            end
+        end
         local afterId = incremental and state.lastMsgId or 0
         api.sendRequest(ctx.root, "GET",
             "/support/chat/messages?afterId=" .. tostring(afterId) .. "&markRead=true",
@@ -190,10 +227,19 @@ function M.create(ctx)
                 state.chatLoading = false
                 if not ctx.isAlive() then return end
                 if not data then
-                    if not incremental and chatStatusLbl then
-                        chatStatusLbl:setString(err or "连接客服失败，请点刷新")
+                    if not incremental then
+                        state.chatError = err or "连接客服失败，请检查网络后重试"
+                        if chatStatusLbl and not (tolua and tolua.isnull and tolua.isnull(chatStatusLbl)) then
+                            chatStatusLbl:setString(state.chatError)
+                        end
+                        ctx.setGlobalStatus(state.chatError, true)
+                        if state.tab == "chat" then renderMessages() end
                     end
                     return
+                end
+                state.chatError = nil
+                if chatStatusLbl and not (tolua and tolua.isnull and tolua.isnull(chatStatusLbl)) then
+                    chatStatusLbl:setString("")
                 end
                 if type(data.config) == "table" then
                     ctx.applyConfig(data.config)
@@ -218,7 +264,7 @@ function M.create(ctx)
                         renderMessages()
                     end
                 end
-                ctx.setGlobalStatus("在线客服已连接")
+                if not incremental then ctx.setGlobalStatus("在线客服已连接") end
             end)
     end
 
@@ -251,22 +297,35 @@ function M.create(ctx)
                 ctx.setGlobalStatus("请输入要咨询的内容", true)
                 return
             end
-            if #text > 1500 then
+            if api.countUtf8Chars(text) > 500 then
                 ctx.setGlobalStatus("单条消息请控制在 500 字以内", true)
                 return
             end
+            -- 同一文本在网络超时重试时复用相同 clientMsgId，确保后端幂等去重不产生重复消息
+            if not state.pendingChatReq or state.pendingChatReq.text ~= text then
+                state.pendingChatReq = {text = text, id = api.makeRequestId("msg")}
+            end
             state.chatSending = true
+            if sendBtnRef and not (tolua and tolua.isnull and tolua.isnull(sendBtnRef)) then
+                sendBtnRef:setEnabled(false)
+                if sendBtnRef.setTitleText then sendBtnRef:setTitleText("发送中…") end
+            end
             ctx.setGlobalStatus("正在发送…")
             api.sendRequest(ctx.root, "POST", "/support/chat/send", {
                 content = text,
-                clientMsgId = api.makeRequestId("msg"),
+                clientMsgId = state.pendingChatReq.id,
             }, function(res, err)
                 state.chatSending = false
+                if sendBtnRef and not (tolua and tolua.isnull and tolua.isnull(sendBtnRef)) then
+                    sendBtnRef:setEnabled(true)
+                    if sendBtnRef.setTitleText then sendBtnRef:setTitleText("发送") end
+                end
                 if not ctx.isAlive() then return end
                 if not res then
                     ctx.setGlobalStatus(err or "消息发送失败，请重试", true)
                     return
                 end
+                state.pendingChatReq = nil
                 setInputText("")
                 if type(res.message) == "table" then
                     state.initialHistoryLoaded = true
@@ -280,6 +339,7 @@ function M.create(ctx)
 
         local sendBtn = ui.button(ctx.bodyHost, "发送", 116, 50, leftW - 58, 31, doSend, "primary")
         sendBtn:setName("btnSendChat")
+        sendBtnRef = sendBtn
 
         -- 右侧信息与常见问题面板（支持配置刷新后原地重绘，不打断左侧输入）
         local side = api.createSurface(ctx.bodyHost, "inset", rightW, bh - 6, rightX, 6, cc.p(0, 0), 1)
@@ -305,7 +365,8 @@ function M.create(ctx)
             end
 
             -- 常见问题快捷按钮列表
-            local faqs = type(state.config.quickQuestions) == "table" and state.config.quickQuestions or {}
+            local rawFaqs = type(state.config.quickQuestions) == "table" and state.config.quickQuestions or {}
+            local faqs = (#rawFaqs > 0) and rawFaqs or FALLBACK_QUICK_QUESTIONS
             local bottomReserve = (state.config.externalUrl and state.config.externalUrl ~= "") and 118 or 66
             local faqAreaH = math.max(120, yTop - bottomReserve)
             local faqScroll = api.makeScroll(side, 10, bottomReserve, rightW - 20, faqAreaH, 3)

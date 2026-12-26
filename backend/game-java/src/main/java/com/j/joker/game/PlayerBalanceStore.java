@@ -3,6 +3,7 @@ package com.j.joker.game;
 import static com.j.joker.game.GameSql.*;
 import static com.mybatisflex.core.query.QueryMethods.now;
 
+import com.j.joker.game.rooms.infrastructure.RedisRoomAssignments;
 import com.j.joker.game.wallet.RoomOwnerRebate;
 import com.mybatisflex.core.row.Row;
 
@@ -67,12 +68,30 @@ final class PlayerBalanceStore {
         try (var db = database.connect()) {
             db.setAutoCommit(false);
             try {
-                boolean depositBlocked = action == 0 && game.rounds.held(uid);
-                var result =
-                        new HallWallet(db, redis, table(uid), uid)
-                                .execute(action, a, b, key, depositBlocked);
-                markPending(db, uid);
+                boolean depositBlocked = action == 0
+                        && (game.rounds.held(uid)
+                        || (game.hundred != null && game.hundred.holds(uid))
+                        || RedisRoomAssignments.read(redis, uid) != null);
+                var wallet = new HallWallet(db, redis, table(uid), uid);
+                var result = wallet.execute(action, a, b, key, depositBlocked);
+                if (read(db, uid, false) != null) {
+                    markPending(db, uid);
+                }
                 db.commit();
+                if (!wallet.migratedCardKeys().isEmpty()) {
+                    try {
+                        redis.hdel("PLAYER_ROOM_CARD", wallet.migratedCardKeys().toArray(String[]::new));
+                    } catch (RuntimeException ignored) {
+                        // joker_card_sql = 1 已持久化提交，后续读写均以 SQL 为准，缓存清理异常不影响账务正确性
+                    }
+                }
+                if (action == 7) {
+                    try {
+                        redis.del("PLAYER_" + uid);
+                    } catch (RuntimeException ignored) {
+                        // 推荐人绑定已落库，档案缓存过期或下次读取时会自动重建
+                    }
+                }
                 return result;
             } catch (IllegalArgumentException e) {
                 db.rollback();
@@ -99,6 +118,7 @@ final class PlayerBalanceStore {
             throws SQLException {
         try (var db = database.connect()) {
             db.setAutoCommit(false);
+            boolean committed = false;
             try {
                 var current = read(db, uid, true);
                 if (before == null) {
@@ -123,10 +143,11 @@ final class PlayerBalanceStore {
                 if (activity != null) GoldStore.updateChips(db, activity);
                 markPending(db, uid);
                 db.commit();
+                committed = true;
                 return true;
-            } catch (Exception failure) {
-                db.rollback();
-                throw failure;
+            } finally {
+                if (!committed) try { db.rollback(); } catch (SQLException ignored) {}
+                try { db.setAutoCommit(true); } catch (SQLException ignored) {}
             }
         }
     }
@@ -145,6 +166,7 @@ final class PlayerBalanceStore {
             throws SQLException {
         try (var db = database.connect()) {
             db.setAutoCommit(false);
+            boolean committed = false;
             try {
                 // 所有本账号购买先锁同一钱包行，再读取原回执，跨连接重试也只扣一次。
                 var wallet = read(db, uid, true);
@@ -179,7 +201,7 @@ final class PlayerBalanceStore {
                         }
                     }
                 }
-                long cost = RoomOwnerRebate.purchaseCost(wanted);
+                long cost = wanted > 0 ? RoomOwnerRebate.purchaseCost(wanted) : 0L;
                 boolean accepted =
                         !held
                                 && wanted > 0
@@ -221,13 +243,113 @@ final class PlayerBalanceStore {
                                             "rebate_rate",
                                             accepted && quote != null ? quote.ratePercent() : 0)
                                     .set("rebate_gold", accepted ? rebate.gold() : 0)
-                                    .set(
-                                            "rebate_time",
-                                            accepted && rebate.activity() > 0 ? now() : null);
+                                    .set("rebate_time", accepted ? now() : null);
                     insert(db, "joker_chip_purchase", values);
                 }
                 db.commit();
+                committed = true;
                 return new Purchase(accepted, wallet.chips(), wallet.money(), accepted);
+            } finally {
+                if (!committed) try { db.rollback(); } catch (SQLException ignored) {}
+                try { db.setAutoCommit(true); } catch (SQLException ignored) {}
+            }
+        }
+    }
+
+    record Redemption(boolean accepted, int redeemedChips, int chipsAfter, long moneyAfter) {}
+
+    /**
+     * 幂等筹码兑回金币：支持按指定数量或全额（wanted == 0）兑回，并在同一分表事务内落盘回执。
+     */
+    Redemption redeem(
+            int uid,
+            int wanted,
+            int rate,
+            String key,
+            boolean held,
+            DataGame.Player expected)
+            throws SQLException {
+        if (rate <= 0 || rate > 10000 || wanted < 0) {
+            return new Redemption(false, 0, 0, 0L);
+        }
+        try (var db = database.connect()) {
+            db.setAutoCommit(false);
+            try {
+                var wallet = read(db, uid, true);
+                if (wallet == null) {
+                    db.rollback();
+                    return new Redemption(false, 0, 0, 0L);
+                }
+                if (key != null && !key.isEmpty()) {
+                    var existing =
+                            select(
+                                            "joker_chip_redemption",
+                                            "wanted",
+                                            "redeemed_chips",
+                                            "accepted",
+                                            "chips_after",
+                                            "money_after")
+                                    .where(field("game_id").eq(game))
+                                    .and(field("uid").eq(uid))
+                                    .and(field("request_id").eq(key))
+                                    .forUpdate();
+                    try (var q = prepare(db, existing);
+                            var row = q.executeQuery()) {
+                        if (row.next()) {
+                            if (row.getInt(1) != wanted) {
+                                db.rollback();
+                                return new Redemption(false, 0, wallet.chips(), wallet.money());
+                            }
+                            db.commit();
+                            return new Redemption(
+                                    row.getBoolean(3),
+                                    row.getInt(2),
+                                    row.getInt(4),
+                                    row.getLong(5));
+                        }
+                    }
+                }
+                int redeemAmount = wanted == 0 ? wallet.chips() : wanted;
+                long credit =
+                        redeemAmount > 0
+                                ? Math.multiplyExact((long) redeemAmount, (long) rate) / 1000L
+                                : 0L;
+                boolean accepted =
+                        !held
+                                && redeemAmount > 0
+                                && redeemAmount <= wallet.chips()
+                                && credit > 0
+                                && wallet.equals(expected)
+                                && Long.MAX_VALUE - wallet.money() >= credit;
+                int redeemed = 0;
+                if (accepted) {
+                    redeemed = redeemAmount;
+                    wallet =
+                            wallet.balance(
+                                    wallet.money() + credit, wallet.chips() - redeemAmount);
+                    update(
+                            db,
+                            table(uid),
+                            Row.of("money", wallet.money()).set("chip", wallet.chips()),
+                            field("mid").eq(uid));
+                    markPending(db, uid);
+                }
+                if (key != null && !key.isEmpty()) {
+                    insert(
+                            db,
+                            "joker_chip_redemption",
+                            Row.of("game_id", game)
+                                    .set("uid", uid)
+                                    .set("request_id", key)
+                                    .set("wanted", wanted)
+                                    .set("redeemed_chips", redeemed)
+                                    .set("gold_credited", accepted ? credit : 0L)
+                                    .set("accepted", accepted)
+                                    .set("chips_after", wallet.chips())
+                                    .set("money_after", wallet.money()));
+                }
+                db.commit();
+                return new Redemption(accepted, redeemed, wallet.chips(), wallet.money());
             } catch (Exception failure) {
                 db.rollback();
                 throw failure;
@@ -247,7 +369,16 @@ final class PlayerBalanceStore {
                 while (rows.next()) {
                     int uid = rows.getInt(1);
                     var player = read(db, uid, false);
-                    if (player == null) throw new SQLException("待同步的玩家分表记录缺失 " + uid);
+                    if (player == null) {
+                        // 仅涉及房卡或未初始化分表的新玩家不持有游戏分表缓存，清理残留同步标记防止阻塞 data 通道。
+                        redis.del("MEMDATA_" + uid);
+                        data.players.remove(uid);
+                        delete(
+                                db,
+                                "joker_player_cache_sync",
+                                field("game_id").eq(game).and(field("uid").eq(uid)));
+                        continue;
+                    }
                     redis.hset(
                             "MEMDATA_" + uid,
                             Map.of(

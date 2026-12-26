@@ -130,18 +130,33 @@ function ControlPlaneOperator:showCardCountDown(timeout)
     end
 end
 
-function ControlPlaneOperator:playCountDown()
-    self.beginTime = self.beginTime - 1
-    local resourceNode = SCENENOW["scene"]:getChildByName("cardLayer")
-    if resourceNode == nil then return end
-
-    local label = resourceNode:getChildByName("clock_image"):getChildByName("clock_num")
-    label:setString(tostring(self.beginTime))
-    if self.beginTime == 0 then
+function ControlPlaneOperator:clearTimer()
+    if self.cardCountDowmHandler then
         scheduler.unscheduleGlobal(self.cardCountDowmHandler)
         self.cardCountDowmHandler = nil
-        --self:callBackToAutoCard()
-        --self:callBackToSendCard()
+    end
+end
+
+function ControlPlaneOperator:playCountDown()
+    self.beginTime = (self.beginTime or 0) - 1
+    local scene = SCENENOW and SCENENOW["scene"]
+    local resourceNode = (scene and not tolua.isnull(scene)) and scene:getChildByName("cardLayer") or nil
+    if resourceNode == nil or tolua.isnull(resourceNode) or self.beginTime <= 0 then
+        if resourceNode and not tolua.isnull(resourceNode) then
+            local clockImg = resourceNode:getChildByName("clock_image")
+            local label = clockImg and clockImg:getChildByName("clock_num")
+            if label then
+                label:setString(tostring(math.max(0, self.beginTime)))
+            end
+        end
+        self:clearTimer()
+        return
+    end
+
+    local clockImg = resourceNode:getChildByName("clock_image")
+    local label = clockImg and clockImg:getChildByName("clock_num")
+    if label then
+        label:setString(tostring(self.beginTime))
     end
 end
 
@@ -157,7 +172,7 @@ end
 
 function ControlPlaneOperator:resetShowMode()
     self.showMode = nil
-    path = TpackageName.."/res/images/btnHuaSe.png"
+    local path = TpackageName.."/res/images/btnHuaSe.png"
     self.btnShowCard:loadTextureNormal(path)
 end
 

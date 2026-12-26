@@ -1,9 +1,12 @@
 local FamilyTableView = class("FamilyTableView")
 
 function FamilyTableView:getSuitTabledItem(flag, game_data)
+    if type(game_data) ~= "table" or type(game_data.config) ~= "table" then
+        return nil
+    end
     local pathStr = "hann10.csb"
-    local level = tonumber(game_data.config.level)
-    local maxSeatCount = game_data.maxPlayerCount
+    local level = tonumber(game_data.config.level) or 0
+    local maxSeatCount = tonumber(game_data.maxPlayerCount) or 4
 
     local nn = level == 302
     local longhu100 = level == 101 or level == 102
@@ -60,13 +63,15 @@ function FamilyTableView:getSuitTabledItem(flag, game_data)
     if node == nil then return end
 
     GameUtils.setNodeNameBindObj(node)
-    if level == 102 then
-        node.btn_game:loadTexture("hall/res/FriendScircle/newTable/image/102.png")
+    if node.btn_game then
+        if level == 102 then
+            node.btn_game:loadTexture("hall/res/FriendScircle/newTable/image/102.png")
+        end
+        node.btn_game:onClick(function()
+        end)
+        node.btn_game:setSwallowTouches(false)
+        node.btn_game:ignoreContentAdaptWithSize(true)
     end
-    node.btn_game:onClick(function()
-    end)
-    node.btn_game:setSwallowTouches(false)
-    node.btn_game:ignoreContentAdaptWithSize(true)
     if node.sp then
         node.sp:hide()
     end

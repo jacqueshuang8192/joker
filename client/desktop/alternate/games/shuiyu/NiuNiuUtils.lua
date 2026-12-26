@@ -282,7 +282,7 @@ local NiuNiuUtils = class("NiuNiuUtils")
 function NiuNiuUtils:showResult(pack)
 
     for k,v in pairs(pack.playerlist) do
-        NIUNIU_USERINFO_TABLE[v.uid].MatchScore = v.score / 100 or 0
+        NIUNIU_USERINFO_TABLE[v.uid].MatchScore = (tonumber(v.score) or 0) / 100
     end
 
     --去掉提示弹框
@@ -658,7 +658,7 @@ function NiuNiuUtils:collectPlayerData(data)
 
     if  GROUP_MODE == 2 then 
     else
-        info= json.decode(data["user_info"])
+        info= (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(data["user_info"])
     end
 
     --data数据是直接获得的，金币场
@@ -702,7 +702,7 @@ function NiuNiuUtils:collectPlayerData(data)
     end
 
     if  data.otherInfo then
-        local otherInfo = json.decode(data.otherInfo)
+        local otherInfo = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(data.otherInfo)
         if otherInfo then
             updateUserInfoData["city"] = otherInfo["city"]
         end

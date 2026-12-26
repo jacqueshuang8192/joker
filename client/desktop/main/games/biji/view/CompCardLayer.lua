@@ -269,11 +269,23 @@ function CompCardLayer:showScoreByIndex(node, pier)
 			--要动画后再显示
         	GamePlaneOperator:setTotalBetChip(BIJI_PLAYERTYPE_TABLE[v.uid], v.m_chips)
 		end
+		if self.delayHandler then scheduler.unscheduleGlobal(self.delayHandler); self.delayHandler = nil end
 		self.delayHandler = scheduler.performWithDelayGlobal(handler(self, self.delayOpenResult), 0.5)
 	end
 end
 
+function CompCardLayer:onExit()
+	if self.delayHandler then
+		scheduler.unscheduleGlobal(self.delayHandler)
+		self.delayHandler = nil
+	end
+end
+
 function CompCardLayer:delayOpenResult()
+	self.delayHandler = nil
+	if tolua.isnull(self) or not (SCENENOW and SCENENOW["scene"] and not tolua.isnull(SCENENOW["scene"])) then
+		return
+	end
 	self:init()
 	-- self:setVisible(false)
 	local layerPath = TpackageName .. ".view.GameResult"
@@ -292,8 +304,9 @@ function CompCardLayer:setUserScoreByPier()
 		local pierNode = self["compItem"..tostring(BIJI_PLAYERTYPE_TABLE[v.uid])]:getChildByName("pier_"..idx)
 		local scoreLable = pierNode:getChildByName("score")
 		if scoreLable == nil then return end
-		local color = v.chip_list[idx] > 0 and cc.c3b(0,0,0) or cc.c3b(0,0,0)
-		local tempScore = tonumber(v.chip_list[idx]/100)
+		local rawChip = tonumber(type(v.chip_list) == "table" and v.chip_list[idx]) or 0
+		local color = rawChip > 0 and cc.c3b(255,215,0) or cc.c3b(120,224,152)
+		local tempScore = rawChip / 100
 		local scoreStr = tempScore > 0 and "+"..tostring(tempScore) or tempScore
 		scoreLable:setColor(color)
 		scoreLable:setString(scoreStr)

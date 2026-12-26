@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { Action, Load, Pager, Panel, Table, useLoad } from "./ui";
+import React, { useEffect, useRef, useState } from "react";
+import { Action, Badge, Load, Pager, Panel, Table, useLoad } from "./ui";
 import { Form, uidField } from "./controls";
 import { query } from "./api";
 
@@ -62,23 +62,29 @@ function face(code, level) {
     return (
       "天 地 人 鹅 梅 长三 板凳 斧头 红头 高脚 零霖 杂九 杂八 杂七 杂五 丁三 猴六".split(
         " ",
-      )[code - 1] ?? code
+      )[code - 1] ?? "牌#" + code
     );
   if (words.has(level))
-    return code === 42 ? "鬼" : (code > 16 ? large : small)[rank - 1];
+    return code === 42
+      ? "鬼"
+      : ((code > 16 ? large : small)[rank - 1] ?? "牌#" + code);
   if (level === 388) {
     if (code === 45) return "别杠";
-    if (code > 32) return Array.from("孔己化千土子上大人可知礼")[code - 33];
-    return (code > 16 ? "花" : "") + (rank === 1 ? "乙" : small[rank - 1]);
+    if (code > 32)
+      return Array.from("孔己化千土子上大人可知礼")[code - 33] ?? "牌#" + code;
+    const ch = rank === 1 ? "乙" : small[rank - 1];
+    return ch ? (code > 16 ? "花" : "") + ch : "牌#" + code;
   }
   if (level === 384) return (code > 16 ? "红" : "黑") + pip;
   if (mahjong.has(level)) {
     if (code === 65) return "红中";
     if (code >= 49 && code <= 55) return "东南西北中发白"[code - 49];
-    return rank + "万条筒"[suit];
+    const suitName = "万条筒"[suit];
+    return suitName && rank >= 1 && rank <= 9 ? rank + suitName : "牌#" + code;
   }
   if (code === 78 || code === 79) return code === 78 ? "小王" : "大王";
-  return "♦♣♥♠"[suit] + pip;
+  const suitSym = "♦♣♥♠"[suit];
+  return suitSym && rank >= 1 && rank <= 13 ? suitSym + pip : "牌#" + code;
 }
 const faces = (cards, level) =>
   (cards ?? []).map((c) => face(c, Number(level))).join(" ");
@@ -91,9 +97,19 @@ export const phases = {
   CLOSED: "已解散",
 };
 
+function localDateTimeInput(offsetMs = 0) {
+  const d = new Date(Date.now() + offsetMs);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 export function FriendRoomSearch({ uid, open }) {
   const [filter, setFilter] = useState(null),
-    [page, setPage] = useState(0);
+    [page, setPage] = useState(0),
+    [defaultRange] = useState(() => ({
+      since: localDateTimeInput(-7 * 86400000),
+      until: localDateTimeInput(3600000),
+    }));
   const data = useLoad(
     filter
       ? query("workbench/friend-rooms", { ...filter, offset: page * 50 })
@@ -117,7 +133,7 @@ export function FriendRoomSearch({ uid, open }) {
     <Panel title="按玩家和时间查好友桌">
       <Form
         inline
-        initial={{ uid }}
+        initial={{ uid, ...defaultRange }}
         fields={[
           uidField,
           { name: "since", label: "从（本地时间）", type: "datetime-local" },
@@ -135,11 +151,16 @@ export function FriendRoomSearch({ uid, open }) {
                 labels={{ code: "好友桌房号", lastActivity: "最后活动时间" }}
                 rows={rows
                   .slice(0, 50)
-                  .map((r) => ({
-                    ...r,
-                    phase: phases[r.phase] ?? r.phase,
-                    lastActivity: new Date(r.lastActivityUtc).toLocaleString(),
-                  }))}
+                  .map((r) => {
+                    const dt = new Date(r.lastActivityUtc);
+                    return {
+                      ...r,
+                      phase: phases[r.phase] ?? r.phase,
+                      lastActivity: Number.isFinite(dt.getTime())
+                        ? dt.toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false })
+                        : r.lastActivityUtc || "—",
+                    };
+                  })}
                 action={(r) => (
                   <Action
                     onClick={() =>
@@ -159,21 +180,71 @@ export function FriendRoomSearch({ uid, open }) {
   );
 }
 
-export function FriendReplays({ code, level }) {
+function formatBoardSummary(board, level) {
+  if (!board || typeof board !== "object") return null;
+  const entries = [];
+  if (board.landlord != null && Number(board.landlord) >= 0)
+    entries.push(`地主：${Number(board.landlord) + 1} 座`);
+  if (board.multiplier != null) entries.push(`倍数：${board.multiplier}x`);
+  if (Array.isArray(board.bottom) && board.bottom.length)
+    entries.push(`底牌：${faces(board.bottom, level)}`);
+  if (board.wall != null) entries.push(`牌墙余牌：${board.wall}`);
+  if (Array.isArray(board.birds) && board.birds.length)
+    entries.push(`抓鸟：${faces(board.birds, level)}`);
+  if (board.pot != null) entries.push(`底池：${board.pot}`);
+  if (Array.isArray(board.last) && board.last.length)
+    entries.push(`桌面上一手：${faces(board.last, level)}`);
+  return entries.length ? entries.join(" · ") : null;
+}
+
+export function FriendReplays({ code, level, onOpenDispute }) {
   const [page, setPage] = useState(0),
     [deal, setDeal] = useState(null),
     [step, setStep] = useState(0);
+  const replayRef = useRef(null);
   const path = "workbench/friend-rooms/" + code;
   const deals = useLoad(query(path + "/deals", { offset: page * 50 }));
-  const frame = useLoad(
+  const fullReplay = useLoad(
     deal
-      ? query(path + "/replay", {
+      ? query(path + "/replay/full", {
           round: deal.roundNo,
           deal: deal.dealNo,
-          step,
         })
       : null,
   );
+
+  const maxFrameStep = Array.isArray(fullReplay.data?.frames)
+    ? Math.max(0, fullReplay.data.frames.length - 1)
+    : fullReplay.data?.steps ?? 0;
+  useEffect(() => {
+    if (!deal || !fullReplay.data) return;
+    function onKey(e) {
+      if (
+        e.target &&
+        ["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName)
+      )
+        return;
+      // 若当前有更高层的模态弹窗（如登记争议工单或二次确认框）打开且不包含当前牌谱容器，则忽略方向键
+      const openDialogs = document.querySelectorAll("dialog[open]");
+      if (
+        openDialogs.length &&
+        replayRef.current &&
+        !openDialogs[openDialogs.length - 1].contains(replayRef.current)
+      ) {
+        return;
+      }
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        setStep((s) => Math.max(0, s - 1));
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        setStep((s) => Math.min(maxFrameStep, s + 1));
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [deal, fullReplay.data, maxFrameStep]);
+
   if (!deal)
     return (
       <section>
@@ -213,60 +284,143 @@ export function FriendReplays({ code, level }) {
       </section>
     );
   return (
-    <section>
-      <h3 className="op-subhead">
-        第 {deal.roundNo} 局 · 第 {deal.dealNo} 次发牌
-      </h3>
-      <Action onClick={() => setDeal(null)}>返回牌谱列表</Action>
-      <Load state={frame}>
-        {(f) => (
-          <>
-            <p>
-              {f.move
-                ? f.move.seat +
-                  1 +
-                  " 座 · " +
-                  (moves[f.move.action] ?? f.move.action) +
-                  " " +
-                  faces(f.move.cards, level)
-                : "发牌"}
-              　·　第 {f.step} / {f.steps} 步
-            </p>
-            <Table
-              rows={f.hands.map((hand, i) => ({
-                seat: i + 1,
-                uid: f.players[i],
-                hand: faces(hand, level),
-                points: f.points?.[i],
-              }))}
-              columns={["seat", "uid", "hand", "points"]}
-              labels={{ seat: "座位", hand: "手牌", points: "结算积分" }}
-            />
-            <div className="op-actions">
-              <Action disabled={f.step === 0} onClick={() => setStep(0)}>
-                发牌
-              </Action>
-              <Action
-                disabled={f.step === 0}
-                onClick={() => setStep(f.step - 1)}
-              >
-                上一步
-              </Action>
-              <Action
-                disabled={f.step >= f.steps}
-                onClick={() => setStep(f.step + 1)}
-              >
-                下一步
-              </Action>
-              <Action
-                disabled={f.step >= f.steps}
-                onClick={() => setStep(f.steps)}
-              >
-                最后一步
-              </Action>
+    <section className="op-stack" ref={replayRef}>
+      <div className="split-line">
+        <h3 className="op-subhead">
+          第 {deal.roundNo} 局 · 第 {deal.dealNo} 次发牌（支持键盘 ← / → 单步复盘）
+        </h3>
+        <div className="op-inline">
+          {onOpenDispute && (
+            <Action
+              onClick={() =>
+                onOpenDispute({
+                  roundNo: deal.roundNo,
+                  dealNo: deal.dealNo,
+                  step,
+                  players: fullReplay.data?.players,
+                })
+              }
+            >
+              登记此局争议工单
+            </Action>
+          )}
+          <Action onClick={() => setDeal(null)}>返回牌谱列表</Action>
+        </div>
+      </div>
+      <Load state={fullReplay}>
+        {(full) => {
+          const frames = Array.isArray(full.frames) ? full.frames : [];
+          const maxStep = Math.max(0, frames.length - 1);
+          const clampedStep = Math.min(Math.max(0, step), maxStep);
+          const f = frames[clampedStep] || {
+            step: 0,
+            hands: [],
+            board: null,
+          };
+          const effLevel = full.level ?? level;
+          const boardSummary = formatBoardSummary(f.board, effLevel);
+          return (
+            <div className="op-stack">
+              <div className="replay-scrubber">
+                <div className="split-line">
+                  <strong>
+                    {f.move
+                      ? `${f.move.seat + 1} 座（${full.playerNames?.[f.move.seat] || full.players?.[f.move.seat] || ""}）· ${
+                          moves[f.move.action] ?? f.move.action
+                        } ${faces(f.move.cards, effLevel)}`
+                      : "初始发牌局面"}
+                  </strong>
+                  <Badge tone="info">
+                    第 {f.step} / {full.steps} 步 · {outcomes[full.outcome] ?? full.outcome}
+                  </Badge>
+                </div>
+                {maxStep > 0 && (
+                  <input
+                    type="range"
+                    aria-label="牌谱步数进度条"
+                    min={0}
+                    max={maxStep}
+                    value={clampedStep}
+                    onChange={(e) => setStep(Number(e.target.value))}
+                  />
+                )}
+                {boardSummary && <p className="op-note">{boardSummary}</p>}
+              </div>
+
+              <Table
+                rows={(f.hands || []).map((hand, i) => ({
+                  seat: i + 1 + " 座",
+                  uid: full.players?.[i],
+                  nickName: full.playerNames?.[i] || "—",
+                  handCount: Array.isArray(hand) ? hand.length : 0,
+                  hand: faces(hand, effLevel) || "（已出完）",
+                  points: f.points?.[i] != null ? f.points[i] : "—",
+                }))}
+                columns={["seat", "uid", "nickName", "handCount", "hand", "points"]}
+                labels={{
+                  seat: "座位",
+                  nickName: "玩家昵称",
+                  handCount: "余牌数",
+                  hand: "当前手牌",
+                  points: "结算积分",
+                }}
+              />
+
+              <div className="op-actions">
+                <Action disabled={clampedStep === 0} onClick={() => setStep(0)}>
+                  初始发牌
+                </Action>
+                <Action
+                  disabled={clampedStep === 0}
+                  onClick={() => setStep(clampedStep - 1)}
+                >
+                  上一步 (←)
+                </Action>
+                <Action
+                  disabled={clampedStep >= maxStep}
+                  onClick={() => setStep(clampedStep + 1)}
+                >
+                  下一步 (→)
+                </Action>
+                <Action
+                  disabled={clampedStep >= maxStep}
+                  onClick={() => setStep(maxStep)}
+                >
+                  终局结算
+                </Action>
+              </div>
+
+              {frames.length > 1 && (
+                <div className="replay-timeline" aria-label="出牌动作时间轴">
+                  {frames.map((item) => {
+                    const label = item.move
+                      ? `#${item.step} ${item.move.seat + 1}座 ${
+                          moves[item.move.action] ?? item.move.action
+                        }${
+                          item.move.cards?.length
+                            ? " " + faces(item.move.cards, effLevel)
+                            : ""
+                        }`
+                      : "#0 发牌";
+                    return (
+                      <button
+                        key={item.step}
+                        type="button"
+                        className={
+                          "replay-step-chip" +
+                          (item.step === clampedStep ? " is-current" : "")
+                        }
+                        onClick={() => setStep(item.step)}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
-          </>
-        )}
+          );
+        }}
       </Load>
     </section>
   );

@@ -2,15 +2,15 @@ local namecheckScene = class("namecheckScene")
 
 function namecheckScene:showScene()
 
-	if SCENENOW["scene"] ~= nil then
+	local scene = SCENENOW and SCENENOW["scene"]
+	if scene ~= nil and not (tolua and tolua.isnull and tolua.isnull(scene)) then
 
         self:removeScene()
 
 	    local s = cc.CSLoader:createNode(NameCheckSceneCsb_filePath)
 	    s:setName("namecheckScene")
-	    SCENENOW["scene"]:addChild(s)
-        action = cc.CSLoader:createTimeline(NameCheckSceneCsb_filePath)
-        action:retain()
+	    scene:addChild(s)
+        local action = cc.CSLoader:createTimeline(NameCheckSceneCsb_filePath)
         s:runAction(action)
         action:gotoFrameAndPlay(0, 25, false)
 
@@ -173,30 +173,19 @@ function namecheckScene:authIdCard(uid, name, idCardNo, phone)
         type_= "POST",
         requestMsg = "正在进行实名认证",
         callBack = function(data)
-
-            local responseData = data.netData
-            if responseData then
-
-                responseData = json.decode(responseData)
-                dump(responseData, "-----实名认证返回-----")
-
-                local returnCode = responseData.returnCode
-                if returnCode == "0" then
-                    require(CommonTips_filePath):showTips("提示", "", 3, "身份资料已登记")
-
-                else
-                    if responseData.error ~= nil then
-                        require(CommonTips_filePath):showTips("提示", "", 3, responseData.error)
-
-                    else
-                        require(CommonTips_filePath):showTips("提示", "", 3, "未知错误，实名认证失败")
-
-                    end
-
-                end
-
+            local ok, responseData = pcall(json.decode, data and data.netData)
+            if not ok or type(responseData) ~= "table" then
+                require(CommonTips_filePath):showTips("提示", "", 3, "服务响应异常，实名认证失败")
+                return
             end
-
+            if tonumber(responseData.returnCode) == 0 then
+                if self and not (tolua and tolua.isnull and tolua.isnull(self)) then
+                    self:removeScene()
+                end
+                require(CommonTips_filePath):showTips("提示", "", 3, "身份资料已登记")
+            else
+                require(CommonTips_filePath):showTips("提示", "", 3, responseData.error or "未知错误，实名认证失败")
+            end
         end
 
     })
@@ -204,12 +193,14 @@ function namecheckScene:authIdCard(uid, name, idCardNo, phone)
 end
 
 function namecheckScene:removeScene()
-
-	local s = SCENENOW["scene"]:getChildByName("namecheckScene")
-    if s then
+    local scene = SCENENOW and SCENENOW["scene"]
+    if not scene or (tolua and tolua.isnull and tolua.isnull(scene)) then
+        return
+    end
+    local s = scene:getChildByName("namecheckScene")
+    if s and not (tolua and tolua.isnull and tolua.isnull(s)) then
         s:removeSelf()
     end
-
 end
 
 return namecheckScene

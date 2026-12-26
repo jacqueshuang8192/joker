@@ -59,7 +59,7 @@ function gameVideoScene:ctor(data, level)
     self._scene = self
     g_mainScene = self
 
-    local info = json.decode(data)
+    local info = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(data)
     TOTALCHIPS = info.totalChips
     dump(TOTALCHIPS)
 

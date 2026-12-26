@@ -60,6 +60,58 @@ public class FriendTableHistory {
         return frame(null,code,step,queries.sealedReplay(code,round,deal));
     }
 
+    /** 一次性重建整局全部步数快照，供客服复盘台时间轴拖拽零延迟切换且单次仅写一条审计日志。 */
+    public Map<String, Object> reviewFull(int code, int round, int deal) {
+        var stored = queries.sealedReplay(code, round, deal);
+        if (stored == null) throw new IllegalArgumentException("本局没有可查看的已封存牌谱");
+        FriendTables.Journal journal;
+        try { journal = json.readValue(stored.journal(), FriendTables.Journal.class); }
+        catch (JsonProcessingException ex) { throw new IllegalStateException("牌谱读取失败", ex); }
+        int total = journal.moves().size();
+        var rules = FriendRules.forLevel(stored.level());
+        var state = rules.start(journal.deck(), Objects.requireNonNullElse(journal.first(), -1), journal.mahjong());
+        var players = db.rows(select(FriendTables.SEAT, "uid").where(field("code").eq(code))
+                .orderBy(field("position").asc())).stream().map(row -> row.getInt("uid")).toList();
+        List<String> playerNames;
+        if (!players.isEmpty()) {
+            Map<Integer, String> names = new HashMap<>();
+            for (var row : db.rows(select("t_user", "userid", "nick_name").where(field("userid").in(players)))) {
+                Long id = row.getLong("userid");
+                String nick = row.getString("nick_name");
+                if (id != null && nick != null && !nick.isBlank()) names.put(id.intValue(), nick.trim());
+            }
+            playerNames = players.stream().map(id -> names.getOrDefault(id, "玩家" + id)).toList();
+        } else {
+            playerNames = List.of();
+        }
+        List<Map<String, Object>> frames = new ArrayList<>(total + 1);
+        for (int step = 0; step <= total; step++) {
+            if (step > 0) state.apply(journal.moves().get(step - 1));
+            var snapshot = new LinkedHashMap<String, Object>();
+            snapshot.put("step", step);
+            snapshot.put("phase", state.phase());
+            snapshot.put("board", state.board(0));
+            if (step > 0) snapshot.put("move", journal.moves().get(step - 1));
+            var hands = new ArrayList<List<Integer>>(rules.seats);
+            for (int i = 0; i < rules.seats; i++) hands.add(List.copyOf(state.hand(i)));
+            snapshot.put("hands", hands);
+            if ("FINISHED".equals(state.phase())) snapshot.put("points", state.points());
+            frames.add(snapshot);
+        }
+        var out = new LinkedHashMap<String, Object>();
+        out.put("code", code);
+        out.put("level", rules.level);
+        out.put("gameName", rules.displayName);
+        out.put("round", round);
+        out.put("deal", deal);
+        out.put("outcome", stored.outcome());
+        out.put("steps", total);
+        out.put("players", players);
+        out.put("playerNames", playerNames);
+        out.put("frames", frames);
+        return out;
+    }
+
     private Map<String,Object> frame(Integer uid,int code,int step,FriendTableMapper.Replay stored) {
         if (stored == null) throw new IllegalArgumentException("本局没有可查看的已封存牌谱");
         FriendTables.Journal journal;
@@ -77,6 +129,17 @@ public class FriendTableHistory {
         var players = db.rows(select(FriendTables.SEAT, "uid").where(field("code").eq(code))
                 .orderBy(field("position").asc())).stream().map(row -> row.getInt("uid")).toList();
         result.put("players",players);
+        if (!players.isEmpty()) {
+            Map<Integer, String> names = new HashMap<>();
+            for (var row : db.rows(select("t_user", "userid", "nick_name").where(field("userid").in(players)))) {
+                Long id = row.getLong("userid");
+                String nick = row.getString("nick_name");
+                if (id != null && nick != null && !nick.isBlank()) names.put(id.intValue(), nick.trim());
+            }
+            result.put("playerNames", players.stream().map(id -> names.getOrDefault(id, "玩家" + id)).toList());
+        } else {
+            result.put("playerNames", List.of());
+        }
         result.put("board",state.board(uid==null ? 0 : players.indexOf(uid)));
         if (step>0) result.put("move",journal.moves().get(step-1));
         var hands = new ArrayList<List<Integer>>();

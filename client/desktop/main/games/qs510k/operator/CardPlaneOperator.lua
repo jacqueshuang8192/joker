@@ -473,7 +473,8 @@ end
 -- 重新显示牌 状态全部清洗 默认视为玩家手中牌 减少了
 function  CardPlaneOperator:setCard(flag)
 
-    local len = #USER_INFO.cards
+    local len = type(USER_INFO and USER_INFO.cards) == "table" and #USER_INFO.cards or 0
+    if len <= 0 then return end
     self:clearUserCards(CARD_PLAYERTYPE_MY)
 
     local startx = 30

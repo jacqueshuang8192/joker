@@ -58,7 +58,7 @@ end
 
 function RoomCommonPDKLayer:showSendMsg()
     self.sendMsgLayer = require("hall.roomCommonUI.GameMsgLayer").new()
-    if tolua.isnull(self.sendMsgLayer) then
+    if self.sendMsgLayer and not tolua.isnull(self.sendMsgLayer) and SCENENOW and SCENENOW["scene"] then
         self.sendMsgLayer:addTo(SCENENOW["scene"])
     end
 end
@@ -100,11 +100,9 @@ end
 --state 0,拒绝 1,同意 2,未选择 3,申请人
 function RoomCommonPDKLayer:exchangeStateBySel(uId,state)
     local info = {userId = uId, state = state}
-    -- if self.disbandLayer == nil then
-    --     print("sadfsdfgsdfg-------------------")
-    -- else
+    if self.disbandLayer and not tolua.isnull(self.disbandLayer) then
         self.disbandLayer:exChangeState(info)
-    -- end
+    end
 end
 
 function RoomCommonPDKLayer:toRejectDisbandRoom()
@@ -165,8 +163,10 @@ end
 
 function RoomCommonPDKLayer:clearDisbandLayer()
     if self.disbandLayer ~= nil then
-        self.disbandLayer:clearState()
-        self.disbandLayer:removeFromParent()
+        if not tolua.isnull(self.disbandLayer) then
+            self.disbandLayer:clearState()
+            self.disbandLayer:removeFromParent()
+        end
         self.disbandLayer = nil
     end
 end
@@ -232,7 +232,11 @@ function RoomCommonPDKLayer:StartClock( ... )
 end
 
 function RoomCommonPDKLayer:onExit()
-    --g_roomCommonLayer = nil
+    self:DeleteTimer()
+    self:clearDisbandLayer()
+    if g_roomCommonLayer == self then
+        g_roomCommonLayer = nil
+    end
 end
 
 return RoomCommonPDKLayer

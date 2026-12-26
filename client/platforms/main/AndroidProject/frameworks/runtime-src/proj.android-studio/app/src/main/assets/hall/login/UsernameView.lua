@@ -2,18 +2,21 @@ local M = {}
 local theme = require("hall.Theme")
 local bodyFont, titleFont = theme.font, theme.titleFont
 local paper, ink, muted = theme.paper, theme.ink, theme.muted
+local brass, lightMuted = theme.brass, theme.lightMuted
 local vermilion = theme.accent
+local errRed = cc.c3b(236, 114, 102)
 local ticket = require("hall.TicketSkin")
 local box,label,onTap = ticket.box,ticket.label,ticket.tap
 
 local function sheetSurface(parent,width,height,x,y)
-    local sheet = ticket.paper(parent,width,height,x,y)
-    box(sheet,width-90,1,width/2,height-77,theme.paperEdge)
+    local sheet = ticket.lacquerPanel(parent,width,height,x,y)
+    local line = box(sheet,width-84,1,width/2,height-74,brass)
+    line:setBackGroundColorOpacity(130)
     return sheet
 end
 
 local function actionButton(parent,caption,w,h,x,y,primary,points,icon)
-    return ticket.button(parent,caption,w,h,x,y,primary and "red" or "cream",points,icon)
+    return ticket.button(parent,caption,w,h,x,y,primary and "red" or "dark",points,icon)
 end
 
 local function textAction(parent, caption, width, x, y, action, primary)
@@ -22,46 +25,52 @@ local function textAction(parent, caption, width, x, y, action, primary)
         onTap(button,action)
         return button,title
     end
-    local hit=box(parent,width,44,x,y,theme.paperAlt)
+    local hit=box(parent,width,40,x,y,theme.surface)
     hit:setBackGroundColorOpacity(0)
     hit:setTouchEnabled(true)
-    local title=label(hit,caption,20,width/2,22,ink)
+    local title=label(hit,caption,18,width/2,20,brass)
     hit:addTouchEventListener(function(sender,event)
         local pressed=event==ccui.TouchEventType.began or (event==ccui.TouchEventType.moved and sender:isHighlighted())
-        hit:setBackGroundColorOpacity(pressed and 255 or 0)
-        title:setColor(pressed and vermilion or ink)
+        hit:setBackGroundColorOpacity(pressed and 120 or 0)
+        title:setColor(pressed and paper or brass)
         if event==ccui.TouchEventType.ended then action() end
     end)
     return hit,title
 end
 
 local function closeButton(parent, x, y)
-    return actionButton(parent,"",48,48,x,y,false,20,"close")
+    local skin = require("hall.PopupSkin")
+    if ccui and ccui.Button and ccui.Button.create and skin.closeButton then
+        local btn = ccui.Button:create()
+        skin.closeButton(btn, 42)
+        btn:setPosition(x, y)
+        parent:addChild(btn, 10)
+        return btn
+    end
+    return actionButton(parent,"",44,44,x,y,false,20,"close")
 end
 
 local function input(parent, caption, y, secret, onEdit, wide)
-    local width, height = wide and 380 or 362, 54
-    label(parent, caption, 21, wide and 32 or 60, y, ink):setAnchorPoint(cc.p(0, 0.5))
-    local rim = box(parent, width, height, wide and 288 or 350, y, theme.paperEdge)
-    box(rim, width - 2, height - 2, width / 2, height / 2, theme.field)
-    local focusLine = box(rim,width-2,3,width/2,2,vermilion)
+    local width, height = wide and 380 or 362, 52
+    label(parent, caption, 20, wide and 32 or 60, y, lightMuted):setAnchorPoint(cc.p(0, 0.5))
+    local rim = ticket.lacquerInset(parent, width, height, wide and 288 or 350, y)
+    local focusLine = box(rim,width-16,2,width/2,3,brass)
     focusLine:setVisible(false)
     local field = ccui.EditBox:create(cc.size(width - 28, height - 4), ccui.Scale9Sprite:create())
     field:setPosition(width / 2, height / 2)
     field:setInputMode(cc.EDITBOX_INPUT_MODE_SINGLELINE)
     field:setInputFlag(secret and cc.EDITBOX_INPUT_FLAG_PASSWORD or cc.EDITBOX_INPUT_FLAG_SENSITIVE)
     field:setMaxLength(secret and 255 or 20)
-    field:setFontColor(ink)
-    field:setFontSize(23)
+    field:setFontColor(paper)
+    field:setFontSize(22)
     field:setFontName(bodyFont)
-    local hint = label(rim, "", 20, 15, height / 2, muted)
+    local hint = label(rim, "", 18, 16, height / 2, lightMuted)
     hint:setAnchorPoint(cc.p(0, 0.5))
     field:registerScriptEditBoxHandler(function(event)
         if onEdit then onEdit(field:getText()) end
         local editing = event == "began" or event == "changed"
         hint:setVisible(not editing and field:getText() == "")
         focusLine:setVisible(editing)
-        rim:setBackGroundColor(editing and vermilion or theme.paperEdge)
     end)
     rim:addChild(field)
     return field, hint
@@ -109,7 +118,7 @@ local function post(view, url, contentType, body, callback)
     xhr:setRequestHeader("Content-Type",contentType.."; charset=utf-8")
     xhr.timeout=15
     xhr:registerScriptHandler(function()
-        if xhr.readyState~=4 and xhr.status~=0 then return end
+        if xhr.readyState~=nil and xhr.readyState~=4 then return end
         xhr:unregisterScriptHandler()
         if tolua.isnull(view) or view:getParent()==nil then return end
         if xhr.status~=200 then callback(nil); return end
@@ -168,23 +177,31 @@ local function open(loginLayer, entry, startWithRegistration)
 
     local panelWidth, panelHeight, stubWidth = 522, 392, 150
     local scale = math.min(1, (w-44)/(panelWidth+stubWidth), (h-86)/panelHeight)
-    local folio = ticket.paper(overlay,panelWidth+stubWidth,panelHeight,w/2,h*0.47)
+    local folio = ticket.lacquerPanel(overlay,panelWidth+stubWidth,panelHeight,w/2,h*0.48)
     folio:setScale(scale)
-    ticket.station(folio,stubWidth-4,panelHeight-4,stubWidth/2+1,panelHeight/2,"强 运")
-    local panel = box(folio,panelWidth-4,panelHeight-4,stubWidth+panelWidth/2,panelHeight/2,paper)
-    local heading = label(panel,"",35,32,343,ink)
-    box(panel,panelWidth-78,1,panelWidth/2-5,305,theme.paperEdge)
+    ticket.station(folio,stubWidth-12,panelHeight-20,stubWidth/2+5,panelHeight/2,"强 运")
+    local sep = box(folio,1,panelHeight-32,stubWidth+2,panelHeight/2,brass)
+    sep:setBackGroundColorOpacity(125)
+    local panel = box(folio,panelWidth-8,panelHeight-12,stubWidth+panelWidth/2,panelHeight/2,ink)
+    panel:setBackGroundColorOpacity(0)
+    local heading = label(panel,"",32,32,340,brass)
+    local ruleLine = box(panel,panelWidth-78,1,panelWidth/2-5,304,brass)
+    ruleLine:setBackGroundColorOpacity(120)
     heading:setAnchorPoint(cc.p(0, 0.5))
     local wechat = loginLayer.btnLogin
     entry:setVisible(false)
+    if loginLayer.loginDock then loginLayer.loginDock:setVisible(false) end
     if loginLayer.loginBrand then loginLayer.loginBrand:setVisible(false) end
+    if loginLayer.loginBrandSub then loginLayer.loginBrandSub:setVisible(false) end
     wechat:setVisible(false)
     local pending, registering = false, false
-    local close = closeButton(panel,454,344)
+    local close = closeButton(panel,466,342)
     onTap(close, function()
         if pending then return end
         entry:setVisible(true)
+        if loginLayer.loginDock then loginLayer.loginDock:setVisible(true) end
         if loginLayer.loginBrand then loginLayer.loginBrand:setVisible(true) end
+        if loginLayer.loginBrandSub then loginLayer.loginBrandSub:setVisible(true) end
         wechat:setVisible(loginLayer.wechatOpen == true)
         overlay:removeFromParent()
     end)
@@ -199,9 +216,9 @@ local function open(loginLayer, entry, startWithRegistration)
     end
     local username, nameHint = input(panel, "账号", 249, false, updateProfileLink,true)
     local password, passHint = input(panel, "密码", 181, true,nil,true)
-    local status = label(panel, "", 18, panelWidth / 2, 133, vermilion)
+    local status = label(panel, "", 16, panelWidth / 2, 134, errRed)
     local function showStatus(message, isHint)
-        status:setColor(isHint and muted or vermilion)
+        status:setColor(isHint and lightMuted or errRed)
         status:setString(message or "")
     end
     local primary, primaryText, switchButton, switchText
@@ -234,28 +251,29 @@ local function open(loginLayer, entry, startWithRegistration)
         folio:setVisible(false)
         local view=sheetSurface(overlay,590,height,w/2,h/2)
         view:setScale(math.min(1,(w-36)/590,(h-36)/height))
-        local header=label(view,title,30,48,height-41)
+        local header=label(view,title,28,48,height-39,brass)
         header:setAnchorPoint(cc.p(0,0.5))
         return view
     end
 
     local function saveCode(name,code,done)
         local view=sheet("保存一次性恢复码",372)
-        label(view,"用户名  "..name,22,295,248,ink)
+        label(view,"用户名  "..name,20,295,254,paper)
         local groups={}
         for group in code:gmatch("....") do groups[#groups+1]=group end
         local line1,line2=table.concat(groups,"-",1,4),table.concat(groups,"-",5,8)
         local fullCode=line1.."-"..line2
-        label(view,line1,28,295,206,ink)
-        label(view,line2,28,295,172,ink)
-        local tip=label(view,"恢复码只显示一次，请按两行顺序保存，勿交给他人。",18,295,121,muted)
+        local codeCard = ticket.lacquerInset(view, 480, 90, 295, 190)
+        label(codeCard,line1,26,240,62,brass)
+        label(codeCard,line2,26,240,28,brass)
+        local tip=label(view,"恢复码只显示一次，请按两行顺序保存，勿交给他人。",16,295,121,lightMuted)
         if device.platform == "android" then
             local copyBtn=actionButton(view,"复制恢复码",196,48,185,57,false,20,"copy")
             onTap(copyBtn,function()
                 local ok = require("cocos.cocos2d.luaj").callStaticMethod("com/j/joker/mobile/PlayerShare","send",
                     {"copy","强运恢复码","恢复码已复制，请妥善保存",fullCode,""},
                     "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V")
-                tip:setColor(ok and ink or vermilion)
+                tip:setColor(ok and brass or errRed)
                 tip:setString(ok and "恢复码已复制到剪贴板，请粘贴保存到安全位置。" or "无法复制到剪贴板，请手动记录以上两行。")
             end)
             textAction(view,"已保存，继续",196,405,57,function()
@@ -288,9 +306,9 @@ local function open(loginLayer, entry, startWithRegistration)
         newHint:setString("设置 8 至 64 字节的新密码")
         local confirm,confirmHint=input(view,"确认密码",175,true)
         confirmHint:setString("再次输入新密码")
-        local note=label(view,"",18,295,127,vermilion)
+        local note=label(view,"",17,295,127,errRed)
         local function setNote(text, isInfo)
-            note:setColor(isInfo and muted or vermilion)
+            note:setColor(isInfo and lightMuted or errRed)
             note:setString(text or "")
         end
         local sending=false
@@ -329,7 +347,7 @@ local function open(loginLayer, entry, startWithRegistration)
                 setNote("正在发送验证码…", true)
                 post(view,base.."/playerUser/phone/requestCode","application/json",json.encode({phone=phone}),function(result)
                     sending=false
-                    if result and result.returnCode == "0" then
+                    if result and tostring(result.returnCode) == "0" then
                         setNote(result.data or "验证码已发送，请查收", true)
                         if bm and bm.SchedulerPool then
                             cooldown = 60
@@ -370,7 +388,7 @@ local function open(loginLayer, entry, startWithRegistration)
                 "application/json",json.encode(payload),function(result)
                     sending=false
                     if not result then setNote("结果待确认，可先用新密码登录"); return end
-                    if result.returnCode~="0" then setNote(result.error or "未能更改密码"); return end
+                    if tostring(result.returnCode) ~= "0" then setNote(result.error or "未能更改密码"); return end
                     view:removeFromParent()
                     setMode(false)
                     username:setText(name); nameHint:setVisible(false)
@@ -401,7 +419,7 @@ local function open(loginLayer, entry, startWithRegistration)
                 else showStatus("无法连接登录服务，请稍后重试") end
                 return
             end
-            if result.returnCode~="0" then showStatus(result.error or "登录服务响应异常"); return end
+            if tostring(result.returnCode) ~= "0" then showStatus(result.error or "登录服务响应异常"); return end
             local data=type(result.data)=="table" and result.data or {}
             local function proceed()
                 if register then
@@ -484,27 +502,77 @@ end
 
 function M.attach(layer)
     local phone, wechat = layer.btnPhone, layer.btnLogin
+    local screen = cc.Director:getInstance():getOpenGLView():getDesignResolutionSize()
+    local host = phone:getParent()
     local x = (phone:getPositionX() + wechat:getPositionX()) / 2
-    local y = (phone:getPositionY() + wechat:getPositionY()) / 2
-    -- 两个入口各有独立的按钮和按下态，中间留出不可点击的间隔。
+    if x == 0 and screen and screen.width > 0 then x = screen.width / 2 end
+    local y = 148
+    if phone:getPositionY() == 0 and wechat:getPositionY() == 0 then y = 148 end
+
+    -- 统一三枚登录键至等高 64px 鎏金圆角语言 + 底部半透明磨砂暗金托盘，彻底消除浮贴感和刺眼白砖
+    local primaryWidth, registerWidth, spacing, entryHeight = 224, 178, 16, 64
+    local wechatWidth = 212
+    local gap = 16
+
+    local hasFile = function(p)
+        return cc and cc.FileUtils and cc.FileUtils.getInstance
+            and pcall(function() return cc.FileUtils:getInstance():isFileExist(p) end)
+            and cc.FileUtils:getInstance():isFileExist(p)
+    end
+    if wechat and wechat.loadTextures and hasFile("hall/res/qiangyun/table/btn-jade.png") then
+        if wechat.ignoreContentAdaptWithSize then wechat:ignoreContentAdaptWithSize(false) end
+        if wechat.setScale9Enabled then wechat:setScale9Enabled(true) end
+        wechat:loadTextures("hall/res/qiangyun/table/btn-jade.png", "hall/res/qiangyun/table/btn-jade-down.png", "hall/res/qiangyun/ticket/button-ink-down.png")
+        if wechat.setCapInsets then wechat:setCapInsets(cc.rect(20, 14, 88, 20)) end
+        wechat:setContentSize(cc.size(wechatWidth, entryHeight))
+        if wechat.setTitleText then wechat:setTitleText("") end
+        if wechat.removeAllChildren then wechat:removeAllChildren() end
+        ticket.image(wechat, "wechat", 28, 28, 42, entryHeight / 2, paper)
+        label(wechat, "微信登录", 24, wechatWidth / 2 + 14, entryHeight / 2, paper)
+    end
+
+    local dock = nil
+    if ccui and ccui.ImageView and ccui.ImageView.create and hasFile("hall/res/qiangyun/login/login-dock.png") then
+        dock = ccui.ImageView:create("hall/res/qiangyun/login/login-dock.png")
+        dock:ignoreContentAdaptWithSize(false)
+        dock:setScale9Enabled(true)
+        dock:setCapInsets(cc.rect(24, 24, 80, 48))
+        dock:setAnchorPoint(cc.p(0.5, 0.5))
+        dock:setPosition(x, y)
+        dock:setTouchEnabled(false)
+        host:addChild(dock, -1)
+        layer.loginDock = dock
+    end
+
     local entry = ccui.Layout:create()
-    local primaryWidth,registerWidth,spacing,entryHeight=244,180,18,78
-    entry:setContentSize(cc.size(primaryWidth+spacing+registerWidth,entryHeight))
-    entry:setAnchorPoint(cc.p(0.5,0.5))
-    phone:getParent():addChild(entry)
-    -- 沿用场景中微信按钮的基线与缩放。
+    entry:setContentSize(cc.size(primaryWidth + spacing + registerWidth, entryHeight))
+    entry:setAnchorPoint(cc.p(0.5, 0.5))
+    host:addChild(entry, 2)
     entry:setScaleX(phone:getScaleX())
     entry:setScaleY(phone:getScaleY())
-    entry:setPosition(x, y)
     phone:setVisible(false)
     phone:setTouchEnabled(false)
-    local accountWidth = entry:getContentSize().width * entry:getScaleX()
-    local wechatWidth = wechat:getContentSize().width * wechat:getScaleX()
-    local gap = 32 * entry:getScaleX()
-    wechat:setPosition(x - (accountWidth + gap) / 2, y)
+
+    local function layoutDock(showWechat)
+        local sx = entry:getScaleX()
+        local accountW = entry:getContentSize().width * sx
+        local wxW = wechatWidth * sx
+        local g = gap * sx
+        if showWechat then
+            local totalW = wxW + g + accountW
+            local leftEdge = x - totalW / 2
+            wechat:setPosition(leftEdge + wxW / 2, y)
+            entry:setPosition(leftEdge + wxW + g + accountW / 2, y)
+            if dock then dock:setContentSize(cc.size(totalW + 44, entryHeight + 28)) end
+        else
+            entry:setPosition(x, y)
+            if dock then dock:setContentSize(cc.size(accountW + 44, entryHeight + 28)) end
+        end
+    end
+
     layer.wechatOpen = false
     wechat:setVisible(false)
-    entry:setPosition(x,y)
+    layoutDock(false)
     if not isiOSVerify and (device.platform == "android" or device.platform == "ios") then
         channels.read(function(flags)
             if tolua.isnull(layer) then return end
@@ -512,15 +580,16 @@ function M.attach(layer)
             layer.wechatMode = flags.wechatMode or "official"
             layer.wechatOfficial = flags.wechatOfficial == true or (layer.wechatOpen and layer.wechatMode ~= "relay")
             layer.wechatRelay = flags.wechatRelay == true or (layer.wechatOpen and (layer.wechatMode == "relay" or layer.wechatMode == "both"))
-            wechat:setVisible(layer.wechatOpen and not layer:getChildByName("usernameForm"))
-            entry:setPosition(layer.wechatOpen and x + (wechatWidth + gap) / 2 or x, y)
+            local vis = layer.wechatOpen and not layer:getChildByName("usernameForm")
+            wechat:setVisible(vis)
+            layoutDock(layer.wechatOpen)
         end)
     end
 
-    local login=actionButton(entry,"账号登录",primaryWidth,entryHeight,primaryWidth/2,entryHeight/2,true,29,"enter")
-    local register=actionButton(entry,"注册账号",registerWidth,entryHeight,primaryWidth+spacing+registerWidth/2,entryHeight/2,false,26,"add")
-    onTap(login,function() open(layer,entry,false) end)
-    onTap(register,function() open(layer,entry,true) end)
+    local login = actionButton(entry, "账号登录", primaryWidth, entryHeight, primaryWidth / 2, entryHeight / 2, true, 24, "enter")
+    local register = actionButton(entry, "注册账号", registerWidth, entryHeight, primaryWidth + spacing + registerWidth / 2, entryHeight / 2, false, 23, "add")
+    onTap(login, function() open(layer, entry, false) end)
+    onTap(register, function() open(layer, entry, true) end)
 end
 
 function M.wechat(view)
@@ -544,7 +613,7 @@ function M.wechat(view)
         if not ok or result ~= "pending" then done(ok and result or "此客户端未配置官方微信登录"); return end
         local remaining=120
         local function poll()
-            if tolua.isnull(view) or not view:getParent() then return end
+            if tolua.isnull(view) or not view:getParent() then view.wechatPending = false; return end
             local success, value=call("takeResult")
             if not success or remaining<=0 then done("微信授权未完成，请重试"); return end
             if value == "pending" then
@@ -554,10 +623,12 @@ function M.wechat(view)
             end
             local code = type(value)=="string" and value:match("^code:([%w_-]+)$")
             if not code then done(value or "微信授权已取消"); return end
-            post(view,channels.base().."/playerUser/wechat/login","application/json",
+            local base = channels.base()
+            if not base then done("请先配置本服的 HTTPS 接口地址"); return end
+            post(view,base.."/playerUser/wechat/login","application/json",
                 json.encode({code=code,device=device.platform=="ios" and 0 or 1}),function(reply)
                     local data=reply and reply.data
-                    if reply and reply.returnCode=="0" and type(data)=="table" and tonumber(data.userId) and type(data.token)=="string" and data.token~="" then
+                    if reply and tostring(reply.returnCode) == "0" and type(data)=="table" and tonumber(data.userId) and type(data.token)=="string" and data.token~="" then
                         done()
                         enterGame(data.nickName or "微信玩家",data,"wechat")
                     else done(reply and reply.error or "微信登录未完成，请重试") end
@@ -579,7 +650,7 @@ function M.wechat(view)
         })
     end
     channels.read(function(flags)
-        if tolua.isnull(view) or not view:getParent() then return end
+        if tolua.isnull(view) or not view:getParent() then view.wechatPending = false; return end
         if flags.wechatLogin ~= true then done("微信登录暂未开放"); return end
         local mode = flags.wechatMode or "official"
         local useOfficial = mode == "official" or mode == "both"

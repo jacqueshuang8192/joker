@@ -17,9 +17,11 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 public class HallWalletController {
     private final HallWalletClient wallet;
     private final RoomCardAccounts accounts;
-    public HallWalletController(HallWalletClient wallet, RoomCardAccounts accounts) {
+    private final com.j.joker.datasource.FlexStore db;
+    public HallWalletController(HallWalletClient wallet, RoomCardAccounts accounts, com.j.joker.datasource.FlexStore db) {
         this.wallet = wallet;
         this.accounts = accounts;
+        this.db = db;
     }
 
     @ExceptionHandler(InfServerException.class)
@@ -61,6 +63,29 @@ public class HallWalletController {
     }
     @PostMapping("/gold/pickUpGold")
     public Response commission(@RequestParam("XYUid") int uid,@RequestParam int count,@RequestParam String requestId)throws IOException{return wallet.execute(uid,2,count,0,requestId);}
+
+    /** 查询房主收益领取记录与来源牌局返利明细，补齐客户端收益提取对账闭环。 */
+    @PostMapping("/gold/getPickUpGoldList")
+    public Response pickUpHistory(@RequestParam("XYUid") long uid) {
+        // 命中 repository_access_record(player_id, create_time) 复合索引，避免全局尾窗截断历史提取记录。
+        var withdrawals = db.list(com.j.joker.datasource.FlexStore.select(
+                        "repository_access_record", "id", "gold_count", "create_time")
+                .where(com.j.joker.datasource.FlexStore.field("player_id").eq(uid))
+                .and(com.j.joker.datasource.FlexStore.field("type").eq(3))
+                .orderBy(com.j.joker.datasource.FlexStore.field("create_time").desc(),
+                        com.j.joker.datasource.FlexStore.field("id").desc())
+                .limit(30));
+        var credits = db.list(com.j.joker.datasource.FlexStore.select(
+                        "joker_chip_purchase", "request_id", "uid", "wanted", "rebate_activity", "rebate_rate", "rebate_gold", "rebate_time")
+                .where(com.j.joker.datasource.FlexStore.field("rebate_owner").eq(uid))
+                .and(com.j.joker.datasource.FlexStore.field("accepted").eq(1))
+                .and(com.j.joker.datasource.FlexStore.field("rebate_gold").gt(0))
+                .orderBy(com.j.joker.datasource.FlexStore.field("rebate_time").desc())
+                .limit(30));
+        var response = new Response();
+        response.setData(java.util.Map.of("withdrawals", withdrawals, "rebates", credits));
+        return response;
+    }
     @PostMapping("/fortune/giftRoomCard")
     public Response gift(@RequestParam("XYUid") int uid,@RequestParam int toUserId,@RequestParam int roomCard,@RequestParam String requestId)throws IOException{return wallet.execute(uid,3,toUserId,roomCard,requestId);}
     @PostMapping("/userFirstLoginSentCard")

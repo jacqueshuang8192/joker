@@ -76,12 +76,17 @@ public class  PayBy980Controller {
     @RequestMapping(value = "/payOrder", method = { RequestMethod.POST, RequestMethod.GET})
 //    @Operation(summary = "sf订单支付接口", responses = @ApiResponse(responseCode = "200", content = @Content(schema = @Schema(implementation = Response.class))))
     public ModelAndView payOrder(
+            @Parameter(required = false, name = "XYUid", description = "XYUid") @RequestParam(value = "XYUid", required = false) Long xyUid,
             @Parameter(required = true, name = "userId", description = "用户id") @RequestParam(value = "userId") Long userId,
             @Parameter(required = true, name = "goodsId", description = "商品id") @RequestParam(value = "goodsId") Long goodsId,
             @Parameter(required = true, name = "amount", description = "商品数量") @RequestParam(value = "amount") Integer amount,
             @Parameter(name = "payType", description = "支付类型 wei_qr:微信支付   qq_qr:QQ支付", required = false) @RequestParam(value = "payType") String payType,
             @Parameter(required = false, name = "interfaceType", description = "接口类型，JSON传J，JSONP传P") @RequestParam(required = false, value = "interfaceType") String interfaceType,
             HttpServletRequest request,Model model) {
+        if (xyUid != null && !Objects.equals(xyUid, userId)) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN, "禁止代他人创建支付订单");
+        }
+        checkOrderRateLimit(request, userId);
         channels.requireOpen("recharge");
         requireMerchant("pay.980.id","pay.980.key","pay.980.callBack","pay.980.tongdao");
         String address=checkoutAddress("pay.980.url");
@@ -89,7 +94,7 @@ public class  PayBy980Controller {
     }
 
     @ResponseBody
-    @RequestMapping(value = "payOrderCallback", method = { RequestMethod.GET }, produces = "application/json; charset=utf-8")
+    @RequestMapping(value = "payOrderCallback", method = { RequestMethod.GET, RequestMethod.POST }, produces = "application/json; charset=utf-8")
     @Operation(summary = "sf支付回调接口", responses = @ApiResponse(responseCode = "200", content = @Content(schema = @Schema(implementation = Response.class))))
     public String payOrderCallback(
             @Parameter(required = false, name = "memberid", description = "商户Id") @RequestParam(required = false,value = "memberid") String memberid,
@@ -101,7 +106,7 @@ public class  PayBy980Controller {
 
 
             HttpServletRequest request) {
-        requireMerchant("pay.980.key");
+        requireMerchant("pay.980.id", "pay.980.key");
         try {
 
             String result = payBy980Service.payOrderCallback(memberid,orderid,datetime,returncode,amount,sign);
@@ -119,17 +124,37 @@ public class  PayBy980Controller {
 
 
 
+    private static final int ORDER_RATE_WINDOW_MS = 60_000;
+    private static final int ORDER_IP_LIMIT = 40;
+    private static final int ORDER_UID_LIMIT = 20;
+
+    private void checkOrderRateLimit(HttpServletRequest request, Long userId) {
+        com.j.joker.utils.RateLimiter.check(
+                "pay:order",
+                request,
+                userId == null ? null : String.valueOf(userId),
+                ORDER_IP_LIMIT,
+                ORDER_UID_LIMIT,
+                ORDER_RATE_WINDOW_MS,
+                "下单过于频繁，请稍后再试");
+    }
+
     //多个支付的渠道
     @ResponseBody
     @RequestMapping(value = "/rongZhouPayOrder", method = { RequestMethod.POST, RequestMethod.GET})
     @Operation(summary = "荣舟订单支付接口", responses = @ApiResponse(responseCode = "200", content = @Content(schema = @Schema(implementation = Response.class))))
     public ModelAndView rongZhouPayOrder(
+            @Parameter(required = false, name = "XYUid", description = "XYUid") @RequestParam(value = "XYUid", required = false) Long xyUid,
             @Parameter(required = true, name = "userId", description = "用户id") @RequestParam(value = "userId") Long userId,
             @Parameter(required = true, name = "goodsId", description = "商品id") @RequestParam(value = "goodsId") Long goodsId,
             @Parameter(required = true, name = "amount", description = "商品数量") @RequestParam(value = "amount") Integer amount,
             @Parameter(name = "payType", description = "W : 微信支付 ， Z ： 支付宝支付 ， Y ： 银联支付", required = false) @RequestParam(value = "payType") String payType,
             @Parameter(required = false, name = "interfaceType", description = "接口类型，JSON传J，JSONP传P") @RequestParam(required = false, value = "interfaceType") String interfaceType,
             HttpServletRequest request,Model model) {
+        if (xyUid != null && !Objects.equals(xyUid, userId)) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN, "禁止代他人创建支付订单");
+        }
+        checkOrderRateLimit(request, userId);
         channels.requireOpen("recharge");
         String channel=Objects.toString(ConfigUtil.get("payChannel"),"").toLowerCase(Locale.ROOT);
         String property=switch(channel){
@@ -158,12 +183,17 @@ public class  PayBy980Controller {
     @RequestMapping(value = "/biqiPayOrder", method = { RequestMethod.POST, RequestMethod.GET})
     @Operation(summary = "比奇订单支付接口", responses = @ApiResponse(responseCode = "200", content = @Content(schema = @Schema(implementation = Response.class))))
     public String biqiPayOrder(
+            @Parameter(required = false, name = "XYUid", description = "XYUid") @RequestParam(value = "XYUid", required = false) Long xyUid,
             @Parameter(required = true, name = "userId", description = "用户id") @RequestParam(value = "userId") Long userId,
             @Parameter(required = true, name = "goodsId", description = "商品id") @RequestParam(value = "goodsId") Long goodsId,
             @Parameter(required = true, name = "amount", description = "商品数量") @RequestParam(value = "amount") Integer amount,
             @Parameter(name = "payType", description = "W : 微信支付 ， Z ： 支付宝支付 ， Y ： 银联支付", required = false) @RequestParam(value = "payType") String payType,
             @Parameter(required = false, name = "interfaceType", description = "接口类型，JSON传J，JSONP传P") @RequestParam(required = false, value = "interfaceType") String interfaceType,
             HttpServletRequest request,Model model) {
+        if (xyUid != null && !Objects.equals(xyUid, userId)) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN, "禁止代他人创建支付订单");
+        }
+        checkOrderRateLimit(request, userId);
         channels.requireOpen("recharge");
         requireMerchant("niu.key","niu.serverId","niu.channelNum","niu.NotifyUrl");
         checkoutAddress("niu.PostUrl");
@@ -207,7 +237,7 @@ public class  PayBy980Controller {
 
 
     @ResponseBody
-    @RequestMapping(value = "payOrderCallbackRongZhou", method = { RequestMethod.GET }, produces = "application/json; charset=utf-8")
+    @RequestMapping(value = "payOrderCallbackRongZhou", method = { RequestMethod.GET, RequestMethod.POST }, produces = "application/json; charset=utf-8")
     @Operation(summary = "比奇支付回调接口", responses = @ApiResponse(responseCode = "200", content = @Content(schema = @Schema(implementation = Response.class))))
     public String payOrderCallbackRongZhou(
             @Parameter(required = false, name = "orderid", description = "orderid") @RequestParam(required = false,value = "orderid") String orderid,
@@ -236,29 +266,23 @@ public class  PayBy980Controller {
     }
 
     @ResponseBody
-    @RequestMapping(value = "payOrderCallbackShanyun", method = { RequestMethod.POST }, produces = "application/json; charset=utf-8")
+    @RequestMapping(value = "payOrderCallbackShanyun", method = { RequestMethod.POST, RequestMethod.GET }, produces = "text/plain; charset=utf-8")
     @Operation(summary = "闪云支付回调接口", responses = @ApiResponse(responseCode = "200", content = @Content(schema = @Schema(implementation = Response.class))))
-    public void payOrderCallbackShanyun(
+    public String payOrderCallbackShanyun(
             HttpServletRequest request,
             HttpServletResponse response) {
-        requireMerchant("shanyun.secretKey");
+        requireMerchant("shanyun.merchantId", "shanyun.secretKey");
         try {
-
             request.setCharacterEncoding("UTF-8");
             Map<String, String[]> map = request.getParameterMap();
-
-            boolean b = payBy980Service.payOrderCallbacShanyun(map);
-            if (b) {
-                response.getWriter().println("success");
-            }else {
-                response.getWriter().println("fail");
-            }
+            return payBy980Service.payOrderCallbacShanyun(map) ? "success" : "fail";
         } catch (InfServerException ie) {
             log.warn("闪云支付回调接口失败 [" + ie.getClass().getSimpleName() + "]");
+            return "fail";
         } catch (Exception e) {
             log.warn("闪云支付回调接口失败 [" + e.getClass().getSimpleName() + "]");
+            return "fail";
         }
-
     }
 
     @ResponseBody
@@ -277,7 +301,7 @@ public class  PayBy980Controller {
             @Parameter(required = false, name = "p13_zfmoney", description = "p13_zfmoney") @RequestParam(required = false,value = "p13_zfmoney") String p13_zfmoney,
 
             HttpServletRequest request) {
-        requireMerchant("jft.pay.key");
+        requireMerchant("jft.pay.yingyongnum", "jft.pay.key");
         try {
 
             String result = payBy980Service.payOrderCallbackJFT(p1_yingyongnum,p2_ordernumber,p3_money,p4_zfstate,p5_orderid,p6_productcode,p10_sign,p11_pdesc,p12_remark,p13_zfmoney);
@@ -298,7 +322,7 @@ public class  PayBy980Controller {
     @Operation(summary = "码支付通回调接口", responses = @ApiResponse(responseCode = "200", content = @Content(schema = @Schema(implementation = Response.class))))
     public String payOrderCallbackMZF(
             HttpServletRequest request) {
-        requireMerchant("mazhifu.tongxunkey");
+        requireMerchant("mazhifu.codepayId", "mazhifu.tongxunkey");
         try {
 
             String result = payBy980Service.payOrderCallbackMZF(request);

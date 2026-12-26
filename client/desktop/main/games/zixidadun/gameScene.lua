@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 --[[
 * author:   zwm
 * date:     2019-04-11
@@ -63,7 +74,7 @@ end
 
 function zixidadungameScene:initGameConfigData(configStr)
     self._gameConfingStr = configStr
-    local data = json.decode(configStr)
+    local data = _w40SafeJsonDecode(configStr)
     self:initRoomConfigure(data or {})
     self.tableLayer:setWanfaDes(data.wanfa)
 end

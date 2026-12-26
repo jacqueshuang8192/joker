@@ -14,7 +14,7 @@
             cost_user_type=#{cost_user_type},
             cost_limit=#{costLimit},
             strength_limit=#{strengthLimit},
-            update_cost_count=update_cost_count+1
+            update_cost_count=COALESCE(update_cost_count, 0)+1
         WHERE
             group_id = #{groupId};
     </update>
@@ -24,7 +24,7 @@
     <update id="updatCostUserType">
          UPDATE  t_group_player set cost_user_type = #{costUserType} WHERE group_id = #{groupId};
     </update>
-    <select id="queryGroupOwerId" resultType="_long">
+    <select id="queryGroupOwerId" resultType="java.lang.Long">
         select ower_id from t_group_player WHERE group_id = #{groupId}
     </select>
     <select id="selectGameResultVos" resultType="com.j.joker.vo.request.common.GameResultVo">
@@ -69,27 +69,33 @@
         update
             t_group_player
         SET
-            choushui_count = choushui_count + ${choushuiCount},
-            profit_count = profit_count + ${choushuiCount},
-            profit_club_count = profit_club_count + ${shengyuCount},
-            point_pool = point_pool - ${choushuiCount}
+            choushui_count = COALESCE(choushui_count, 0) + #{choushuiCount},
+            profit_count = COALESCE(profit_count, 0) + #{choushuiCount},
+            profit_club_count = COALESCE(profit_club_count, 0) + #{shengyuCount},
+            point_pool = COALESCE(point_pool, 0) - #{choushuiCount}
         where
             group_id = #{groupId}
     </update>
     <update id="updateCluPointPool">
         update t_group_player
-        set point_pool = point_pool + ${coins}
+        set point_pool = CASE
+            WHEN #{coins} &lt; 0 THEN GREATEST(0, COALESCE(point_pool, 0) + #{coins})
+            ELSE COALESCE(point_pool, 0) + #{coins}
+        END
         where group_id = #{groupId}
+        <if test="coins != null and coins &gt; 0">
+            and COALESCE(point_pool, 0) + COALESCE(profit_count, 0) + #{coins} &lt;= COALESCE(max_point, 0)
+        </if>
     </update>
     <update id="updateCluProfitCount">
         update t_group_player
         set
-            profit_count = profit_count + #{profitCount},
-            profit_club_count = profit_club_count + #{profitClubCount},
-            point_pool = point_pool + #{pointPool}
+            profit_count = COALESCE(profit_count, 0) + #{profitCount},
+            profit_club_count = COALESCE(profit_club_count, 0) + #{profitClubCount},
+            point_pool = COALESCE(point_pool, 0) + #{pointPool}
         where group_id = #{groupId}
         <if test="profitClubCount != null and profitClubCount &lt; 0">
-            and profit_club_count + #{profitClubCount} &gt;= 0
+            and COALESCE(profit_club_count, 0) + #{profitClubCount} &gt;= 0
         </if>
     </update>
     <update id="updateClubOwnerId">
@@ -97,6 +103,22 @@
             ower_id = #{assignor}
         where group_id = #{groupId} and ower_id = #{ownerId}
     </update>
+    <select id="lockClub" resultType="com.j.joker.model.TGroupPlayer">
+        select * from t_group_player where group_id = #{groupId} for update
+    </select>
+    <select id="countActiveClubActivities" resultType="int">
+        select count(1) from t_activity where group_id = #{groupId} and status in (0, 1)
+    </select>
+    <delete id="deleteClubDistributions">
+        delete from joker_club_distribution
+        where club_id = #{clubId}
+        <if test="uid != null">
+            and uid = #{uid}
+        </if>
+    </delete>
+    <delete id="deleteClubGameConfigs">
+        delete from t_group_gameconfig where group_id = #{groupId}
+    </delete>
 
     <!--<insert id="insertGroup" parameterType="com.j.joker.model.TGroupPlayer">-->
         <!--<selectKey resultType="java.lang.Integer" order="AFTER" keyProperty="group_id">-->

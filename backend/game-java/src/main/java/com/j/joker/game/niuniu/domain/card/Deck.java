@@ -85,8 +85,11 @@ public final class Deck {
         return out;
     }
 
+    /** 逐张移除指定牌（随机癞子模式下 4 张癞子值相等，必须按次移除而非 removeAll 全清）。 */
     public void removeAll(List<Card> used) {
-        cards.removeAll(used);
+        for (Card c : used) {
+            cards.remove(c);
+        }
     }
 
     /**
@@ -94,7 +97,7 @@ public final class Deck {
      * 对应 CGameTable::RandomShulffle 中先洗牌再按目标牌型重排的逻辑。
      */
     public void stackTop(List<Card> target) {
-        cards.removeAll(target);
+        removeAll(target);
         cards.addAll(target);
     }
 }

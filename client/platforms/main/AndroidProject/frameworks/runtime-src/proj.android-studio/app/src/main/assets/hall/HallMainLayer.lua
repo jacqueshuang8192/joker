@@ -1,3 +1,11 @@
+local function hmSafeDecode(raw)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, res = pcall(json.decode, raw)
+    if ok and type(res) == "table" then return res end
+    return nil
+end
+
 --[[
 * author:   zwm
 * date:     2019-03-11
@@ -27,7 +35,8 @@ local EVENTNAME = {
 
 function HallMainLayer:ctor()
     print("EVENTNAME",EVENTNAME.SELECT_PLAYER_GROUP)
-    ReqMgr:addHandle("HallMainLayer", EVENTNAME)
+    self._reqKey = "HallMainLayer_" .. tostring(self)
+    ReqMgr:addHandle(self._reqKey, EVENTNAME)
     -- display.addSpriteFrames("hallMainLayer.plist","hallMainLayer.png")
     HallMainLayer.super.ctor(self, "hall/res/hallMain/hallMainLayer.csb")
     --if device.platform ~= "windows" then
@@ -215,7 +224,7 @@ function HallMainLayer:setItem(key, data, item)
     item.txt_yqm:setString(data.clubCode)
     local playerCount = hallFamilyPlayerNum or data.playerCount
     item.txt_rs:setString("总人数："..playerCount)
-    item.txt_qb:setString("钱包："..data.jifenCount / 100)
+    item.txt_qb:setString("钱包："..(tonumber(data.jifenCount) or 0) / 100)
     require("hall.HallSkin").clubItem(item)
     local userHead = item.img_club_one
     require("hall.GameCommon"):getUserHead(data.owerUrl, "", "", userHead, 85 , false, "", true)
@@ -307,22 +316,61 @@ end
 function HallMainLayer:attachGameMenu()
     local theme = require("hall.Theme")
     local skin = require("hall.HallSkin")
-    local entry = skin.button("更多游戏", 168, 52, true)
     local shortcuts = self.btn_niu:getParent()
-    local topY = shortcuts:getContentSize().height + 39
-    entry:setPosition(shortcuts:getContentSize().width - entry:getContentSize().width/2, topY)
+    local scW, scH = shortcuts:getContentSize().width, shortcuts:getContentSize().height
+    local topY = scH + 45 -- 110 + 416 + 45 = 571，按钮顶沿 593 与左侧大联盟(594)精确平齐
+
+    -- 主展厅左上角会所栏目小标（配暗金玻璃微底板，确保在背景暖灯前清晰可读）
+    local titleHost = shortcuts
+    local titleX, titleY = 0, topY
+    if ccui and ccui.ImageView and ccui.ImageView.create
+        and cc and cc.FileUtils and cc.FileUtils.getInstance
+        and pcall(function() return cc.FileUtils:getInstance():isFileExist("hall/res/qiangyun/table/inset-navy.png") end)
+        and cc.FileUtils:getInstance():isFileExist("hall/res/qiangyun/table/inset-navy.png") then
+        local badge = ccui.ImageView:create("hall/res/qiangyun/table/inset-navy.png")
+        badge:ignoreContentAdaptWithSize(false)
+        badge:setScale9Enabled(true)
+        badge:setCapInsets(cc.rect(20, 14, 56, 68))
+        badge:setAnchorPoint(cc.p(0, 0.5))
+        badge:setContentSize(cc.size(234, 42))
+        badge:setPosition(0, topY)
+        badge:setTouchEnabled(false)
+        shortcuts:addChild(badge)
+        titleHost = badge
+        titleX, titleY = 12, 21
+    end
+    local accentBar = ccui.Layout:create()
+    accentBar:setTouchEnabled(false)
+    accentBar:setBackGroundColorType(1)
+    accentBar:setBackGroundColor(theme.brass)
+    accentBar:setContentSize(cc.size(4, 20))
+    accentBar:setPosition(titleX, titleY - 10)
+    titleHost:addChild(accentBar)
+    local secTitle = ccui.Text:create("热门牌桌", theme.titleFont, 22)
+    secTitle:setAnchorPoint(cc.p(0, 0.5))
+    secTitle:setPosition(titleX + 14, titleY)
+    secTitle:setColor(theme.brass)
+    titleHost:addChild(secTitle)
+    local secSub = ccui.Text:create(" ·  即点即开", theme.font, 14)
+    secSub:setAnchorPoint(cc.p(0, 0.5))
+    secSub:setPosition(titleX + 112, titleY - 1)
+    secSub:setColor(theme.lightMuted)
+    titleHost:addChild(secSub)
+
+    local entry = skin.button("更多游戏", 152, 46, true)
+    entry:setPosition(scW - entry:getContentSize().width / 2, topY)
     shortcuts:addChild(entry)
-    local services = skin.button("大厅服务", 146, 52, false)
+    local services = skin.button("大厅服务", 132, 46, false)
     services:setName("btnHallServices")
-    services:setPosition(entry:getPositionX() - entry:getContentSize().width/2 - 12 - services:getContentSize().width/2, topY)
+    services:setPosition(entry:getPositionX() - entry:getContentSize().width / 2 - 12 - services:getContentSize().width / 2, topY)
     shortcuts:addChild(services)
     services:addClickEventListener(function()
         if self.gameMenu then self.gameMenu:setVisible(false) end
         require("hall.FriendTable").openServices(self)
     end)
-    local assetsBtn = skin.button("我的资产", 146, 52, false)
+    local assetsBtn = skin.button("我的资产", 132, 46, false)
     assetsBtn:setName("btnHallAssets")
-    assetsBtn:setPosition(services:getPositionX() - services:getContentSize().width/2 - 12 - assetsBtn:getContentSize().width/2, topY)
+    assetsBtn:setPosition(services:getPositionX() - services:getContentSize().width / 2 - 12 - assetsBtn:getContentSize().width / 2, topY)
     shortcuts:addChild(assetsBtn)
     assetsBtn:addClickEventListener(function()
         if self.gameMenu then self.gameMenu:setVisible(false) end
@@ -539,10 +587,11 @@ function HallMainLayer:onClickBtnKeFu(sender, event)
                         return
                     end
 
-                    local data_netData = json.decode(data["netData"])
-                    if data_netData.returnCode == "0" then
+                    local okH, parsedH = pcall(json.decode, data and data["netData"])
+                    local data_netData = (okH and type(parsedH) == "table") and parsedH or nil
+                    if data_netData and tonumber(data_netData.returnCode) == 0 then
                         local sData = data_netData.data
-                        if table.getn(sData) > 0 and table.getn(sData[1]) > 0 then
+                        if type(sData) == "table" and type(sData[1]) == "table" and type(sData[1][1]) == "table" then
                             local param = {}
                             param.type =  1
                             param.content = sData[1][1]["content"]
@@ -586,12 +635,10 @@ end
 
 
 function HallMainLayer:getMsgForPlayerJoinGroup( event)
-    local netData = event.netData
-	local param = event.param
-	local returnCode = netData.returnCode
+    if tolua and tolua.isnull and tolua.isnull(self) then return end
+    local netData = event and event.netData or {}
+	local returnCode = tonumber(netData.returnCode)
 	local data = netData.data
-    local error = netData.error
-
 end
 
 function HallMainLayer:FamilyHelpTip()
@@ -608,62 +655,49 @@ function HallMainLayer:FamilyHelpTip()
 end
 
 function HallMainLayer:getMsgForPlayerGroup( event)
-    local netData = event.netData
-	local param = event.param
-	local returnCode = netData.returnCode
+    if tolua and tolua.isnull and tolua.isnull(self) then return end
+    local netData = event and event.netData or {}
+	local returnCode = tonumber(netData.returnCode)
 	local data = netData.data
-    local error = netData.error
 
-
-    local function ProcessData(data , func)
-        -- local tail_data = data[#data]
-        dump(data)
-        local commtip_data =  {}
+    local function ProcessData(item)
+        if type(item) ~= "table" then return end
+        local commtip_data = {}
         commtip_data.type = 2
         commtip_data.title = "亲友圈"
-        commtip_data.content = "你愿意进入" .. data.nickName .. "的亲友圈么"
+        commtip_data.content = "你愿意进入" .. tostring(item.nickName or "") .. "的亲友圈么"
 
         local function Sure(id)
-             print("********************************3")
- 
-             local data = {
-                 XYUid = USER_INFO["uid"],
-                 msgId = id,
-                 status = 6,
-             }
-             ReqMgr:request(EVENTNAME.UPDATE_APPLY_FOR_STATUS, data, handler(self , self.UPDATE_APPLY_FOR_STATUS))
- 
+            if tolua and tolua.isnull and tolua.isnull(self) then return end
+            ReqMgr:request(EVENTNAME.UPDATE_APPLY_FOR_STATUS, {
+                XYUid = USER_INFO["uid"],
+                msgId = id,
+                status = 6,
+            }, handler(self, self.UPDATE_APPLY_FOR_STATUS))
         end
         local function Cancel(id)
-             print("********************************4")
-             print(parame1)
-             
-             local data = {
+            if tolua and tolua.isnull and tolua.isnull(self) then return end
+            ReqMgr:request(EVENTNAME.UPDATE_APPLY_FOR_STATUS, {
                 XYUid = USER_INFO["uid"],
                 msgId = id,
                 status = 7,
-            }
-            ReqMgr:request(EVENTNAME.UPDATE_APPLY_FOR_STATUS, data, handler(self , self.UPDATE_APPLY_FOR_STATUS))
+            }, handler(self, self.UPDATE_APPLY_FOR_STATUS))
         end
-        
-        commtip_data.callBackSure = CocosUtil:Bind(Sure ,data.id)
-        commtip_data.callBackCancel = CocosUtil:Bind(Cancel ,data.id)
+
+        commtip_data.callBackSure = CocosUtil:Bind(Sure, item.id)
+        commtip_data.callBackCancel = CocosUtil:Bind(Cancel, item.id)
         require("hall.tips.CommonTips"):showTips(commtip_data)
     end
 
-    if returnCode == 0 and data and #data > 0 then
+    if returnCode == 0 and type(data) == "table" and #data > 0 then
         ProcessData(data[#data])
     end
 end
 
 function HallMainLayer:UPDATE_APPLY_FOR_STATUS( event)
-    local netData = event.netData
-	local param = event.param
-	local returnCode = netData.returnCode
-	local data = netData.data
-    local error = netData.error
-
-    if returnCode == 0 then
+    if tolua and tolua.isnull and tolua.isnull(self) then return end
+    local netData = event and event.netData or {}
+    if tonumber(netData.returnCode) == 0 then
         -- viewMgr:showTip({text = "操作成功"})
     end
 end
@@ -748,8 +782,11 @@ function HallMainLayer:onExit()
             self.familyCreateLayer = nil
         end
     end
-    ReqMgr:delHandle("HallMainLayer", EVENTNAME)
-    --g_hallMainLayer = nil
+    ReqMgr:delHandle(self._reqKey or "HallMainLayer", EVENTNAME)
+    self.familyMainlayer = nil
+    if g_hallMainLayer == self then
+        g_hallMainLayer = nil
+    end
 end
 
 function HallMainLayer:loadClub()
@@ -809,7 +846,8 @@ function HallMainLayer:select_player_group(event)
     local error = netData.error
 
     -- local data_netData = json.decode(data["netData"])
-    if returnCode == 0 then
+    if tolua.isnull(self) then return end
+    if tonumber(returnCode) == 0 and type(data) == "table" then
         self.configData = data
         self.datas = {}
         self.PageView_1:removeAllPages()
@@ -897,7 +935,7 @@ function HallMainLayer:showLeftClubMore(sData)
 end
 function HallMainLayer:initClubOne(sData)
     for key,value in pairs(sData) do
-        local data = json.decode(value)
+        local data = hmSafeDecode(value) or {}
         dump(data,"self.clubList")
         local partner_top = self.club_one:getChildByName("partner_top")
         if data.roleType == 0 then
@@ -944,7 +982,7 @@ end
 function HallMainLayer:initClubMore(sData)
     local clubCode = cc.UserDefault:getInstance():getStringForKey("clubCode")
     for key, value in pairs(sData) do
-        local data = json.decode(value)
+        local data = hmSafeDecode(value) or {}
         self.page  = self.page + 1
         if clubCode == key then
             local item = self.item:clone():show()
@@ -954,7 +992,7 @@ function HallMainLayer:initClubMore(sData)
     end
 
     for key, value in pairs(sData) do
-        local data = json.decode(value)
+        local data = hmSafeDecode(value) or {}
         if clubCode ~= key then
             local item = self.item:clone():show()
             self.PageView_1:addPage(item)
@@ -990,7 +1028,7 @@ function HallMainLayer:initClubMore(sData)
     self.ScrollView:setInnerContainerSize(cc.size(size_2.width, height))
 
     for key,value in pairs(sData) do
-        local data = json.decode(value)
+        local data = hmSafeDecode(value) or {}
         data["key"]= key
         local item = self.club_item:clone()
         item:setVisible(true)
@@ -1096,16 +1134,16 @@ function HallMainLayer:InvitePlayer(callData)
 end
 
 function HallMainLayer:APPLY_FOR_JOIN_PLAYER_GROUP(event)
-    local netData = event.netData
-    local param = event.param
-    local returnCode = netData.returnCode
+    if tolua and tolua.isnull and tolua.isnull(self) then return end
+    local netData = event and event.netData or {}
     local data = netData.data
     local error = netData.error
-    if netData.returnCode == 0 then
+    if tonumber(netData.returnCode) == 0 then
         self:loadClub()
-        viewMgr:showTip({text = "加入联盟成功！"})
+        local tip = (type(data) == "string" and data ~= "") and data or "加入联盟成功！"
+        viewMgr:showTip({text = tip})
     else
-        viewMgr:showTip({text = error})
+        viewMgr:showTip({text = error or "申请加入联盟失败"})
     end
 end
 

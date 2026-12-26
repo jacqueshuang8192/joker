@@ -13,6 +13,15 @@ function UserInfoView:initUI(player)
     self.name = player:getName()
     self.cards_vw = player:getParent():getParent().cards_vw
     player:scheduleUpdateWithPriorityLua(handler(self, self.update), 0)
+    if player.registerScriptHandler then
+        player:registerScriptHandler(function(ev)
+            if ev == "exit" or ev == "cleanup" then
+                if player and not (tolua and tolua.isnull and tolua.isnull(player)) and player.unscheduleUpdate then
+                    pcall(function() player:unscheduleUpdate() end)
+                end
+            end
+        end)
+    end
     self.txt_score = player.txt_score:setString("")
     self.txt_name = player.txt_name:setString("")
     self.img_zhuang = player.img_zhuang:hide()
@@ -68,7 +77,7 @@ end
 
 --刷新玩家的积分分数
 function UserInfoView:setScore(score)
-	self.txt_score:setString(tonumber(score) / 100)
+	self.txt_score:setString((tonumber(score) or 0) / 100)
 end
 
 function UserInfoView:isShowHuCount(isShow, count)

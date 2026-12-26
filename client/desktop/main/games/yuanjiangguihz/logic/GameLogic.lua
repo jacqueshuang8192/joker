@@ -442,8 +442,8 @@ function GameLogic:get_all_chipai(hash,card)
         local card1 = tab[1]
         local card2 = tab[2]
         if card ~= card1 and card ~= card2 then
-            for key, value in ipairs(tempAllChiPai) do
-                if tabs[key][card1] and tabs[key][card2] then
+            for key = #tempAllChiPai, 1, -1 do
+                if tabs[key] and tabs[key][card1] and tabs[key][card2] then
                     table.remove(tabs, key)
                     table.remove(tempAllChiPai, key)
                 end

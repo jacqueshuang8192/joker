@@ -229,7 +229,7 @@ end
 
 function PDKgameScene:initGameConfigData(configStr)
     self._gameConfingStr = configStr
-    local data = json.decode(configStr)
+    local data = (function(raw) if type(raw) == "table" then return raw end if type(raw) ~= "string" or raw == "" then return nil end local ok, res = pcall(json.decode, raw) return ok and res or nil end)(configStr)
     self:initRoomConfigure(data or {})
     --self.tableLayer:setWanfaDes(data)--data.wanfa
     self:buildGameModeString(data)

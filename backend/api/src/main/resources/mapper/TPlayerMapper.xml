@@ -149,8 +149,8 @@
 		WHERE user_id=#{playerId} order by id DESC
 		LIMIT #{beginRowIndex},#{pageSize}
 	</select>
-    <select id="isAgent" resultType="_int">
-		select userid from ims_tpuser WHERE id=#{userId}
+    <select id="isAgent" resultType="java.lang.Integer">
+		select userid from ims_tpuser WHERE id=#{userId} LIMIT 1
 	</select>
 
     <insert id="createUser">

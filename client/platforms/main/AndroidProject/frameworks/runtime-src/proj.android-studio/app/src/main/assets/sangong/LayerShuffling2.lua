@@ -160,7 +160,7 @@ function LayerShuffling:ctor(cardUint)
             function()
                 --self:turnCards()
                 --self:countFanAndShow()
-                layer:removeFromParent();
+                if layer and not (tolua and tolua.isnull and tolua.isnull(layer)) then layer:removeFromParent() end
             end,1) -- 调用间隔
         --SanGongSendHandle:sendMycards({0, 0, 0})
         --self.clipper:runAction(

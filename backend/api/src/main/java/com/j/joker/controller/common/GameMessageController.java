@@ -47,8 +47,8 @@ public class GameMessageController {
     public String uploadGameMessage(
 		@Parameter(required = true, name = "type", description = "信息类型 1为游戏错误信息")
             @RequestParam(value = "type") Integer type,
-            @Parameter(required = true, name = "uid", description = "用户id")
-            @RequestParam(value = "uid") Integer uid,
+            @Parameter(required = false, name = "uid", description = "用户id（可选，以会话XYUid为准）")
+            @RequestParam(value = "uid", required = false) Integer uid,
             @Parameter(required = true, name = "level", description = "游戏level")
             @RequestParam(value = "level") Integer level,
             @Parameter(name = "msg", description = "内容", required = true)
@@ -59,7 +59,15 @@ public class GameMessageController {
             HttpServletRequest request) {
         Response response = new Response();
         try {
-            gameMessageService.uploadGameMessage(type,uid,level,msg);
+            int callerUid = Integer.parseInt(XYUid.trim());
+            if (type == null || type <= 0 || type > 100) {
+                throw new InfServerException(Constants.RETURN_CODE_PARAM_ERROR, "无效的消息类型");
+            }
+            if (!com.j.joker.utils.RateLimiter.allow("gm:upload", request, String.valueOf(callerUid), 30, 15, 60_000L)) {
+                throw new InfServerException(Constants.RETURN_CODE_FAIL, "上报过于频繁，请稍后再试");
+            }
+            String safeMsg = msg == null ? "" : (msg.length() > 2000 ? msg.substring(0, 2000) : msg);
+            gameMessageService.uploadGameMessage(type, callerUid, level, safeMsg);
             response.setReturnCode(Constants.RETURN_CODE_SUCCESS);
         } catch (InfServerException ie) {
             LOGGER.error("游戏问题上传接口：", ie);
@@ -68,7 +76,7 @@ public class GameMessageController {
         } catch (Exception e) {
             LOGGER.error("游戏问题上传接口：", e);
             response.setReturnCode(Constants.RETURN_CODE_FAIL);
-            response.setError(e.toString());
+            response.setError("消息上报失败");
         }
         if (Constants.RETURN_TYPE_JSONP.equalsIgnoreCase(interfaceType)) {
             String method = Thread.currentThread().getStackTrace()[1].getMethodName();

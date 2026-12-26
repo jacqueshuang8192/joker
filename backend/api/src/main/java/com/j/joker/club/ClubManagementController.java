@@ -48,6 +48,7 @@ public class ClubManagementController {
     }
 
     @PostMapping("/selectMySonConfigDist")
+    @Transactional(readOnly = true)
     public Response shares(
             @RequestParam int XYUid, @RequestParam int groupId, @RequestParam int searchUid) {
         var roster = ClubRoster.load(queries, groupId, XYUid, false);
@@ -55,6 +56,7 @@ public class ClubManagementController {
     }
 
     @PostMapping("/selectMySonConfigDistSpe")
+    @Transactional(readOnly = true)
     public Response specialShares(
             @RequestParam int XYUid, @RequestParam int groupId, @RequestParam int searchUid) {
         var roster = ClubRoster.load(queries, groupId, XYUid, false);
@@ -100,12 +102,46 @@ public class ClubManagementController {
         require(
                 !roster.inBranch(playerId, newUpUid) && roster.inBranch(roster.owner(), newUpUid),
                 "上级关系无效或存在循环");
-        if (member.parent() != newUpUid)
+        if (member.parent() != newUpUid) {
+            if (parent.uid() != roster.owner()) {
+                var movedPartners = new java.util.LinkedHashSet<Integer>();
+                for (var candidate : roster.members().values()) {
+                    if (candidate.role() == 2 && roster.inBranch(playerId, candidate.uid())) {
+                        require(candidate.percent() <= parent.percent(),
+                                "待调配合伙人或其下级分成比例高于新上级，请先下调分成");
+                        movedPartners.add(candidate.uid());
+                    }
+                }
+                distributions.verifySubtreeCapsUnderParent(roster, parent.uid(), movedPartners);
+            }
             require(
                     db.update("t_player_group", Row.of("up_player_id", newUpUid),
                                     field("group_id").eq(groupId).and(field("player_id").eq(playerId)))
                             == 1,
                     "成员关系已变更");
+            Runnable evict = () -> {
+                var cache = com.j.joker.cache.CacheManager.getCache();
+                try {
+                    if (cache != null) {
+                        cache.hdel(com.j.joker.constants.ClubConstants.Club2InviteCode + playerId, Integer.toString(groupId));
+                        cache.hdel(com.j.joker.constants.Constants.Group_Uid_Shangji_Id + groupId, Integer.toString(playerId));
+                    }
+                } finally {
+                    com.j.joker.cache.CacheManager.releaseCache(cache);
+                }
+            };
+            if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+                org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                        new org.springframework.transaction.support.TransactionSynchronization() {
+                            @Override
+                            public void afterCommit() {
+                                evict.run();
+                            }
+                        });
+            } else {
+                evict.run();
+            }
+        }
         return ok(Map.of("upUserId", parent.uid(), "upNickName", parent.nick()));
     }
 
@@ -147,11 +183,13 @@ public class ClubManagementController {
     }
 
     @PostMapping("/selectJinYingZhuangkuang")
+    @Transactional(readOnly = true)
     public Response operations(@RequestParam int XYUid, @RequestParam int groupId) {
         return ok(reports.operations(ClubRoster.load(queries, groupId, XYUid, false)));
     }
 
     @PostMapping("/selectClubPlayInfo")
+    @Transactional(readOnly = true)
     public Response scores(
             @RequestParam int XYUid,
             @RequestParam int groupId,
@@ -167,6 +205,7 @@ public class ClubManagementController {
     }
 
     @PostMapping("/selectGongXianByTime")
+    @Transactional(readOnly = true)
     public Response contributions(
             @RequestParam int XYUid,
             @RequestParam int groupId,
@@ -175,6 +214,7 @@ public class ClubManagementController {
     }
 
     @PostMapping("/selectMySonPlayInfo")
+    @Transactional(readOnly = true)
     public Response team(
             @RequestParam int XYUid,
             @RequestParam int groupId,

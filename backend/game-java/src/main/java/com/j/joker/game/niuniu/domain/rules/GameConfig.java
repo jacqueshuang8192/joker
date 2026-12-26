@@ -322,8 +322,11 @@ public final class GameConfig {
         return cardTypeTimes(type.id());
     }
 
-    /** 按牌型编号取倍数（CT[type-1]）。 */
+    /** 按牌型编号取倍数（CT[type-1]，无花金牌牛 -1 取金牌牛默认或牛牛上限倍数）。 */
     public int cardTypeTimes(int id) {
+        if (id == CardType.GOLD_NIU.id()) {
+            return Math.max(CardType.GOLD_NIU.defaultMultiplier(), buildCardTypeTable()[CardType.NIU_NIU.id() - 1]);
+        }
         if (id < 1 || id > 19) {
             return 1;
         }

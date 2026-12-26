@@ -1,3 +1,14 @@
+local function _w40SafeJsonDecode(raw, ...)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or raw == "" then return nil end
+    local ok, parsed = pcall(json.decode, raw, ...)
+    return ok and parsed or nil
+end
+local function _w40SafeJsonDecodeTable(raw, ...)
+    local t = _w40SafeJsonDecode(raw, ...)
+    return type(t) == "table" and t or {}
+end
+
 --[[
 * author:   zwm
 * date:     2020-08-05
@@ -44,7 +55,7 @@ function SelectCardsLayer:ctor()
 end
 
 function SelectCardsLayer:showAllCards()
-    local data = json.decode(g_mainScene._gameConfingStr)
+    local data = _w40SafeJsonDecode(g_mainScene._gameConfingStr)
     local cards = {}
     self.eachSize = data.canPick == 1 and 22 or 27
     if data.canPick == 1 then

@@ -622,6 +622,8 @@ function DDZgameScene:LoginRoom()
 end
 
 function DDZgameScene:onExit()
+    local _okH, _hdl = pcall(require, "TaiHeGuoZha.ddzHandle")
+    if _okH and _hdl and _hdl.clearTimers then pcall(function() _hdl:clearTimers() end) end
     audio.stopMusic(false)
     AudioEngine.stopAllEffects()
 end

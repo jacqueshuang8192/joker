@@ -152,7 +152,7 @@ function cct.luataoPrint(...)
         if type(v)=="table" then
             dump(v)
         else
-            str=str..v.."  "
+            str=str..tostring(v).."  "
         end
     end
 
@@ -164,9 +164,10 @@ function cct.luataoPrint(...)
     else
         file = io.open("./taoLog.log","a")
     end
-    io.output(file)
-    io.write(str.."\n")
-    io.close(file)
+    if file then
+        file:write(str.."\n")
+        file:close()
+    end
 end
 
 
@@ -287,48 +288,103 @@ function cct.httpReq(parm)
     local handle = 1
 
     local xhr = cc.XMLHttpRequest:new()
-    xhr.responseType = cc.XMLHTTPREQUEST_RESPONSE_JSON
+    xhr.responseType = cc.XMLHTTPREQUEST_RESPONSE_STRING
+    local settled = false
+    local timeoutSec = tonumber(parm.timeout) or 15
+    local timerId = nil
+    local function stopTimer()
+        if timerId then
+            pcall(function()
+                if cc and cc.Director and cc.Director.getInstance then
+                    cc.Director:getInstance():getScheduler():unscheduleScriptEntry(timerId)
+                end
+            end)
+            timerId = nil
+        end
+    end
+    pcall(function() xhr.timeout = timeoutSec end)
 
-    url=url.."?"
-    for k,v in pairs(date) do
-        url=url..k.."="..v.."&"
+    local function urlEncodeComponent(raw)
+        return (tostring(raw):gsub("([^%w._~-])", function(c)
+            return string.format("%%%02X", string.byte(c))
+        end))
+    end
+
+    if type_ == "GET" then
+        local parts = {}
+        for k,v in pairs(date) do
+            local keyStr = parm.encodeForm and urlEncodeComponent(k) or tostring(k)
+            local valStr = parm.encodeForm and urlEncodeComponent(v) or tostring(v)
+            parts[#parts + 1] = keyStr .. "=" .. valStr
+        end
+        if #parts > 0 then
+            url = url .. (url:find("?", 1, true) and "&" or "?") .. table.concat(parts, "&")
+        end
     end
     xhr:open(type_, url)
 
     print("send http require",url)
 
     local function onReadyStateChanged()
-        if xhr.readyState == 4 then
-            if xhr.status >= 200 and xhr.status < 207 then
-                -- if timeOut then
-                --     --todo
-                --     scheduler.unscheduleGlobal(handle);
-                -- end
-                local response   = xhr.response
-                local output = response 
-                if oldapi then
-                    --todo
-                    arg.net=xhr
-                    arg.netData=response
-                    callBack(arg)
-                else
-                    if requType==cc.XMLHTTPREQUEST_RESPONSE_JSON then
-                        --todo
-                        output = json.decode(response,1)
-                    end
-
-                    callBack(output,parm)
-                end
+        if xhr.readyState ~= 4 then return end
+        stopTimer()
+        if settled then return end
+        settled = true
+        if xhr.status >= 200 and xhr.status < 207 then
+            local response = xhr.response
+            local output = response
+            if oldapi then
+                arg.net = xhr
+                arg.netData = response
+                if callBack then callBack(arg) end
             else
-                print("xhr.readyState is:", xhr.readyState, "xhr.status is:", xhr.status)
+                if requType == cc.XMLHTTPREQUEST_RESPONSE_JSON then
+                    local ok, parsed = pcall(json.decode, response, 1)
+                    output = ok and parsed or nil
+                end
+                if callBack then callBack(output, parm) end
             end
-            -- 只在 readyState==4 时解除注册，避免中间状态提前取消回调
-            xhr:unregisterScriptHandler()
+        else
+            print("xhr.readyState is:", xhr.readyState, "xhr.status is:", xhr.status)
+            if parm.onError then parm.onError(xhr.status) end
         end
+        -- 只在 readyState==4 时解除注册，避免中间状态提前取消回调
+        pcall(function() xhr:unregisterScriptHandler() end)
     end
 
     xhr:registerScriptHandler(onReadyStateChanged)
-    xhr:send()
+    pcall(function()
+        if cc and cc.Director and cc.Director.getInstance then
+            local dir = cc.Director:getInstance()
+            if dir and dir.getScheduler then
+                local sched = dir:getScheduler()
+                if sched and sched.scheduleScriptFunc then
+                    timerId = sched:scheduleScriptFunc(function()
+                        stopTimer()
+                        if settled then return end
+                        settled = true
+                        pcall(function()
+                            xhr:unregisterScriptHandler()
+                            if xhr.abort then xhr:abort() end
+                        end)
+                        if parm.onError then parm.onError(0) end
+                    end, timeoutSec + 2, false)
+                end
+            end
+        end
+    end)
+
+    if type_ == "POST" then
+        local parts = {}
+        for k,v in pairs(date) do
+            local keyStr = parm.encodeForm and urlEncodeComponent(k) or tostring(k)
+            local valStr = parm.encodeForm and urlEncodeComponent(v) or tostring(v)
+            parts[#parts + 1] = keyStr .. "=" .. valStr
+        end
+        xhr:send(table.concat(parts, "&"))
+    else
+        xhr:send()
+    end
 
 end
 
@@ -730,12 +786,13 @@ cct.runErrorScene=function (msg)
  end
 
 
-function cct.tableSplice(table,start,endin)
-    endin=endin or #table
+function cct.tableSplice(tbl,start,endin)
+    if type(tbl) ~= "table" then return {} end
+    endin=endin or #tbl
     start=start or 1
     local tab={}
     for i=start,endin do
-        table.insert(tab,table[i])
+        table.insert(tab,tbl[i])
     end
     return tab
 end
@@ -764,15 +821,13 @@ function print_lua_table (lua_table, indent)
     end
     indent = indent or 0
     for k, v in pairs(lua_table) do
-        if type(k) == "string" then
-            k = string.format("%q", k)
-        end
+        local keyStr = type(k) == "string" and string.format("%q", k) or tostring(k)
         local szSuffix = ""
         if type(v) == "table" then
             szSuffix = "{"
         end
         local szPrefix = string.rep("    ", indent)
-        formatting = szPrefix.."["..k.."]".." = "..szSuffix
+        local formatting = szPrefix.."["..keyStr.."]".." = "..szSuffix
         if type(v) == "table" then
             print_func(formatting)
             print_lua_table(v, indent + 1)

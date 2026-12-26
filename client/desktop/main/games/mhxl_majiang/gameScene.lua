@@ -345,10 +345,10 @@ function XLMHScene:ctor()
                     type_= "POST",
                     callBack = function(data)
                         --dump(data, "检查当前组局状态")
-                        local responseData = data.netData
-                        responseData = json.decode(responseData)
+                        local okDec, responseData = pcall(json.decode, data and data.netData)
+                        if not okDec or type(responseData) ~= "table" then return end
                         local returnCode = responseData.returnCode
-                        if returnCode == "0" then
+                        if tostring(returnCode) == "0" then
                             local data = tonumber(responseData.data)
                             -- --dump(data, "检查当前组局状态")
                             if data == 1 then
@@ -554,6 +554,13 @@ function XLMHScene:onEnter()
           end   
         end
 
+       if tolua.isnull(self) or tolua.isnull(wifi_level) or tolua.isnull(battery_level) or tolua.isnull(time) then
+           if self.deviceInfoTimer then
+               cc.Director:getInstance():getScheduler():unscheduleScriptEntry(self.deviceInfoTimer)
+               self.deviceInfoTimer = nil
+           end
+           return
+       end
        wifi_level:setTexture("mhxl_majiang/image/wifi_0"..wifi_level_num..".png")
 
        local battery_level_degree = 100
@@ -572,7 +579,10 @@ function XLMHScene:onEnter()
     end
     
     local scheduler=cc.Director:getInstance():getScheduler()
-    scheduler:scheduleScriptFunc(getDeviceInfo,5,false)
+    if self.deviceInfoTimer then
+        scheduler:unscheduleScriptEntry(self.deviceInfoTimer)
+    end
+    self.deviceInfoTimer = scheduler:scheduleScriptFunc(getDeviceInfo,5,false)
     local room_lb_plane = self._scene:getChildByName("room_lb_plane")
     local room_lb = room_lb_plane:getChildByName(CHILD_NAME_ROOM_LB)
     room_lb:setString(USER_INFO["invote_code"])
@@ -694,10 +704,10 @@ function XLMHScene:disbandGroup()
         },
         type_= "POST",
         callBack = function(data)
-            local responseData = data.netData
-            responseData = json.decode(responseData)
+            local okDec, responseData = pcall(json.decode, data and data.netData)
+            if not okDec or type(responseData) ~= "table" then return end
             local returnCode = responseData.returnCode
-            if returnCode == "0" then
+            if tostring(returnCode) == "0" then
                 local data = tonumber(responseData.data)
                 --dump(data, "检查当前组局状态")
                 if data == 1 then
@@ -951,4 +961,11 @@ function XLMHScene:_getScaleParam2()
     return (CONFIG_WIN_WIDTH/CONFIG_DESIGN_WIDTH)*(disHeight/(frameHeight or 0))
     -- return ((frameHeight or 0)/(disHeight or 1))*(CONFIG_DESIGN_WIDTH/CONFIG_WIN_WIDTH)
 end
+function XLMHScene:onExit()
+    if self.deviceInfoTimer then
+        cc.Director:getInstance():getScheduler():unscheduleScriptEntry(self.deviceInfoTimer)
+        self.deviceInfoTimer = nil
+    end
+end
+
 return XLMHScene

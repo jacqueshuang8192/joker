@@ -1,5 +1,5 @@
 # Java API 业务库及 Flyway 使用的 JDBC 连接。主机、端口、库名及下方账号密码由面板参数生成。
-jdbc.url=jdbc:mysql://@DB_HOST@:@DB_PORT@/@DB_NAME@?useUnicode=true&characterEncoding=UTF-8&useSSL=false
+jdbc.url=jdbc:mysql://@DB_HOST@:@DB_PORT@/@DB_NAME@?useUnicode=true&characterEncoding=UTF-8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
 jdbc.user=@DB_USER@
 jdbc.password=@DB_PASSWORD@
 # Redis 兼容连接参数。port、port1、port3 分别供不同业务客户端使用；1Panel 部署优先读取 redis.json。

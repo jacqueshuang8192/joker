@@ -78,7 +78,8 @@ function FamilyCreateLayer:initCellInfo(_node,userItem,index)
     local _bgIndex = 1
 
     for id , v in pairs(userItem) do 
-        v = json.decode(v)
+        local okV, parsedV = pcall(json.decode, v)
+        v = (okV and type(parsedV) == "table") and parsedV or {}
         FamilyData:SetFamilyData(id , v)
         local cellBg1 = tempRoot:getChildByName("cellBg1")
         local cellBg2 = tempRoot:getChildByName("cellBg2")
@@ -174,8 +175,11 @@ end
 
 function FamilyCreateLayer:RefushJLBList(data)
     self.listData = {}
-    self.__girl:SetVisible(not next(data))
-    if not data then return end
+    if type(data) ~= "table" then
+        if self.__girl then self.__girl:SetVisible(true) end
+        return
+    end
+    if self.__girl then self.__girl:SetVisible(not next(data)) end
     self.listData = data
     self.userList:reloadData()
 end
@@ -198,7 +202,7 @@ function FamilyCreateLayer:CreateGirl(data)
     self.__girl:SetPositionX(400)
     self.__girl:SetString("0  \"创建\"或者\"加\n入\"亲友圈吧!加入亲友圈\n需要的ID。可联系群主获得")
     self.__girl:SetLabelPosition(490 , 470)
-    self.__girl:SetVisible(not next(data))
+    self.__girl:SetVisible(type(data) ~= "table" or not next(data))
 
     -- delect by zzy 2019-7-24
     -- self:ObserFamilyList()
@@ -214,7 +218,7 @@ function FamilyCreateLayer:ObserFamilyList()
     local data = {playerId = USER_INFO["uid"]}
     local function callback(returnCode, data)
             if returnCode == 0 then
-                if self then  --屏蔽因为进入游戏再返回该协议，报空
+                if self and not (tolua and tolua.isnull and tolua.isnull(self)) then  --屏蔽因为进入游戏再返回该协议，报空
                     -- delect by zzy 2019-7-24
                     -- self:RemoveChildren()
                     -- end
@@ -276,26 +280,35 @@ function FamilyCreateLayer:DelectJLB(index , groupId,ownerId)
      
     end
 
+    if this._submitting then return end
+    this._submitting = true
     cct.createHttRq({
         url = HttpAddr .. interfaceName,
         date = data,
         type_= httpType,
-
-        callBack = function(data)
-            local returnCode = tonumber(json.decode(data.netData).returnCode)
-            if 0 == returnCode then 
-                -- delected by zzy 2019-7-24
-                this:InitGame()
-                -- end
+        onError = function()
+            if not (tolua and tolua.isnull and tolua.isnull(this)) then this._submitting = false end
+        end,
+        callBack = function(resp)
+            if not (tolua and tolua.isnull and tolua.isnull(this)) then this._submitting = false end
+            local okD, dec = pcall(json.decode, resp and resp.netData)
+            local returnCode = okD and type(dec) == "table" and tonumber(dec.returnCode) or -1
+            if 0 == returnCode then
+                if not (tolua and tolua.isnull and tolua.isnull(this)) then
+                    this:InitGame()
+                end
                 CommonTips:showTips(FamilyUntils:SetCommTipLabel("解散联盟成功"))
-            elseif 1 == returnCode then 
-                CommonTips:showTips(FamilyUntils:SetCommTipLabel("解散联盟失败"))
-            end 
+            else
+                local errMsg = (okD and type(dec) == "table" and dec.error) or "解散联盟失败"
+                CommonTips:showTips(FamilyUntils:SetCommTipLabel(tostring(errMsg)))
+            end
         end})
 end
 
 function FamilyCreateLayer:ExitJLB(index , groupId)
-     local this = self
+    if self._submitting then return end
+    self._submitting = true
+    local this = self
     local interfaceName = "/playerExitGroupByGroupId"
     local httpType = "POST"
 
@@ -303,32 +316,35 @@ function FamilyCreateLayer:ExitJLB(index , groupId)
             playerId = USER_INFO.uid,
             groupId = groupId,
      }
-    local function callback(returnCode, data)
-    end
 
     cct.createHttRq({
         url = HttpAddr .. interfaceName,
         date = data,
         type_= httpType,
-
-        callBack = function(data)
-            local returnCode = tonumber(json.decode(data.netData).returnCode)
-            if 0 == returnCode then 
-                this:InitGame()
+        onError = function()
+            if not (tolua and tolua.isnull and tolua.isnull(this)) then this._submitting = false end
+        end,
+        callBack = function(resp)
+            if not (tolua and tolua.isnull and tolua.isnull(this)) then this._submitting = false end
+            local okD, dec = pcall(json.decode, resp and resp.netData)
+            local returnCode = okD and type(dec) == "table" and tonumber(dec.returnCode) or -1
+            if 0 == returnCode then
+                if not (tolua and tolua.isnull and tolua.isnull(this)) then
+                    this:InitGame()
+                end
                 CommonTips:showTips(FamilyUntils:SetCommTipLabel("退出联盟成功"))
-            elseif 1 == returnCode then 
-                CommonTips:showTips(FamilyUntils:SetCommTipLabel("退出联盟失败"))
-            end 
+            else
+                local errMsg = (okD and type(dec) == "table" and dec.error) or "退出联盟失败"
+                CommonTips:showTips(FamilyUntils:SetCommTipLabel(tostring(errMsg)))
+            end
         end})
 end
 
 function FamilyCreateLayer:DelearWithName(data , name_node)
-    if tolua.isnull(name_node) then 
-        return 
+    if tolua and tolua.isnull and tolua.isnull(name_node) then
+        return
     end
-    dump(data,"====DelearWithName=====")
-    -- local name = data["playerProfile"]["nickName"]
-    local name = data.playerProfile.nickName
+    local name = tostring(data and data.playerProfile and data.playerProfile.nickName or "")
     local nick_name = string.sub(name , 1 , 12) .. "..."
     name_node:setString(nick_name)
 end

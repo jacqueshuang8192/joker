@@ -127,6 +127,7 @@ public class SupportConfigStore {
     }
 
     /** 校验并持久化运营后台提交的客服配置，返回保存后的最新快照。 */
+    @org.springframework.transaction.annotation.Transactional
     public Snapshot save(UpdateRequest input) {
         if (input == null) throw new ResponseStatusException(BAD_REQUEST, "缺少客服配置参数");
         boolean enabled = input.enabled() == null || input.enabled();
